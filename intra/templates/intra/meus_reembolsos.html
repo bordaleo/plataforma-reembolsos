@@ -1,0 +1,1031 @@
+{% extends "intra/base.html" %}
+{% block title %}Meus Reembolsos - Plataforma de Reembolsos{% endblock %}
+{% block extra_css %}
+<style>
+    .page-intro {
+        margin: 0 0 2rem;
+        color: #7f8c8d;
+        font-size: 0.95rem;
+    }
+    .tabela-wrapper {
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    .tabela-reembolsos {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        background: #ffffff;
+        min-width: 1100px;
+    }
+    .tabela-reembolsos th {
+        background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+        color: #ffffff;
+        font-weight: 700;
+        padding: 1rem 1.25rem;
+        text-align: left;
+        font-size: 0.95rem;
+        letter-spacing: 0.3px;
+        border: none;
+    }
+    .tabela-reembolsos th.valor {
+        color: #ffffff !important;
+    }
+    .tabela-reembolsos th:first-child {
+        border-top-left-radius: 8px;
+    }
+    .tabela-reembolsos th:last-child {
+        border-top-right-radius: 8px;
+    }
+    .tabela-reembolsos td {
+        padding: 1rem 1.25rem;
+        border-bottom: 2px solid #e1e8ed;
+        font-size: 0.9rem;
+        color: #2c3e50;
+        vertical-align: middle;
+    }
+    .tabela-reembolsos tbody tr {
+        transition: background-color 0.2s;
+    }
+    .tabela-reembolsos tbody tr:hover {
+        background-color: #f8f9fa;
+    }
+    .tabela-reembolsos tbody tr:last-child td {
+        border-bottom: none;
+    }
+    .tabela-reembolsos .valor {
+        text-align: left;
+        white-space: nowrap;
+        font-weight: 500;
+        color: #2c3e50;
+        font-size: 0.9rem;
+    }
+    .tabela-reembolsos th.valor {
+        color: #ffffff;
+        font-weight: 700;
+    }
+    .tabela-reembolsos .acoes {
+        white-space: nowrap;
+    }
+    /* Centralizar colunas de Status */
+    .tabela-reembolsos th:nth-child(7),
+    .tabela-reembolsos th:nth-child(8),
+    .tabela-reembolsos td:nth-child(7),
+    .tabela-reembolsos td:nth-child(8) {
+        text-align: center;
+    }
+    .tabela-reembolsos td:nth-child(7) > *,
+    .tabela-reembolsos td:nth-child(8) > * {
+        display: inline-block;
+        text-align: center;
+    }
+    /* Centralizar conteúdo de status em qualquer posição */
+    .tabela-reembolsos td:has(.status-aguardando-gestor),
+    .tabela-reembolsos td:has(.status-aguardando-gestor-admin),
+    .tabela-reembolsos td:has(.status-aguardando-pagamento),
+    .tabela-reembolsos td:has(.status-pago-aguardando-assinaturas),
+    .tabela-reembolsos td:has(.status-rejeitado),
+    .tabela-reembolsos td:has(.status-rejeitado-gestor),
+    .tabela-reembolsos td:has(.status-rejeitado-gestor-admin),
+    .tabela-reembolsos td:has(.status-concluido) {
+        text-align: center;
+    }
+    .card-empty {
+        text-align: center;
+        padding: 3rem 2rem;
+    }
+    .card-empty p {
+        font-size: 0.95rem;
+        color: #7f8c8d;
+        margin-bottom: 1.5rem;
+    }
+    .btn-pdf, .btn-ver {
+        font-size: 0.9rem;
+        text-decoration: none;
+        font-weight: 600;
+        padding: 0.625rem 1.25rem;
+        border-radius: 6px;
+        transition: all 0.2s;
+        display: inline-block;
+    }
+    .btn-pdf {
+        background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+        color: #ffffff;
+        border: none;
+        padding: 0.75rem 1.5rem;
+        font-size: 0.9rem;
+    }
+    .btn-pdf:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(52, 73, 94, 0.3);
+        text-decoration: none;
+        color: #ffffff;
+    }
+    .btn-editar {
+        background: #3182ce;
+        color: #ffffff;
+        border: none;
+        padding: 0.375rem 0.75rem;
+        font-size: 0.9rem;
+        font-weight: 600;
+        border-radius: 4px;
+        text-decoration: none;
+        display: inline-block;
+        transition: all 0.2s;
+        width: 100%;
+        text-align: center;
+    }
+    .btn-editar:hover {
+        background: #2c5aa0;
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(49, 130, 206, 0.3);
+        text-decoration: none;
+        color: #ffffff;
+    }
+    .btn-ver {
+        background: #e8e8e8;
+        color: #34495e;
+        border: none;
+        padding: 0.75rem 1.5rem;
+        cursor: pointer;
+        font-weight: 600;
+    }
+    .btn-ver:hover {
+        background: #ddd;
+        color: #2c3e50;
+    }
+    .status-aguardando-gestor {
+        color: #d69e2e;
+        font-weight: 600;
+        padding: 0.375rem 0.75rem;
+        background: #fef3c7;
+        border-radius: 4px;
+        display: inline-block;
+    }
+    .status-aguardando-gestor-admin {
+        color: #3182ce;
+        font-weight: 600;
+        padding: 0.375rem 0.75rem;
+        background: #bee3f8;
+        border-radius: 4px;
+        display: inline-block;
+    }
+    .status-aprovado {
+        color: #38a169;
+        font-weight: 600;
+        padding: 0.375rem 0.75rem;
+        background: #c6f6d5;
+        border-radius: 4px;
+        display: inline-block;
+    }
+    .status-rejeitado {
+        color: #e53e3e;
+        font-weight: 600;
+        padding: 0.5rem 1.5rem;
+        background: #fed7d7;
+        border-radius: 4px;
+        display: inline-block;
+        min-width: 200px;
+        text-align: center;
+    }
+    .status-concluido {
+        color: #1e8449;
+        font-weight: 600;
+        padding: 0.5rem 1.5rem;
+        background: #d5f4e6;
+        border-radius: 4px;
+        display: inline-block;
+        min-width: 200px;
+        text-align: center;
+    }
+    .status-aguardando-assinatura {
+        color: #856404;
+        font-weight: 600;
+        padding: 0.375rem 0.75rem;
+        background: #fff3cd;
+        border-radius: 4px;
+        display: inline-block;
+    }
+    .status-aguardando-pagamento {
+        color: #0c5460;
+        font-weight: 600;
+        padding: 0.375rem 0.75rem;
+        background: #d1ecf1;
+        border-radius: 4px;
+        display: inline-block;
+    }
+    .status-assinado {
+        color: #155724;
+        font-weight: 600;
+        padding: 0.375rem 0.75rem;
+        background: #d4edda;
+        border-radius: 4px;
+        display: inline-block;
+    }
+    .modal-overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(0,0,0,0.6);
+        z-index: 1000;
+        align-items: center;
+        justify-content: center;
+        backdrop-filter: blur(4px);
+    }
+    .modal-overlay.aberto {
+        display: flex;
+    }
+    .modal-box.modal-reembolso {
+        background: #fff;
+        border-radius: 12px;
+        max-width: 600px;
+        width: 100%;
+        max-height: 90vh;
+        overflow: hidden;
+        box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+    }
+    .modal-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 1.5rem 2rem;
+        background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+        border-bottom: 2px solid rgba(255, 255, 255, 0.2);
+    }
+    .modal-header h2 {
+        margin: 0;
+        font-size: 1.1rem;
+        font-weight: 700;
+        color: #ffffff;
+        letter-spacing: 0.3px;
+    }
+    .modal-fechar {
+        background: none;
+        border: none;
+        font-size: 1.5rem;
+        cursor: pointer;
+        color: #ffffff;
+        line-height: 1;
+        padding: 0;
+        width: 32px;
+        height: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 4px;
+        transition: background-color 0.2s;
+    }
+    .modal-fechar:hover {
+        background-color: rgba(255, 255, 255, 0.2);
+        color: #ffffff;
+    }
+    .modal-body {
+        padding: 2rem;
+        overflow-y: auto;
+        max-height: calc(90vh - 80px);
+    }
+    .detalhe-campos {
+        margin-bottom: 1.5rem;
+    }
+    .detalhe-campos p {
+        margin: 0 0 0.75rem;
+        font-size: 0.9rem;
+        color: #2c3e50;
+    }
+    .detalhe-campos strong {
+        color: #34495e;
+        font-weight: 600;
+    }
+    .detalhe-subtitulo {
+        margin: 1.5rem 0 1rem;
+        font-size: 1rem;
+        font-weight: 700;
+        color: #34495e;
+        padding-bottom: 0.75rem;
+        border-bottom: 2px solid #e1e8ed;
+    }
+    .tabela-itens {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 0.75rem;
+    }
+    .tabela-itens th {
+        background: #f8f9fa;
+        color: #34495e;
+        font-weight: 700;
+        padding: 1rem;
+        text-align: left;
+        font-size: 1rem;
+        border-bottom: 2px solid #e1e8ed;
+    }
+    .tabela-itens td {
+        padding: 1rem;
+        border-bottom: 1px solid #e1e8ed;
+        color: #2c3e50;
+        font-size: 1rem;
+    }
+    .tabela-itens .valor {
+        text-align: right;
+        font-weight: 600;
+        color: #34495e;
+    }
+    .detalhe-total {
+        margin: 1.5rem 0 0;
+        font-size: 1.3rem;
+        font-weight: 700;
+        color: #34495e;
+        text-align: right;
+        padding-top: 1rem;
+        border-top: 2px solid #e1e8ed;
+    }
+    /* Responsividade Mobile */
+    @media (max-width: 768px) {
+        .tabela-reembolsos {
+            display: none;
+        }
+        .tabela-reembolsos-mobile {
+            display: block;
+        }
+        .reembolso-card-mobile {
+            background: #ffffff;
+            border-radius: 8px;
+            padding: 1.25rem;
+            margin-bottom: 1rem;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+            border: 1px solid #e1e8ed;
+        }
+        .reembolso-card-mobile-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 1rem;
+            padding-bottom: 1rem;
+            border-bottom: 2px solid #e1e8ed;
+        }
+        .reembolso-card-mobile-id {
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: #34495e;
+        }
+        .reembolso-card-mobile-field {
+            margin-bottom: 0.75rem;
+        }
+        .reembolso-card-mobile-label {
+            font-size: 0.8rem;
+            color: #7f8c8d;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 0.25rem;
+            display: block;
+        }
+        .reembolso-card-mobile-value {
+            font-size: 0.95rem;
+            color: #2c3e50;
+            font-weight: 500;
+        }
+        .reembolso-card-mobile-actions {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 1rem;
+            flex-wrap: wrap;
+        }
+        .reembolso-card-mobile-actions .btn-ver,
+        .reembolso-card-mobile-actions .btn-pdf,
+        .reembolso-card-mobile-actions .btn-editar {
+            flex: 1;
+            min-width: 120px;
+            text-align: center;
+        }
+        .modal-box.modal-reembolso {
+            max-width: 95%;
+            margin: 1rem;
+        }
+        .modal-header {
+            padding: 1rem 1.25rem;
+        }
+        .modal-header h2 {
+            font-size: 1rem;
+        }
+        .modal-body {
+            padding: 1.25rem;
+            max-height: calc(100vh - 120px);
+        }
+        .detalhe-campos p {
+            font-size: 0.85rem;
+            margin-bottom: 0.5rem;
+        }
+        .detalhe-subtitulo {
+            font-size: 0.95rem;
+            margin: 1rem 0 0.75rem;
+        }
+    }
+    @media (min-width: 769px) {
+        .tabela-reembolsos-mobile {
+            display: none;
+        }
+    }
+    .pagination-wrapper {
+        margin-top: 1.5rem;
+        padding-top: 1.5rem;
+        border-top: 2px solid #e1e8ed;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 1rem;
+    }
+    .pagination-info {
+        color: #34495e;
+        font-size: 0.95rem;
+        font-weight: 500;
+    }
+    .pagination-controls {
+        display: flex;
+        gap: 0.5rem;
+        align-items: center;
+        flex-wrap: wrap;
+    }
+    .pagination-btn {
+        padding: 0.625rem 1rem;
+        background: #ecf0f1;
+        color: #34495e;
+        text-decoration: none;
+        border-radius: 8px;
+        font-size: 0.9rem;
+        font-weight: 600;
+        transition: all 0.2s;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 2px solid transparent;
+        min-width: 100px;
+        box-sizing: border-box;
+    }
+    .pagination-btn:hover:not(.disabled) {
+        background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+        color: #ffffff;
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(52, 73, 94, 0.3);
+        border-color: transparent;
+    }
+    .pagination-btn.disabled {
+        background: #f8f9fa;
+        color: #bdc3c7;
+        cursor: not-allowed;
+        opacity: 0.6;
+    }
+    .pagination-current {
+        padding: 0.625rem 1rem;
+        color: #34495e;
+        font-size: 0.9rem;
+        font-weight: 600;
+        background: #f8f9fa;
+        border-radius: 8px;
+    }
+    @media (max-width: 768px) {
+        .pagination-wrapper {
+            flex-direction: column;
+            align-items: stretch;
+        }
+        .pagination-info {
+            text-align: center;
+            margin-bottom: 1rem;
+        }
+        .pagination-controls {
+            justify-content: center;
+        }
+        .pagination-btn {
+            min-width: 80px;
+            font-size: 0.85rem;
+            padding: 0.5rem 0.75rem;
+        }
+        .pagination-current {
+            font-size: 0.85rem;
+            padding: 0.5rem 0.75rem;
+        }
+    }
+</style>
+{% endblock %}
+{% block content %}
+<h1 class="page-title">Meus Reembolsos</h1>
+<p class="page-intro">Histórico das suas solicitações de reembolso.</p>
+
+{% if page_obj %}
+<div class="card">
+    <!-- Desktop Table -->
+    <div class="tabela-wrapper">
+    <table class="tabela-reembolsos">
+        <thead>
+            <tr>
+                <th>Ver Solicitação</th>
+                <th>ID</th>
+                <th>Data de Envio</th>
+                <th>Centro de custo</th>
+                <th>Código no orçamento</th>
+                <th class="valor">Valor total</th>
+                <th style="text-align: center;">Status</th>
+                <th style="text-align: center;">Status do contrato</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for s in page_obj %}
+            <tr>
+                <td class="acoes">
+                    <button type="button" class="btn-ver" data-pk="{{ s.pk }}">Ver</button>
+                </td>
+                <td><strong>#{{ s.pk }}</strong></td>
+                <td>{{ s.criado_em_brasilia|date:"d/m/Y H:i" }}</td>
+                <td>{{ s.centro_custo }}</td>
+                <td>{{ s.codigos_despesa }}</td>
+                <td class="valor">R$ {{ s.valor_total|floatformat:2 }}</td>
+                <td style="text-align: center;">
+                    <div style="display: flex; flex-direction: column; gap: 0.5rem; align-items: center;">
+                        {% if s.status_descritivo == 'aguardando_gestor' %}<span class="status-aguardando-gestor">Aguardando aprovação de gestor</span>{% endif %}
+                        {% if s.status_descritivo == 'aguardando_gestor_admin' %}<span class="status-aguardando-gestor-admin">Aguardando aprovação de gestor administrativo</span>{% endif %}
+                        {% if s.status_descritivo == 'aguardando_pagamento' %}<span class="status-aguardando-pagamento">Aprovado - Aguardando pagamento</span>{% endif %}
+                        {% if s.status_descritivo == 'pagamento_agendado' %}<span class="status-aguardando-pagamento">Solicitação aprovada - Pagamento agendado</span>{% endif %}
+                        {% if s.status_descritivo == 'pago_aguardando_assinaturas' %}
+                            <span class="status-aguardando-assinatura">⏳ Pago - Aguardando assinaturas</span>
+                            {% if s.status_docusign_info and s.status_docusign_info.aguardando_assinatura %}
+                                <br><small style="color: #856404; margin-top: 4px; display: block;">
+                                    Aguardando assinatura de: 
+                                    {% for signer in s.status_docusign_info.aguardando_assinatura %}
+                                        {{ signer.nome }}{% if not forloop.last %}, {% endif %}
+                                    {% endfor %}
+                                </small>
+                            {% endif %}
+                        {% endif %}
+                        {% if s.status_descritivo == 'rejeitado_gestor' or s.status_descritivo == 'rejeitado_gestor_admin' %}
+                            <span class="status-rejeitado">Rejeitado</span>
+                            <a href="{% url 'intra:reembolso' %}?editar={{ s.pk }}" class="btn-editar" style="margin-top: 0.5rem;">Editar</a>
+                        {% endif %}
+                        {% if s.status_descritivo == 'concluido' %}<span class="status-concluido">Concluído</span>{% endif %}
+                    </div>
+                </td>
+                <td class="acoes">
+                    <a href="/reembolso/{{ s.pk }}/pdf/" class="btn-pdf" target="_blank" rel="noopener">Visualizar PDF</a>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    
+    <!-- Mobile Cards -->
+    <div class="tabela-reembolsos-mobile">
+        {% for s in page_obj %}
+        <div class="reembolso-card-mobile">
+            <div class="reembolso-card-mobile-header">
+                <div class="reembolso-card-mobile-id">#{{ s.pk }}</div>
+            </div>
+            <div class="reembolso-card-mobile-field">
+                <span class="reembolso-card-mobile-label">Data de Envio</span>
+                <span class="reembolso-card-mobile-value">{{ s.criado_em_brasilia|date:"d/m/Y H:i" }}</span>
+            </div>
+            <div class="reembolso-card-mobile-field">
+                <span class="reembolso-card-mobile-label">Centro de Custo</span>
+                <span class="reembolso-card-mobile-value">{{ s.centro_custo }}</span>
+            </div>
+            <div class="reembolso-card-mobile-field">
+                <span class="reembolso-card-mobile-label">Código no Orçamento</span>
+                <span class="reembolso-card-mobile-value">{{ s.codigos_despesa }}</span>
+            </div>
+            <div class="reembolso-card-mobile-field">
+                <span class="reembolso-card-mobile-label">Valor Total</span>
+                <span class="reembolso-card-mobile-value" style="font-weight: 700; color: #34495e; font-size: 1.1rem;">R$ {{ s.valor_total|floatformat:2 }}</span>
+            </div>
+            <div class="reembolso-card-mobile-field">
+                <span class="reembolso-card-mobile-label">Status</span>
+                <div style="margin-top: 0.25rem;">
+                    {% if s.status_descritivo == 'aguardando_gestor' %}<span class="status-aguardando-gestor">Aguardando aprovação de gestor</span>{% endif %}
+                    {% if s.status_descritivo == 'aguardando_gestor_admin' %}<span class="status-aguardando-gestor-admin">Aguardando aprovação de gestor administrativo</span>{% endif %}
+                    {% if s.status_descritivo == 'aguardando_pagamento' %}<span class="status-aguardando-pagamento">Aprovado - Aguardando pagamento</span>{% endif %}
+                    {% if s.status_descritivo == 'pagamento_agendado' %}<span class="status-aguardando-pagamento">Solicitação aprovada - Pagamento agendado</span>{% endif %}
+                    {% if s.status_descritivo == 'pago_aguardando_assinaturas' %}
+                        <span class="status-aguardando-assinatura">⏳ Pago - Aguardando assinaturas</span>
+                        {% if s.status_docusign_info and s.status_docusign_info.aguardando_assinatura %}
+                            <br><small style="color: #856404; margin-top: 4px; display: block;">
+                                Aguardando assinatura de: 
+                                {% for signer in s.status_docusign_info.aguardando_assinatura %}
+                                    {{ signer.nome }}{% if not forloop.last %}, {% endif %}
+                                {% endfor %}
+                            </small>
+                        {% endif %}
+                    {% endif %}
+                    {% if s.status_descritivo == 'assinado_todas_partes' %}<span class="status-assinado">✓ Assinado por todas as partes</span>{% endif %}
+                    {% if s.status_descritivo == 'rejeitado_gestor' or s.status_descritivo == 'rejeitado_gestor_admin' %}
+                        <span class="status-rejeitado">Rejeitado</span>
+                    {% endif %}
+                    {% if s.status_descritivo == 'concluido' %}<span class="status-concluido">Concluído</span>{% endif %}
+                </div>
+            </div>
+            <div class="reembolso-card-mobile-actions">
+                <button type="button" class="btn-ver" data-pk="{{ s.pk }}">Ver</button>
+                <a href="/reembolso/{{ s.pk }}/pdf/" class="btn-pdf" target="_blank" rel="noopener">PDF</a>
+                {% if s.status_descritivo == 'rejeitado_gestor' or s.status_descritivo == 'rejeitado_gestor_admin' %}
+                    <a href="{% url 'intra:reembolso' %}?editar={{ s.pk }}" class="btn-editar">Editar</a>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    
+    <!-- Paginação -->
+    {% if page_obj.has_other_pages %}
+    <div class="pagination-wrapper">
+        <div class="pagination-info">
+            Mostrando {{ page_obj.start_index }} a {{ page_obj.end_index }} de {{ page_obj.paginator.count }} solicitação{{ page_obj.paginator.count|pluralize }}
+        </div>
+        <div class="pagination-controls">
+            {% if page_obj.has_previous %}
+                <a href="?page=1" class="pagination-btn">
+                    « Primeira
+                </a>
+                <a href="?page={{ page_obj.previous_page_number }}" class="pagination-btn">
+                    ‹ Anterior
+                </a>
+            {% else %}
+                <span class="pagination-btn disabled">
+                    « Primeira
+                </span>
+                <span class="pagination-btn disabled">
+                    ‹ Anterior
+                </span>
+            {% endif %}
+            
+            <span class="pagination-current">
+                Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}
+            </span>
+            
+            {% if page_obj.has_next %}
+                <a href="?page={{ page_obj.next_page_number }}" class="pagination-btn">
+                    Próxima ›
+                </a>
+                <a href="?page={{ page_obj.paginator.num_pages }}" class="pagination-btn">
+                    Última »
+                </a>
+            {% else %}
+                <span class="pagination-btn disabled">
+                    Próxima ›
+                </span>
+                <span class="pagination-btn disabled">
+                    Última »
+                </span>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% else %}
+<div class="card card-empty">
+    <p>Você ainda não possui solicitações de reembolso.</p>
+    <p><a href="/reembolso/" class="btn btn-primary">Nova solicitação de reembolso</a></p>
+</div>
+{% endif %}
+
+<!-- Popup visualização da solicitação -->
+<div id="modal-ver-reembolso" class="modal-overlay" aria-hidden="true">
+    <div class="modal-box modal-reembolso">
+        <div class="modal-header">
+            <h2 id="modal-reembolso-titulo">Solicitação de Reembolso</h2>
+            <button type="button" class="modal-fechar" id="modal-reembolso-fechar" aria-label="Fechar">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="detalhe-campos">
+                <p><strong>ID da Solicitação:</strong> <span id="detalhe-id"></span></p>
+                <p><strong>Data:</strong> <span id="detalhe-data"></span></p>
+                <p><strong>Centro de custo:</strong> <span id="detalhe-centro"></span></p>
+                <p><strong>Código no orçamento:</strong> <span id="detalhe-cod"></span></p>
+            </div>
+            <h3 class="detalhe-subtitulo">Itens de despesa</h3>
+            <div id="detalhe-itens-container" style="margin-bottom: 1.5rem;"></div>
+            <p class="detalhe-total"><strong>Total: <span id="detalhe-total"></span></strong></p>
+            
+            <div id="detalhe-gestor-destaque" style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 2px solid #e1e8ed;">
+                <h3 class="detalhe-subtitulo">Nome do Gestor</h3>
+                <div style="background: #f8f9fa; padding: 1rem 1.25rem; border-radius: 6px; border-left: 4px solid #34495e;">
+                    <p style="margin: 0; font-size: 1.1rem; font-weight: 600; color: #34495e;"><span id="detalhe-gestor-destaque-text">—</span></p>
+                </div>
+            </div>
+            
+            <div id="detalhe-pagamento" style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 2px solid #e1e8ed;">
+                <h3 class="detalhe-subtitulo">Dados de Pagamento</h3>
+                <div id="detalhe-pagamento-content"></div>
+            </div>
+            
+            <div id="detalhe-status" style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 2px solid #e1e8ed;">
+                <h3 style="color: #34495e; font-size: 1.1rem; font-weight: 700; margin-bottom: 1rem;">Status da Solicitação</h3>
+                <div id="detalhe-status-content"></div>
+            </div>
+            <div id="detalhe-motivo-rejeicao" style="display: none; margin-top: 1.5rem; padding: 1rem; background: #fee; border-left: 4px solid #e53e3e; border-radius: 4px;">
+                <p style="margin: 0 0 0.5rem; font-weight: 700; color: #c53030; font-size: 1.05rem;">Motivo da Rejeição:</p>
+                <p style="margin: 0; color: #744210; font-size: 1rem; line-height: 1.6;" id="detalhe-motivo-texto"></p>
+            </div>
+            <div id="detalhe-historico" style="display: none; margin-top: 1.5rem; padding-top: 1.5rem; border-top: 2px solid #e1e8ed;"></div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+(function() {
+    var modal = document.getElementById('modal-ver-reembolso');
+    var btnFechar = document.getElementById('modal-reembolso-fechar');
+    var titulo = document.getElementById('modal-reembolso-titulo');
+    var detalheId = document.getElementById('detalhe-id');
+    var detalheData = document.getElementById('detalhe-data');
+    var detalheCentro = document.getElementById('detalhe-centro');
+    var detalheCod = document.getElementById('detalhe-cod');
+    var tbodyItens = document.getElementById('detalhe-itens');
+    var detalheTotal = document.getElementById('detalhe-total');
+
+    function formatarValor(v) {
+        return typeof v === 'number' ? v.toFixed(2).replace('.', ',') : v;
+    }
+
+    function abrirModal() { modal.classList.add('aberto'); modal.setAttribute('aria-hidden', 'false'); }
+    function fecharModal() { modal.classList.remove('aberto'); modal.setAttribute('aria-hidden', 'true'); }
+
+    document.querySelectorAll('.btn-ver').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            var pk = this.getAttribute('data-pk');
+            showLoading('Carregando detalhes da solicitação...');
+            fetch('/reembolso/' + pk + '/detalhe/')
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    hideLoading();
+                    if (data.error) return;
+                    titulo.textContent = 'Solicitação de Reembolso #' + pk + ' - ' + data.criado_em;
+                    detalheId.textContent = '#' + pk;
+                    detalheData.textContent = data.criado_em;
+                    detalheCentro.textContent = data.centro_custo;
+                    detalheCod.textContent = data.cod_despesa;
+                    
+                    // Exibir itens agrupados
+                    var itensContainer = document.getElementById('detalhe-itens-container');
+                    itensContainer.innerHTML = '';
+                    if (data.itens && data.itens.length > 0) {
+                        data.itens.forEach(function(item, index) {
+                            var itemDiv = document.createElement('div');
+                            itemDiv.style.cssText = 'background: #f8f9fa; border: 1px solid #e1e8ed; border-radius: 8px; padding: 1.25rem; margin-bottom: 1rem; min-width: 0; max-width: 100%; box-sizing: border-box;';
+                            
+                            var headerDiv = document.createElement('div');
+                            headerDiv.style.cssText = 'display: flex; align-items: center; margin-bottom: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid #e1e8ed;';
+                            
+                            var badge = document.createElement('span');
+                            badge.style.cssText = 'background: #34495e; color: white; padding: 0.25rem 0.75rem; border-radius: 4px; font-weight: 600; font-size: 0.85rem; margin-right: 0.75rem;';
+                            badge.textContent = 'Item ' + (index + 1);
+                            headerDiv.appendChild(badge);
+                            
+                            var tipoSpan = document.createElement('span');
+                            tipoSpan.style.cssText = 'font-weight: 600; color: #34495e;';
+                            tipoSpan.textContent = item.tipo_despesa || '—';
+                            headerDiv.appendChild(tipoSpan);
+                            
+                            var valorSpan = document.createElement('span');
+                            valorSpan.style.cssText = 'margin-left: auto; font-weight: 700; color: #27ae60; font-size: 1.1rem;';
+                            valorSpan.textContent = 'R$ ' + formatarValor(item.valor || 0);
+                            headerDiv.appendChild(valorSpan);
+                            
+                            itemDiv.appendChild(headerDiv);
+                            
+                            // Código de despesa
+                            if (item.cod_despesa_com_descricao || item.cod_despesa) {
+                                var codDiv = document.createElement('div');
+                                codDiv.style.cssText = 'margin-bottom: 0.75rem;';
+                                codDiv.innerHTML = '<strong style="color: #7f8c8d; font-size: 0.9rem;">Código no orçamento:</strong> <span style="color: #2c3e50;">' + (item.cod_despesa_com_descricao || item.cod_despesa || '—') + '</span>';
+                                itemDiv.appendChild(codDiv);
+                            }
+                            
+                            // Data da despesa
+                            if (item.data_despesa) {
+                                var dataDiv = document.createElement('div');
+                                dataDiv.style.cssText = 'margin-bottom: 0.75rem;';
+                                dataDiv.innerHTML = '<strong style="color: #7f8c8d; font-size: 0.9rem;">Data da despesa:</strong> <span style="color: #2c3e50;">' + item.data_despesa + '</span>';
+                                itemDiv.appendChild(dataDiv);
+                            }
+                            
+                            // Descrição
+                            if (item.descricao) {
+                                var descDiv = document.createElement('div');
+                                descDiv.style.cssText = 'margin-bottom: 0.75rem; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;';
+                                var descLabel = document.createElement('strong');
+                                descLabel.style.cssText = 'color: #7f8c8d; font-size: 0.9rem; display: block; margin-bottom: 0.35rem;';
+                                descLabel.textContent = 'Descri\u00e7\u00e3o:';
+                                var descText = document.createElement('span');
+                                descText.style.cssText = 'color: #2c3e50; display: block; width: 100%; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; box-sizing: border-box;';
+                                descText.textContent = item.descricao;
+                                descDiv.appendChild(descLabel);
+                                descDiv.appendChild(descText);
+                                itemDiv.appendChild(descDiv);
+                            }
+                            
+                            // Anexo
+                            if (item.anexo_url) {
+                                var anexoDiv = document.createElement('div');
+                                anexoDiv.style.cssText = 'margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid #e1e8ed;';
+                                var anexoLink = document.createElement('a');
+                                anexoLink.href = item.anexo_url;
+                                anexoLink.target = '_blank';
+                                anexoLink.rel = 'noopener';
+                                anexoLink.style.cssText = 'color: #3498db; text-decoration: none; font-weight: 600;';
+                                anexoLink.textContent = item.anexo_nome || 'Visualizar anexo';
+                                anexoDiv.innerHTML = '<strong style="color: #7f8c8d; font-size: 0.9rem;">📎 Anexo:</strong> ';
+                                anexoDiv.appendChild(anexoLink);
+                                itemDiv.appendChild(anexoDiv);
+                            }
+                            
+                            itensContainer.appendChild(itemDiv);
+                        });
+                    } else {
+                        itensContainer.innerHTML = '<span>—</span>';
+                    }
+                    
+                    detalheTotal.textContent = 'R$ ' + formatarValor(data.valor_total);
+                    
+                    // Mostrar nome do gestor em destaque
+                    var detalheGestorDestaque = document.getElementById('detalhe-gestor-destaque-text');
+                    if (detalheGestorDestaque) {
+                        detalheGestorDestaque.textContent = data.nome_gestor || '—';
+                    }
+                    
+                    // Mostrar dados de pagamento
+                    var pagamentoContent = document.getElementById('detalhe-pagamento-content');
+                    var pagamentoHtml = '';
+                    if (data.forma_pagamento) {
+                        if (data.forma_pagamento === 'PIX') {
+                            pagamentoHtml = '<div class="detalhe-campos">';
+                            pagamentoHtml += '<p><strong>Forma de Pagamento:</strong> PIX</p>';
+                            if (data.pix_chave) pagamentoHtml += '<p><strong>Chave PIX:</strong> ' + (data.pix_chave || '-') + '</p>';
+                            if (data.pix_banco) pagamentoHtml += '<p><strong>Banco:</strong> ' + (data.pix_banco || '-') + '</p>';
+                            if (data.pix_cpf) pagamentoHtml += '<p><strong>CPF/CNPJ:</strong> ' + (data.pix_cpf || '-') + '</p>';
+                            pagamentoHtml += '</div>';
+                        } else if (data.forma_pagamento === 'TRANSFERENCIA') {
+                            pagamentoHtml = '<div class="detalhe-campos">';
+                            pagamentoHtml += '<p><strong>Forma de Pagamento:</strong> Transferência Bancária</p>';
+                            if (data.transf_banco) {
+                                // Mostrar o nome do banco (já está salvo, não precisa verificar se é "Outro")
+                                pagamentoHtml += '<p><strong>Banco:</strong> ' + (data.transf_banco || '-') + '</p>';
+                            }
+                            // Se for Carteira Digital, mostrar os dados da carteira digital
+                            if (data.transf_banco === 'Carteira Digital') {
+                                if (data.transf_conta_numero) {
+                                    pagamentoHtml += '<p><strong>Chave (E-mail, CPF ou Telefone):</strong> ' + (data.transf_conta_numero || '-') + '</p>';
+                                }
+                            } else {
+                                // Para banco tradicional, mostrar agência, tipo de conta e número
+                                if (data.transf_agencia) pagamentoHtml += '<p><strong>Agência:</strong> ' + (data.transf_agencia || '-') + '</p>';
+                                if (data.transf_conta_tipo) {
+                                    var tipoConta = data.transf_conta_tipo === 'CORRENTE' ? 'Conta Corrente' : 'Poupança';
+                                    pagamentoHtml += '<p><strong>Tipo de Conta:</strong> ' + tipoConta + '</p>';
+                                }
+                                if (data.transf_conta_numero) pagamentoHtml += '<p><strong>Conta:</strong> ' + (data.transf_conta_numero || '-') + '</p>';
+                            }
+                            if (data.transf_cpf) pagamentoHtml += '<p><strong>CPF/CNPJ:</strong> ' + (data.transf_cpf || '-') + '</p>';
+                            pagamentoHtml += '</div>';
+                        }
+                    } else {
+                        pagamentoHtml = '<p style="color: #7f8c8d;">Nenhum dado de pagamento informado.</p>';
+                    }
+                    pagamentoContent.innerHTML = pagamentoHtml;
+                    
+                    // Mostrar status descritivo
+                    var statusContent = document.getElementById('detalhe-status-content');
+                    var statusLabel = '';
+                    var statusBg = '';
+                    var statusColor = '';
+                    var statusIcon = '';
+                    
+                    if (data.status_descritivo === 'aguardando_gestor') {
+                        statusLabel = 'Aguardando aprovação de gestor';
+                        statusBg = '#fef3c7';
+                        statusColor = '#d69e2e';
+                        statusIcon = '⏳';
+                    } else if (data.status_descritivo === 'aguardando_gestor_admin') {
+                        statusLabel = 'Aguardando aprovação de gestor administrativo';
+                        statusBg = '#bee3f8';
+                        statusColor = '#3182ce';
+                        statusIcon = '⏳';
+                    } else if (data.status_descritivo === 'aguardando_pagamento') {
+                        statusLabel = 'Aprovado - Aguardando pagamento';
+                        statusBg = '#d1ecf1';
+                        statusColor = '#0c5460';
+                        statusIcon = '⏳';
+                    } else if (data.status_descritivo === 'pagamento_agendado') {
+                        statusLabel = 'Solicitação aprovada - Pagamento agendado';
+                        statusBg = '#d1ecf1';
+                        statusColor = '#0c5460';
+                        statusIcon = '📅';
+                    } else if (data.status_descritivo === 'pago_aguardando_assinaturas') {
+                        statusLabel = '⏳ Pago - Aguardando assinaturas';
+                        statusBg = '#fff3cd';
+                        statusColor = '#856404';
+                        statusIcon = '⏳';
+                    } else if (data.status_descritivo === 'aprovado') {
+                        statusLabel = 'Aprovado';
+                        statusBg = '#c6f6d5';
+                        statusColor = '#38a169';
+                        statusIcon = '✓';
+                    } else if (data.status_descritivo === 'rejeitado' || data.status_descritivo === 'rejeitado_gestor' || data.status_descritivo === 'rejeitado_gestor_admin') {
+                        statusLabel = 'Rejeitado';
+                        statusBg = '#fed7d7';
+                        statusColor = '#e53e3e';
+                        statusIcon = '✗';
+                    } else if (data.status_descritivo === 'concluido') {
+                        statusLabel = 'Concluído';
+                        statusBg = '#d5f4e6';
+                        statusColor = '#1e8449';
+                        statusIcon = '✓';
+                    } else {
+                        // Fallback para status desconhecido
+                        statusLabel = data.status_descritivo || 'Status desconhecido';
+                        statusBg = '#e1e8ed';
+                        statusColor = '#7f8c8d';
+                        statusIcon = '?';
+                    }
+                    
+                    var statusHtml = '<div style="background: ' + statusBg + '; border-left: 4px solid ' + statusColor + '; padding: 1rem 1.25rem; border-radius: 6px;"><div style="display: flex; align-items: center; gap: 0.5rem;"><span style="font-size: 1.5rem;">' + statusIcon + '</span><strong style="color: ' + statusColor + '; font-size: 1.1rem;">' + statusLabel + '</strong></div>';
+                    
+                    // Adicionar informações de assinatura DocuSign se aguardando assinatura
+                    if (data.status_descritivo === 'pago_aguardando_assinaturas' && data.status_docusign && data.status_docusign.aguardando_assinatura && data.status_docusign.aguardando_assinatura.length > 0) {
+                        var nomesAguardando = data.status_docusign.aguardando_assinatura.map(function(s) { return s.nome; }).join(', ');
+                        statusHtml += '<div style="margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid rgba(0,0,0,0.1);"><small style="color: #856404;">Aguardando assinatura de: ' + nomesAguardando + '</small></div>';
+                    }
+                    
+                    statusHtml += '</div>';
+                    statusContent.innerHTML = statusHtml;
+                    
+                    // Mostrar motivo de rejeição se aplicável
+                    var motivoDiv = document.getElementById('detalhe-motivo-rejeicao');
+                    var motivoTexto = document.getElementById('detalhe-motivo-texto');
+                    if ((data.status_descritivo === 'rejeitado' || data.status_descritivo === 'rejeitado_gestor' || data.status_descritivo === 'rejeitado_gestor_admin') && data.motivo_rejeicao) {
+                        motivoDiv.style.display = 'block';
+                        motivoTexto.textContent = data.motivo_rejeicao;
+                    } else {
+                        motivoDiv.style.display = 'none';
+                    }
+                    
+                    // Mostrar histórico de alterações se houver (sempre que houver histórico, não apenas quando rejeitada)
+                    var historicoDiv = document.getElementById('detalhe-historico');
+                    if (historicoDiv && data.historico && data.historico.length > 0) {
+                        var historicoHtml = '<h3 style="margin: 0 0 1rem; color: #2c3e50; font-size: 1.1rem; font-weight: 600;">Histórico de Alterações</h3>';
+                        historicoHtml += '<div style="background: #f8f9fa; border-radius: 6px; padding: 1rem;">';
+                        data.historico.forEach(function(hist) {
+                            historicoHtml += '<div style="margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #e1e8ed;">';
+                            historicoHtml += '<div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 0.5rem;">';
+                            historicoHtml += '<strong style="color: #34495e; font-size: 0.95rem;">' + (hist.acao || '') + '</strong>';
+                            historicoHtml += '<span style="color: #7f8c8d; font-size: 0.85rem;">' + (hist.data || '') + '</span>';
+                            historicoHtml += '</div>';
+                            if (hist.descricao) {
+                                var descricao = hist.descricao || '';
+                                // Se contém "Alterações realizadas:", separar cada alteração por linha
+                                if (descricao.indexOf('Alterações realizadas:') !== -1) {
+                                    var partes = descricao.split('Alterações realizadas:');
+                                    var textoAntes = partes[0];
+                                    var alteracoes = partes[1] || '';
+                                    
+                                    historicoHtml += '<p style="margin: 0.25rem 0; color: #2c3e50; font-size: 0.9rem; line-height: 1.5;">' + textoAntes + '</p>';
+                                    
+                                    if (alteracoes) {
+                                        // Separar por ponto e vírgula e criar uma lista
+                                        var listaAlteracoes = alteracoes.split(';').map(function(a) { return a.trim(); }).filter(function(a) { return a.length > 0; });
+                                        if (listaAlteracoes.length > 0) {
+                                            historicoHtml += '<div style="margin: 0.5rem 0; padding-left: 1rem;">';
+                                            historicoHtml += '<strong style="color: #34495e; font-size: 0.9rem;">Alterações realizadas:</strong>';
+                                            historicoHtml += '<ul style="margin: 0.5rem 0 0; padding-left: 1.5rem; color: #2c3e50; font-size: 0.9rem; line-height: 1.8;">';
+                                            listaAlteracoes.forEach(function(alt) {
+                                                historicoHtml += '<li style="margin-bottom: 0.25rem;">' + alt + '</li>';
+                                            });
+                                            historicoHtml += '</ul>';
+                                            historicoHtml += '</div>';
+                                        }
+                                    }
+                                } else {
+                                    historicoHtml += '<p style="margin: 0.25rem 0; color: #2c3e50; font-size: 0.9rem; line-height: 1.5;">' + descricao + '</p>';
+                                }
+                            }
+                            historicoHtml += '<p style="margin: 0.25rem 0 0; color: #7f8c8d; font-size: 0.85rem;">Por: ' + (hist.usuario || 'Sistema') + '</p>';
+                            historicoHtml += '</div>';
+                        });
+                        historicoHtml += '</div>';
+                        historicoDiv.innerHTML = historicoHtml;
+                        historicoDiv.style.display = 'block';
+                    } else if (historicoDiv) {
+                        historicoDiv.style.display = 'none';
+                    }
+                    
+                    abrirModal();
+                })
+                .catch(function() {
+                    hideLoading();
+                });
+        });
+    });
+
+    if (btnFechar) btnFechar.addEventListener('click', fecharModal);
+    modal.addEventListener('click', function(e) { if (e.target === modal) fecharModal(); });
+})();
+</script>
+{% endblock %}

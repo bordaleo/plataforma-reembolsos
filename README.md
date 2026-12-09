@@ -10,6 +10,12 @@ O projeto surgiu a partir da necessidade de substituir um processo que dependia 
 
 Atuei na construção técnica da plataforma, desde o entendimento dos requisitos e regras do processo até o desenvolvimento, integrações e disponibilização da aplicação.
 
+## Telas
+
+| Início | Dashboard |
+|---|---|
+| ![Tela inicial da Plataforma de Reembolsos](docs/telas/inicio.webp) | ![Dashboard executivo de reembolsos (valores ocultos)](docs/telas/dashboard.webp) |
+
 ## Funcionalidades
 
 * Solicitação de reembolsos com despesas, centro de custo, código orçamentário e comprovantes

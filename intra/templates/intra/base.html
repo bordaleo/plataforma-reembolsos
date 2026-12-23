@@ -792,6 +792,7 @@
             </ul>
         </aside>
         <main class="main">
+            {% if DEMO %}<p style="margin:0 0 1rem;padding:.7rem 1rem;border-radius:6px;background:#fff3cd;color:#664d03;font-size:.95rem;line-height:1.45;">Demonstração com dados fictícios. Não digite dados reais: tudo volta ao início de tempos em tempos.</p>{% endif %}
             {% if user.is_authenticated %}
             <div class="user-indicator" id="user-indicator">
                 <div class="user-indicator-avatar">

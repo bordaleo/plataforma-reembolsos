@@ -3,6 +3,8 @@
 `python manage.py test` usa este arquivo sozinho, mesmo que o ambiente
 tenha DATABASE_URL ou chaves de produção.
 """
+import tempfile
+
 from .settings import *  # noqa: F401,F403
 
 DATABASES = {
@@ -19,6 +21,11 @@ STORAGES = {
         "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
     },
 }
+# Os modelos escolhem o lugar dos arquivos por estas chaves: nada de S3 nem da pasta media/.
+AWS_ACCESS_KEY_ID = AWS_SECRET_ACCESS_KEY = AWS_STORAGE_BUCKET_NAME = ""
+_pasta_arquivos = tempfile.TemporaryDirectory(prefix="reembolsos-teste-")
+MEDIA_ROOT = _pasta_arquivos.name
+DEMO = False
 ASSINATURA_PROVEDOR = "interno"
 DOCUSIGN_INTEGRATION_KEY = ""
 DOCUSIGN_USER_ID = ""

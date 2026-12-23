@@ -1,6 +1,6 @@
 from django.urls import path
 from django.views.generic import TemplateView
-from . import views, views_gestores
+from . import views, views_anexos, views_gestores
 
 app_name = "intra"
 
@@ -49,6 +49,7 @@ urlpatterns = [
         views.reembolso_admin_excluir,
         name="reembolso_admin_excluir",
     ),
+    path("anexo/<int:pk>/", views_anexos.item_anexo, name="item_anexo"),
     path("meu-perfil/", views.meu_perfil, name="meu_perfil"),
     path("gestao-cadastros/", views.gestao_cadastros, name="gestao_cadastros"),
     path(

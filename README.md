@@ -148,6 +148,10 @@ http://127.0.0.1:8000/
 
 No Render, use `bash build.sh` como comando de build. Ele instala as dependências, reúne os arquivos estáticos e aplica as migrações do banco.
 
+Os comprovantes só são abertos pelo sistema, com permissão. No S3, deixe o bucket privado.
+
+Para uma demonstração grátis com dados fictícios, crie um Blueprint no Render a partir do `render.yaml`. As contas são `ana`, `diego` (solicitantes), `bruno` (gestor) e `carla` (financeiro), todas `@empresa.example`. A senha fica na variável `DEMO_SENHA` do serviço.
+
 ### Manual e política em PDF
 
 Os PDFs da tela inicial saem de `intra/templates/intra/manual.html` e de `docs/modelos/politica-de-reembolso.html`. Depois de mudar um deles, rode `python docs/gerar_pdfs.py`. A política é um modelo com valores de exemplo: ajuste antes de usar.

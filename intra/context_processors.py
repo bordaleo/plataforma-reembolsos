@@ -2,7 +2,13 @@
 Context processor para expor is_gestor nas templates.
 Gestor = usuário com regra "Gestor" ou "Gestor Administrativo" (Regras de usuários no Admin).
 """
+from django.conf import settings
+
 from .models import GestorAutorizado, RegraUsuario, PerfilSolicitante
+
+
+def demonstracao(request):
+    return {"DEMO": settings.DEMO}
 
 
 def intra_context(request):

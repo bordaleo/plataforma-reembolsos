@@ -3,6 +3,7 @@ from django.http import HttpResponse
 from django.shortcuts import redirect, render
 
 from . import assinaturas
+from .tentativas import erro_na_senha
 
 
 def assinar_no_sistema(request, sol, voltar):
@@ -18,8 +19,8 @@ def assinar_no_sistema(request, sol, voltar):
     if request.method == "POST":
         if request.POST.get("aceite") != "on":
             erro = "Marque que leu e concorda com o documento."
-        elif not request.user.check_password(request.POST.get("senha", "")):
-            erro = "Senha incorreta. Nada foi assinado."
+        elif erro := erro_na_senha(request.user, request.POST.get("senha")):
+            erro += " Nada foi assinado."
         else:
             try:
                 sol = assinaturas.assinar(

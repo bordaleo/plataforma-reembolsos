@@ -1,5 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import ModelBackend
+from django.core.exceptions import PermissionDenied
+
+from . import tentativas
 
 User = get_user_model()
 
@@ -11,9 +14,12 @@ class EmailAuthBackend(ModelBackend):
         email = kwargs.get("email") or username
         if not email or not password:
             return None
+        if tentativas.bloqueado(tentativas.SENHA, email):
+            raise PermissionDenied  # interrompe também os outros backends
         try:
             user = User.objects.get(email__iexact=email)
         except User.DoesNotExist:
+            User().set_password(password)  # mesmo tempo de resposta de uma conta real
             return None
         if user.check_password(password) and self.user_can_authenticate(user):
             return user

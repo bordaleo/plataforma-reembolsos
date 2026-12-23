@@ -47,8 +47,9 @@ from .forms import (
     TrocarSenhaForm,
 )
 from .models import PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, ItemReembolso, CentroCusto, HistoricoReembolso, TipoDespesa, Programa
-from . import assinaturas, gestores
+from . import assinaturas, gestores, tentativas
 from .enderecos import url_publica
+from .views_anexos import url_do_anexo
 from .views_assinatura import assinar_no_sistema
 from .pdf_reembolso import gerar_pdf
 from .permissao import pode_decidir_como_gestor, pode_ver_solicitacao
@@ -1680,7 +1681,12 @@ def login_view(request):
         if user is not None:
             login(request, user)
             return redirect(_safe_next_url(request.GET.get("next"), default_name="intra:home"))
-        messages.error(request, "E-mail ou senha incorretos.")
+        messages.error(
+            request,
+            tentativas.AVISO
+            if tentativas.bloqueado(tentativas.SENHA, email)
+            else "E-mail ou senha incorretos.",
+        )
     return render(request, "intra/login.html", {"form": form})
 
 
@@ -1736,10 +1742,16 @@ def _enviar_email_acesso(request, user, primeiro_acesso):
 
 def esqueceu_acesso_view(request):
     """Primeiro acesso ou senha esquecida: manda um link, com a mesma resposta para todos."""
+    if settings.DEMO:
+        messages.info(request, "Na demonstração, use uma das contas de exemplo.")
+        return redirect("intra:login")
     form = EsqueceuAcessoForm(request.POST or None)
     enviado = False
-    if form.is_valid():
-        email = form.cleaned_data["email"].strip().lower()
+    email = form.cleaned_data["email"].strip().lower() if form.is_valid() else ""
+    if email and tentativas.bloqueado(tentativas.LINK, email):
+        enviado = True  # mesma resposta, sem mandar outro e-mail
+    elif email:
+        tentativas.registrar(tentativas.LINK, email)
         user = User.objects.filter(email__iexact=email).order_by("-is_active", "pk").first()
         primeiro_acesso = user is None
         if primeiro_acesso:
@@ -1774,6 +1786,7 @@ class RedefinirSenhaConfirmView(PasswordResetConfirmView):
 
     def form_valid(self, form):
         result = super().form_valid(form)
+        tentativas.limpar(self.user)
         messages.success(self.request, "Senha redefinida. Faça login com sua nova senha.")
         return result
 
@@ -2243,7 +2256,7 @@ def reembolso_detalhe_gestor_json(request, pk):
         anexo_url = None
         anexo_nome = None
         if item.anexo:
-            anexo_url = item.anexo.url
+            anexo_url = url_do_anexo(item)
             anexo_nome = item.anexo.name.split('/')[-1] if item.anexo.name else None
         
         itens.append({
@@ -2263,7 +2276,7 @@ def reembolso_detalhe_gestor_json(request, pk):
         anexo_url = None
         anexo_nome = None
         if item.anexo:
-            anexo_url = item.anexo.url
+            anexo_url = url_do_anexo(item)
             anexo_nome = item.anexo.name.split('/')[-1] if item.anexo.name else None
         
         anexos.append({
@@ -2429,7 +2442,7 @@ def reembolso_anexos_json(request, pk):
         anexo_url = None
         anexo_nome = None
         if item.anexo:
-            anexo_url = item.anexo.url
+            anexo_url = url_do_anexo(item)
             anexo_nome = item.anexo.name.split('/')[-1] if item.anexo.name else None
         anexos.append({
             "tipo_despesa": tipos_labels.get(item.tipo_despesa, item.tipo_despesa),
@@ -2463,7 +2476,7 @@ def reembolso_detalhe_json(request, pk):
         anexo_url = None
         anexo_nome = None
         if item.anexo:
-            anexo_url = item.anexo.url
+            anexo_url = url_do_anexo(item)
             anexo_nome = item.anexo.name.split('/')[-1] if item.anexo.name else None
         
         itens.append({
@@ -5703,10 +5716,6 @@ def reembolso_admin_excluir(request, pk):
 @login_required
 def reembolso(request):
     """Página de solicitação de reembolso com formulário."""
-    if request.method == 'POST':
-        print(f"[DEBUG STORAGE] DEFAULT_FILE_STORAGE: {getattr(settings, 'DEFAULT_FILE_STORAGE', None)}")
-        print(f"[DEBUG STORAGE] MEDIA_URL: {getattr(settings, 'MEDIA_URL', None)}")
-        print(f"[DEBUG STORAGE] AWS_STORAGE_BUCKET_NAME: {getattr(settings, 'AWS_STORAGE_BUCKET_NAME', '') or '(local)'}")
     # Buscar perfil do solicitante para pré-preencher dados de pagamento
     perfil = None
     try:
@@ -6204,13 +6213,6 @@ def reembolso(request):
                     anexo_key = f"anexo_{item['idx']}"
                     if anexo_key in request.FILES:
                         anexo = request.FILES[anexo_key]
-                        print(f"[DEBUG STORAGE] Arquivo recebido: {anexo_key}, nome: {anexo.name}, tamanho: {anexo.size}")
-                        logger.info(
-                            "[DEBUG STORAGE] Arquivo recebido: %s, nome: %s, tamanho: %s",
-                            anexo_key,
-                            anexo.name,
-                            anexo.size,
-                        )
                     # Se não houver novo anexo e estiver editando, manter anexo existente
                     elif editar_id and 'anexos_existentes' in locals():
                         try:
@@ -6230,7 +6232,7 @@ def reembolso(request):
                             return redirect(f"{reverse('intra:reembolso')}?editar={editar_id}")
                         return redirect("intra:reembolso")
                     
-                    item_obj = ItemReembolso.objects.create(
+                    ItemReembolso.objects.create(
                         solicitacao=sol,
                         tipo_despesa=item["tipo_despesa"],
                         cod_despesa=item["cod_despesa"],
@@ -6239,50 +6241,6 @@ def reembolso(request):
                         valor=item["valor"],
                         anexo=anexo,
                     )
-                    
-                    # Debug após salvar
-                    if item_obj.anexo:
-                        print(f"[DEBUG S3] Item salvo - ID: {item_obj.pk}")
-                        print(f"[DEBUG S3] Anexo name: {item_obj.anexo.name}")
-                        print(f"[DEBUG S3] Storage class: {type(item_obj.anexo.storage)}")
-                        print(f"[DEBUG S3] Storage object: {item_obj.anexo.storage}")
-                        logger.info(f"[DEBUG S3] Item salvo - ID: {item_obj.pk}")
-                        logger.info(f"[DEBUG S3] Anexo name: {item_obj.anexo.name}")
-                        try:
-                            # Verificar se o arquivo existe no S3
-                            storage = item_obj.anexo.storage
-                            file_exists = storage.exists(item_obj.anexo.name)
-                            print(f"[DEBUG S3] Arquivo existe no S3? {file_exists}")
-                            logger.info(f"[DEBUG S3] Arquivo existe no S3? {file_exists}")
-                            
-                            anexo_url = item_obj.anexo.url
-                            print(f"[DEBUG S3] Anexo URL: {anexo_url}")
-                            logger.info(f"[DEBUG S3] Anexo URL: {anexo_url}")
-                            
-                            # Tentar fazer upload manual se não existir
-                            if not file_exists and anexo:
-                                print(f"[DEBUG S3] Arquivo não existe no S3, tentando upload manual...")
-                                try:
-                                    # Ler o arquivo do request.FILES
-                                    anexo.seek(0)  # Voltar ao início do arquivo
-                                    storage.save(item_obj.anexo.name, anexo)
-                                    print(f"[DEBUG S3] Upload manual realizado com sucesso!")
-                                    logger.info(f"[DEBUG S3] Upload manual realizado com sucesso!")
-                                except Exception as upload_error:
-                                    print(f"[DEBUG S3] ERRO no upload manual: {str(upload_error)}")
-                                    import traceback
-                                    print(f"[DEBUG S3] Traceback: {traceback.format_exc()}")
-                                    logger.error(f"[DEBUG S3] ERRO no upload manual: {str(upload_error)}")
-                                    logger.error(f"[DEBUG S3] Traceback: {traceback.format_exc()}")
-                        except Exception as e:
-                            print(f"[DEBUG S3] ERRO ao verificar/obter URL do anexo: {str(e)}")
-                            import traceback
-                            print(f"[DEBUG S3] Traceback: {traceback.format_exc()}")
-                            logger.error(f"[DEBUG S3] Erro ao obter URL do anexo: {str(e)}")
-                            logger.error(f"[DEBUG S3] Traceback: {traceback.format_exc()}")
-                    else:
-                        print(f"[DEBUG S3] Item salvo sem anexo - ID: {item_obj.pk}")
-                        logger.warning(f"[DEBUG S3] Item salvo sem anexo - ID: {item_obj.pk}")
             # Regra de encaminhamento:
             # - Reenvio após rejeição do gestor administrativo: volta direto para gestor administrativo.
             # - Nova solicitação: envia para o aprovador informado no campo de e-mail.

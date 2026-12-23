@@ -2,6 +2,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from .tentativas import erro_na_senha
 from .models import PerfilSolicitante, RegraUsuario
 
 User = get_user_model()
@@ -797,8 +798,9 @@ class TrocarSenhaForm(forms.Form):
 
     def clean_senha_atual(self):
         senha_atual = self.cleaned_data.get("senha_atual")
-        if not self.user.check_password(senha_atual):
-            raise forms.ValidationError("A senha atual está incorreta.")
+        erro = erro_na_senha(self.user, senha_atual)
+        if erro:
+            raise forms.ValidationError(erro)
         return senha_atual
 
     def clean_nova_senha(self):

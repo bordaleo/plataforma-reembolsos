@@ -432,6 +432,19 @@ class AssinaturaReembolso(models.Model):
         return f"{self.nome} ({self.get_papel_display()})"
 
 
+class TentativaAcesso(models.Model):
+    """Senha errada ou pedido de link recente. Veja `tentativas.py`."""
+
+    tipo = models.CharField(max_length=10)
+    chave = models.CharField(max_length=254)
+    criada_em = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "Tentativa de acesso"
+        verbose_name_plural = "Tentativas de acesso"
+        indexes = [models.Index(fields=["tipo", "chave", "criada_em"], name="tentativa_busca")]
+
+
 class GestorAutorizado(models.Model):
     """E-mail que pode fazer a primeira aprovação, mesmo antes de ter conta."""
 

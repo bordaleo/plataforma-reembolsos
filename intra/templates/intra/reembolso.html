@@ -2355,7 +2355,7 @@
                     descricao: '{{ item.descricao|default:""|escapejs }}',
                     valor: {% if item.valor %}{{ item.valor }}{% else %}0{% endif %},
                     km: {% if item.km is not None %}{{ item.km }}{% else %}null{% endif %},
-                    anexo_url: {% if item.anexo %}'{{ item.anexo.url }}'{% else %}null{% endif %},
+                    anexo_url: {% if item.anexo %}'{% url 'intra:item_anexo' item.pk %}'{% else %}null{% endif %},
                     anexo_nome: {% if item.anexo %}'{{ item.anexo.name|default:""|escapejs }}'{% else %}null{% endif %}
                 }{% if not forloop.last %},{% endif %}
                 {% endfor %}

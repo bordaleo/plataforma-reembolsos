@@ -1,5 +1,4 @@
 """Programas, tipos de despesa e códigos oferecidos nos formulários."""
-import json
 import re
 import unicodedata
 
@@ -87,8 +86,7 @@ def _contexto_tipos_despesa(incluir_codigos=None):
             existentes.add(codigo)
     return {
         "tipos_despesa": choices,
-        "tipos_despesa_json": json.dumps(choices),
-        "tipos_despesa_flags_json": json.dumps(_tipos_despesa_flags()),
+        "tipos_despesa_flags": _tipos_despesa_flags(),
     }
 
 

@@ -1,5 +1,4 @@
 """Dashboard do financeiro."""
-import json
 from datetime import timedelta
 
 from django.contrib.auth.decorators import login_required
@@ -8,6 +7,7 @@ from django.db.models import Count, Sum
 from django.db.models.functions import TruncMonth
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.timezone import localtime
 
@@ -91,7 +91,6 @@ def _rankings(areas):
     ):
         ordenadas = sorted(areas, key=lambda area: area[campo], reverse=True)
         contexto[f"areas_ordenadas_{ordem}"] = ordenadas
-        contexto[f"areas_ordenadas_{ordem}_json"] = json.dumps(ordenadas)
         contexto[primeiro] = ordenadas[0] if ordenadas and ordenadas[0][campo] > 0 else None
     return contexto
 
@@ -108,6 +107,38 @@ def _gastos_por_tipo(filtros):
         {"tipo": nomes.get(linha["tipo_despesa"], linha["tipo_despesa"]), "valor": float(linha["total"])}
         for linha in itens.values("tipo_despesa").annotate(total=Sum("valor")).order_by("-total")
     ]
+
+
+def _dados_dos_graficos(numeros, rankings, areas, meses, gastos):
+    """O que o script da tela usa para desenhar os gráficos e exportar."""
+    def coluna(linhas, campo):
+        return [float(linha[campo] or 0) for linha in linhas]
+
+    return {
+        **{_camelo(nome): valor for nome, valor in numeros.items()},
+        "areasOrdenadasConcluidos": rankings["areas_ordenadas_concluidos"],
+        "areasOrdenadasRejeitados": rankings["areas_ordenadas_rejeitados"],
+        "areasOrdenadasTaxaRejeicao": rankings["areas_ordenadas_taxa_rejeicao"],
+        "estatisticasPorArea": areas,
+        "areasLabels": [area["centro_label"] for area in areas],
+        "areasConcluidos": coluna(areas, "concluido_total"),
+        "areasRejeitados": coluna(areas, "rejeitado_total"),
+        "areasEmProcesso": coluna(areas, "em_processo_total"),
+        "mesesLabels": [localtime(mes["mes"]).strftime("%m/%Y") for mes in meses],
+        "mesesConcluidos": coluna(meses, "valor_concluido"),
+        "mesesRejeitados": coluna(meses, "valor_rejeitado"),
+        "mesesEmProcesso": coluna(meses, "valor_em_processo"),
+        "tiposLabels": [gasto["tipo"] for gasto in gastos],
+        "tiposValores": coluna(gastos, "valor"),
+        "urlExportPptx": reverse("intra:dashboard_export_pptx"),
+        "urlExportExcel": reverse("intra:dashboard_export_excel"),
+        "urlSolicitacoesJson": reverse("intra:dashboard_solicitacoes_json"),
+    }
+
+
+def _camelo(nome):
+    primeira, *outras = nome.split("_")
+    return primeira + "".join(parte.title() for parte in outras)
 
 
 @login_required
@@ -127,7 +158,7 @@ def dashboard_gestor(request):
     meses = list(recorte.por_mes())
     gastos_por_tipo = _gastos_por_tipo(filtros)
 
-    return render(request, "intra/dashboard_gestor.html", {
+    numeros = {
         **{f"total_{situacao}": float(total) for situacao, total in totais.items()},
         **{f"count_{situacao}": quantidade for situacao, quantidade in quantos.items()},
         "total_geral_valor": float(sum(totais.values())),
@@ -135,31 +166,21 @@ def dashboard_gestor(request):
         "taxa_aprovacao": _porcento(quantos["concluido"], total_geral_count),
         "taxa_rejeicao": _porcento(quantos["rejeitado"], total_geral_count),
         "taxa_em_processo": _porcento(quantos["em_processo"], total_geral_count),
-        # Filtros
+    }
+    rankings = _rankings(areas)
+    return render(request, "intra/dashboard_gestor.html", {
+        **numeros,
+        **rankings,
         "filtros": filtros.como_dict(),
         "active_filter_badges": filtros.etiquetas(),
         "centro_label": dict(CENTROS_CUSTO).get(filtros.centro_custo, ""),
         "centros_custo": CENTROS_CUSTO,
         "tipos_despesa": _tipos_despesa_choices(ativos_apenas=False),
         "status_choices": STATUS_DASHBOARD,
-        # Por centro de custo
         "estatisticas_por_area": areas,
-        "estatisticas_por_area_json": json.dumps(areas),
-        "areas_labels_json": json.dumps([area["centro_label"] for area in areas]),
-        "areas_concluidos_json": json.dumps([area["concluido_total"] for area in areas]),
-        "areas_rejeitados_json": json.dumps([area["rejeitado_total"] for area in areas]),
-        "areas_em_processo_json": json.dumps([area["em_processo_total"] for area in areas]),
-        **_rankings(areas),
-        # Por mês
         "reembolsos_por_mes": bool(meses),
-        "meses_labels_json": json.dumps([localtime(mes["mes"]).strftime("%m/%Y") for mes in meses]),
-        "meses_concluidos_json": json.dumps([float(mes["valor_concluido"] or 0) for mes in meses]),
-        "meses_rejeitados_json": json.dumps([float(mes["valor_rejeitado"] or 0) for mes in meses]),
-        "meses_em_processo_json": json.dumps([float(mes["valor_em_processo"] or 0) for mes in meses]),
-        # Por tipo de despesa
         "gastos_por_tipo": gastos_por_tipo,
-        "tipos_labels_json": json.dumps([gasto["tipo"] for gasto in gastos_por_tipo]),
-        "tipos_valores_json": json.dumps([gasto["valor"] for gasto in gastos_por_tipo]),
+        "tela": _dados_dos_graficos(numeros, rankings, areas, meses, gastos_por_tipo),
     })
 
 

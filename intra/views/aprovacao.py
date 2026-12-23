@@ -8,6 +8,7 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 
 from .. import assinaturas, decisoes
 from ..comum import _is_gestor, _is_gestor_simples
@@ -87,6 +88,11 @@ def aprovar_reembolsos(request):
         "is_gestor_admin": como_financeiro,
         "ids_aprovaveis": ids_aprovaveis,
         "total_aprovaveis": len(ids_aprovaveis),
+        "tela": {
+            "financeiro": como_financeiro,
+            "totalAprovaveis": len(ids_aprovaveis),
+            "urlLote": reverse("intra:reembolso_decidir_lote"),
+        },
     })
 
 

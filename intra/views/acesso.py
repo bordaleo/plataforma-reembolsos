@@ -14,7 +14,7 @@ from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
 from .. import assinaturas, gestores, tentativas
-from ..comum import _is_gestor, _safe_next_url, medir_tempo
+from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url, medir_tempo
 from ..enderecos import url_publica
 from ..forms import (
     CompletarCadastroForm,
@@ -177,10 +177,14 @@ def completar_cadastro_view(request):
 @login_required
 def home(request):
     """Página inicial com sidebar."""
+    papel = "admin" if _is_gestor(request.user) else "gestor" if _is_gestor_simples(request.user) else "solicitante"
     return render(
         request,
         "intra/home.html",
-        {"para_assinar": assinaturas.pendentes_de(request.user)},
+        {
+            "para_assinar": assinaturas.pendentes_de(request.user),
+            "tela": {"chaveDoTour": f"tour_completo_{request.user.pk}_{papel}"},
+        },
     )
 
 

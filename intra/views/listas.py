@@ -119,6 +119,11 @@ def _listar(request, template, tabelas, campo_decisao):
     return render(request, template, {
         **contexto,
         "tabela_atual": tabela_atual,
+        "tela": {
+            "emProcesso": len(contexto["em_processo"]),
+            "concluidos": len(contexto["concluidos"]),
+            "rejeitados": len(contexto["rejeitados"]),
+        },
         "filtros": filtros.como_dict(),
         "active_filter_badges": filtros.etiquetas(),
         "status_choices": STATUS_POR_TABELA[tabela_atual],

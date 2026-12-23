@@ -180,7 +180,8 @@ STORAGES = {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
     },
     "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+        # O nome do arquivo muda quando o conteúdo muda: o navegador guarda e não baixa de novo.
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 # Compatibilidade com código legado que ainda lê DEFAULT_FILE_STORAGE

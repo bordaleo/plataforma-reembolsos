@@ -1,0 +1,726 @@
+.tabela-reembolsos {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    background: #ffffff;
+    min-width: 1100px;
+}
+/* Centralizar conteúdo de status em qualquer posição */
+.btn-concluir {
+    background: linear-gradient(135deg, #27ae60 0%, #229954 50%, #1e8449 100%);
+    color: #ffffff;
+    border: none;
+    padding: 0.75rem 1.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    border-radius: 6px;
+    text-decoration: none;
+    display: inline-block;
+    transition: all 0.2s;
+    cursor: pointer;
+}
+.btn-concluir:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(39, 174, 96, 0.3);
+    text-decoration: none;
+    color: #ffffff;
+}
+.btn-marcar-pago {
+    background: linear-gradient(135deg, #27ae60 0%, #229954 50%, #1e8449 100%);
+    color: #ffffff;
+    border: none;
+    padding: 0.75rem 1.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    border-radius: 6px;
+    text-decoration: none;
+    display: inline-block;
+    transition: all 0.2s;
+    cursor: pointer;
+}
+.btn-marcar-pago:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(39, 174, 96, 0.3);
+    text-decoration: none;
+    color: #ffffff;
+}
+.btn-ver {
+    background: #e8e8e8;
+    color: #34495e;
+    border: none;
+    padding: 0.75rem 1.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+.btn-ver:hover {
+    background: #ddd;
+    color: #2c3e50;
+}
+.btn-editar-programar {
+    background: #3182ce;
+    color: #ffffff;
+    border: none;
+    padding: 0.75rem 1.5rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+.btn-editar-programar:hover {
+    background: #2c5aa0;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(49, 130, 206, 0.3);
+}
+.btn-modificar-admin {
+    display: inline-block;
+    padding: 0.5rem 0.9rem;
+    background: #2c5282;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    text-align: center;
+    margin-bottom: 6px;
+    transition: all 0.2s;
+}
+.btn-modificar-admin:hover {
+    background: #2a4365;
+    color: white;
+    text-decoration: none;
+}
+.section-title {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: #2c3e50;
+    margin-bottom: 1.5rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 3px solid #34495e;
+}
+.status-rejeitado {
+    display: inline-block;
+    padding: 0.5rem 1.5rem;
+    background-color: #fed7d7;
+    color: #e53e3e;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+    min-width: 200px;
+    text-align: center;
+}
+.status-aprovado {
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    background-color: #c6f6d5;
+    color: #38a169;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.status-concluido {
+    display: inline-block;
+    padding: 0.5rem 1.5rem;
+    background-color: #d5f4e6;
+    color: #1e8449;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+    min-width: 200px;
+    text-align: center;
+}
+.status-aguardando-pagamento {
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    background-color: #bee3f8;
+    color: #2b6cb0;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.status-pago-aguardando-assinaturas {
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    background-color: #fff3cd;
+    border: 1px solid #ffc107;
+    color: #856404;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.status-aguardando-gestor-admin {
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    background-color: #bee3f8;
+    color: #3182ce;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.status-aguardando-gestor {
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    background-color: #fef3c7;
+    color: #d97706;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.status-rejeitado-gestor {
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    background-color: #fed7d7;
+    color: #e53e3e;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.status-rejeitado-gestor-admin {
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    background-color: #fed7d7;
+    color: #e53e3e;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.id-clicavel {
+    color: #34495e;
+    text-decoration: none;
+    cursor: pointer;
+    font-weight: 600;
+    transition: color 0.2s;
+}
+.solicitante-clicavel {
+    color: #34495e;
+    text-decoration: none;
+    cursor: pointer;
+    font-weight: 500;
+    transition: color 0.2s;
+}
+.modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    z-index: 1000;
+    align-items: center;
+    justify-content: center;
+    backdrop-filter: blur(4px);
+}
+.modal-box {
+    background: #fff;
+    border-radius: 12px;
+    max-width: 800px;
+    width: 100%;
+    max-height: 90vh;
+    overflow: hidden;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+}
+.modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1.5rem 2rem;
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    border-bottom: 2px solid rgba(255, 255, 255, 0.2);
+}
+.modal-fechar {
+    background: none;
+    border: none;
+    font-size: 1.5rem;
+    cursor: pointer;
+    color: #ffffff;
+    line-height: 1;
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    transition: background-color 0.2s;
+}
+.modal-fechar:hover {
+    background-color: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+}
+.modal-body {
+    padding: 2rem;
+    overflow-y: auto;
+    max-height: calc(90vh - 80px);
+}
+/* Confirmação POST (DocuSign): overlay centralizado, acima dos outros modais */
+#modal-confirmacao-post.modal-overlay {
+    z-index: 1050;
+    padding: 1rem;
+}
+#modal-confirmacao-post .modal-confirm-box {
+    max-width: 460px;
+    width: 100%;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+    animation: modal-confirm-pop 0.22s ease-out;
+}
+@keyframes modal-confirm-pop {
+    from {
+        opacity: 0;
+        transform: scale(0.96) translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+    }
+}
+#modal-confirmacao-post .modal-body-confirm {
+    padding: 1.5rem 1.75rem 1.75rem;
+    max-height: none;
+    overflow: visible;
+}
+#modal-confirmacao-post .modal-confirm-texto {
+    margin: 0;
+    color: #2c3e50;
+    font-size: 1rem;
+    line-height: 1.55;
+}
+#modal-confirmacao-post .modal-confirm-id {
+    display: inline-block;
+    margin-top: 0.85rem;
+    padding: 0.4rem 0.75rem;
+    background: #f1f2f6;
+    border-radius: 8px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: #57606f;
+    letter-spacing: 0.02em;
+}
+#modal-confirmacao-post .modal-confirm-enviando {
+    display: none;
+    margin: 1.15rem 0 0;
+    padding: 0.85rem 1rem;
+    border-radius: 8px;
+    background: #ebf4fb;
+    border: 1px solid rgba(49, 130, 206, 0.35);
+    border-left: 4px solid #3182ce;
+    color: #2c5282;
+    font-size: 0.95rem;
+    font-weight: 600;
+    line-height: 1.45;
+    text-align: center;
+}
+#modal-confirmacao-post .modal-confirm-enviando.visivel {
+    display: block;
+}
+#modal-confirmacao-post .modal-confirm-actions {
+    margin-top: 1.5rem;
+    display: flex;
+    gap: 0.75rem;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+}
+#modal-confirmacao-post .modal-btn-cancelar {
+    padding: 0.65rem 1.35rem;
+    border-radius: 8px;
+    border: 2px solid #3182ce;
+    background: #fff;
+    color: #3182ce;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+#modal-confirmacao-post .modal-btn-cancelar:hover {
+    background: #ebf4fb;
+    border-color: #2c5aa0;
+    color: #2c5aa0;
+}
+#modal-confirmacao-post .modal-btn-confirmar {
+    padding: 0.65rem 1.4rem;
+    border-radius: 8px;
+    border: none;
+    color: #fff;
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+    background: linear-gradient(135deg, #3182ce 0%, #2c5aa0 100%);
+    box-shadow: 0 2px 10px rgba(49, 130, 206, 0.35);
+    transition: transform 0.15s, box-shadow 0.2s;
+}
+#modal-confirmacao-post .modal-btn-confirmar:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px rgba(49, 130, 206, 0.45);
+}
+#modal-confirmacao-post .modal-header-accent-site {
+    background: linear-gradient(135deg, #3182ce 0%, #2c5aa0 100%);
+    border-bottom: 2px solid rgba(255, 255, 255, 0.15);
+}
+.detalhe-solicitacao {
+    display: grid;
+    gap: 1.5rem;
+}
+.detalhe-solicitacao-item {
+    padding: 1rem;
+    background: #f8f9fa;
+    border-radius: 6px;
+    border-left: 4px solid #34495e;
+}
+.filters-card {
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 2rem;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    margin-bottom: 2rem;
+    border: 1px solid #e1e8ed;
+}
+.filters-title {
+    margin: 0 0 1.75rem;
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: #34495e;
+    padding-bottom: 1rem;
+    border-bottom: 2px solid #e1e8ed;
+    letter-spacing: 0.3px;
+}
+.filters-form {
+    margin-top: 0;
+}
+.filters-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1.25rem;
+    margin-bottom: 1.75rem;
+}
+.filter-group {
+    display: flex;
+    flex-direction: column;
+}
+.form-control {
+    padding: 0.75rem 1rem;
+    border: 2px solid #e1e8ed;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    color: #2c3e50;
+    background: #ffffff;
+    transition: all 0.2s;
+    font-family: inherit;
+}
+.form-control:focus {
+    outline: none;
+    border-color: #34495e;
+    box-shadow: 0 0 0 3px rgba(52, 73, 94, 0.1);
+    background: #ffffff;
+}
+.form-control:hover {
+    border-color: #bdc3c7;
+}
+.filters-actions {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.btn {
+    padding: 0.75rem 1.5rem;
+    border: none;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+    font-family: inherit;
+    min-width: 120px;
+    height: 42px;
+    box-sizing: border-box;
+}
+.btn-primary {
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    color: #ffffff;
+}
+.btn-secondary {
+    background: #95a5a6;
+    color: #ffffff;
+}
+.btn-secondary:hover {
+    background: #7f8c8d;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(149, 165, 166, 0.3);
+}
+.active-filters {
+    margin-top: 1.75rem;
+    padding-top: 1.75rem;
+    border-top: 2px solid #e1e8ed;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+}
+.filter-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: linear-gradient(135deg, #ecf0f1 0%, #d5dbdb 100%);
+    color: #2c3e50;
+    padding: 0.5rem 1rem;
+    border-radius: 20px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    border: 1px solid #bdc3c7;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+}
+.badge-remove {
+    color: #e74c3c;
+    text-decoration: none;
+    font-weight: bold;
+    font-size: 1.2rem;
+    line-height: 1;
+    margin-left: 0.375rem;
+    padding: 0 0.375rem;
+    border-radius: 50%;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+}
+.badge-remove:hover {
+    background: #e74c3c;
+    color: #ffffff;
+    transform: scale(1.1);
+}
+.btn-tabela {
+    background: #ffffff;
+    color: #34495e;
+    border: 2px solid #e1e8ed;
+    padding: 1.25rem 1.5rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+    font-family: inherit;
+    flex: 1;
+    min-width: 0;
+    position: relative;
+}
+.btn-tabela:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    border-color: #bdc3c7;
+    background: #f8f9fa;
+}
+.btn-tabela.ativo {
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    color: #ffffff;
+    border-color: #34495e;
+    box-shadow: 0 4px 12px rgba(52, 73, 94, 0.3);
+}
+.badge-contador {
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    color: #ffffff;
+    padding: 0.5rem 0.875rem;
+    border-radius: 20px;
+    font-size: 1rem;
+    font-weight: 700;
+    min-width: 40px;
+    text-align: center;
+    box-shadow: 0 2px 6px rgba(52, 73, 94, 0.3);
+    transition: all 0.3s;
+}
+.badge-em-processo {
+    background: #ffc107 !important;
+    box-shadow: 0 2px 4px rgba(255, 193, 7, 0.2) !important;
+}
+.badge-concluidos {
+    background: #28a745 !important;
+    box-shadow: 0 2px 4px rgba(40, 167, 69, 0.2) !important;
+}
+.badge-rejeitados {
+    background: #dc3545 !important;
+    box-shadow: 0 2px 4px rgba(220, 53, 69, 0.2) !important;
+}
+.tabela-container {
+    display: none;
+    animation: fadeIn 0.3s ease-in;
+}
+.pagination-wrapper {
+    margin-top: 1.5rem;
+    padding-top: 1.5rem;
+    border-top: 2px solid #e1e8ed;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+.pagination-info {
+    color: #34495e;
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+.pagination-controls {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.pagination-btn {
+    padding: 0.625rem 1rem;
+    background: #ecf0f1;
+    color: #34495e;
+    text-decoration: none;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid transparent;
+    min-width: 100px;
+    box-sizing: border-box;
+}
+.pagination-btn.disabled {
+    background: #f8f9fa;
+    color: #bdc3c7;
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+.pagination-current {
+    padding: 0.625rem 1.25rem;
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    color: #ffffff;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 8px rgba(52, 73, 94, 0.2);
+}
+@media (max-width: 768px) {
+    .tabela-reembolsos {
+        display: none;
+    }
+    .tabela-reembolsos-mobile {
+        display: block;
+    }
+    .reembolso-card-mobile {
+        background: #ffffff;
+        border-radius: 8px;
+        padding: 1.25rem;
+        margin-bottom: 1rem;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+        border: 1px solid #e1e8ed;
+    }
+    .reembolso-card-mobile-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: 1rem;
+        padding-bottom: 1rem;
+        border-bottom: 2px solid #e1e8ed;
+    }
+    .reembolso-card-mobile-id {
+        font-size: 1.1rem;
+        font-weight: 700;
+        color: #34495e;
+    }
+    .reembolso-card-mobile-label {
+        font-size: 0.8rem;
+        color: #7f8c8d;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        margin-bottom: 0.25rem;
+        display: block;
+    }
+    .reembolso-card-mobile-value {
+        font-size: 0.95rem;
+        color: #2c3e50;
+        font-weight: 500;
+    }
+    .reembolso-card-mobile-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        margin-top: 1rem;
+    }
+    .reembolso-card-mobile-actions .btn-ver,
+    .reembolso-card-mobile-actions .btn-pdf,
+    .reembolso-card-mobile-actions .btn-assinar,
+    .reembolso-card-mobile-actions .btn-concluir,
+    .reembolso-card-mobile-actions .btn-marcar-pago,
+    .reembolso-card-mobile-actions .btn-editar-programar,
+    .reembolso-card-mobile-actions .btn-modificar-admin {
+        width: 100%;
+        padding: 0.75rem 1rem;
+    }
+    .btn-tabela {
+        flex-direction: column;
+        padding: 1rem;
+        min-width: 0;
+        width: 100%;
+    }
+    .filters-card {
+        padding: 1.5rem;
+    }
+    .filters-grid {
+        grid-template-columns: 1fr;
+        gap: 1rem;
+    }
+    .pagination-wrapper {
+        flex-direction: column;
+        align-items: stretch !important;
+        gap: 1rem !important;
+    }
+    .pagination-btn {
+        min-width: 90px;
+        font-size: 0.85rem;
+        padding: 0.5rem 0.75rem;
+    }
+    .pagination-current {
+        font-size: 0.85rem;
+        padding: 0.5rem 1rem;
+    }
+    .modal-box {
+        max-width: 95%;
+        margin: 1rem;
+        padding: 1.25rem;
+    }
+    .modal-header {
+        padding: 1rem 1.25rem;
+    }
+    .modal-body {
+        padding: 1.25rem;
+        max-height: calc(100vh - 120px);
+    }
+}
+@media (min-width: 769px) {
+    .tabela-reembolsos-mobile {
+        display: none;
+    }
+}
+@media (max-width: 480px) {
+    .reembolso-card-mobile {
+        padding: 1rem;
+    }
+    .btn-tabela {
+        padding: 0.875rem;
+    }
+    .filters-card {
+        padding: 1.25rem;
+    }
+}

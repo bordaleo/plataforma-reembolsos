@@ -1,0 +1,516 @@
+.page-intro {
+    margin: 0 0 2rem;
+    color: #7f8c8d;
+    font-size: 0.95rem;
+}
+.tabela-wrapper {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+.tabela-reembolsos {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    background: #ffffff;
+    min-width: 1100px;
+}
+.tabela-reembolsos th {
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    color: #ffffff;
+    font-weight: 700;
+    padding: 1rem 1.25rem;
+    text-align: left;
+    font-size: 0.95rem;
+    letter-spacing: 0.3px;
+    border: none;
+}
+.tabela-reembolsos th.valor {
+    color: #ffffff !important;
+}
+.tabela-reembolsos th:first-child {
+    border-top-left-radius: 8px;
+}
+.tabela-reembolsos th:last-child {
+    border-top-right-radius: 8px;
+}
+.tabela-reembolsos td {
+    padding: 1rem 1.25rem;
+    border-bottom: 2px solid #e1e8ed;
+    font-size: 0.9rem;
+    color: #2c3e50;
+    vertical-align: middle;
+}
+.tabela-reembolsos tbody tr {
+    transition: background-color 0.2s;
+}
+.tabela-reembolsos tbody tr:hover {
+    background-color: #f8f9fa;
+}
+.tabela-reembolsos tbody tr:last-child td {
+    border-bottom: none;
+}
+.tabela-reembolsos .valor {
+    text-align: left;
+    white-space: nowrap;
+    font-weight: 500;
+    color: #2c3e50;
+    font-size: 0.9rem;
+}
+.tabela-reembolsos th.valor {
+    color: #ffffff;
+    font-weight: 700;
+}
+.tabela-reembolsos .acoes {
+    white-space: nowrap;
+}
+/* Centralizar colunas de Status */
+.tabela-reembolsos th:nth-child(7),
+.tabela-reembolsos th:nth-child(8),
+.tabela-reembolsos td:nth-child(7),
+.tabela-reembolsos td:nth-child(8) {
+    text-align: center;
+}
+.tabela-reembolsos td:nth-child(7) > *,
+.tabela-reembolsos td:nth-child(8) > * {
+    display: inline-block;
+    text-align: center;
+}
+/* Centralizar conteúdo de status em qualquer posição */
+.tabela-reembolsos td:has(.status-aguardando-gestor),
+.tabela-reembolsos td:has(.status-aguardando-gestor-admin),
+.tabela-reembolsos td:has(.status-aguardando-pagamento),
+.tabela-reembolsos td:has(.status-pago-aguardando-assinaturas),
+.tabela-reembolsos td:has(.status-rejeitado),
+.tabela-reembolsos td:has(.status-rejeitado-gestor),
+.tabela-reembolsos td:has(.status-rejeitado-gestor-admin),
+.tabela-reembolsos td:has(.status-concluido) {
+    text-align: center;
+}
+.card-empty {
+    text-align: center;
+    padding: 3rem 2rem;
+}
+.card-empty p {
+    font-size: 0.95rem;
+    color: #7f8c8d;
+    margin-bottom: 1.5rem;
+}
+.btn-pdf,
+.btn-ver {
+    font-size: 0.9rem;
+    text-decoration: none;
+    font-weight: 600;
+    padding: 0.625rem 1.25rem;
+    border-radius: 6px;
+    transition: all 0.2s;
+    display: inline-block;
+}
+.btn-pdf {
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    color: #ffffff;
+    border: none;
+    padding: 0.75rem 1.5rem;
+    font-size: 0.9rem;
+}
+.btn-pdf:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(52, 73, 94, 0.3);
+    text-decoration: none;
+    color: #ffffff;
+}
+.btn-editar {
+    background: #3182ce;
+    color: #ffffff;
+    border: none;
+    padding: 0.375rem 0.75rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    border-radius: 4px;
+    text-decoration: none;
+    display: inline-block;
+    transition: all 0.2s;
+    width: 100%;
+    text-align: center;
+}
+.btn-editar:hover {
+    background: #2c5aa0;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(49, 130, 206, 0.3);
+    text-decoration: none;
+    color: #ffffff;
+}
+.btn-ver {
+    background: #e8e8e8;
+    color: #34495e;
+    border: none;
+    padding: 0.75rem 1.5rem;
+    cursor: pointer;
+    font-weight: 600;
+}
+.btn-ver:hover {
+    background: #ddd;
+    color: #2c3e50;
+}
+.status-aguardando-gestor {
+    color: #d69e2e;
+    font-weight: 600;
+    padding: 0.375rem 0.75rem;
+    background: #fef3c7;
+    border-radius: 4px;
+    display: inline-block;
+}
+.status-aguardando-gestor-admin {
+    color: #3182ce;
+    font-weight: 600;
+    padding: 0.375rem 0.75rem;
+    background: #bee3f8;
+    border-radius: 4px;
+    display: inline-block;
+}
+.status-aprovado {
+    color: #38a169;
+    font-weight: 600;
+    padding: 0.375rem 0.75rem;
+    background: #c6f6d5;
+    border-radius: 4px;
+    display: inline-block;
+}
+.status-rejeitado {
+    color: #e53e3e;
+    font-weight: 600;
+    padding: 0.5rem 1.5rem;
+    background: #fed7d7;
+    border-radius: 4px;
+    display: inline-block;
+    min-width: 200px;
+    text-align: center;
+}
+.status-rascunho {
+    color: #2b6cb0;
+    font-weight: 600;
+    padding: 0.5rem 1.5rem;
+    background: #bee3f8;
+    border-radius: 4px;
+    display: inline-block;
+    min-width: 200px;
+    text-align: center;
+}
+.status-concluido {
+    color: #1e8449;
+    font-weight: 600;
+    padding: 0.5rem 1.5rem;
+    background: #d5f4e6;
+    border-radius: 4px;
+    display: inline-block;
+    min-width: 200px;
+    text-align: center;
+}
+.status-aguardando-assinatura {
+    color: #856404;
+    font-weight: 600;
+    padding: 0.375rem 0.75rem;
+    background: #fff3cd;
+    border-radius: 4px;
+    display: inline-block;
+}
+.status-aguardando-pagamento {
+    color: #0c5460;
+    font-weight: 600;
+    padding: 0.375rem 0.75rem;
+    background: #d1ecf1;
+    border-radius: 4px;
+    display: inline-block;
+}
+.status-assinado {
+    color: #155724;
+    font-weight: 600;
+    padding: 0.375rem 0.75rem;
+    background: #d4edda;
+    border-radius: 4px;
+    display: inline-block;
+}
+.modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    z-index: 1000;
+    align-items: center;
+    justify-content: center;
+    backdrop-filter: blur(4px);
+}
+.modal-overlay.aberto {
+    display: flex;
+}
+.modal-box.modal-reembolso {
+    background: #fff;
+    border-radius: 12px;
+    max-width: 600px;
+    width: 100%;
+    max-height: 90vh;
+    overflow: hidden;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+}
+.modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1.5rem 2rem;
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    border-bottom: 2px solid rgba(255, 255, 255, 0.2);
+}
+.modal-header h2 {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: #ffffff;
+    letter-spacing: 0.3px;
+}
+.modal-fechar {
+    background: none;
+    border: none;
+    font-size: 1.5rem;
+    cursor: pointer;
+    color: #ffffff;
+    line-height: 1;
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    transition: background-color 0.2s;
+}
+.modal-fechar:hover {
+    background-color: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+}
+.modal-body {
+    padding: 2rem;
+    overflow-y: auto;
+    max-height: calc(90vh - 80px);
+}
+.detalhe-campos {
+    margin-bottom: 1.5rem;
+}
+.detalhe-campos p {
+    margin: 0 0 0.75rem;
+    font-size: 0.9rem;
+    color: #2c3e50;
+}
+.detalhe-campos strong {
+    color: #34495e;
+    font-weight: 600;
+}
+.detalhe-subtitulo {
+    margin: 1.5rem 0 1rem;
+    font-size: 1rem;
+    font-weight: 700;
+    color: #34495e;
+    padding-bottom: 0.75rem;
+    border-bottom: 2px solid #e1e8ed;
+}
+.tabela-itens {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 0.75rem;
+}
+.tabela-itens th {
+    background: #f8f9fa;
+    color: #34495e;
+    font-weight: 700;
+    padding: 1rem;
+    text-align: left;
+    font-size: 1rem;
+    border-bottom: 2px solid #e1e8ed;
+}
+.tabela-itens td {
+    padding: 1rem;
+    border-bottom: 1px solid #e1e8ed;
+    color: #2c3e50;
+    font-size: 1rem;
+}
+.tabela-itens .valor {
+    text-align: right;
+    font-weight: 600;
+    color: #34495e;
+}
+.detalhe-total {
+    margin: 1.5rem 0 0;
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: #34495e;
+    text-align: right;
+    padding-top: 1rem;
+    border-top: 2px solid #e1e8ed;
+}
+/* Responsividade Mobile */
+@media (max-width: 768px) {
+    .tabela-reembolsos {
+        display: none;
+    }
+    .tabela-reembolsos-mobile {
+        display: block;
+    }
+    .reembolso-card-mobile {
+        background: #ffffff;
+        border-radius: 8px;
+        padding: 1.25rem;
+        margin-bottom: 1rem;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+        border: 1px solid #e1e8ed;
+    }
+    .reembolso-card-mobile-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: 1rem;
+        padding-bottom: 1rem;
+        border-bottom: 2px solid #e1e8ed;
+    }
+    .reembolso-card-mobile-id {
+        font-size: 1.1rem;
+        font-weight: 700;
+        color: #34495e;
+    }
+    .reembolso-card-mobile-field {
+        margin-bottom: 0.75rem;
+    }
+    .reembolso-card-mobile-label {
+        font-size: 0.8rem;
+        color: #7f8c8d;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        margin-bottom: 0.25rem;
+        display: block;
+    }
+    .reembolso-card-mobile-value {
+        font-size: 0.95rem;
+        color: #2c3e50;
+        font-weight: 500;
+    }
+    .reembolso-card-mobile-actions {
+        display: flex;
+        gap: 0.5rem;
+        margin-top: 1rem;
+        flex-wrap: wrap;
+    }
+    .reembolso-card-mobile-actions .btn-ver,
+    .reembolso-card-mobile-actions .btn-pdf,
+    .reembolso-card-mobile-actions .btn-assinar,
+    .reembolso-card-mobile-actions .btn-editar {
+        flex: 1;
+        min-width: 120px;
+        text-align: center;
+    }
+    .modal-box.modal-reembolso {
+        max-width: 95%;
+        margin: 1rem;
+    }
+    .modal-header {
+        padding: 1rem 1.25rem;
+    }
+    .modal-header h2 {
+        font-size: 1rem;
+    }
+    .modal-body {
+        padding: 1.25rem;
+        max-height: calc(100vh - 120px);
+    }
+    .detalhe-campos p {
+        font-size: 0.85rem;
+        margin-bottom: 0.5rem;
+    }
+    .detalhe-subtitulo {
+        font-size: 0.95rem;
+        margin: 1rem 0 0.75rem;
+    }
+}
+@media (min-width: 769px) {
+    .tabela-reembolsos-mobile {
+        display: none;
+    }
+}
+.pagination-wrapper {
+    margin-top: 1.5rem;
+    padding-top: 1.5rem;
+    border-top: 2px solid #e1e8ed;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+.pagination-info {
+    color: #34495e;
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+.pagination-controls {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.pagination-btn {
+    padding: 0.625rem 1rem;
+    background: #ecf0f1;
+    color: #34495e;
+    text-decoration: none;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid transparent;
+    min-width: 100px;
+    box-sizing: border-box;
+}
+.pagination-btn:hover:not(.disabled) {
+    background: linear-gradient(135deg, #34495e 0%, #2c3e50 50%, #1a252f 100%);
+    color: #ffffff;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(52, 73, 94, 0.3);
+    border-color: transparent;
+}
+.pagination-btn.disabled {
+    background: #f8f9fa;
+    color: #bdc3c7;
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+.pagination-current {
+    padding: 0.625rem 1rem;
+    color: #34495e;
+    font-size: 0.9rem;
+    font-weight: 600;
+    background: #f8f9fa;
+    border-radius: 8px;
+}
+@media (max-width: 768px) {
+    .pagination-wrapper {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .pagination-info {
+        text-align: center;
+        margin-bottom: 1rem;
+    }
+    .pagination-controls {
+        justify-content: center;
+    }
+    .pagination-btn {
+        min-width: 80px;
+        font-size: 0.85rem;
+        padding: 0.5rem 0.75rem;
+    }
+    .pagination-current {
+        font-size: 0.85rem;
+        padding: 0.5rem 0.75rem;
+    }
+}

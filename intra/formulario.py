@@ -1,9 +1,9 @@
 """Leitura e gravação do formulário de reembolso."""
-import json
 import re
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.urls import reverse
 
 from . import gestores
 from .catalogo import (
@@ -255,6 +255,47 @@ def _pode_editar_solicitacao_reembolso(solicitacao):
     )
 
 
+CAMPOS_DE_PAGAMENTO = [
+    "forma_pagamento", "pix_chave", "pix_banco", "pix_cpf",
+    "transf_banco", "transf_agencia", "transf_conta_tipo", "transf_conta_numero", "transf_cpf",
+]
+
+
+def _textos(ler, campos):
+    return {campo: ler(campo) or "" for campo in campos}
+
+
+def _dados_do_perfil(perfil):
+    """Dados de pagamento do cadastro, para o botão que os copia para o pedido."""
+    dados = _textos(lambda campo: getattr(perfil, campo, ""), [
+        "forma_pagamento", "chave_pix", "banco_pix", "cpf_pix",
+        "agencia", "conta_tipo", "conta_numero", "cpf_transferencia",
+    ])
+    return {**dados, "banco_transf": getattr(perfil, "banco", "") or ""}
+
+
+def _dados_da_solicitacao(sol):
+    """O pedido que está sendo editado, para o script preencher o formulário."""
+    return {
+        "pk": sol.pk,
+        **_textos(lambda campo: getattr(sol, campo), ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO]),
+        "transf_carteira_digital": sol.transf_conta_numero or "",
+        "itens": [
+            {
+                "tipo_despesa": item.tipo_despesa or "",
+                "cod_despesa": item.cod_despesa or "",
+                "data_despesa": item.data_despesa.isoformat() if item.data_despesa else "",
+                "descricao": item.descricao or "",
+                "valor": float(item.valor or 0),
+                "km": float(item.km) if item.km is not None else None,
+                "anexo_url": reverse("intra:item_anexo", args=[item.pk]) if item.anexo else None,
+                "anexo_nome": item.anexo.name if item.anexo else None,
+            }
+            for item in sol.itens.all()
+        ],
+    }
+
+
 def _build_contexto_formulario_reembolso(
     request,
     solicitacao_editar=None,
@@ -316,12 +357,25 @@ def _build_contexto_formulario_reembolso(
             if (item.tipo_despesa or "").strip()
         ]
 
+    tipos = _contexto_tipos_despesa(incluir_codigos=incluir_tipos)
     context = {
+        "tela": {
+            "tiposDespesa": tipos["tipos_despesa"],
+            "tiposDespesaFlags": tipos["tipos_despesa_flags"],
+            "codigosDespesa": codigos_json,
+            "codigosPorPrograma": codigos_por_programa,
+            "email": request.user.email,
+            "podeDeixarIncompleto": eh_rascunho or eh_edicao_admin,
+            "exigeAlteracao": bool(solicitacao_editar) and not eh_rascunho and not eh_edicao_admin,
+            "perfil": _dados_do_perfil(perfil),
+            "dadosPost": _textos(dados_post.get, ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO])
+            if dados_post
+            else None,
+            "solicitacao": _dados_da_solicitacao(solicitacao_editar) if solicitacao_editar else None,
+        },
         "programas": programas,
         "codigos": codigos_visiveis,
-        **_contexto_tipos_despesa(incluir_codigos=incluir_tipos),
-        "codigos_despesa_json": json.dumps(codigos_json),
-        "codigos_por_programa_json": json.dumps(codigos_por_programa),
+        **tipos,
         "perfil": perfil,
         "solicitacao_editar": solicitacao_editar,
         "eh_rascunho": eh_rascunho,

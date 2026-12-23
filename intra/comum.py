@@ -1,17 +1,11 @@
 """Papéis, retorno de página e medição usados por várias telas."""
 import time
 
-from django.db.models import Q
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
-from .models import RegraUsuario, SolicitacaoReembolso
-
-
-def _q_excluir_solicitacao_ja_concluida():
-    """Evita o mesmo pedido em 'Em processo' e 'Concluídos' quando status/concluido divergem no banco."""
-    return ~(Q(status=SolicitacaoReembolso.STATUS_CONCLUIDO) | Q(concluido=True))
+from .models import RegraUsuario
 
 
 def medir_tempo(view_func):

@@ -68,6 +68,7 @@ plataforma-reembolsos/
 │   ├── views/                  # Telas, uma parte por assunto (acesso, listas, aprovação, pagamento...)
 │   ├── permissao.py            # Quem pode ver e decidir
 │   ├── situacao.py             # Situação de cada pedido
+│   ├── filtros.py              # Filtros do dashboard, das listas e da exportação
 │   ├── formulario.py           # Leitura e gravação do formulário de reembolso
 │   ├── catalogo.py             # Programas, tipos de despesa e códigos
 │   ├── emails.py               # E-mails de cada etapa

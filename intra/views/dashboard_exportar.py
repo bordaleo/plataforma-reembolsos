@@ -1,16 +1,15 @@
 """Dashboard em Excel e PowerPoint."""
 import json
-from datetime import datetime
 
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.timezone import localtime
 
 from ..catalogo import _tipos_despesa_labels, CENTROS_CUSTO
-from ..comum import _is_gestor, _q_excluir_solicitacao_ja_concluida
-from ..models import ItemReembolso, SolicitacaoReembolso
+from ..comum import _is_gestor
+from ..filtros import Filtros, situacoes
+from ..models import SolicitacaoReembolso
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
 
 
@@ -115,81 +114,15 @@ def dashboard_export_pptx(request):
     return response
 
 
-def _querysets_dashboard_export(filtros):
-    """Monta os querysets do dashboard a partir dos filtros enviados no export Excel."""
-    data_inicio = (filtros.get("data_inicio") or "").strip()
-    data_fim = (filtros.get("data_fim") or "").strip()
-    status_filtro = (filtros.get("status") or "").strip()
-    centro_custo_filtro = (filtros.get("centro_custo") or "").strip()
-    tipo_despesa_filtro = (filtros.get("tipo_despesa") or "").strip()
-    id_filtro = (filtros.get("id") or "").strip()
-
-    filtros_comuns = Q()
-    if id_filtro:
-        try:
-            filtros_comuns &= Q(pk=int(id_filtro))
-        except (TypeError, ValueError):
-            pass
-    if data_inicio:
-        try:
-            filtros_comuns &= Q(criado_em__date__gte=datetime.strptime(data_inicio, "%Y-%m-%d").date())
-        except ValueError:
-            pass
-    if data_fim:
-        try:
-            filtros_comuns &= Q(criado_em__date__lte=datetime.strptime(data_fim, "%Y-%m-%d").date())
-        except ValueError:
-            pass
-    if centro_custo_filtro:
-        filtros_comuns &= Q(centro_custo=centro_custo_filtro)
-    if tipo_despesa_filtro:
-        ids_tipo = ItemReembolso.objects.filter(tipo_despesa=tipo_despesa_filtro).values_list(
-            "solicitacao_id", flat=True
-        )
-        filtros_comuns &= Q(pk__in=ids_tipo)
-
-    filtros_concluidos = filtros_comuns & (
-        Q(status=SolicitacaoReembolso.STATUS_CONCLUIDO) | Q(concluido=True)
-    )
-    filtros_em_processo = filtros_comuns & (
-        (
-            Q(status_gestor=SolicitacaoReembolso.STATUS_APROVADO, concluido=False)
-            & ~Q(status_gestor_admin=SolicitacaoReembolso.STATUS_REJEITADO)
-        )
-        | Q(
-            status=SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO,
-            pago=False,
-            concluido=False,
-        )
-    ) & _q_excluir_solicitacao_ja_concluida()
-    filtros_rejeitados = filtros_comuns & Q(
-        status_gestor_admin=SolicitacaoReembolso.STATUS_REJEITADO
-    )
-
-    if status_filtro:
-        if status_filtro in ("concluido", SolicitacaoReembolso.STATUS_CONCLUIDO):
-            filtros_em_processo = Q(pk__in=[])
-            filtros_rejeitados = Q(pk__in=[])
-        elif status_filtro == SolicitacaoReembolso.STATUS_REJEITADO:
-            filtros_concluidos = Q(pk__in=[])
-            filtros_em_processo = Q(pk__in=[])
-        elif status_filtro in [
-            SolicitacaoReembolso.STATUS_AGUARDANDO_PAGAMENTO,
-            SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO,
-            SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS,
-        ]:
-            filtros_em_processo = (
-                filtros_comuns
-                & Q(status=status_filtro, concluido=False)
-                & _q_excluir_solicitacao_ja_concluida()
-            )
-            filtros_concluidos = Q(pk__in=[])
-            filtros_rejeitados = Q(pk__in=[])
-
+def _querysets_dashboard_export(dados):
+    """Os mesmos pedidos que o dashboard está mostrando, pelos filtros enviados."""
+    filtros = Filtros.de(dados)
+    por_situacao = situacoes(filtros.status)
     queryset = SolicitacaoReembolso.objects.filter(
-        filtros_concluidos | filtros_em_processo | filtros_rejeitados
+        filtros.q() & filtros.q_tipo(),
+        por_situacao["concluido"] | por_situacao["em_processo"] | por_situacao["rejeitado"],
     ).select_related("user", "user__perfil_solicitante").prefetch_related("itens").order_by("-criado_em")
-    return queryset, tipo_despesa_filtro
+    return queryset, filtros.tipo_despesa
 
 
 def _linhas_export_dashboard(queryset, tipo_despesa_filtro=""):

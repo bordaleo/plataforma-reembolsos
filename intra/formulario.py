@@ -1,6 +1,11 @@
 """Leitura e gravação do formulário de reembolso."""
 import json
+import re
 
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+
+from . import gestores
 from .catalogo import (
     _contexto_tipos_despesa,
     _programas_formulario,
@@ -176,35 +181,69 @@ def _item_tem_anexo_obrigatorio(item, request, anexos_existentes=None):
     return False
 
 
-def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None, exigir_descricao=False, exigir_anexo=False):
+def _anexos_atuais(sol):
+    """Comprovantes já guardados, pela posição do item no formulário."""
+    return {idx: item.anexo for idx, item in enumerate(sol.itens.all()) if item.anexo}
+
+
+def _cpf_cnpj_valido(valor):
+    return len(re.sub(r"\D", "", valor)) in (11, 14)
+
+
+def _erro_do_gestor(email, dono):
+    """Por que este e-mail não serve como gestor do pedido, ou vazio."""
+    try:
+        validate_email(email)
+    except ValidationError:
+        return "Informe um e-mail válido no campo do Gestor(a)/Aprovador(a)."
+    if email.lower() == (dono.email or "").strip().lower():
+        return "O Gestor(a)/Aprovador(a) não pode ser quem fez o pedido."
+    return ""
+
+
+def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos=None, gestor_ja_aceito=False):
+    """Tudo o que impede o envio, conferido antes de gravar qualquer coisa."""
+    erros = []
+    if not centro_custo:
+        erros.append("Informe o centro de custo.")
+    if not itens:
+        erros.append("Informe ao menos um item de despesa.")
+
+    gestor = dados_pagamento["nome_gestor"]
+    if gestor:
+        erro = _erro_do_gestor(gestor, dono)
+        if not erro and not gestor_ja_aceito:
+            erro = gestores.motivo_para_nao_indicar(gestor)
+        if erro:
+            erros.append(erro)
+
+    campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(dados_pagamento["forma_pagamento"])
+    cpf = dados_pagamento[campo_cpf] if campo_cpf else ""
+    if cpf and not _cpf_cnpj_valido(cpf):
+        erros.append("CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.")
+
+    if any(not item["descricao"] for item in itens):
+        erros.append("O campo 'Descrição' é obrigatório para todos os itens de despesa.")
+    if any(not _item_tem_anexo_obrigatorio(item, request, anexos) for item in itens):
+        erros.append("Cada item de despesa precisa de um anexo (exceto tipos com anexo opcional).")
+    return erros
+
+
+def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
+    """Troca os itens do pedido, mantendo o comprovante de quem não mandou outro."""
     sol.itens.all().delete()
     for item in itens_dados:
-        if exigir_descricao and not (item.get("descricao") or "").strip():
-            return "O campo 'Descrição' é obrigatório para todos os itens de despesa."
-        if exigir_anexo and not _item_tem_anexo_obrigatorio(item, request, anexos_existentes):
-            return "Cada item de despesa precisa de um anexo (exceto tipos com anexo opcional)."
-        anexo = None
-        anexo_key = f"anexo_{item['idx']}"
-        if anexo_key in request.FILES:
-            anexo = request.FILES[anexo_key]
-        elif anexos_existentes:
-            try:
-                item_idx = int(item["idx"])
-                if item_idx in anexos_existentes:
-                    anexo = anexos_existentes[item_idx]
-            except (ValueError, KeyError):
-                anexo = None
+        anexo = request.FILES.get(f"anexo_{item['idx']}") or (anexos_existentes or {}).get(int(item["idx"]))
         ItemReembolso.objects.create(
             solicitacao=sol,
-            tipo_despesa=item.get("tipo_despesa") or "",
-            cod_despesa=item.get("cod_despesa") or "",
-            data_despesa=item.get("data_despesa"),
-            descricao=item.get("descricao") or "",
-            valor=item.get("valor") or 0,
-            km=item.get("km"),
+            tipo_despesa=item["tipo_despesa"],
+            cod_despesa=item["cod_despesa"],
+            data_despesa=item["data_despesa"],
+            descricao=item["descricao"],
+            valor=item["valor"] or 0,
+            km=item["km"],
             anexo=anexo,
         )
-    return None
 
 
 def _pode_editar_solicitacao_reembolso(solicitacao):

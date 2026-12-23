@@ -1,0 +1,131 @@
+"""Filtros e situações usados no dashboard, nas listas e na exportação."""
+from dataclasses import dataclass
+from datetime import datetime
+from urllib.parse import urlencode
+
+from django.db.models import Q
+
+from .catalogo import _tipos_despesa_labels, CENTROS_CUSTO
+from .models import ItemReembolso, SolicitacaoReembolso as S
+
+NENHUM = Q(pk__in=[])
+# Situações que só existem dentro de "Em processo".
+STATUS_EM_PROCESSO = (
+    S.STATUS_AGUARDANDO_PAGAMENTO,
+    S.STATUS_PAGAMENTO_AGENDADO,
+    S.STATUS_PAGO_AGUARDANDO_ASSINATURAS,
+)
+
+
+def _data(texto):
+    try:
+        return datetime.strptime(texto, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _numero(texto):
+    try:
+        return int(texto)
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class Filtros:
+    """O que a pessoa escolheu na tela. Valor inválido é ignorado, não dá erro."""
+
+    data_inicio: str = ""
+    data_fim: str = ""
+    status: str = ""
+    centro_custo: str = ""
+    tipo_despesa: str = ""
+    id: str = ""
+
+    @classmethod
+    def de(cls, dados):
+        """Lê de `request.GET` ou de um dicionário."""
+        return cls(**{campo: str(dados.get(campo) or "").strip() for campo in cls.__dataclass_fields__})
+
+    @property
+    def tem_inicio(self):
+        return _data(self.data_inicio) is not None
+
+    def q(self, prefixo="", campo_data="criado_em"):
+        """Número, período e centro de custo. O prefixo serve para partir dos itens."""
+        q = Q()
+        if _numero(self.id) is not None:
+            q &= Q(**{f"{prefixo}pk": _numero(self.id)})
+        if _data(self.data_inicio):
+            q &= Q(**{f"{prefixo}{campo_data}__date__gte": _data(self.data_inicio)})
+        if _data(self.data_fim):
+            q &= Q(**{f"{prefixo}{campo_data}__date__lte": _data(self.data_fim)})
+        if self.centro_custo:
+            q &= Q(**{f"{prefixo}centro_custo": self.centro_custo})
+        return q
+
+    def q_tipo(self):
+        """Pedidos com ao menos um item do tipo escolhido."""
+        if not self.tipo_despesa:
+            return Q()
+        return Q(pk__in=ItemReembolso.objects.filter(tipo_despesa=self.tipo_despesa).values("solicitacao_id"))
+
+    def como_dict(self):
+        return {campo: getattr(self, campo) for campo in self.__dataclass_fields__}
+
+    def etiquetas(self):
+        """Filtros ligados, cada um com o endereço que o desliga."""
+        textos = {
+            "data_inicio": lambda v: f"Data Início: {v}",
+            "data_fim": lambda v: f"Data Fim: {v}",
+            "status": lambda v: f"Status: {dict(S.STATUS_CHOICES).get(v, v)}",
+            "centro_custo": lambda v: f"Centro de Custo: {dict(CENTROS_CUSTO).get(v, v)}",
+            "tipo_despesa": lambda v: f"Tipo de Despesa: {_tipos_despesa_labels().get(v, v)}",
+            "id": lambda v: f"ID: #{v}",
+        }
+        ligados = {campo: valor for campo, valor in self.como_dict().items() if valor}
+        etiquetas = []
+        for campo, valor in ligados.items():
+            resto = urlencode({c: v for c, v in ligados.items() if c != campo})
+            etiquetas.append({
+                "label": textos[campo](valor),
+                "remove_url": f"?{resto}" if resto else "",
+            })
+        return etiquetas
+
+
+def q_concluido(prefixo=""):
+    # Pedidos antigos podem ter só um dos dois campos marcado.
+    return Q(**{f"{prefixo}status": S.STATUS_CONCLUIDO}) | Q(**{f"{prefixo}concluido": True})
+
+
+def q_rejeitado(prefixo=""):
+    return Q(**{f"{prefixo}status_gestor_admin": S.STATUS_REJEITADO})
+
+
+def q_em_processo(prefixo=""):
+    """Aprovado pelo gestor e ainda não concluído nem rejeitado pelo financeiro."""
+    aprovado = Q(**{f"{prefixo}status_gestor": S.STATUS_APROVADO}) & ~q_rejeitado(prefixo)
+    agendado = Q(**{f"{prefixo}status": S.STATUS_PAGAMENTO_AGENDADO, f"{prefixo}pago": False})
+    return (aprovado | agendado) & ~q_concluido(prefixo)
+
+
+def situacoes(status="", prefixo=""):
+    """As três situações do dashboard; com status escolhido, só a que ele pede."""
+    todas = {
+        "concluido": q_concluido(prefixo),
+        "em_processo": q_em_processo(prefixo),
+        "rejeitado": q_rejeitado(prefixo),
+    }
+    escolhida = {
+        "concluido": "concluido",
+        S.STATUS_CONCLUIDO: "concluido",
+        "em_processo": "em_processo",
+        S.STATUS_REJEITADO: "rejeitado",
+        **dict.fromkeys(STATUS_EM_PROCESSO, "em_processo"),
+    }.get(status)
+    if not escolhida:
+        return todas
+    if status in STATUS_EM_PROCESSO:
+        todas["em_processo"] = Q(**{f"{prefixo}status": status}) & ~q_concluido(prefixo)
+    return {nome: q if nome == escolhida else NENHUM for nome, q in todas.items()}

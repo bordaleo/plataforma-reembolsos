@@ -141,6 +141,14 @@ A aplicação estará disponível em:
 http://127.0.0.1:8000/
 ```
 
+### Publicação
+
+No Render, use `bash build.sh` como comando de build. Ele instala as dependências, reúne os arquivos estáticos e aplica as migrações do banco.
+
+### Manual e política em PDF
+
+Os PDFs da tela inicial saem de `intra/templates/intra/manual.html` e de `docs/modelos/politica-de-reembolso.html`. Depois de mudar um deles, rode `python docs/gerar_pdfs.py`. A política é um modelo com valores de exemplo: ajuste antes de usar.
+
 ## Resultado
 
 A plataforma transforma o processo de reembolso em um fluxo digital centralizado, com maior organização, rastreabilidade e controle das etapas de solicitação, aprovação, assinatura e pagamento.

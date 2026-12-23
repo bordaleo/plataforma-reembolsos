@@ -11,7 +11,7 @@
     <h1>Manual de uso</h1>
     <p>Como pedir, aprovar e pagar reembolsos na plataforma.</p>
     <a href="{% url 'intra:home' %}">Ir para a plataforma</a>
-    <button type="button" id="imprimir">Imprimir ou salvar em PDF</button>
+    <a href="{% static 'pdfs/manual-de-uso.pdf' %}">Abrir em PDF</a>
 </div></header>
 <main>
     <nav class="indice" aria-labelledby="t-indice">
@@ -92,6 +92,5 @@
         <figure><img src="{% static 'manual/gestores.webp' %}" width="820" alt="Tela de Gestores com uma indicação esperando confirmação" loading="lazy"></figure>
     </section>
 </main>
-<script src="{% static 'manual/manual.js' %}" defer></script>
 </body>
 </html>

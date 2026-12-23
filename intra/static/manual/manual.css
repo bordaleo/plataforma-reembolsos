@@ -25,7 +25,9 @@ table { width: 100%; border-collapse: collapse; background: #fff; }
 th, td { padding: .7rem .8rem; border: 1px solid var(--linha); text-align: left; vertical-align: top; }
 th { background: #eaeff4; }
 .nota { background: #fff; border: 1px solid var(--linha); border-radius: 8px; padding: .9rem 1.1rem; }
+@page { size: A4; margin: 16mm 16mm 18mm; @bottom-center { content: counter(page) " de " counter(pages); font: 9pt "Segoe UI", Arial, sans-serif; color: #55636f; } }
 @media print {
+    p:has(+ figure), section > h2 + p { break-after: avoid; }
     body { background: #fff; font-size: 11pt; }
     .topo { background: none; color: #000; padding: 0 0 1rem; }
     .topo p { color: #333; }

@@ -78,7 +78,7 @@ class RecuperarSenhaTest(BaseReembolso):
         self.assertEqual(len(telas), 1)
 
     def test_falha_no_email_avisa_sem_quebrar(self):
-        with mock.patch("intra.views.send_mail", side_effect=OSError("fora do ar")):
+        with mock.patch("intra.views.acesso.send_mail", side_effect=OSError("fora do ar")):
             resposta = self.client.post(self.url, {"email": self.dono.email})
         self.assertEqual(resposta.status_code, 200)
         self.assertFalse(resposta.context["enviado"])

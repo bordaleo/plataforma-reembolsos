@@ -45,7 +45,7 @@ class BaseAssinatura(BaseReembolso):
 
 class AssinarTest(BaseAssinatura):
     def test_pagar_pede_as_duas_assinaturas_sem_docusign(self):
-        with patch("intra.views.enviar_documento_para_assinatura") as externo:
+        with patch("intra.pedido_assinatura.enviar_documento_para_assinatura") as externo:
             sol = self.pagar()
         externo.assert_not_called()
         self.assertEqual(sol.status, S.STATUS_PAGO_AGUARDANDO_ASSINATURAS)
@@ -210,7 +210,7 @@ class DocusignOpcionalTest(BaseAssinatura):
     def test_pedido_que_ja_esta_no_docusign_continua_la(self):
         sol = self.aprovada(pago=True, envelope_id_docusign="env-1", status_docusign="sent")
         self.entrar(self.dono)
-        with patch("intra.views.criar_url_assinatura", return_value="https://docusign.invalid/x"):
+        with patch("intra.views.pagamento.criar_url_assinatura", return_value="https://docusign.invalid/x"):
             resposta = self.client.get(self.url(sol))
         self.assertEqual(resposta["Location"], "https://docusign.invalid/x")
         self.assertEqual(DocumentoAssinatura.objects.count(), 0)
@@ -218,7 +218,7 @@ class DocusignOpcionalTest(BaseAssinatura):
     @override_settings(ASSINATURA_PROVEDOR="docusign")
     def test_empresa_pode_escolher_o_docusign(self):
         with patch(
-            "intra.views.enviar_documento_para_assinatura",
+            "intra.pedido_assinatura.enviar_documento_para_assinatura",
             return_value={"envelopeId": "env-9", "status": "sent"},
         ) as externo:
             sol = self.pagar()

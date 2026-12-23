@@ -120,58 +120,6 @@ def _linhas_quebra_pdf(canvas_obj, texto, largura_max, fonte="Helvetica", tamanh
     return linhas
 
 
-def _quebrar_texto(canvas_obj, texto, x, y, largura_max, fonte="Helvetica", tamanho=7):
-    """
-    Quebra um texto longo em múltiplas linhas dentro de uma largura máxima.
-    Retorna a posição Y final após escrever todas as linhas.
-    """
-    if not texto or texto == "-":
-        return y
-    
-    # Dividir o texto em palavras
-    palavras = texto.split()
-    linhas = []
-    linha_atual = ""
-    
-    for palavra in palavras:
-        # Testar se a palavra cabe na linha atual
-        teste_linha = linha_atual + (" " if linha_atual else "") + palavra
-        largura_teste = canvas_obj.stringWidth(teste_linha, fonte, tamanho)
-        
-        if largura_teste <= largura_max:
-            linha_atual = teste_linha
-        else:
-            # Se a linha atual não está vazia, adicionar às linhas e começar nova
-            if linha_atual:
-                linhas.append(linha_atual)
-            # Se a palavra sozinha é maior que a largura, quebrar ela
-            if canvas_obj.stringWidth(palavra, fonte, tamanho) > largura_max:
-                # Quebrar palavra em caracteres
-                for char in palavra:
-                    teste_char = linha_atual + char
-                    if canvas_obj.stringWidth(teste_char, fonte, tamanho) <= largura_max:
-                        linha_atual = teste_char
-                    else:
-                        if linha_atual:
-                            linhas.append(linha_atual)
-                        linha_atual = char
-            else:
-                linha_atual = palavra
-    
-    # Adicionar última linha
-    if linha_atual:
-        linhas.append(linha_atual)
-    
-    # Desenhar todas as linhas
-    y_atual = y
-    for linha in linhas:
-        canvas_obj.setFont(fonte, tamanho)
-        canvas_obj.drawString(x, y_atual, linha)
-        y_atual -= 3.5 * mm  # Espaçamento entre linhas
-    
-    return y_atual
-
-
 def _desenhar_linhas_pdf(canvas_obj, linhas, x, y, fonte="Helvetica", tamanho=7, entre_linhas=3.5 * mm):
     """Desenha linhas ja calculadas e retorna a posicao Y final."""
     y_atual = y

@@ -64,7 +64,14 @@ plataforma-reembolsos/
 ├── base/                       # Configurações e URLs do projeto
 ├── intra/                      # Aplicação principal
 │   ├── models.py               # Modelos e dados
-│   ├── views.py                # Regras e fluxos da aplicação
+│   ├── urls.py                 # Endereço de cada tela
+│   ├── views/                  # Telas, uma parte por assunto (acesso, listas, aprovação, pagamento...)
+│   ├── permissao.py            # Quem pode ver e decidir
+│   ├── situacao.py             # Situação de cada pedido
+│   ├── formulario.py           # Leitura e gravação do formulário de reembolso
+│   ├── catalogo.py             # Programas, tipos de despesa e códigos
+│   ├── emails.py               # E-mails de cada etapa
+│   ├── pedido_assinatura.py    # O que acontece depois do pagamento
 │   ├── forms.py                # Formulários e validações
 │   ├── assinaturas.py          # Assinatura no próprio sistema
 │   ├── docusign_integration.py # Integração com DocuSign
@@ -143,6 +150,14 @@ A aplicação estará disponível em:
 ```text
 http://127.0.0.1:8000/
 ```
+
+### Testes
+
+```bash
+python manage.py test
+```
+
+A cada envio, o GitHub roda os testes em SQLite e PostgreSQL, confere as migrações e procura erros e senhas no código (`.github/workflows/verificar.yml`).
 
 ### Publicação
 

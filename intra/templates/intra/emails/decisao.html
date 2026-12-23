@@ -1,0 +1,28 @@
+{% with cor=aprovado|yesno:"#27ae60,#e74c3c" borda="padding: 8px; border-bottom: 1px solid #e1e8ed;" %}<html>
+<head>
+    <meta charset="UTF-8">
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; line-height: 1.6; color: #2c3e50;">
+    <p>Olá {{ nome }},</p>
+    <div style="border: 2px solid {{ cor }}; padding: 15px; margin: 20px 0; background-color: #f5f7fa;">
+        <h2 style="color: {{ cor }}; margin: 0; text-align: center;">
+            {{ titulo }}
+        </h2>
+    </div>
+    <div style="margin: 20px 0;">
+        <h3 style="color: #34495e; border-bottom: 2px solid #e1e8ed; padding-bottom: 10px;">
+            DETALHES DA SOLICITAÇÃO:
+        </h3>
+        <table style="width: 100%; border-collapse: collapse;">
+            {% for rotulo, valor in linhas %}
+            <tr><td style="{% if forloop.last and aprovado %}padding: 8px;{% else %}{{ borda }}{% endif %}"><strong>{{ rotulo }}:</strong></td><td style="{% if forloop.last and aprovado %}padding: 8px;{% else %}{{ borda }}{% endif %}">{{ valor }}</td></tr>
+            {% endfor %}
+            {% if not aprovado %}
+            <tr><td style="padding: 8px; vertical-align: top;"><strong>Motivo da rejeição:</strong></td><td style="padding: 8px; white-space: pre-wrap; word-wrap: break-word;">{{ motivo }}</td></tr>
+            {% endif %}
+        </table>
+    </div>
+    <p>{{ fecho }}</p>
+    <p>Atenciosamente,<br>Financeiro</p>
+</body>
+</html>{% endwith %}

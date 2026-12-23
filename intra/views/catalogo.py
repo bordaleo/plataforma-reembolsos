@@ -74,6 +74,75 @@ def _proxima_ordem_programa():
     return atual + 1
 
 
+def _tipo_em_uso(tipo):
+    return ItemReembolso.objects.filter(tipo_despesa=tipo.codigo).exists()
+
+
+def _codigo_em_uso(registro):
+    return bool(registro.CODIGO) and ItemReembolso.objects.filter(cod_despesa=registro.CODIGO).exists()
+
+
+def _codigos_do_programa(nome):
+    return CentroCusto.objects.filter(PROGRAMA=nome).exclude(CODIGO__isnull=True).exclude(CODIGO__exact="")
+
+
+def _programa_em_uso(programa):
+    nome = programa.nome
+    return (
+        _codigos_do_programa(nome).exists()
+        or SolicitacaoReembolso.objects.filter(
+            Q(centro_custo=nome) | Q(centro_custo__startswith=f"{nome} - ")
+        ).exists()
+    )
+
+
+# O que os botões da tela alcançam: modelo, campo do formulário, nome na mensagem,
+# se já foi usado e o motivo de não poder excluir.
+CATALOGO = {
+    "tipo": (
+        TipoDespesa, "tipo_id", lambda t: f'Tipo de despesa "{t.nome}"',
+        _tipo_em_uso, lambda t: f'O tipo "{t.nome}" já foi usado em solicitações',
+    ),
+    "codigo": (
+        CentroCusto, "codigo_id", lambda c: f"Código {c.CODIGO or ''}",
+        _codigo_em_uso, lambda c: f"O código {c.CODIGO or ''} já foi usado em solicitações",
+    ),
+    "programa": (
+        Programa, "programa_id", lambda p: f'Programa "{p.nome}"',
+        _programa_em_uso, lambda p: f'O programa "{p.nome}" já possui códigos ou solicitações',
+    ),
+}
+
+
+def _mudar_catalogo(request):
+    """Ativa, inativa ou exclui um tipo, código ou programa."""
+    operacao, _, alvo = (request.POST.get("acao") or "").strip().partition("_")
+    if operacao not in ("toggle", "excluir") or alvo not in CATALOGO:
+        messages.error(request, "Ação inválida.")
+        return _redirect_gestao_despesas(request)
+
+    modelo, campo, nome_de, em_uso, motivo = CATALOGO[alvo]
+    registro = get_object_or_404(modelo, pk=request.POST.get(campo))
+    nome, extra = nome_de(registro), {}
+    if operacao == "toggle":
+        registro.ativo = not registro.ativo
+        registro.save(update_fields=["ativo"])
+        messages.success(request, f"{nome} {'ativado' if registro.ativo else 'inativado'}.")
+    elif em_uso(registro):
+        messages.error(
+            request, f"{motivo(registro)} e não pode ser excluído. Inative-o se quiser tirá-lo do formulário."
+        )
+    else:
+        if alvo == "programa":
+            # Linhas sem código, criadas junto com o programa.
+            CentroCusto.objects.filter(PROGRAMA=registro.nome).delete()
+        elif alvo == "codigo":
+            extra = {"programa": registro.PROGRAMA or ""}
+        registro.delete()
+        messages.success(request, f"{nome} excluído.")
+    return _redirect_gestao_despesas(request, **extra)
+
+
 @login_required
 def gestao_despesas(request):
     """Lista tipos de despesa e códigos no orçamento para o gestor administrativo."""
@@ -82,86 +151,7 @@ def gestao_despesas(request):
         return redirect("intra:home")
 
     if request.method == "POST":
-        acao = (request.POST.get("acao") or "").strip()
-
-        if acao == "toggle_tipo":
-            tipo = get_object_or_404(TipoDespesa, pk=request.POST.get("tipo_id"))
-            tipo.ativo = not tipo.ativo
-            tipo.save(update_fields=["ativo"])
-            estado = "ativado" if tipo.ativo else "inativado"
-            messages.success(request, f'Tipo de despesa "{tipo.nome}" {estado}.')
-            return _redirect_gestao_despesas(request)
-
-        if acao == "excluir_tipo":
-            tipo = get_object_or_404(TipoDespesa, pk=request.POST.get("tipo_id"))
-            usado = ItemReembolso.objects.filter(tipo_despesa=tipo.codigo).exists()
-            if usado:
-                messages.error(
-                    request,
-                    f'O tipo "{tipo.nome}" já foi usado em solicitações e não pode ser excluído. Inative-o se quiser tirá-lo do formulário.',
-                )
-                return _redirect_gestao_despesas(request)
-            nome = tipo.nome
-            tipo.delete()
-            messages.success(request, f'Tipo de despesa "{nome}" excluído.')
-            return _redirect_gestao_despesas(request)
-
-        if acao == "toggle_codigo":
-            registro = get_object_or_404(CentroCusto, pk=request.POST.get("codigo_id"))
-            registro.ativo = not registro.ativo
-            registro.save(update_fields=["ativo"])
-            estado = "ativado" if registro.ativo else "inativado"
-            messages.success(request, f"Código {registro.CODIGO} {estado}.")
-            return _redirect_gestao_despesas(request)
-
-        if acao == "excluir_codigo":
-            registro = get_object_or_404(CentroCusto, pk=request.POST.get("codigo_id"))
-            codigo = registro.CODIGO or ""
-            usado = ItemReembolso.objects.filter(cod_despesa=codigo).exists() if codigo else False
-            if usado:
-                messages.error(
-                    request,
-                    f"O código {codigo} já foi usado em solicitações e não pode ser excluído. Inative-o se quiser tirá-lo do formulário.",
-                )
-                return _redirect_gestao_despesas(request)
-            programa = registro.PROGRAMA or ""
-            registro.delete()
-            messages.success(request, f"Código {codigo} excluído.")
-            return _redirect_gestao_despesas(request, programa=programa)
-
-        if acao == "toggle_programa":
-            programa = get_object_or_404(Programa, pk=request.POST.get("programa_id"))
-            programa.ativo = not programa.ativo
-            programa.save(update_fields=["ativo"])
-            estado = "ativado" if programa.ativo else "inativado"
-            messages.success(request, f'Programa "{programa.nome}" {estado}.')
-            return _redirect_gestao_despesas(request)
-
-        if acao == "excluir_programa":
-            programa = get_object_or_404(Programa, pk=request.POST.get("programa_id"))
-            nome = programa.nome
-            tem_codigos = (
-                CentroCusto.objects.filter(PROGRAMA=nome)
-                .exclude(CODIGO__isnull=True)
-                .exclude(CODIGO__exact="")
-                .exists()
-            )
-            usado = SolicitacaoReembolso.objects.filter(
-                Q(centro_custo=nome) | Q(centro_custo__startswith=f"{nome} - ")
-            ).exists()
-            if tem_codigos or usado:
-                messages.error(
-                    request,
-                    f'O programa "{nome}" já possui códigos ou solicitações e não pode ser excluído. Inative-o se quiser tirá-lo do formulário.',
-                )
-                return _redirect_gestao_despesas(request)
-            CentroCusto.objects.filter(PROGRAMA=nome).delete()
-            programa.delete()
-            messages.success(request, f'Programa "{nome}" excluído.')
-            return _redirect_gestao_despesas(request)
-
-        messages.error(request, "Ação inválida.")
-        return _redirect_gestao_despesas(request)
+        return _mudar_catalogo(request)
 
     q_tipo = (request.GET.get("q_tipo") or "").strip()
     q_codigo = (request.GET.get("q_codigo") or request.GET.get("q") or "").strip()

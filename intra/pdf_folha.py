@@ -1,0 +1,359 @@
+"""Folha de rosto do pedido: dados, tabela de despesas, pagamento e assinaturas.
+
+A folha é desenhada de cima para baixo. `self.y` é a altura da próxima linha.
+"""
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from io import BytesIO
+
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.pdfgen import canvas
+
+from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
+from .models import CentroCusto, TipoDespesa
+from .pessoas import gestor_indicado, nome_de
+
+FATOR_REEMBOLSO_KM = Decimal("1.10")
+LARGURA, ALTURA = A4
+MARGEM = 20 * mm
+SEM_DOCUMENTO = "XXX.XXX.XXX-XX"
+
+# Nome no PDF quando o tipo não está mais cadastrado.
+ROTULOS_TIPO = {
+    "REFEICAO": "REFEIÇÃO",
+    "LOCOMACAO": "LOCOMOÇÃO",
+    "PASSAGENS": "PASSAGENS DE ÔNIBUS",
+    "PEDAGIO": "PEDÁGIO",
+    "ESTACIONAMENTO": "ESTACIONAMENTO",
+    "DESLOCAMENTO": "DESLOCAMENTO KM",
+    "OUTROS_MATERIAIS": "OUTROS",
+}
+CLASSIFICACOES = [
+    "HOSPEDAGEM", "REFEIÇÃO", "LOCOMOÇÃO", "PASSAGENS", "TELEFONIA FIXA", "TELEFONIA MÓVEL",
+    "MATERIAL ESCRITÓRIO", "TREINAMENTO", "ESTACIONAMENTO", "DESLOCAMENTO KM", "PEDÁGIO", "OUTROS",
+]
+MESES = (
+    "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+)
+
+# Tabela: título e início de cada coluna.
+COLUNAS = [
+    ("Programa:", MARGEM),
+    ("CÓD. DESP.", MARGEM + 23 * mm),
+    ("DATA", MARGEM + 65 * mm),
+    ("CLASSIF.", MARGEM + 81 * mm),
+    ("DESCRIÇÃO", MARGEM + 108 * mm),
+    ("km", MARGEM + 151 * mm),
+    ("VALOR", MARGEM + 160 * mm),
+]
+X_PROGRAMA, X_COD, X_DATA, X_CLASSIF, X_DESC, X_KM, X_VALOR = (x for _, x in COLUNAS)
+FONTE_ITEM = ("Helvetica", 5.2)
+ENTRE_LINHAS = 3 * mm
+
+
+def _formatar_valor(valor):
+    try:
+        return f"{float(valor):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    except (TypeError, ValueError):
+        return "-"
+
+
+def _formatar_km(km):
+    try:
+        v = Decimal(str(km))
+        return str(int(v)) if v == v.to_integral_value() else f"{v:.2f}".replace(".", ",")
+    except (InvalidOperation, TypeError, ValueError):
+        return "-"
+
+
+def _km_do_item(item, exige_km):
+    """Pedidos antigos não guardavam o km: nesses, ele é calculado pelo valor."""
+    if item.km is not None:
+        return item.km
+    if (item.tipo_despesa or "").strip().upper() in exige_km and item.valor is not None:
+        return (Decimal(str(item.valor)) / FATOR_REEMBOLSO_KM).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return None
+
+
+def _quebrar(c, texto, largura, fonte, tamanho):
+    """Divide o texto em linhas que cabem na coluna, partindo palavras longas."""
+    cabe = lambda t: c.stringWidth(t, fonte, tamanho) <= largura  # noqa: E731
+    linhas, atual = [], ""
+    for palavra in texto.split():
+        teste = f"{atual} {palavra}" if atual else palavra
+        if cabe(teste):
+            atual = teste
+            continue
+        if atual:
+            linhas.append(atual)
+        atual = palavra
+        if not cabe(palavra):
+            atual = ""
+            for letra in palavra:
+                if atual and not cabe(atual + letra):
+                    linhas.append(atual)
+                    atual = ""
+                atual += letra
+    if atual:
+        linhas.append(atual)
+    return linhas or ["-"]
+
+
+def _nomes_do_catalogo():
+    """Descrição de cada código, nome de cada tipo no PDF e tipos que usam km."""
+    codigos = {}
+    for codigo, descricao in CentroCusto.objects.exclude(CODIGO=None).values_list("CODIGO", "DESCRICAO"):
+        if codigo.strip() and descricao:
+            codigos.setdefault(codigo.strip(), descricao)
+    codigos["2.5"] = "DESPESAS NÃO ORÇADAS"
+    tipos, exige_km = dict(ROTULOS_TIPO), {"DESLOCAMENTO"}
+    for tipo in TipoDespesa.objects.all():
+        tipos[tipo.codigo] = (tipo.rotulo_pdf or tipo.nome or tipo.codigo).strip().upper()
+        if tipo.exige_km:
+            exige_km.add(tipo.codigo)
+    return codigos, tipos, exige_km
+
+
+class Folha:
+    def __init__(self, sol):
+        self.sol = sol
+        self.perfil = getattr(sol.user, "perfil_solicitante", None)
+        self.nome = nome_de(sol.user) or "-"
+        self.saida = BytesIO()
+        self.c = canvas.Canvas(self.saida, pagesize=A4)
+        self.y = ALTURA
+
+    def gerar(self):
+        self.cabecalho()
+        self.tabela()
+        self.pagamento()
+        self.orientacoes()
+        self.assinaturas()
+        self.c.showPage()
+        self.c.save()
+        return self.saida.getvalue()
+
+    def linha(self, texto, desce=0.0, fonte=None):
+        """Escreve na margem e desce. O tamanho da fonte continua valendo depois."""
+        if fonte:
+            self.c.setFont(*fonte)
+        self.c.drawString(MARGEM, self.y, texto)
+        self.y -= desce
+
+    # --- Cabeçalho ---
+
+    def cabecalho(self):
+        c, sol = self.c, self.sol
+        self.y = ALTURA - 15 * mm
+        self.linha("PLATAFORMA DE REEMBOLSOS", 8 * mm, ("Helvetica-Bold", 10))
+        c.setFont("Helvetica-Bold", 12)
+        titulo = f"NOTA DE DÉBITO / REEMBOLSO - N° {sol.pk:02d}/{sol.criado_em.year}"
+        c.drawString((LARGURA - c.stringWidth(titulo, "Helvetica-Bold", 12)) / 2, self.y, titulo)
+        self.y -= 15 * mm
+        self.linha("Reembolso de Despesas", 8 * mm, ("Helvetica-Bold", 11))
+        self.linha("Solicito o reembolso do valor de:", 0, ("Helvetica", 10))
+        c.setFont("Helvetica-Bold", 10)
+        x = MARGEM + c.stringWidth("Solicito o reembolso do valor de: ", "Helvetica", 10)
+        c.drawString(x, self.y, f"R$ {_formatar_valor(sol.valor_total)}")
+        self.y -= 8 * mm
+        self.linha(
+            "Referente ao reembolso de despesas relacionadas aos seguintes eventos:", 8 * mm, ("Helvetica", 9)
+        )
+        self.linha("Nota de débito para Reembolso de Despesas", 6 * mm, ("Helvetica-Bold", 10))
+
+    # --- Tabela de despesas ---
+
+    def titulos_da_tabela(self):
+        self.c.setFont("Helvetica-Bold", 6)
+        for titulo, x in COLUNAS:
+            self.c.drawString(x, self.y, titulo)
+        self.y -= 5 * mm
+        self.c.line(MARGEM, self.y, X_VALOR + 10 * mm, self.y)
+        self.y -= 3 * mm
+
+    def tabela(self):
+        self.titulos_da_tabela()
+        itens = list(self.sol.itens.all())
+        if itens:
+            self.itens(itens)
+        else:
+            self.sem_itens()
+        # Completa o espaço com traços, como no modelo impresso.
+        self.c.setFont("Helvetica", 7)
+        while self.y > 120 * mm:
+            for _, x in COLUNAS:
+                self.c.drawString(x, self.y, "-")
+            self.y -= 4 * mm
+
+    def itens(self, itens):
+        c = self.c
+        codigos, tipos, exige_km = _nomes_do_catalogo()
+        c.setFont(*FONTE_ITEM)
+        limite = 125 * mm
+        for item in itens:
+            codigo = item.cod_despesa or "-"
+            textos = [
+                (X_PROGRAMA, X_COD, self.sol.centro_custo or "-"),
+                (X_COD, X_DATA, f"{codigo} - {codigos[codigo]}" if codigo in codigos else codigo),
+                (X_CLASSIF, X_DESC, tipos.get(item.tipo_despesa, item.tipo_despesa.replace("_", " ").title())),
+                (X_DESC, X_KM, item.descricao or "-"),
+            ]
+            colunas = [(x, _quebrar(c, texto, fim - x - 3 * mm, *FONTE_ITEM)) for x, fim, texto in textos]
+            altura = max(4 * mm, max(len(linhas) for _, linhas in colunas) * ENTRE_LINHAS)
+            if self.y - altura < limite:
+                self.continuar_em_outra_pagina()
+                limite = 35 * mm
+            for x, linhas in colunas:
+                for n, texto in enumerate(linhas):
+                    c.drawString(x, self.y - n * ENTRE_LINHAS, texto)
+            c.drawString(X_DATA, self.y, f"{item.data_despesa or self.sol.criado_em:%d/%m/%Y}")
+            c.drawString(X_KM, self.y, _formatar_km(_km_do_item(item, exige_km)))
+            c.drawString(X_VALOR, self.y, _formatar_valor(item.valor))
+            self.y -= altura
+
+    def continuar_em_outra_pagina(self):
+        self.c.showPage()
+        self.y = ALTURA - 30 * mm
+        self.linha("Reembolso - itens (continuação)", 6 * mm, ("Helvetica-Bold", 8))
+        self.titulos_da_tabela()
+        self.c.setFont(*FONTE_ITEM)
+
+    def sem_itens(self):
+        c, programa, largura = self.c, self.sol.centro_custo or "-", X_COD - X_PROGRAMA - 5 * mm
+        c.setFont("Helvetica", 7)
+        if c.stringWidth(programa, "Helvetica", 7) > largura:
+            while programa and c.stringWidth(programa + "...", "Helvetica", 7) > largura:
+                programa = programa[:-1]
+            programa += "..."
+        valores = [programa, "-", f"{self.sol.criado_em:%d/%m/%Y}", "-", "-", "-", _formatar_valor(self.sol.valor_total)]
+        for (_, x), valor in zip(COLUNAS, valores):
+            c.drawString(x, self.y, valor)
+        self.y -= 4 * mm
+
+    # --- Dados para o depósito ---
+
+    def pagamento(self):
+        perfil = self.perfil
+        self.y -= 10 * mm
+        self.linha(
+            "Solicito providenciar depósito em minha conta corrente, conforme dados abaixo:",
+            8 * mm,
+            ("Helvetica", 10),
+        )
+        self.cnpj = ""
+        self.empresa = bool(perfil and (perfil.tipo_pessoa or "").strip() == "PJ")
+        if self.empresa:
+            self.cnpj = (perfil.cnpj or "").strip()
+            self.linha(f"Razão Social: {self.nome}", 5 * mm, ("Helvetica", 9))
+            self.linha(f"CNPJ: {self.cnpj or '-'}", 5 * mm)
+        else:
+            self.linha(f"Nome: {self.nome}", 5 * mm, ("Helvetica", 9))
+
+        for n, texto in enumerate(self.dados_de_pagamento()):
+            if n:
+                self.y -= 5 * mm
+            self.linha(texto)
+        self.y -= 10 * mm
+
+    def dados_de_pagamento(self):
+        sol, perfil, email = self.sol, self.perfil, self.sol.user.email or "-"
+        if sol.forma_pagamento == "PIX":
+            return [
+                f"PIX: {sol.pix_chave or email}",
+                *self.documento(sol.pix_cpf),
+                f"Banco: {sol.pix_banco or '-'}",
+            ]
+        if sol.forma_pagamento == "TRANSFERENCIA":
+            linhas = [
+                f"PIX: {(perfil and perfil.chave_pix) or email}",
+                *self.documento(sol.transf_cpf),
+                f"Banco: {sol.transf_banco or '-'}",
+            ]
+            if sol.transf_banco == "Carteira Digital":
+                if sol.transf_conta_numero:
+                    linhas.append(f"Chave (E-mail, CPF ou Telefone): {sol.transf_conta_numero}")
+                return linhas
+            if sol.transf_agencia:
+                linhas.append(f"Agência: {sol.transf_agencia}")
+            if sol.transf_conta_tipo:
+                tipo = "Conta Corrente" if sol.transf_conta_tipo == "CORRENTE" else "Poupança"
+                linhas.append(f"Tipo de Conta: {tipo}")
+            if sol.transf_conta_numero:
+                linhas.append(f"Conta: {sol.transf_conta_numero}")
+            return linhas
+        # Pedido antigo, sem forma de pagamento: usa o cadastro.
+        if not perfil:
+            return ["PIX: -", f"CPF/CNPJ: {SEM_DOCUMENTO}", "Banco: YYYY", "Agência: XXXX-X", "Conta: XXXXX-X"]
+        return [
+            f"PIX: {perfil.chave_pix or email}",
+            *self.documento(perfil.cpf_pix if perfil.forma_pagamento == "PIX" else perfil.cpf_transferencia),
+            f"Banco: {perfil.banco or 'YYYY'}",
+            f"Agência: {perfil.agencia or 'XXXX-X'}",
+            f"Conta: {perfil.conta_numero or 'XXXXX-X'}",
+        ]
+
+    def documento(self, doc):
+        """Documento de quem recebe. Não repete o CNPJ que já apareceu acima."""
+        doc = (doc or "").strip() or SEM_DOCUMENTO
+        digitos = lambda texto: "".join(ch for ch in texto if ch.isdigit())  # noqa: E731
+        if self.empresa and digitos(self.cnpj) and digitos(doc) == digitos(self.cnpj):
+            return []
+        return [f"CPF/CNPJ: {doc}"]
+
+    # --- Rodapé ---
+
+    def orientacoes(self):
+        c, x_fator = self.c, MARGEM + 110 * mm
+        self.y = max(self.y, 60 * mm)
+        self.linha("ORIENTAÇÕES", 5 * mm, ("Helvetica-Bold", 8))
+        self.linha("CLASSIFICAÇÃO:", 4 * mm, ("Helvetica-Bold", 7))
+
+        c.setFont("Helvetica-Bold", 7)
+        c.drawString(x_fator, self.y, "FATOR MULTIPLICADOR:")
+        c.setFont("Helvetica", 6)
+        c.drawString(x_fator, self.y - 4 * mm, "PARA REEMBOLSO DE KM:")
+        fim_do_fator = self.y - 4 * mm - 3.5 * mm
+        c.drawString(x_fator, fim_do_fator, "MULTIPLICAR POR R$ 1,10")
+
+        c.setFont("Helvetica", 6)
+        for i, nome in enumerate(CLASSIFICACOES):
+            if i and i % 3 == 0:
+                self.y -= 3 * mm
+            c.drawString(MARGEM + (i % 3) * 35 * mm, self.y, nome)
+        self.y = max(min(self.y, fim_do_fator) - 40 * mm, 20 * mm)
+
+    def assinaturas(self):
+        c, data, x_gestor = self.c, self.sol.criado_em, MARGEM + 70 * mm
+        c.setFont("Helvetica", 9)
+        c.drawRightString(
+            LARGURA - 15 * mm, self.y - 10 * mm,
+            f"São Paulo, {data.day} de {MESES[data.month - 1]} de {data.year}",
+        )
+        self.espaco_para_assinar(MARGEM, DOCUSIGN_ANCHOR_SOLICITANTE, self.nome)
+        _, gestor = gestor_indicado(self.sol)
+        if gestor:
+            self.espaco_para_assinar(x_gestor, DOCUSIGN_ANCHOR_GESTOR, gestor)
+            return
+        # Sem gestor não vai a marca do DocuSign, que ficaria sem ninguém para assinar.
+        c.line(x_gestor, self.y + 5 * mm, x_gestor + 50 * mm, self.y + 5 * mm)
+        c.setFont("Helvetica", 8)
+        c.setFillColorRGB(0.45, 0.45, 0.45)
+        c.drawString(x_gestor, self.y, "Aprovador (segunda assinatura): não informado")
+        c.setFillColorRGB(0, 0, 0)
+
+    def espaco_para_assinar(self, x, marca, nome):
+        """Linha, nome e a marca invisível que diz ao DocuSign onde assinar."""
+        c, y_linha = self.c, self.y + 5 * mm
+        c.line(x, y_linha, x + 50 * mm, y_linha)
+        c.saveState()
+        c.setFillColorRGB(1, 1, 1)
+        c.setFont("Helvetica", 1)
+        c.drawString(x, y_linha, marca)
+        c.restoreState()
+        c.setFont("Helvetica", 9)
+        c.drawString(x, self.y, f"Assinatura — {nome}")
+
+
+def gerar_folha(sol):
+    return Folha(sol).gerar()

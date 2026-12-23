@@ -1,0 +1,71 @@
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase
+
+from intra.models import (
+    ItemReembolso,
+    PerfilSolicitante,
+    RegraUsuario,
+    SolicitacaoReembolso,
+)
+
+User = get_user_model()
+S = SolicitacaoReembolso
+SENHA = "senha-de-teste-9"
+
+
+class BaseReembolso(TestCase):
+    """Uma pessoa de cada papel e uma solicitação do Dono indicada à Chefe."""
+
+    def setUp(self):
+        cache.clear()
+        self.dono = self.pessoa("dono")
+        self.chefe = self.pessoa("chefe", RegraUsuario.ROLE_GESTOR)
+        self.outro_gestor = self.pessoa("outro", RegraUsuario.ROLE_GESTOR)
+        self.colega = self.pessoa("colega")
+        self.financeiro = self.pessoa(
+            "financeiro", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
+        )
+
+    def pessoa(self, nome, papel=None):
+        user = User.objects.create_user(nome, f"{nome}@example.test", SENHA)
+        PerfilSolicitante.objects.create(
+            user=user,
+            nome_solicitante=nome.title(),
+            forma_pagamento="PIX",
+            chave_pix="chave",
+            banco_pix="Banco",
+            cpf_pix="000",
+        )
+        if papel:
+            RegraUsuario.objects.create(user=user, role=papel)
+        return user
+
+    def solicitacao(self, **campos):
+        dados = {
+            "user": self.dono,
+            "cod_despesa": "1",
+            "valor_total": 10,
+            "forma_pagamento": "PIX",
+            "pix_chave": "PIX-SECRETA",
+            "nome_gestor": self.chefe.email,
+        }
+        dados.update(campos)
+        sol = S.objects.create(**dados)
+        ItemReembolso.objects.create(
+            solicitacao=sol, tipo_despesa="X", descricao="recibo", valor=10
+        )
+        return sol
+
+    def aprovada(self, **campos):
+        dados = {
+            "status_gestor": S.STATUS_APROVADO,
+            "status_gestor_admin": S.STATUS_APROVADO,
+            "status": S.STATUS_AGUARDANDO_PAGAMENTO,
+        }
+        dados.update(campos)
+        return self.solicitacao(**dados)
+
+    def entrar(self, user):
+        self.client.force_login(user)
+        return self.client

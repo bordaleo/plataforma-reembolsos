@@ -114,7 +114,7 @@
 <body>
     <div class="box">
         <h1>Não sabe ou Esqueceu seu acesso?</h1>
-        <p>Informe seu e-mail. Enviaremos um link para redefinir sua senha.</p>
+        <p>Informe seu e-mail. Enviaremos um link para você criar ou redefinir sua senha.</p>
         {% if messages %}
         <ul class="messages">
             {% for message in messages %}
@@ -123,7 +123,7 @@
         </ul>
         {% endif %}
         {% if enviado %}
-        <p class="success-msg">Verifique seu e-mail. Você receberá sua senha de acesso. Se era seu primeiro acesso, a conta foi criada; se já estava cadastrado, a senha foi alterada.</p>
+        <p class="success-msg">Verifique seu e-mail, inclusive a caixa de spam. Enviamos as instruções de acesso. Sua senha atual continua valendo até você criar outra pelo link.</p>
         <div class="links">
             <a href="{% url 'intra:login' %}">Voltar ao login</a>
         </div>

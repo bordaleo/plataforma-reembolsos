@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 from pathlib import Path
+from urllib.parse import urlsplit
 import os
 
 import dj_database_url
@@ -29,13 +30,29 @@ SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "django-insecure-local-developm
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get("DJANGO_DEBUG", "True").lower() == "true"
 
-ALLOWED_HOSTS = ["*"]
 
 # POST em HTTPS (Render, etc.): informe a URL pública com esquema, separada por vírgula se houver mais de uma.
 # Ex.: DJANGO_CSRF_TRUSTED_ORIGINS=https://sua-app.onrender.com
 _origins = os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").strip()
 if _origins:
     CSRF_TRUSTED_ORIGINS = [o.strip() for o in _origins.split(",") if o.strip()]
+
+# Endereços em que o sistema responde. Os links enviados por e-mail usam este endereço,
+# então "*" permitiria gerar link de senha apontando para um site falso.
+# Sem DJANGO_ALLOWED_HOSTS, vale o que está em DJANGO_CSRF_TRUSTED_ORIGINS, o endereço
+# que o Render informa e a máquina local.
+ALLOWED_HOSTS = [
+    h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()
+]
+if not ALLOWED_HOSTS:
+    ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
+    ALLOWED_HOSTS += [
+        urlsplit(o.strip()).netloc.split(":")[0].replace("*.", ".")
+        for o in _origins.split(",")
+        if o.strip()
+    ]
+    if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
+        ALLOWED_HOSTS.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
 
 
 # Application definition
@@ -205,6 +222,9 @@ CACHES = {
 LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = "/login/"
+
+# Validade do link para definir a senha: 24 horas
+PASSWORD_RESET_TIMEOUT = 60 * 60 * 24
 
 # Autenticação por e-mail
 AUTHENTICATION_BACKENDS = [

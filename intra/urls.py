@@ -10,7 +10,6 @@ urlpatterns = [
     path("aprovar-reembolsos/", views.aprovar_reembolsos, name="aprovar_reembolsos"),
     path("ultimos-reembolsos/", views.ultimos_reembolsos, name="ultimos_reembolsos"),
     path("ultimos-reembolsos-gestor/", views.ultimos_reembolsos_gestor, name="ultimos_reembolsos_gestor"),
-    path("reembolso/<int:pk>/concluir/", views.concluir_reembolso, name="concluir_reembolso"),
     path("dashboard/", views.dashboard_gestor, name="dashboard_gestor"),
     path("dashboard/export-pptx/", views.dashboard_export_pptx, name="dashboard_export_pptx"),
     path("dashboard/export-excel/", views.dashboard_export_excel, name="dashboard_export_excel"),

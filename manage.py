@@ -6,6 +6,9 @@ import sys
 
 def main():
     """Run administrative tasks."""
+    if sys.argv[1:2] == ["test"]:
+        # Testes nunca usam o banco ou as chaves do ambiente.
+        os.environ["DJANGO_SETTINGS_MODULE"] = "base.settings_teste"
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "base.settings")
     try:
         from django.core.management import execute_from_command_line

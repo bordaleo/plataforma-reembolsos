@@ -3,6 +3,7 @@ from django.http import HttpResponse, JsonResponse
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import get_user_model
+from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth.views import PasswordResetConfirmView
 from django.core.mail import send_mail, EmailMultiAlternatives
 from django.core.validators import validate_email
@@ -12,7 +13,9 @@ from django.urls import reverse
 from django.contrib import messages
 from django.utils import timezone
 from django.utils.timezone import localtime
-from django.utils.crypto import get_random_string
+from django.utils.encoding import force_bytes
+from django.utils.http import url_has_allowed_host_and_scheme, urlsafe_base64_encode
+from django.db import transaction
 from django.db.models import Sum, Count, Q, Max
 from django.db.models.functions import TruncMonth
 from django.core.paginator import Paginator, EmptyPage, InvalidPage
@@ -44,6 +47,7 @@ from .forms import (
 )
 from .models import PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, ItemReembolso, CentroCusto, HistoricoReembolso, TipoDespesa, Programa
 from .pdf_reembolso import gerar_pdf
+from .permissao import pode_decidir_como_gestor, pode_ver_solicitacao
 from .docusign_integration import (
     enviar_documento_para_assinatura,
     baixar_pdf_assinado,
@@ -93,11 +97,6 @@ def _is_gestor_simples(user):
         user.is_authenticated
         and user.regras_usuario.filter(role=RegraUsuario.ROLE_GESTOR).exists()
     )
-
-
-def _is_gestor_ou_gestor_admin(user):
-    """Usuário com regra Gestor ou Gestor Administrativo."""
-    return _is_gestor_simples(user) or _is_gestor(user)
 
 
 def _get_status_assinatura_docusign(solicitacao, use_cache=True):
@@ -1643,8 +1642,7 @@ def login_view(request):
         user = authenticate(request, email=email, password=password)
         if user is not None:
             login(request, user)
-            next_url = request.GET.get("next") or settings.LOGIN_REDIRECT_URL
-            return redirect(next_url)
+            return redirect(_safe_next_url(request.GET.get("next"), default_name="intra:home"))
         messages.error(request, "E-mail ou senha incorretos.")
     return render(request, "intra/login.html", {"form": form})
 
@@ -1654,79 +1652,93 @@ def logout_view(request):
     return redirect(settings.LOGOUT_REDIRECT_URL)
 
 
-def _gerar_senha():
-    """Senha aleatória legível (12 caracteres, sem ambíguos 0/O, 1/l)."""
-    return get_random_string(12, "abcdefghjkmnpqrstuvwxyz23456789ABCDEFGHJKMNPQRSTUVWXYZ")
+def _url_publica(request, path):
+    """Endereço completo para e-mails e retornos externos, em HTTPS mesmo atrás do proxy."""
+    url = request.build_absolute_uri(path)
+    if url.startswith("https://"):
+        return url
+    for origin in getattr(settings, "CSRF_TRUSTED_ORIGINS", []) or []:
+        origin = (origin or "").rstrip("/")
+        if origin.startswith("https://") and "*" not in origin:
+            return origin + path
+    return url
+
+
+def _enviar_email_acesso(request, user, primeiro_acesso):
+    """Envia o link de uso único para definir a senha. A senha atual continua valendo."""
+    if _is_gestor(user):
+        assunto = "Plataforma de Reembolsos - Pedido de nova senha"
+        texto = (
+            "Olá,\n\n"
+            "Recebemos um pedido de nova senha para esta conta. A senha de Gestor "
+            "Administrativo é definida somente no painel administrativo: "
+            "entre em contato com o administrador.\n\n"
+            "Se não foi você quem pediu, ignore esta mensagem. Sua senha não mudou."
+        )
+    else:
+        link = _url_publica(
+            request,
+            reverse(
+                "intra:redefinir_senha",
+                args=[
+                    urlsafe_base64_encode(force_bytes(user.pk)),
+                    default_token_generator.make_token(user),
+                ],
+            ),
+        )
+        validade = settings.PASSWORD_RESET_TIMEOUT // 3600
+        if primeiro_acesso:
+            assunto = "Acesso à Plataforma de Reembolsos - Crie sua senha"
+            abertura = "Seu acesso à Plataforma de Reembolsos foi criado."
+            aviso = "Se não foi você quem pediu, ignore esta mensagem."
+        else:
+            assunto = "Plataforma de Reembolsos - Redefinir senha"
+            abertura = "Recebemos um pedido para redefinir sua senha."
+            aviso = "Se não foi você quem pediu, ignore esta mensagem. Sua senha não mudou."
+        texto = (
+            f"Olá,\n\n{abertura}\n\n"
+            f"Defina sua senha neste link:\n{link}\n\n"
+            f"O link vale por {validade} horas e só pode ser usado uma vez.\n\n{aviso}"
+        )
+    send_mail(
+        subject=assunto,
+        message=texto,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[user.email],
+        fail_silently=False,
+    )
 
 
 def esqueceu_acesso_view(request):
+    """Primeiro acesso ou senha esquecida: manda um link, com a mesma resposta para todos."""
     form = EsqueceuAcessoForm(request.POST or None)
     enviado = False
     if form.is_valid():
         email = form.cleaned_data["email"].strip().lower()
-        nova_senha = _gerar_senha()
-        login_url = request.build_absolute_uri(reverse("intra:login"))
-
-        try:
-            user = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
-            user = None
-
-        if user and _is_gestor(user):
-            messages.info(
-                request,
-                "Para usuários Gestor Administrativo, a senha é definida exclusivamente no painel administrativo. Entre em contato com o administrador.",
-            )
-        elif user is None:
-            # Primeiro acesso: cria usuário e envia senha
-            username = email[:150] if len(email) > 150 else email
-            user = User.objects.create_user(
-                username=username,
-                email=email,
-                password=nova_senha,
-            )
+        user = User.objects.filter(email__iexact=email).order_by("-is_active", "pk").first()
+        primeiro_acesso = user is None
+        if primeiro_acesso:
+            user = User.objects.create_user(username=email[:150], email=email)
             PerfilSolicitante.objects.get_or_create(user=user)
-            send_mail(
-                subject="Acesso à Plataforma de Reembolsos - Senha de acesso",
-                message=(
-                    f"Olá,\n\n"
-                    f"Seu acesso à Plataforma de Reembolsos foi criado.\n\n"
-                    f"E-mail: {email}\n"
-                    f"Senha: {nova_senha}\n\n"
-                    f"Faça login em: {login_url}\n\n"
-                    f"Recomendamos alterar sua senha após o primeiro acesso."
-                ),
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[email],
-                fail_silently=False,
-            )
+        try:
+            if user.is_active:
+                _enviar_email_acesso(
+                    request, user, primeiro_acesso or not user.has_usable_password()
+                )
             enviado = True
-        else:
-            # Usuário já existe: altera senha e envia a nova
-            user.set_password(nova_senha)
-            user.save(update_fields=["password"])
-            send_mail(
-                subject="Plataforma de Reembolsos - Nova senha de acesso",
-                message=(
-                    f"Olá,\n\n"
-                    f"Você já estava cadastrado na Plataforma de Reembolsos. "
-                    f"Sua senha foi alterada conforme solicitado.\n\n"
-                    f"E-mail: {email}\n"
-                    f"Nova senha: {nova_senha}\n\n"
-                    f"Faça login em: {login_url}\n\n"
-                    f"Se não foi você quem solicitou, entre em contato com o suporte."
-                ),
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[email],
-                fail_silently=False,
+        except Exception:
+            logger.exception("Falha ao enviar e-mail de acesso (usuário #%s)", user.pk)
+            messages.error(
+                request,
+                "Não foi possível enviar o e-mail agora. Tente novamente em alguns minutos.",
             )
-            enviado = True
 
     return render(
         request,
         "intra/esqueceu_acesso.html",
         {"form": form, "enviado": enviado},
     )
+
 
 
 class RedefinirSenhaConfirmView(PasswordResetConfirmView):
@@ -1803,8 +1815,8 @@ def completar_cadastro_view(request):
             RegraUsuario.objects.get_or_create(user=request.user, role=RegraUsuario.ROLE_GESTOR)
 
         messages.success(request, "Cadastro concluído. Você já pode usar a Plataforma de Reembolsos.")
-        next_url = request.POST.get("next") or request.GET.get("next") or reverse("intra:home")
-        return redirect(next_url)
+        next_url = request.POST.get("next") or request.GET.get("next")
+        return redirect(_safe_next_url(next_url, default_name="intra:home"))
     return render(request, "intra/completar_cadastro.html", {"form": form})
 
 
@@ -2123,7 +2135,7 @@ def reembolso_pdf(request, pk):
     """Gera PDF da solicitação de reembolso (solicitante, gestor ou gestor administrativo).
     Se houver envelope_id do DocuSign, retorna o PDF assinado."""
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
-    if sol.user_id != request.user.id and not _is_gestor_ou_gestor_admin(request.user):
+    if not pode_ver_solicitacao(request.user, sol):
         return HttpResponse("Não autorizado.", status=403)
     if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return HttpResponse("Rascunhos não possuem PDF.", status=404)
@@ -2152,40 +2164,9 @@ def reembolso_pdf(request, pk):
 def reembolso_detalhe_gestor_json(request, pk):
     """Retorna dados completos da solicitação de reembolso em JSON (para gestor visualizar)."""
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
-    is_gestor_simples = _is_gestor_simples(request.user)
+    if not pode_ver_solicitacao(request.user, sol):
+        return JsonResponse({"error": "Você não tem acesso a esta solicitação."}, status=403)
     is_gestor_admin = _is_gestor(request.user)
-    
-    # Verificar se o usuário é o solicitante
-    is_solicitante = sol.user_id == request.user.id
-    
-    # Permitir acesso se for gestor admin, gestor simples (com permissão) ou solicitante
-    if not is_gestor_simples and not is_gestor_admin and not is_solicitante:
-        return JsonResponse({"error": "Acesso restrito a Gestores, Gestores Administrativos ou ao Solicitante."}, status=403)
-    
-    # Verificar se o usuário tem permissão para ver esta solicitação
-    if is_gestor_simples and not is_solicitante:
-        # Gestor só pode ver solicitações onde ele é o gestor indicado (via nome_gestor da solicitação)
-        nome_gestor_solicitacao = (sol.nome_gestor or "").strip()
-        if not nome_gestor_solicitacao:
-            return JsonResponse({"error": "Esta solicitação não possui gestor indicado."}, status=403)
-        
-        # Buscar nome completo do usuário logado
-        partes_nome = []
-        if request.user.first_name:
-            partes_nome.append(request.user.first_name.strip())
-        if request.user.last_name:
-            partes_nome.append(request.user.last_name.strip())
-        nome_completo_usuario = " ".join(partes_nome).strip()
-        
-        # Verificar correspondência
-        corresponde = False
-        if nome_completo_usuario and nome_gestor_solicitacao.lower() == nome_completo_usuario.lower():
-            corresponde = True
-        elif request.user.email and nome_gestor_solicitacao.lower() == request.user.email.lower():
-            corresponde = True
-        
-        if not corresponde:
-            return JsonResponse({"error": "Você não é o gestor indicado nesta solicitação."}, status=403)
     tipos_labels = _tipos_despesa_labels()
     criado_em_brasilia = localtime(sol.criado_em) if sol.criado_em else None
     
@@ -2399,11 +2380,8 @@ def reembolso_detalhe_gestor_json(request, pk):
 def reembolso_anexos_json(request, pk):
     """Retorna anexos da solicitação de reembolso em JSON (para gestor visualizar)."""
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
-    is_gestor_simples = _is_gestor_simples(request.user)
-    is_gestor_admin = _is_gestor(request.user)
-    
-    if not is_gestor_simples and not is_gestor_admin:
-        return JsonResponse({"error": "Acesso restrito a Gestores ou Gestores Administrativos."}, status=403)
+    if not pode_ver_solicitacao(request.user, sol):
+        return JsonResponse({"error": "Você não tem acesso a esta solicitação."}, status=403)
     tipos_labels = _tipos_despesa_labels()
     anexos = []
     for item in sol.itens.all():
@@ -2566,7 +2544,8 @@ def aprovar_reembolsos(request):
         if request.user.email:
             filtros_gestor |= Q(nome_gestor__iexact=request.user.email)
         
-        solicitacoes = solicitacoes.filter(filtros_gestor)
+        # Ninguém aprova o próprio pedido como gestor
+        solicitacoes = solicitacoes.filter(filtros_gestor).exclude(user=request.user)
     else:
         # Gestor Administrativo vê solicitações aprovadas pelo gestor que ainda não foram aprovadas/rejeitadas por ele
         # E também solicitações aprovadas por ele que estão aguardando pagamento (sem data programada)
@@ -2725,7 +2704,8 @@ def reembolso_decidir_lote(request):
             filtros_gestor |= Q(nome_gestor__iexact=nome_completo_usuario)
         if request.user.email:
             filtros_gestor |= Q(nome_gestor__iexact=request.user.email)
-        solicitacoes_qs = solicitacoes_qs.filter(filtros_gestor)
+        # Ninguém aprova o próprio pedido como gestor
+        solicitacoes_qs = solicitacoes_qs.filter(filtros_gestor).exclude(user=request.user)
     else:
         solicitacoes_qs = SolicitacaoReembolso.objects.filter(
             status_gestor=SolicitacaoReembolso.STATUS_APROVADO,
@@ -2942,29 +2922,10 @@ def reembolso_decidir(request, pk):
         if sol.status_gestor != SolicitacaoReembolso.STATUS_PENDENTE:
             messages.warning(request, "Esta solicitação já foi processada pelo gestor.")
             return redirect("intra:aprovar_reembolsos")
-        # Verificar se o gestor é realmente o gestor indicado na solicitação
-        # Buscar nome completo do usuário logado
-        partes_nome = []
-        if request.user.first_name:
-            partes_nome.append(request.user.first_name.strip())
-        if request.user.last_name:
-            partes_nome.append(request.user.last_name.strip())
-        nome_completo_usuario = " ".join(partes_nome).strip()
-        
-        # Verificar se o nome_gestor da solicitação corresponde ao nome completo ou email do usuário logado
-        nome_gestor_solicitacao = (sol.nome_gestor or "").strip()
-        if not nome_gestor_solicitacao:
-            messages.error(request, "Esta solicitação não possui gestor indicado.")
+        if sol.user_id == request.user.pk:
+            messages.error(request, "Você não pode aprovar o próprio pedido.")
             return redirect("intra:aprovar_reembolsos")
-        
-        # Verificar correspondência
-        corresponde = False
-        if nome_completo_usuario and nome_gestor_solicitacao.lower() == nome_completo_usuario.lower():
-            corresponde = True
-        elif request.user.email and nome_gestor_solicitacao.lower() == request.user.email.lower():
-            corresponde = True
-        
-        if not corresponde:
+        if not pode_decidir_como_gestor(request.user, sol):
             messages.error(request, "Você não é o gestor indicado nesta solicitação.")
             return redirect("intra:aprovar_reembolsos")
     else:
@@ -3079,11 +3040,7 @@ def reembolso_marcar_pago(request, pk):
     # Verificar se pode marcar como pago (deve estar aprovado pelo gestor admin e não estar pago)
     if sol.status_gestor_admin != SolicitacaoReembolso.STATUS_APROVADO or sol.pago:
         messages.error(request, "Esta solicitação não pode ser marcada como paga.")
-        # Redirecionar de volta para a página de origem ou ultimos_reembolsos
-        next_url = request.GET.get('next') or request.META.get('HTTP_REFERER', '')
-        if 'ultimos-reembolsos' in next_url or not next_url:
-            return redirect("intra:ultimos_reembolsos")
-        return redirect(next_url)
+        return _voltar_para_origem(request)
     
     if request.method == "POST":
         # Marcar como pago
@@ -3109,11 +3066,7 @@ def reembolso_marcar_pago(request, pk):
                 f"Solicitação marcada como paga, mas o envio ao DocuSign falhou: {extra}",
             )
         
-        # Redirecionar de volta para a página de origem ou ultimos_reembolsos
-        next_url = request.GET.get('next') or request.META.get('HTTP_REFERER', '')
-        if 'ultimos-reembolsos' in next_url or not next_url:
-            return redirect("intra:ultimos_reembolsos")
-        return redirect(next_url)
+        return _voltar_para_origem(request)
     
     # Se não for POST, redirecionar
     return redirect("intra:ultimos_reembolsos")
@@ -3149,18 +3102,6 @@ def reembolso_enviar_docusign(request, pk):
     return redirect("intra:ultimos_reembolsos")
 
 
-def _docusign_return_url(request, path):
-    """DocuSign exige HTTPS no returnUrl; em produção usa CSRF_TRUSTED_ORIGINS se a request for HTTP."""
-    retorno = request.build_absolute_uri(path)
-    if retorno.startswith("https://"):
-        return retorno
-    for origin in getattr(settings, "CSRF_TRUSTED_ORIGINS", []) or []:
-        origin = (origin or "").rstrip("/")
-        if origin.startswith("https://"):
-            return origin + path
-    return retorno
-
-
 @login_required
 def reembolso_assinar(request, pk):
     """Abre a tela de assinatura do DocuSign para o usuário que está na vez."""
@@ -3174,7 +3115,7 @@ def reembolso_assinar(request, pk):
         url = criar_url_assinatura(
             sol.envelope_id_docusign,
             email,
-            _docusign_return_url(request, voltar),
+            _url_publica(request, voltar),
         )
     except Exception as e:
         logger.warning("Falha ao abrir assinatura da solicitação #%s: %s", pk, e)
@@ -3222,8 +3163,13 @@ def reembolso_programar_pagamento(request, pk):
     if not _is_gestor(request.user):
         return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
     
+    if request.method != "POST":
+        # Abrir o endereço não aprova nem avisa ninguém.
+        return redirect("intra:aprovar_reembolsos")
+
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
     
+    aprovou_agora = False
     # Se ainda não foi aprovado pelo gestor admin, aprovar primeiro
     if sol.status_gestor_admin != SolicitacaoReembolso.STATUS_APROVADO:
         # Verificar se pode aprovar (deve estar aprovado pelo gestor)
@@ -3234,134 +3180,129 @@ def reembolso_programar_pagamento(request, pk):
             messages.error(request, "Esta solicitação já foi processada pelo gestor administrativo.")
             return redirect("intra:aprovar_reembolsos")
         
-        # Aprovar pelo gestor admin
+        # Aprovar pelo gestor admin (só vale depois de validar o pedido e salvar)
+        aprovou_agora = True
         sol.status_gestor_admin = SolicitacaoReembolso.STATUS_APROVADO
         sol.aprovado_por_gestor_admin = request.user
         sol.aprovado_em_gestor_admin = timezone.now()
         sol.motivo_rejeicao_gestor_admin = ""
-        # Enviar e-mail ao solicitante e ao gestor informando aprovação
-        _enviar_email_aprovacao_final(sol, aprovado=True)
     
     # Verificar se já está pago
     if sol.pago:
         messages.error(request, "Esta solicitação já foi paga.")
         return redirect("intra:aprovar_reembolsos")
     
-    if request.method == "POST":
-        data_pagamento = request.POST.get("data_pagamento", "").strip()
-        marcar_como_pago = request.POST.get("marcar_como_pago", "") == "on"
-        
-        if marcar_como_pago:
-            # Marcar como pago imediatamente (mesma lógica de reembolso_marcar_pago)
-            sol.pago = True
-            sol.pago_em = timezone.now()
-            sol.status = SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS
-            sol.data_pagamento_programada = None
-            sol.save()
-            
-            tag, extra = _enviar_docusign_para_solicitacao(sol)
-            if tag == "ok":
-                messages.success(
-                    request,
-                    "Solicitação marcada como paga. Documento enviado para assinatura no DocuSign.",
-                )
-            elif tag == "skipped":
-                messages.info(
-                    request,
-                    "Solicitação marcada como paga. Já havia registro de envio ao DocuSign.",
-                )
-            else:
-                messages.warning(
-                    request,
-                    f"Solicitação marcada como paga, mas o envio ao DocuSign falhou: {extra}",
-                )
-        elif data_pagamento:
-            # Programar data de pagamento
-            try:
-                from datetime import datetime, date
-                data_obj = datetime.strptime(data_pagamento, '%Y-%m-%d').date()
-                hoje = date.today()
-                
-                # Capturar data anterior ANTES de alterar
-                data_anterior = sol.data_pagamento_programada
-                
-                sol.data_pagamento_programada = data_obj
-                
-                # Se a data programada for hoje ou já passou, processar imediatamente
-                if data_obj <= hoje:
-                    # Processar como pago imediatamente
-                    sol.pago = True
-                    sol.pago_em = timezone.now()
-                    sol.status = SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS
-                    sol.data_pagamento_programada = None  # Limpar data programada após processar
-                    sol.save()
-                    
-                    tag, extra = _enviar_docusign_para_solicitacao(sol)
-                    if tag == "ok":
-                        logger.info(
-                            "Pagamento programado imediato: solicitação #%s enviada ao DocuSign.",
-                            sol.pk,
-                        )
-                        messages.success(
-                            request,
-                            f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
-                            "Como a data é hoje ou já passou, a solicitação foi marcada como paga e enviada para assinatura no DocuSign.",
-                        )
-                    elif tag == "skipped":
-                        messages.info(
-                            request,
-                            f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
-                            "Solicitação marcada como paga; já havia envio ao DocuSign registrado.",
-                        )
-                    else:
-                        logger.error(
-                            "DocuSign falhou (pagamento imediato, solicitação #%s): %s",
-                            sol.pk,
-                            extra,
-                        )
-                        messages.warning(
-                            request,
-                            f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
-                            f"Solicitação marcada como paga, mas o envio ao DocuSign falhou: {extra}",
-                        )
-                else:
-                    # Data futura - programar e definir status como PAGAMENTO_AGENDADO
-                    sol.status = SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO
-                    sol.save()
-                    
-                    # Registrar no histórico se houve alteração de data
-                    if data_anterior and data_anterior != data_obj:
-                        HistoricoReembolso.objects.create(
-                            solicitacao=sol,
-                            usuario=request.user,
-                            acao="ALTERACAO_DATA_PAGAMENTO",
-                            descricao=f"Data de pagamento alterada de {data_anterior.strftime('%d/%m/%Y')} para {data_obj.strftime('%d/%m/%Y')}"
-                        )
-                    elif not data_anterior:
-                        # Primeira vez programando
-                        HistoricoReembolso.objects.create(
-                            solicitacao=sol,
-                            usuario=request.user,
-                            acao="PROGRAMACAO_PAGAMENTO",
-                            descricao=f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}"
-                        )
-                    
-                    messages.success(request, f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}.")
-            except ValueError:
-                messages.error(request, "Data de pagamento inválida.")
-        else:
-            messages.error(request, "Por favor, informe uma data de pagamento ou marque como pago.")
-        
-        # Verificar se veio da página de últimos reembolsos
-        next_url = request.GET.get('next') or request.META.get('HTTP_REFERER', '')
-        if next_url:
-            if '/ultimos-reembolsos-gestor/' in next_url:
-                return redirect("intra:ultimos_reembolsos_gestor")
-            elif '/ultimos-reembolsos/' in next_url:
-                return redirect("intra:ultimos_reembolsos")
-        return redirect("intra:aprovar_reembolsos")
+    data_pagamento = request.POST.get("data_pagamento", "").strip()
+    marcar_como_pago = request.POST.get("marcar_como_pago", "") == "on"
     
-    # Se não for POST, redirecionar
+    if marcar_como_pago:
+        # Marcar como pago imediatamente (mesma lógica de reembolso_marcar_pago)
+        sol.pago = True
+        sol.pago_em = timezone.now()
+        sol.status = SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS
+        sol.data_pagamento_programada = None
+        sol.save()
+        
+        tag, extra = _enviar_docusign_para_solicitacao(sol)
+        if tag == "ok":
+            messages.success(
+                request,
+                "Solicitação marcada como paga. Documento enviado para assinatura no DocuSign.",
+            )
+        elif tag == "skipped":
+            messages.info(
+                request,
+                "Solicitação marcada como paga. Já havia registro de envio ao DocuSign.",
+            )
+        else:
+            messages.warning(
+                request,
+                f"Solicitação marcada como paga, mas o envio ao DocuSign falhou: {extra}",
+            )
+    elif data_pagamento:
+        # Programar data de pagamento
+        try:
+            from datetime import datetime, date
+            data_obj = datetime.strptime(data_pagamento, '%Y-%m-%d').date()
+            hoje = date.today()
+            
+            # Capturar data anterior ANTES de alterar
+            data_anterior = sol.data_pagamento_programada
+            
+            sol.data_pagamento_programada = data_obj
+            
+            # Se a data programada for hoje ou já passou, processar imediatamente
+            if data_obj <= hoje:
+                # Processar como pago imediatamente
+                sol.pago = True
+                sol.pago_em = timezone.now()
+                sol.status = SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS
+                sol.data_pagamento_programada = None  # Limpar data programada após processar
+                sol.save()
+                
+                tag, extra = _enviar_docusign_para_solicitacao(sol)
+                if tag == "ok":
+                    logger.info(
+                        "Pagamento programado imediato: solicitação #%s enviada ao DocuSign.",
+                        sol.pk,
+                    )
+                    messages.success(
+                        request,
+                        f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
+                        "Como a data é hoje ou já passou, a solicitação foi marcada como paga e enviada para assinatura no DocuSign.",
+                    )
+                elif tag == "skipped":
+                    messages.info(
+                        request,
+                        f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
+                        "Solicitação marcada como paga; já havia envio ao DocuSign registrado.",
+                    )
+                else:
+                    logger.error(
+                        "DocuSign falhou (pagamento imediato, solicitação #%s): %s",
+                        sol.pk,
+                        extra,
+                    )
+                    messages.warning(
+                        request,
+                        f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
+                        f"Solicitação marcada como paga, mas o envio ao DocuSign falhou: {extra}",
+                    )
+            else:
+                # Data futura - programar e definir status como PAGAMENTO_AGENDADO
+                sol.status = SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO
+                sol.save()
+                
+                # Registrar no histórico se houve alteração de data
+                if data_anterior and data_anterior != data_obj:
+                    HistoricoReembolso.objects.create(
+                        solicitacao=sol,
+                        usuario=request.user,
+                        acao="ALTERACAO_DATA_PAGAMENTO",
+                        descricao=f"Data de pagamento alterada de {data_anterior.strftime('%d/%m/%Y')} para {data_obj.strftime('%d/%m/%Y')}"
+                    )
+                elif not data_anterior:
+                    # Primeira vez programando
+                    HistoricoReembolso.objects.create(
+                        solicitacao=sol,
+                        usuario=request.user,
+                        acao="PROGRAMACAO_PAGAMENTO",
+                        descricao=f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}"
+                    )
+                
+                messages.success(request, f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}.")
+        except ValueError:
+            messages.error(request, "Data de pagamento inválida.")
+    else:
+        messages.error(request, "Por favor, informe uma data de pagamento ou marque como pago.")
+    
+    # Avisar da aprovação somente se ela foi mesmo gravada
+    if aprovou_agora and SolicitacaoReembolso.objects.filter(
+        pk=sol.pk, status_gestor_admin=SolicitacaoReembolso.STATUS_APROVADO
+    ).exists():
+        _enviar_email_aprovacao_final(sol, aprovado=True)
+
+    # Verificar se veio da página de últimos reembolsos
     next_url = request.GET.get('next') or request.META.get('HTTP_REFERER', '')
     if next_url:
         if '/ultimos-reembolsos-gestor/' in next_url:
@@ -3373,45 +3314,39 @@ def reembolso_programar_pagamento(request, pk):
 
 @login_required
 def reembolso_concluir(request, pk):
-    """Conclui uma solicitação após todas as assinaturas."""
+    """Conclui uma solicitação aprovada, paga e assinada por todas as partes."""
     if not _is_gestor(request.user):
         return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
-    
-    sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
-    
-    # Verificar se pode concluir (deve estar assinado por todas as partes)
-    if not sol.pago or not sol.envelope_id_docusign:
-        messages.error(request, "Esta solicitação não pode ser concluída ainda.")
-        # Redirecionar de volta para a página de origem ou ultimos_reembolsos
-        next_url = request.GET.get('next') or request.META.get('HTTP_REFERER', '')
-        if 'ultimos-reembolsos' in next_url or not next_url:
-            return redirect("intra:ultimos_reembolsos")
-        return redirect(next_url)
-    
-    # Verificar status do DocuSign
-    status_docusign = sol.status_docusign or ''
-    if status_docusign.lower() not in ['completed', 'signed']:
-        messages.error(request, "A solicitação ainda não foi assinada por todas as partes.")
-        # Redirecionar de volta para a página de origem ou ultimos_reembolsos
-        next_url = request.GET.get('next') or request.META.get('HTTP_REFERER', '')
-        if 'ultimos-reembolsos' in next_url or not next_url:
-            return redirect("intra:ultimos_reembolsos")
-        return redirect(next_url)
-    
-    if request.method == "POST":
-        sol.concluido = True
-        sol.concluido_em = timezone.now()
-        sol.status = SolicitacaoReembolso.STATUS_CONCLUIDO
-        sol.save()
-        messages.success(request, "Solicitação concluída com sucesso.")
-        # Redirecionar de volta para a página de origem ou ultimos_reembolsos
-        next_url = request.GET.get('next') or request.META.get('HTTP_REFERER', '')
-        if 'ultimos-reembolsos' in next_url or not next_url:
-            return redirect("intra:ultimos_reembolsos")
-        return redirect(next_url)
-    
-    # Se não for POST, redirecionar
-    return redirect("intra:ultimos_reembolsos")
+    if request.method != "POST":
+        return redirect("intra:ultimos_reembolsos")
+
+    with transaction.atomic():
+        # A trava impede que dois cliques concluam e registrem duas vezes.
+        sol = get_object_or_404(SolicitacaoReembolso.objects.select_for_update(), pk=pk)
+        if sol.concluido:
+            messages.warning(request, "Esta solicitação já foi concluída.")
+        elif sol.status_gestor_admin != SolicitacaoReembolso.STATUS_APROVADO:
+            messages.error(request, "Apenas solicitações aprovadas podem ser concluídas.")
+        elif not sol.pago:
+            messages.error(request, "Esta solicitação ainda não foi paga.")
+        elif not sol.envelope_id_docusign or (sol.status_docusign or "").lower() not in (
+            "completed",
+            "signed",
+        ):
+            messages.error(request, "A solicitação ainda não foi assinada por todas as partes.")
+        else:
+            sol.concluido = True
+            sol.concluido_em = timezone.now()
+            sol.status = SolicitacaoReembolso.STATUS_CONCLUIDO
+            sol.save()
+            HistoricoReembolso.objects.create(
+                solicitacao=sol,
+                usuario=request.user,
+                acao="Concluída",
+                descricao="Solicitação concluída pelo gestor administrativo.",
+            )
+            messages.success(request, f"Solicitação #{sol.pk} concluída com sucesso!")
+    return _voltar_para_origem(request)
 
 
 @login_required
@@ -5062,9 +4997,27 @@ BANCOS_CHOICES_REEMBOLSO = [
 
 def _safe_next_url(next_url, default_name="intra:aprovar_reembolsos"):
     """Aceita apenas paths relativos internos (evita open redirect)."""
-    if next_url and next_url.startswith("/") and not next_url.startswith("//"):
+    if (
+        next_url
+        and next_url.startswith("/")
+        and url_has_allowed_host_and_scheme(next_url, allowed_hosts=None)
+    ):
         return next_url
     return reverse(default_name)
+
+
+def _voltar_para_origem(request, default_name="intra:ultimos_reembolsos"):
+    """Volta para a página de onde a pessoa veio, se for deste sistema."""
+    for destino in (request.GET.get("next"), request.META.get("HTTP_REFERER")):
+        if (
+            destino
+            and destino.startswith(("/", "http://", "https://"))
+            and url_has_allowed_host_and_scheme(destino, allowed_hosts={request.get_host()})
+        ):
+            if "ultimos-reembolsos" in destino:
+                break
+            return redirect(destino)
+    return redirect(default_name)
 
 
 def _programas_centro_custo(ativos_apenas=False):
@@ -5586,6 +5539,9 @@ def reembolso_admin_editar(request, pk):
             except ValidationError:
                 messages.error(request, "Informe um e-mail válido no campo do Gestor(a)/Aprovador(a).")
                 erro_validacao = True
+            if nome_gestor.lower() == (sol.user.email or "").strip().lower():
+                messages.error(request, "O Gestor(a)/Aprovador(a) não pode ser quem fez o pedido.")
+                erro_validacao = True
 
         import re
 
@@ -6050,6 +6006,9 @@ def reembolso(request):
                     validate_email(nome_gestor)
                 except ValidationError:
                     messages.error(request, "Informe um e-mail válido no campo do Gestor(a)/Aprovador(a).")
+                    erro_validacao = True
+                if nome_gestor.lower() == (request.user.email or "").strip().lower():
+                    messages.error(request, "O Gestor(a)/Aprovador(a) não pode ser quem fez o pedido.")
                     erro_validacao = True
             
             # Validar CPF/CNPJ
@@ -7136,30 +7095,3 @@ def ultimos_reembolsos_gestor(request):
             "active_filter_badges": active_filter_badges,
         },
     )
-
-
-@login_required
-def concluir_reembolso(request, pk):
-    """Conclui uma solicitação de reembolso aprovada."""
-    if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
-    
-    sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
-    
-    # Verificar se está aprovado e não concluído
-    if sol.status_gestor_admin != SolicitacaoReembolso.STATUS_APROVADO:
-        messages.error(request, "Apenas solicitações aprovadas podem ser concluídas.")
-        return redirect("intra:ultimos_reembolsos")
-    
-    if sol.concluido:
-        messages.warning(request, "Esta solicitação já foi concluída.")
-        return redirect("intra:ultimos_reembolsos")
-    
-    if request.method == "POST":
-        sol.concluido = True
-        sol.concluido_em = timezone.now()
-        sol.save()
-        messages.success(request, f"Solicitação #{sol.pk} concluída com sucesso!")
-        return redirect("intra:ultimos_reembolsos")
-    
-    return redirect("intra:ultimos_reembolsos")

@@ -1,0 +1,29 @@
+"""Configuração dos testes: banco em memória, sem e-mail, S3 ou DocuSign reais.
+
+`python manage.py test` usa este arquivo sozinho, mesmo que o ambiente
+tenha DATABASE_URL ou chaves de produção.
+"""
+from .settings import *  # noqa: F401,F403
+
+DATABASES = {
+    "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
+}
+EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+EMAIL_HOST = "localhost"
+EMAIL_HOST_USER = ""
+EMAIL_HOST_PASSWORD = ""
+DEFAULT_FROM_EMAIL = "reembolsos@example.test"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+    },
+}
+DOCUSIGN_INTEGRATION_KEY = ""
+DOCUSIGN_USER_ID = ""
+DOCUSIGN_ACCOUNT_ID = ""
+DOCUSIGN_PRIVATE_KEY = ""
+DOCUSIGN_BASE_URI = "https://docusign.invalid"
+DOCUSIGN_AUTH_SERVER = "docusign.invalid"
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+LOGGING = {"version": 1, "disable_existing_loggers": True}

@@ -3,17 +3,26 @@ from django import template
 register = template.Library()
 
 
+_STATUS_JA_ASSINOU = {"completed", "signed"}
+_STATUS_PODE_ASSINAR = {"created", "sent", "delivered"}
+
+
 @register.filter(name='pode_assinar')
 def pode_assinar(solicitacao, email):
-    """Verdadeiro só quando o status é pago aguardando assinaturas e é a vez deste e-mail."""
+    """Verdadeiro enquanto a solicitação aguarda assinatura e este e-mail ainda não assinou."""
     if getattr(solicitacao, "status_descritivo", None) != "pago_aguardando_assinaturas":
         return False
     info = getattr(solicitacao, "status_docusign_info", None) or {}
     email_alvo = (email or "").strip().lower()
     if not email_alvo:
         return False
-    for signer in info.get("aguardando_assinatura") or []:
-        if (signer.get("email") or "").strip().lower() == email_alvo:
+    for signer in info.get("signers") or []:
+        if (signer.get("email") or "").strip().lower() != email_alvo:
+            continue
+        status = (signer.get("status") or "").strip().lower()
+        if status in _STATUS_JA_ASSINOU:
+            return False
+        if status in _STATUS_PODE_ASSINAR:
             return True
     return False
 

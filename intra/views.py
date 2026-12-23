@@ -170,8 +170,9 @@ def _get_status_assinatura_docusign(solicitacao, use_cache=True):
             }
             signers_info.append(signer_info)
             
-            # created = ainda não chegou a vez. sent/delivered = documento já enviado a esta pessoa.
-            if signer_status in ['sent', 'delivered']:
+            # created = ainda não chegou a vez no e-mail. sent/delivered = documento já enviado.
+            # Quem já assinou (completed/signed) fica de fora: o botão some para essa pessoa.
+            if signer_status in ['created', 'sent', 'delivered']:
                 aguardando_assinatura.append(signer_info)
         
         result = {
@@ -201,7 +202,17 @@ def _get_status_assinatura_docusign(solicitacao, use_cache=True):
         return None
 
 
-def _get_status_assinatura_docusign_parallel(solicitacoes):
+def _consulta_docusign_sem_cache(request):
+    """Depois que a pessoa volta da assinatura, o status precisa ser lido de novo."""
+    return (request.GET.get("event") or "").strip().lower() in {
+        "signing_complete",
+        "decline",
+        "cancel",
+        "viewing_complete",
+    }
+
+
+def _get_status_assinatura_docusign_parallel(solicitacoes, use_cache=True):
     """
     Consulta status do DocuSign para múltiplas solicitações em paralelo.
     Retorna um dict mapeando pk da solicitação para o resultado.
@@ -231,7 +242,7 @@ def _get_status_assinatura_docusign_parallel(solicitacoes):
     def consultar_uma(solicitacao):
         """Função auxiliar para consultar uma solicitação."""
         try:
-            return solicitacao.pk, _get_status_assinatura_docusign(solicitacao, use_cache=True)
+            return solicitacao.pk, _get_status_assinatura_docusign(solicitacao, use_cache=use_cache)
         except Exception as e:
             logger.warning(f"Erro ao consultar DocuSign para solicitação {solicitacao.pk}: {e}")
             return solicitacao.pk, None
@@ -2074,7 +2085,10 @@ def meus_reembolsos(request):
         sol for sol in solicitacoes_list 
         if sol.status_gestor_admin == SolicitacaoReembolso.STATUS_APROVADO
     ]
-    status_docusign_map = _get_status_assinatura_docusign_parallel(solicitacoes_para_docusign)
+    status_docusign_map = _get_status_assinatura_docusign_parallel(
+        solicitacoes_para_docusign,
+        use_cache=not _consulta_docusign_sem_cache(request),
+    )
     
     # Converter datas para timezone de Brasília e coletar códigos de despesa dos itens
     # Os objetos em solicitacoes_list são os mesmos do page_obj, então as modificações serão refletidas
@@ -2616,7 +2630,10 @@ def aprovar_reembolsos(request):
         sol for sol in page_obj_list 
         if sol.status_gestor_admin == SolicitacaoReembolso.STATUS_APROVADO
     ]
-    status_docusign_map = _get_status_assinatura_docusign_parallel(solicitacoes_para_docusign)
+    status_docusign_map = _get_status_assinatura_docusign_parallel(
+        solicitacoes_para_docusign,
+        use_cache=not _consulta_docusign_sem_cache(request),
+    )
     
     # Converter datas para timezone de Brasília e adicionar informações do solicitante
     solicitacoes_com_data = []
@@ -6570,7 +6587,10 @@ def ultimos_reembolsos(request):
     
     # Consultar status DocuSign em paralelo para todas as solicitações em processo
     em_processo_list = list(page_obj_em_processo)
-    status_docusign_map = _get_status_assinatura_docusign_parallel(em_processo_list)
+    status_docusign_map = _get_status_assinatura_docusign_parallel(
+        em_processo_list,
+        use_cache=not _consulta_docusign_sem_cache(request),
+    )
     
     # Preparar dados para exibição - Em Processo
     em_processo_com_data = []
@@ -6959,7 +6979,10 @@ def ultimos_reembolsos_gestor(request):
     
     # Consultar status DocuSign em paralelo para todas as solicitações
     em_processo_list = list(page_obj_em_processo)
-    status_docusign_map = _get_status_assinatura_docusign_parallel(em_processo_list)
+    status_docusign_map = _get_status_assinatura_docusign_parallel(
+        em_processo_list,
+        use_cache=not _consulta_docusign_sem_cache(request),
+    )
     
     # Preparar dados para exibição - Em Processo
     em_processo_com_data = []

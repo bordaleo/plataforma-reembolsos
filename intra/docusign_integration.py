@@ -228,7 +228,7 @@ def _url_envelope(envelope_id):
 def criar_url_assinatura(envelope_id, email, return_url):
     """
     Gera um link que abre direto a tela de assinatura do DocuSign
-    para o e-mail informado, se for a vez dessa pessoa.
+    para quem ainda não assinou, mesmo que ainda não seja a vez dela.
     """
     email_alvo = (email or "").strip().lower()
     if not email_alvo:
@@ -243,29 +243,38 @@ def criar_url_assinatura(envelope_id, email, return_url):
         raise Exception("Não foi possível consultar quem precisa assinar.")
 
     signer = None
+    ja_assinou = False
     for item in resposta.json().get("signers") or []:
         if (item.get("email") or "").strip().lower() != email_alvo:
             continue
-        if (item.get("status") or "").lower() in ("sent", "delivered"):
+        status_signer = (item.get("status") or "").lower()
+        if status_signer in ("completed", "signed"):
+            ja_assinou = True
+            continue
+        if status_signer in ("created", "sent", "delivered"):
             signer = item
             break
     if signer is None:
+        if ja_assinou:
+            raise Exception("Você já assinou este documento.")
         raise Exception("Este documento não está aguardando a sua assinatura.")
 
     client_user_id = (signer.get("clientUserId") or "").strip() or _client_user_id(email_alvo)
-    if not (signer.get("clientUserId") or "").strip():
+    status_signer = (signer.get("status") or "").lower()
+    precisa_client = not (signer.get("clientUserId") or "").strip()
+    # created = o e-mail ainda não chegou. Libera a assinatura na hora, sem esperar a vez.
+    precisa_liberar = status_signer == "created"
+    if precisa_client or precisa_liberar:
+        payload = {"recipientId": signer.get("recipientId")}
+        if precisa_client:
+            payload["clientUserId"] = client_user_id
+            payload["embeddedRecipientStartURL"] = "SIGN_AT_DOCUSIGN"
+        if precisa_liberar:
+            payload["routingOrder"] = "1"
         atualizacao = requests.put(
             base + "/recipients",
             headers=headers,
-            json={
-                "signers": [
-                    {
-                        "recipientId": signer.get("recipientId"),
-                        "clientUserId": client_user_id,
-                        "embeddedRecipientStartURL": "SIGN_AT_DOCUSIGN",
-                    }
-                ]
-            },
+            json={"signers": [payload]},
         )
         if atualizacao.status_code not in (200, 201):
             logger.error("Erro ao preparar assinatura embutida: %s", atualizacao.text)

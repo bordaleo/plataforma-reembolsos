@@ -1,0 +1,10 @@
+/* Meu perfil, cadastro de uma pessoa e primeiro cadastro. */
+.edit-mode, .view-mode.hidden { display: none; }
+.edit-mode.active { display: block; }
+.section-title { margin: 1.25rem 0 0.75rem; }
+.campo-outro { margin-top: 0.75rem; }
+.campo-senha { display: flex; gap: 0.5rem; }
+.campo-senha input { flex: 1; min-width: 0; }
+.edit-mode, #form-trocar-senha, #form-alterar-senha { max-width: 620px; }
+h3.rotulo { margin: 1.25rem 0 0.5rem; }
+.card-header + h3.rotulo { margin-top: 0; }

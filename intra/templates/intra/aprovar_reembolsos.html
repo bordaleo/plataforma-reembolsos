@@ -1,496 +1,115 @@
 {% extends "intra/base.html" %}
-{% load static %}
-{% load currency_filters %}
-{% block title %}Aprovar Reembolsos - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/aprovar_reembolsos.css' %}">
-{% endblock %}
+{% load static currency_filters %}
+{% block title %}Aprovar reembolsos{% endblock %}
 {% block content %}
-<h1 class="page-title">Aprovar Reembolsos</h1>
-<p class="page-intro">Solicitações de reembolso para análise. Aprove ou rejeite cada solicitação.</p>
+<h1 class="page-title">Aprovar reembolsos</h1>
+<p class="page-intro">{{ page_obj.paginator.count }} pedido{{ page_obj.paginator.count|pluralize }} esperando você.</p>
 
-{% if messages %}
-<ul class="messages">
-    {% for message in messages %}
-    <li class="{{ message.tags }}">{{ message }}</li>
-    {% endfor %}
-</ul>
-{% endif %}
+<form method="get" class="filtros filtros-busca" data-carregando="Buscando...">
+    <div class="form-group">
+        <label for="busca">Buscar</label>
+        <input type="search" id="busca" name="busca" value="{{ busca }}" placeholder="Número, e-mail, nome ou centro de custo">
+    </div>
+    <div class="acoes">
+        <button class="btn">Buscar</button>
+        {% if busca %}<a class="btn" href="{% url 'intra:aprovar_reembolsos' %}">Limpar</a>{% endif %}
+    </div>
+</form>
 
-<!-- Campo de Busca -->
-<div class="card" style="margin-bottom: 1.5rem;">
-    <form method="get" action="{% url 'intra:aprovar_reembolsos' %}" class="search-form" onsubmit="showLoading('Buscando solicitações...'); return true;">
-        <div style="display: flex; gap: 0.75rem; align-items: flex-end;">
-            <div style="flex: 1;">
-                <label for="busca" style="display: block; margin-bottom: 0.5rem; font-weight: 600; color: #34495e; font-size: 0.9rem;">Buscar</label>
-                <input 
-                    type="text" 
-                    id="busca" 
-                    name="busca" 
-                    value="{{ busca }}" 
-                    placeholder="Buscar por ID, email, nome, centro de custo ou status..." 
-                    class="search-input"
-                    style="width: 100%; padding: 0.75rem; border: 1px solid #e1e8ed; border-radius: 6px; font-size: 0.9rem; color: #2c3e50;"
-                >
-            </div>
-            <div class="search-buttons">
-                <button type="submit" class="btn-search">
-                    Buscar
-                </button>
-                {% if busca %}
-                <a href="{% url 'intra:aprovar_reembolsos' %}" class="btn-clear" onclick="showLoading('Limpando busca...');">
-                    Limpar
-                </a>
-                {% endif %}
-            </div>
-        </div>
-    </form>
-</div>
-
-{% if solicitacoes %}
 <div class="card">
-    <form method="post" action="{% url 'intra:reembolso_decidir_lote' %}" id="form-aprovar-lote" style="display:none;">
-        {% csrf_token %}
-        <input type="hidden" name="acao" id="lote-acao" value="aprovar">
-        <input type="hidden" name="aprovar_todos" id="lote-aprovar-todos" value="0">
-        <input type="hidden" name="ids_csv" id="lote-ids-csv" value="">
-    </form>
-
+    {% if solicitacoes %}
     {% if total_aprovaveis %}
-    <div class="aprovacao-lote-bar" id="aprovacao-lote-bar">
-        <span class="lote-texto" id="lote-texto">
-            <span class="hint-selecao">Marque as solicitações para aprovar ou rejeitar em lote · {{ total_aprovaveis }} pendente{{ total_aprovaveis|pluralize:"s" }}</span>
-        </span>
-        <div class="lote-botoes">
-            <button type="button" class="btn-lote btn-lote-limpar" id="btn-limpar-selecao">Limpar seleção</button>
-            <button type="button" class="btn-lote btn-lote-todos" id="btn-selecionar-todos">Selecionar todos</button>
-            <button type="button" class="btn-rejeitar-lote" id="btn-rejeitar-selecionados">Rejeitar selecionados</button>
-            <button type="button" class="btn-aprovar-lote" id="btn-aprovar-selecionados">Aprovar selecionados</button>
+    <div class="card-header" id="aprovacao-lote-bar">
+        <span id="lote-texto" class="texto-suave" aria-live="polite">Marque os pedidos para decidir vários de uma vez.</span>
+        <div class="acoes">
+            <button type="button" class="btn btn-small btn-danger" id="btn-rejeitar-selecionados" disabled>Rejeitar marcados</button>
+            <button type="button" class="btn btn-small btn-primary" id="btn-aprovar-selecionados" disabled>Aprovar marcados</button>
         </div>
     </div>
     {% endif %}
-
-    <!-- Desktop Table -->
     <div class="tabela-wrapper">
-    <table class="tabela-reembolsos">
-        <thead>
-            <tr>
-                <th class="col-check">
-                    {% if total_aprovaveis %}
-                    <input type="checkbox" class="check-reembolso" id="check-todos-pagina" title="Selecionar todos nesta página" aria-label="Selecionar todos nesta página">
-                    {% endif %}
-                </th>
-                <th>Ver Solicitação</th>
-                <th>ID</th>
-                <th>Data de Envio</th>
-                <th>Solicitante</th>
-                <th>Centro de custo</th>
-                <th style="text-align: center;">Status do contrato</th>
-                <th style="text-align: center;">Status</th>
-                <th>Ações</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for s in solicitacoes %}
-            <tr{% if s.pode_decidir %} data-pk="{{ s.pk }}"{% endif %}>
-                <td class="col-check">
-                    {% if s.pode_decidir %}
-                    <input type="checkbox" class="check-reembolso check-item" value="{{ s.pk }}" data-label="#{{ s.pk }}{% if s.nome_solicitante %} — {{ s.nome_solicitante }}{% elif s.user.get_full_name %} — {{ s.user.get_full_name }}{% else %} — {{ s.email_solicitante }}{% endif %}" aria-label="Selecionar solicitação #{{ s.pk }}">
-                    {% endif %}
-                </td>
-                <td class="acoes">
-                    <button type="button" class="btn-ver-solicitacao" data-pk="{{ s.pk }}">Ver</button>
-                    {% if is_gestor_admin %}
-                    <div class="acoes-vertical" style="margin-top: 0.35rem;">
-                        <a href="{% url 'intra:reembolso_admin_editar' s.pk %}?next={{ request.get_full_path|urlencode }}" class="btn-modificar-admin">Modificar</a>
-                    </div>
-                    {% endif %}
-                </td>
-                <td><strong>#{{ s.pk }}</strong></td>
-                <td>{{ s.criado_em_brasilia|date:"d/m/Y H:i"|default:"—" }}</td>
-                <td>
-                    {% if s.nome_solicitante %}
-                        <a href="#" class="email-clicavel" data-pk="{{ s.pk }}" style="color: #34495e; text-decoration: none; cursor: pointer; font-weight: 500; transition: color 0.2s;" title="{{ s.email_solicitante }}">{{ s.nome_solicitante }}</a>
-                    {% elif s.user.get_full_name %}
-                        <a href="#" class="email-clicavel" data-pk="{{ s.pk }}" style="color: #34495e; text-decoration: none; cursor: pointer; font-weight: 500; transition: color 0.2s;" title="{{ s.email_solicitante }}">{{ s.user.get_full_name }}</a>
-                    {% else %}
-                        <a href="#" class="email-clicavel" data-pk="{{ s.pk }}" style="color: #34495e; text-decoration: none; cursor: pointer; font-weight: 500; transition: color 0.2s;">{{ s.email_solicitante }}</a>
-                    {% endif %}
-                </td>
-                <td>{{ s.centro_custo|default:"—" }}</td>
-                <td class="acoes">
-                    {% if s|pode_assinar:request.user.email %}
-                    {% include "intra/_botao_assinar.html" %}
-                    {% else %}
-                    <a href="/reembolso/{{ s.pk }}/pdf/" class="btn-pdf" target="_blank" rel="noopener">Visualizar PDF</a>
-                    {% endif %}
-                </td>
-                <td style="text-align: center;">
-                    {% if s.status_descritivo == 'aguardando_gestor' %}<span class="status-aguardando-gestor">Aguardando aprovação de gestor</span>{% endif %}
-                    {% if s.status_descritivo == 'aguardando_gestor_admin' %}<span class="status-aguardando-gestor-admin">Aguardando aprovação de gestor administrativo</span>{% endif %}
-                    {% if s.status_descritivo == 'aguardando_pagamento' %}<span class="status-aguardando-pagamento">Aprovado - Aguardando pagamento</span>{% endif %}
-                    {% if s.status_descritivo == 'pagamento_agendado' %}<span class="status-aguardando-pagamento">Solicitação aprovada - Pagamento agendado</span>{% endif %}
-                    {% if s.status_descritivo == 'pago_aguardando_assinaturas' %}
-                        <span class="status-aguardando-assinatura">⏳ Pago - Aguardando assinaturas</span>
-                        {% if s.status_docusign_info and s.status_docusign_info.aguardando_assinatura %}
-                            <br><small style="color: #856404; margin-top: 4px; display: block;">
-                                Aguardando assinatura de: 
-                                {% for signer in s.status_docusign_info.aguardando_assinatura %}
-                                    {{ signer.nome }}{% if not forloop.last %}, {% endif %}
-                                {% endfor %}
-                            </small>
+        <table class="tabela tabela-cartoes">
+            <thead><tr>
+                <th class="col-check">{% if total_aprovaveis %}<input type="checkbox" id="check-todos-pagina" aria-label="Marcar todos desta página">{% endif %}</th>
+                <th>Pedido</th><th class="valor">Valor</th><th>Situação</th><th></th>
+            </tr></thead>
+            <tbody>
+                {% for s in solicitacoes %}
+                <tr>
+                    <td class="col-check">{% if s.pode_decidir %}<input type="checkbox" class="check-item" value="{{ s.pk }}" data-label="#{{ s.pk }} — {{ s.nome_solicitante|default:s.user.get_full_name|default:s.email_solicitante }}" aria-label="Marcar o pedido #{{ s.pk }}">{% endif %}</td>
+                    <td>{% include "intra/_pedido.html" with data=s.criado_em_brasilia %}</td>
+                    <td data-label="Valor" class="valor">R$ {{ s.valor_total|currency_br }}</td>
+                    <td data-label="Situação"><div>{% include "intra/_situacao.html" %}</div></td>
+                    <td class="col-acoes"><div class="acoes">
+                        <button type="button" class="btn btn-small js-ver" data-pk="{{ s.pk }}">Ver</button>
+                        {% if s|pode_assinar:request.user.email %}{% include "intra/_botao_assinar.html" %}{% endif %}
+                        {% if s.pode_decidir %}
+                        <button type="button" class="btn btn-small btn-danger js-decidir" data-acao="rejeitar" data-pk="{{ s.pk }}">Rejeitar</button>
+                        <button type="button" class="btn btn-small btn-primary js-decidir" data-acao="aprovar" data-pk="{{ s.pk }}">Aprovar</button>
+                        {% elif s.pode_marcar_pago %}
+                        <button type="button" class="btn btn-small btn-primary js-pagar" data-pk="{{ s.pk }}">Pagar</button>
+                        {% elif s.pode_concluir %}
+                        <form method="post" action="{% url 'intra:reembolso_concluir' s.pk %}">{% csrf_token %}<button class="btn btn-small btn-primary">Concluir</button></form>
                         {% endif %}
-                    {% endif %}
-                    {% if s.status_descritivo == 'rejeitado_gestor' %}<span class="status-rejeitado">Rejeitado pelo gestor</span>{% endif %}
-                    {% if s.status_descritivo == 'rejeitado_gestor_admin' %}<span class="status-rejeitado">Rejeitado pelo gestor administrativo</span>{% endif %}
-                    {% if s.status_descritivo == 'concluido' %}<span class="status-concluido">Concluído</span>{% endif %}
-                </td>
-                <td class="acoes">
-                    {% if s.pode_decidir %}
-                        <div class="acoes-vertical">
-                            {% if is_gestor_admin %}
-                                <button type="button" class="btn-aprovar btn-programar-pagamento btn-aprovar-manual" data-pk="{{ s.pk }}">Aprovar</button>
-                            {% else %}
-                                <form method="post" action="/reembolso/{{ s.pk }}/decidir/" class="form-aprovar-individual" data-pk="{{ s.pk }}" style="display: inline-block;">
-                                    {% csrf_token %}
-                                    <input type="hidden" name="acao" value="aprovar">
-                                    <button type="submit" class="btn-aprovar btn-aprovar-manual">Aprovar</button>
-                                </form>
-                            {% endif %}
-                            <button type="button" class="btn-rejeitar btn-rejeitar-manual" data-pk="{{ s.pk }}">Rejeitar</button>
-                        </div>
-                    {% elif s.pode_marcar_pago %}
-                        <button type="button" class="btn-programar-pagamento" data-pk="{{ s.pk }}">
-                            <span>Programar</span>
-                            <span>Pagamento</span>
-                        </button>
-                    {% elif s.pode_concluir %}
-                        <form method="post" action="/reembolso/{{ s.pk }}/concluir/" style="display: inline-block;" onsubmit="showLoading('Concluindo solicitação...'); return true;">
-                            {% csrf_token %}
-                            <button type="submit" class="btn-concluir">Concluir</button>
-                        </form>
-                    {% else %}
-                        <span style="color: #7f8c8d; font-size: 0.9rem;">Processada</span>
-                    {% endif %}
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+                    </div></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
     </div>
-    
-    <!-- Mobile Cards -->
-    <div class="tabela-reembolsos-mobile">
-        {% for s in solicitacoes %}
-        <div class="reembolso-card-mobile"{% if s.pode_decidir %} data-pk="{{ s.pk }}"{% endif %}>
-            <div class="reembolso-card-mobile-header">
-                {% if s.pode_decidir %}
-                <div class="reembolso-card-mobile-check">
-                    <input type="checkbox" class="check-reembolso check-item" value="{{ s.pk }}" data-label="#{{ s.pk }}{% if s.nome_solicitante %} — {{ s.nome_solicitante }}{% elif s.user.get_full_name %} — {{ s.user.get_full_name }}{% else %} — {{ s.email_solicitante }}{% endif %}" aria-label="Selecionar solicitação #{{ s.pk }}">
-                </div>
-                {% endif %}
-                <div class="reembolso-card-mobile-id">#{{ s.pk }}</div>
-            </div>
-            <div class="reembolso-card-mobile-field">
-                <span class="reembolso-card-mobile-label">Data de Envio</span>
-                <span class="reembolso-card-mobile-value">{{ s.criado_em_brasilia|date:"d/m/Y H:i"|default:"—" }}</span>
-            </div>
-            <div class="reembolso-card-mobile-field">
-                <span class="reembolso-card-mobile-label">Solicitante</span>
-                <span class="reembolso-card-mobile-value">
-                    {% if s.nome_solicitante %}{{ s.nome_solicitante }}{% elif s.user.get_full_name %}{{ s.user.get_full_name }}{% else %}{{ s.email_solicitante }}{% endif %}
-                </span>
-            </div>
-            <div class="reembolso-card-mobile-field">
-                <span class="reembolso-card-mobile-label">Centro de Custo</span>
-                <span class="reembolso-card-mobile-value">{{ s.centro_custo|default:"—" }}</span>
-            </div>
-            <div class="reembolso-card-mobile-field">
-                <span class="reembolso-card-mobile-label">Status</span>
-                <div style="margin-top: 0.25rem;">
-                    {% if s.status_descritivo == 'aguardando_gestor' %}<span class="status-aguardando-gestor">Aguardando aprovação de gestor</span>{% endif %}
-                    {% if s.status_descritivo == 'aguardando_gestor_admin' %}<span class="status-aguardando-gestor-admin">Aguardando aprovação de gestor administrativo</span>{% endif %}
-                    {% if s.status_descritivo == 'aguardando_pagamento' %}<span class="status-aguardando-pagamento">Aprovado - Aguardando pagamento</span>{% endif %}
-                    {% if s.status_descritivo == 'pagamento_agendado' %}<span class="status-aguardando-pagamento">Solicitação aprovada - Pagamento agendado</span>{% endif %}
-                    {% if s.status_descritivo == 'pago_aguardando_assinaturas' %}
-                        <span class="status-aguardando-assinatura">⏳ Pago - Aguardando assinaturas</span>
-                        {% if s.status_docusign_info and s.status_docusign_info.aguardando_assinatura %}
-                            <br><small style="color: #856404; margin-top: 4px; display: block;">
-                                Aguardando assinatura de: 
-                                {% for signer in s.status_docusign_info.aguardando_assinatura %}
-                                    {{ signer.nome }}{% if not forloop.last %}, {% endif %}
-                                {% endfor %}
-                            </small>
-                        {% endif %}
-                    {% endif %}
-                    {% if s.status_descritivo == 'rejeitado_gestor' %}<span class="status-rejeitado">Rejeitado pelo gestor</span>{% endif %}
-                    {% if s.status_descritivo == 'rejeitado_gestor_admin' %}<span class="status-rejeitado">Rejeitado pelo gestor administrativo</span>{% endif %}
-                    {% if s.status_descritivo == 'concluido' %}<span class="status-concluido">Concluído</span>{% endif %}
-                </div>
-            </div>
-            <div class="reembolso-card-mobile-actions">
-                <button type="button" class="btn-ver-solicitacao" data-pk="{{ s.pk }}">Ver Solicitação</button>
-                {% if s|pode_assinar:request.user.email %}
-                {% include "intra/_botao_assinar.html" %}
-                {% else %}
-                <a href="/reembolso/{{ s.pk }}/pdf/" class="btn-pdf" target="_blank" rel="noopener">Visualizar PDF</a>
-                {% endif %}
-                {% if is_gestor_admin %}
-                    <a href="{% url 'intra:reembolso_admin_editar' s.pk %}?next={{ request.get_full_path|urlencode }}" class="btn-modificar-admin" style="text-align:center;">Modificar</a>
-                {% endif %}
-                {% if s.pode_decidir %}
-                    {% if is_gestor_admin %}
-                        <button type="button" class="btn-aprovar btn-programar-pagamento btn-aprovar-manual" data-pk="{{ s.pk }}">Aprovar</button>
-                    {% else %}
-                        <form method="post" action="/reembolso/{{ s.pk }}/decidir/" class="form-aprovar-individual" data-pk="{{ s.pk }}" style="display: inline-block; width: 100%;">
-                            {% csrf_token %}
-                            <input type="hidden" name="acao" value="aprovar">
-                            <button type="submit" class="btn-aprovar btn-aprovar-manual" style="width: 100%;">Aprovar</button>
-                        </form>
-                    {% endif %}
-                    <button type="button" class="btn-rejeitar btn-rejeitar-manual" data-pk="{{ s.pk }}">Rejeitar</button>
-                {% elif s.pode_marcar_pago %}
-                    <button type="button" class="btn-programar-pagamento" data-pk="{{ s.pk }}">Programar Pagamento</button>
-                {% elif s.pode_concluir %}
-                    <form method="post" action="/reembolso/{{ s.pk }}/concluir/" style="display: inline-block; width: 100%;" onsubmit="showLoading('Concluindo solicitação...'); return true;">
-                        {% csrf_token %}
-                        <button type="submit" class="btn-concluir" style="width: 100%;">Concluir</button>
-                    </form>
-                {% endif %}
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-    
-    <!-- Paginação -->
-    {% if page_obj.has_other_pages %}
-    <div class="pagination-wrapper">
-        <div class="pagination-info">
-            Mostrando {{ page_obj.start_index }} a {{ page_obj.end_index }} de {{ page_obj.paginator.count }} solicitação{{ page_obj.paginator.count|pluralize }}
-        </div>
-        <div class="pagination-controls">
-            {% if page_obj.has_previous %}
-                <a href="?page=1{% if busca %}&busca={{ busca }}{% endif %}" class="pagination-btn">
-                    « Primeira
-                </a>
-                <a href="?page={{ page_obj.previous_page_number }}{% if busca %}&busca={{ busca }}{% endif %}" class="pagination-btn">
-                    ‹ Anterior
-                </a>
-            {% else %}
-                <span class="pagination-btn disabled">
-                    « Primeira
-                </span>
-                <span class="pagination-btn disabled">
-                    ‹ Anterior
-                </span>
-            {% endif %}
-            
-            <span class="pagination-current">
-                Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}
-            </span>
-            
-            {% if page_obj.has_next %}
-                <a href="?page={{ page_obj.next_page_number }}{% if busca %}&busca={{ busca }}{% endif %}" class="pagination-btn">
-                    Próxima ›
-                </a>
-                <a href="?page={{ page_obj.paginator.num_pages }}{% if busca %}&busca={{ busca }}{% endif %}" class="pagination-btn">
-                    Última »
-                </a>
-            {% else %}
-                <span class="pagination-btn disabled">
-                    Próxima ›
-                </span>
-                <span class="pagination-btn disabled">
-                    Última »
-                </span>
-            {% endif %}
-        </div>
-    </div>
+    {% include "intra/_paginacao.html" with pagina=page_obj %}
+    {% else %}
+    <p class="vazio">{% if busca %}Nenhuma solicitação encontrada para "{{ busca }}".{% else %}Nenhum pedido esperando você.{% endif %}</p>
     {% endif %}
 </div>
-{% else %}
-<div class="card card-empty">
-    <p>{% if busca %}Nenhuma solicitação encontrada para "{{ busca }}".{% else %}Nenhuma solicitação de reembolso encontrada.{% endif %}</p>
-    {% if busca %}
-    <a href="{% url 'intra:aprovar_reembolsos' %}" style="color: #3498db; text-decoration: none; font-weight: 600;" onclick="showLoading('Limpando busca...');">Limpar busca e ver todas</a>
-    {% endif %}
-</div>
-{% endif %}
 
-<!-- Modal Ver Solicitação -->
-<div id="modal-ver-solicitacao" class="modal-overlay" aria-hidden="true">
-    <div class="modal-box" style="max-width: 800px; max-height: 90vh; overflow-y: auto;">
+{% include "intra/_janela_detalhe.html" %}
+{% if is_gestor_admin %}{% include "intra/_janela_pagamento.html" %}{% endif %}
+
+<form method="post" action="{% url 'intra:reembolso_decidir_lote' %}" id="form-aprovar" hidden>
+    {% csrf_token %}
+    <input type="hidden" name="acao" value="aprovar">
+    <input type="hidden" name="ids_csv">
+</form>
+
+<div id="janela-rejeitar" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="rejeitar-titulo">
+    <div class="modal-box modal-largo">
         <div class="modal-header">
-            <h2>Detalhes da Solicitação</h2>
-            <button type="button" class="modal-fechar" id="modal-ver-solicitacao-fechar" aria-label="Fechar">&times;</button>
+            <h2 id="rejeitar-titulo">Rejeitar</h2>
+            <button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button>
         </div>
-        <div class="modal-body" id="solicitacao-content">
-            <p style="text-align: center; color: #7f8c8d; padding: 2rem;">Carregando dados...</p>
-        </div>
+        <form method="post" id="form-rejeitar" class="modal-body" data-carregando="Rejeitando...">
+            {% csrf_token %}
+            <input type="hidden" name="acao" value="rejeitar">
+            <input type="hidden" name="ids_csv">
+            <p>O motivo é enviado por e-mail a quem fez o pedido.</p>
+            <div id="rejeitar-motivos"></div>
+            <div class="modal-acoes">
+                <button type="button" class="btn" data-fechar>Cancelar</button>
+                <button type="submit" class="btn btn-danger">Confirmar rejeição</button>
+            </div>
+        </form>
     </div>
 </div>
 
-<!-- Modal Dados do Solicitante -->
-<div id="modal-dados-solicitante" class="modal-overlay" aria-hidden="true">
-    <div class="modal-box" style="max-width: 800px; max-height: 90vh; overflow-y: auto;">
-        <div class="modal-header">
-            <h2>Dados do Solicitante</h2>
-            <button type="button" class="modal-fechar" id="modal-dados-solicitante-fechar" aria-label="Fechar">&times;</button>
-        </div>
-        <div class="modal-body" id="dados-solicitante-content">
-            <p style="text-align: center; color: #7f8c8d; padding: 2rem;">Carregando dados...</p>
-        </div>
-    </div>
-</div>
-
-<!-- Modal rejeitar -->
-<div id="modal-rejeitar" class="modal-overlay" aria-hidden="true">
+<div id="janela-escolha" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="escolha-titulo">
     <div class="modal-box">
         <div class="modal-header">
-            <h2>Rejeitar solicitação</h2>
-            <button type="button" class="modal-fechar" id="modal-rejeitar-fechar" aria-label="Fechar">&times;</button>
+            <h2 id="escolha-titulo"></h2>
+            <button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button>
         </div>
-        <form method="post" id="form-rejeitar" onsubmit="showLoading('Rejeitando solicitação...'); return true;">
-            {% csrf_token %}
-            <input type="hidden" name="acao" value="rejeitar">
-            <input type="hidden" name="pk" id="rejeitar-pk">
-            <div class="form-group">
-                <label for="motivo_rejeicao">Observação para rejeição <span style="color: #c53030;">*</span></label>
-                <textarea name="motivo_rejeicao" id="motivo_rejeicao" rows="8" required placeholder="Informe o motivo da rejeição..."></textarea>
-            </div>
-            <button type="submit" class="btn-primary">Confirmar rejeição</button>
-        </form>
-    </div>
-</div>
-
-<!-- Modal rejeitar em lote (motivo por solicitação) -->
-<div id="modal-rejeitar-lote" class="modal-overlay" aria-hidden="true">
-    <div class="modal-box" style="max-width: 640px; max-height: 90vh; overflow-y: auto;">
-        <div class="modal-header">
-            <h2>Rejeitar selecionadas</h2>
-            <button type="button" class="modal-fechar" id="modal-rejeitar-lote-fechar" aria-label="Fechar">&times;</button>
-        </div>
-        <form method="post" action="{% url 'intra:reembolso_decidir_lote' %}" id="form-rejeitar-lote">
-            {% csrf_token %}
-            <input type="hidden" name="acao" value="rejeitar">
-            <input type="hidden" name="aprovar_todos" value="0">
-            <input type="hidden" name="ids_csv" id="rejeitar-lote-ids-csv" value="">
-            <div id="rejeitar-lote-motivos" style="padding: 0.5rem 0 1rem;"></div>
-            <button type="submit" class="btn-primary" style="background: #e53e3e;">Confirmar rejeições</button>
-        </form>
-    </div>
-</div>
-
-<!-- Modal escolha: selecionados vs apenas esta -->
-<div id="modal-escolha-lote" class="modal-overlay" aria-hidden="true">
-    <div class="modal-box" style="max-width: 480px;">
-        <div class="modal-header">
-            <h2 id="escolha-lote-titulo">Confirmar ação</h2>
-            <button type="button" class="modal-fechar" id="modal-escolha-lote-fechar" aria-label="Fechar">&times;</button>
-        </div>
-        <div style="padding: 0.5rem 0 0.25rem;">
-            <p id="escolha-lote-texto" style="color: #4a5568; line-height: 1.5; margin: 0;"></p>
-            <div class="escolha-lote-opcoes">
-                <button type="button" class="btn-escolha-selecionados" id="btn-escolha-selecionados"></button>
-                <button type="button" class="btn-escolha-unico" id="btn-escolha-unico"></button>
-                <button type="button" class="btn-escolha-cancelar" id="btn-escolha-cancelar">Cancelar</button>
+        <div class="modal-body">
+            <p id="escolha-texto"></p>
+            <div class="modal-acoes">
+                <button type="button" class="btn" id="escolha-um"></button>
+                <button type="button" class="btn btn-primary" id="escolha-marcados"></button>
             </div>
         </div>
-    </div>
-</div>
-
-<!-- Modal Programar Pagamento -->
-<div id="modal-programar-pagamento" class="modal-overlay" aria-hidden="true">
-    <div class="modal-box" style="max-width: 550px;">
-        <div class="modal-header">
-            <h2 style="display: flex; align-items: center; gap: 0.75rem; margin: 0;">
-                <span style="font-size: 1.75rem; line-height: 1;">📅</span>
-                <span>Programar Pagamento</span>
-            </h2>
-            <button type="button" class="modal-fechar" id="modal-programar-pagamento-fechar" aria-label="Fechar">&times;</button>
-        </div>
-        <form method="post" id="form-programar-pagamento" action="" onsubmit="showLoading('Programando pagamento...'); return true;">
-            {% csrf_token %}
-            <input type="hidden" name="acao" value="aprovar">
-            <input type="hidden" name="aprovar_todos" id="modal-aprovar-todos" value="0">
-            <input type="hidden" name="ids_csv" id="modal-ids-csv" value="">
-            <div style="padding: 2.5rem 2rem;">
-                <!-- Opção 1: Programar Data -->
-                <div style="margin-bottom: 2.5rem;">
-                    <label for="data_pagamento" style="display: block; font-weight: 700; color: #34495e; margin-bottom: 1rem; font-size: 1rem; letter-spacing: 0.2px;">
-                        <span style="display: flex; align-items: center; gap: 0.625rem;">
-                            <span style="font-size: 1.5rem; line-height: 1;">📆</span>
-                            <span>Data de Pagamento Programada</span>
-                        </span>
-                    </label>
-                    <input 
-                        type="date" 
-                        name="data_pagamento" 
-                        id="data_pagamento" 
-                        class="form-control"
-                        style="width: 100%; padding: 1rem 1.25rem; border: 2px solid #e1e8ed; border-radius: 10px; font-size: 1.05rem; color: #2c3e50; background: #ffffff; transition: all 0.3s; font-family: inherit; box-sizing: border-box;"
-                        onfocus="this.style.borderColor='#3182ce'; this.style.boxShadow='0 0 0 3px rgba(49, 130, 206, 0.1)';"
-                        onblur="this.style.borderColor='#e1e8ed'; this.style.boxShadow='none';"
-                    >
-                </div>
-                
-                <!-- Divisor -->
-                <div style="display: flex; align-items: center; margin: 2.5rem 0; gap: 1.25rem;">
-                    <div style="flex: 1; height: 2px; background: linear-gradient(to right, transparent, #e1e8ed);"></div>
-                    <span style="color: #95a5a6; font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; padding: 0 0.75rem;">ou</span>
-                    <div style="flex: 1; height: 2px; background: linear-gradient(to left, transparent, #e1e8ed);"></div>
-                </div>
-                
-                <!-- Opção 2: Marcar como Pago -->
-                <div style="margin-bottom: 2.5rem;">
-                    <label 
-                        for="marcar_como_pago" 
-                        id="label-marcar-pago"
-                        style="display: flex; align-items: flex-start; gap: 1rem; cursor: pointer; padding: 1.5rem; background: linear-gradient(135deg, #f8f9fa 0%, #ffffff 100%); border: 2px solid #e1e8ed; border-radius: 12px; transition: all 0.3s; position: relative; overflow: hidden;"
-                    >
-                        <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(135deg, rgba(49, 130, 206, 0.05) 0%, rgba(49, 130, 206, 0.02) 100%); opacity: 0; transition: opacity 0.3s;" id="hover-overlay"></div>
-                        <input 
-                            type="checkbox" 
-                            name="marcar_como_pago" 
-                            id="marcar_como_pago" 
-                            style="width: 22px; height: 22px; cursor: pointer; margin-top: 3px; flex-shrink: 0; accent-color: #3182ce; z-index: 1; position: relative;"
-                        >
-                        <div style="flex: 1; z-index: 1; position: relative;">
-                            <div style="display: flex; align-items: center; gap: 0.625rem; margin-bottom: 0.5rem;">
-                                <span style="font-size: 1.5rem; line-height: 1; color: #38a169;">✓</span>
-                                <span style="font-weight: 700; color: #34495e; font-size: 1rem; letter-spacing: 0.2px;">Marcar como pago imediatamente</span>
-                            </div>
-                        </div>
-                    </label>
-                </div>
-                
-                <!-- Botões -->
-                <div style="display: flex; gap: 1rem; justify-content: flex-end; padding-top: 2rem; border-top: 2px solid #e1e8ed; margin-top: 2.5rem;">
-                    <button 
-                        type="button" 
-                        class="btn-secondary" 
-                        id="btn-cancelar-programar"
-                        style="padding: 1rem 2.25rem; font-size: 1rem; font-weight: 600; border-radius: 10px; transition: all 0.3s; background: #e1e8ed; color: #34495e; border: 2px solid #e1e8ed; cursor: pointer;"
-                        onmouseover="this.style.background='#d1d9e0'; this.style.borderColor='#d1d9e0'; this.style.transform='translateY(-2px)';"
-                        onmouseout="this.style.background='#e1e8ed'; this.style.borderColor='#e1e8ed'; this.style.transform='translateY(0)';"
-                    >
-                        Cancelar
-                    </button>
-                    <button 
-                        type="submit" 
-                        class="btn-primary"
-                        style="padding: 1rem 2.25rem; font-size: 1rem; font-weight: 700; border-radius: 10px; transition: all 0.3s; background: linear-gradient(135deg, #3182ce 0%, #2c5aa0 100%); color: #ffffff; border: none; cursor: pointer; box-shadow: 0 2px 8px rgba(49, 130, 206, 0.3); letter-spacing: 0.3px;"
-                        onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 4px 12px rgba(49, 130, 206, 0.4)';"
-                        onmouseout="this.style.transform='translateY(0)'; this.style.boxShadow='0 2px 8px rgba(49, 130, 206, 0.3)';"
-                    >
-                        Confirmar
-                    </button>
-                </div>
-            </div>
-        </form>
     </div>
 </div>
 {% endblock %}
 {% block extra_js %}
+<script src="{% static 'js/detalhe_pedido.js' %}"></script>
+{% if is_gestor_admin %}<script src="{% static 'js/pagamento.js' %}"></script>{% endif %}
 <script src="{% static 'js/aprovar_reembolsos.js' %}"></script>
 {% endblock %}

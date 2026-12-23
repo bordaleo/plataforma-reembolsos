@@ -1,0 +1,2 @@
+<button type="button" class="btn-link js-ver" data-pk="{{ s.pk }}" title="{{ s.email_solicitante }}">{{ s.nome_solicitante|default:s.user.get_full_name|default:s.email_solicitante }}</button>
+<small>#{{ s.pk }} · {{ s.centro_custo|default:"sem centro de custo" }} · {{ data|date:"d/m/Y" }}</small>

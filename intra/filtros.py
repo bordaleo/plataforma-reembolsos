@@ -1,12 +1,12 @@
 """Filtros e situações usados no dashboard, nas listas e na exportação."""
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import urlencode
 
 from django.db.models import Q
 
 from .catalogo import _tipos_despesa_labels, CENTROS_CUSTO
 from .models import ItemReembolso, SolicitacaoReembolso as S
+from .situacao import nome_da_situacao
 
 NENHUM = Q(pk__in=[])
 # Situações que só existem dentro de "Em processo".
@@ -15,6 +15,12 @@ STATUS_EM_PROCESSO = (
     S.STATUS_PAGAMENTO_AGENDADO,
     S.STATUS_PAGO_AGUARDANDO_ASSINATURAS,
 )
+NOMES_DOS_STATUS = {
+    "em_processo": "Em processo",
+    S.STATUS_REJEITADO: "Rejeitado",
+    **{status: nome_da_situacao(status.lower()) for status in (*STATUS_EM_PROCESSO, S.STATUS_CONCLUIDO)},
+    "concluido": nome_da_situacao("concluido"),
+}
 
 
 def _data(texto):
@@ -74,24 +80,17 @@ class Filtros:
         return {campo: getattr(self, campo) for campo in self.__dataclass_fields__}
 
     def etiquetas(self):
-        """Filtros ligados, cada um com o endereço que o desliga."""
+        """Filtros ligados, com o texto que a tela mostra."""
         textos = {
-            "data_inicio": lambda v: f"Data Início: {v}",
-            "data_fim": lambda v: f"Data Fim: {v}",
-            "status": lambda v: f"Status: {dict(S.STATUS_CHOICES).get(v, v)}",
-            "centro_custo": lambda v: f"Centro de Custo: {dict(CENTROS_CUSTO).get(v, v)}",
-            "tipo_despesa": lambda v: f"Tipo de Despesa: {_tipos_despesa_labels().get(v, v)}",
-            "id": lambda v: f"ID: #{v}",
+            "data_inicio": lambda v: f"Desde {_data(v):%d/%m/%Y}" if _data(v) else "",
+            "data_fim": lambda v: f"Até {_data(v):%d/%m/%Y}" if _data(v) else "",
+            "status": lambda v: f"Situação: {NOMES_DOS_STATUS.get(v, v)}",
+            "centro_custo": lambda v: f"Centro de custo: {dict(CENTROS_CUSTO).get(v, v)}",
+            "tipo_despesa": lambda v: f"Tipo de despesa: {_tipos_despesa_labels().get(v, v)}",
+            "id": lambda v: f"Pedido #{v}",
         }
-        ligados = {campo: valor for campo, valor in self.como_dict().items() if valor}
-        etiquetas = []
-        for campo, valor in ligados.items():
-            resto = urlencode({c: v for c, v in ligados.items() if c != campo})
-            etiquetas.append({
-                "label": textos[campo](valor),
-                "remove_url": f"?{resto}" if resto else "",
-            })
-        return etiquetas
+        ligados = [(campo, textos[campo](valor)) for campo, valor in self.como_dict().items() if valor]
+        return [{"campo": campo, "texto": texto} for campo, texto in ligados if texto]
 
 
 def q_concluido(prefixo=""):

@@ -1,0 +1,5 @@
+<div class="form-group">
+    <label for="{{ campo.id_for_label }}">{{ campo.label }} <span class="required">*</span></label>
+    <div class="campo-senha">{{ campo }}<button type="button" class="btn password-toggle" data-target="{{ campo.id_for_label }}">Mostrar</button></div>
+    {{ campo.errors }}
+</div>

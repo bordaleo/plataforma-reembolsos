@@ -54,10 +54,12 @@ class FiltrosTest(BaseReembolso):
             (self.chefe, "/ultimos-reembolsos-gestor/"),
         ):
             with self.subTest(url):
-                contexto = self.entrar(pessoa).get(url).context
-                self.assertIn(self.em_processo, contexto["em_processo"])
-                self.assertEqual(contexto["concluidos"], [self.concluido])
+                self.entrar(pessoa)
+                self.assertIn(self.em_processo, self.client.get(url).context["pedidos"])
+                concluidos = self.client.get(url, {"tabela_atual": "concluidos"}).context
+                self.assertEqual(concluidos["pedidos"], [self.concluido])
+                self.assertIn({"id": "concluidos", "nome": "Concluídos", "total": 1}, concluidos["abas"])
 
     def test_gestor_ve_so_o_que_ele_decidiu(self):
         contexto = self.entrar(self.outro_gestor).get("/ultimos-reembolsos-gestor/").context
-        self.assertEqual(contexto["em_processo"] + contexto["concluidos"] + contexto["rejeitados"], [])
+        self.assertEqual([aba["total"] for aba in contexto["abas"]], [0, 0, 0])

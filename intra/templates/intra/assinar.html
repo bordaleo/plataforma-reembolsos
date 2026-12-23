@@ -1,49 +1,40 @@
 {% extends "intra/base.html" %}
 {% load static %}
-{% block title %}Assinar solicitação #{{ sol.pk }} - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/assinar.css' %}">
-{% endblock %}
+{% block title %}Assinar pedido #{{ sol.pk }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/assinar.css' %}">{% endblock %}
 {% block content %}
-<h1 class="page-title">Assinar solicitação #{{ sol.pk }}</h1>
-
+<h1 class="page-title">Assinar pedido #{{ sol.pk }}</h1>
+<p class="page-intro">Leia o documento e assine com a senha que você usa para entrar aqui.</p>
 <section class="card">
-    <h2>1. Leia o documento</h2>
-    <a class="abrir" href="{% url 'intra:reembolso_pdf' sol.pk %}" target="_blank" rel="noopener">Abrir o documento em outra aba</a>
-    <iframe class="documento" src="{% url 'intra:reembolso_pdf' sol.pk %}" title="Documento da solicitação #{{ sol.pk }}"></iframe>
+    <div class="card-header"><h2>1. Leia o documento</h2><a class="btn btn-small" href="{% url 'intra:reembolso_pdf' sol.pk %}" target="_blank" rel="noopener">Abrir em outra aba</a></div>
+    <iframe class="documento" src="{% url 'intra:reembolso_pdf' sol.pk %}" title="Documento do pedido #{{ sol.pk }}"></iframe>
 </section>
-
-<section class="card">
-    <h2>Quem assina</h2>
-    <ul class="partes">
-        {% for p in partes %}
-        <li><strong>{{ p.nome }}</strong> ({{ p.papel_nome }})
-            <small>{% if p.assinatura %}Assinou em {{ p.assinatura.assinado_em|date:"d/m/Y H:i" }}{% else %}Ainda não assinou{% endif %}</small></li>
-        {% endfor %}
-    </ul>
-</section>
-
 <section class="card">
     {% if ja_assinou %}
-    <h2>Você já assinou</h2>
+    <div class="card-header"><h2>Você já assinou</h2></div>
     <p>O pedido será concluído quando a outra parte assinar.</p>
-    <a href="{{ voltar }}">Voltar</a>
+    <a class="btn" href="{{ voltar }}">Voltar</a>
     {% else %}
-    <h2>2. Assine com sua senha</h2>
-    {% if erro %}<p class="erro" role="alert">{{ erro }}</p>{% endif %}
+    <div class="card-header"><h2>2. Assine com sua senha</h2></div>
+    {% if erro %}<p class="aviso aviso-vermelho" role="alert">{{ erro }}</p>{% endif %}
     <form method="post" action="?next={{ voltar|urlencode }}">{% csrf_token %}
         <input type="hidden" name="documento" value="{{ documento.sha256 }}">
-        <label class="aceite"><input type="checkbox" name="aceite" required> <span>{{ termo }}</span></label>
-        <div class="senha">
+        <label class="opcao-box"><input type="checkbox" name="aceite" required> <span>{{ termo }}</span></label>
+        <div class="form-group form-curto">
             <label for="senha">Sua senha da plataforma</label>
             <input type="password" id="senha" name="senha" autocomplete="current-password" required>
         </div>
-        <div class="acoes-assinar">
-            <button class="btn-assinar-doc">Assinar</button>
-            <a href="{{ voltar }}">Voltar sem assinar</a>
-        </div>
+        <div class="acoes"><button class="btn btn-primary">Assinar</button><a class="btn" href="{{ voltar }}">Voltar sem assinar</a></div>
     </form>
     {% endif %}
-    <p class="digital">Ficam registrados seu nome, e-mail, data, hora, endereço IP e a impressão digital do documento: {{ documento.sha256 }}</p>
+    <p class="form-help digital">Ficam registrados seu nome, e-mail, data, hora, endereço IP e a impressão digital do documento: {{ documento.sha256 }}</p>
+</section>
+<section class="card">
+    <div class="card-header"><h2>Quem assina</h2></div>
+    <table class="tabela"><tbody>
+        {% for p in partes %}
+        <tr><td><strong>{{ p.nome }}</strong><small>{{ p.papel_nome }}</small></td><td>{% if p.assinatura %}<span class="etiqueta etiqueta-verde">Assinou</span><small>{{ p.assinatura.assinado_em|date:"d/m/Y H:i" }}</small>{% else %}<span class="etiqueta etiqueta-ambar">Falta assinar</span>{% endif %}</td></tr>
+        {% endfor %}
+    </tbody></table>
 </section>
 {% endblock %}

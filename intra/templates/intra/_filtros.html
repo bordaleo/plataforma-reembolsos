@@ -1,0 +1,53 @@
+{% load static currency_filters %}
+<details class="card filtros-card"{% if active_filter_badges %} open{% endif %}>
+    <summary>Filtros{% if active_filter_badges %} ({{ active_filter_badges|length }}){% endif %}</summary>
+    <form method="get" id="filters-form" data-carregando="Aplicando filtros...">
+        {% if tabela_atual %}<input type="hidden" name="tabela_atual" value="{{ tabela_atual }}">{% endif %}
+        <div class="filtros">
+            <div class="form-group">
+                <label for="data_inicio">Desde</label>
+                <input type="date" id="data_inicio" name="data_inicio" value="{{ filtros.data_inicio }}" max="{% now 'Y-m-d' %}">
+            </div>
+            <div class="form-group">
+                <label for="data_fim">Até</label>
+                <input type="date" id="data_fim" name="data_fim" value="{{ filtros.data_fim }}" max="{% now 'Y-m-d' %}">
+            </div>
+            {% if status_choices|length > 1 %}
+            <div class="form-group">
+                <label for="status">Situação</label>
+                <select id="status" name="status">
+                    <option value="">Todas</option>
+                    {% for valor, nome in status_choices %}<option value="{{ valor }}" {% if filtros.status == valor %}selected{% endif %}>{{ nome }}</option>{% endfor %}
+                </select>
+            </div>
+            {% endif %}
+            <div class="form-group">
+                <label for="centro_custo">Centro de custo</label>
+                <select id="centro_custo" name="centro_custo">
+                    <option value="">Todos</option>
+                    {% for valor, nome in centros_custo %}<option value="{{ valor }}" {% if filtros.centro_custo == valor %}selected{% endif %}>{{ nome }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="tipo_despesa">Tipo de despesa</label>
+                <select id="tipo_despesa" name="tipo_despesa">
+                    <option value="">Todos</option>
+                    {% for valor, nome in tipos_despesa %}<option value="{{ valor }}" {% if filtros.tipo_despesa == valor %}selected{% endif %}>{{ nome }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="id">Número do pedido</label>
+                <input type="number" id="id" name="id" value="{{ filtros.id }}" min="1">
+            </div>
+            <div class="acoes">
+                <button type="submit" class="btn btn-primary">Filtrar</button>
+                {% if active_filter_badges %}<a class="btn" href="?{% if tabela_atual %}tabela_atual={{ tabela_atual }}{% endif %}">Limpar</a>{% endif %}
+            </div>
+        </div>
+    </form>
+    {% if active_filter_badges %}
+    <div class="filtros-ativos">
+        {% for f in active_filter_badges %}<span class="etiqueta">{{ f.texto }} <a href="{% endereco_sem f.campo 'page' %}" aria-label="Tirar este filtro">&times;</a></span>{% endfor %}
+    </div>
+    {% endif %}
+</details>

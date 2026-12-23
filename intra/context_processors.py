@@ -8,7 +8,7 @@ from .models import GestorAutorizado, RegraUsuario, PerfilSolicitante
 
 
 def demonstracao(request):
-    return {"DEMO": settings.DEMO}
+    return {"DEMO": settings.DEMO, "marca": {"nome": "Plataforma de Reembolsos"}}
 
 
 def intra_context(request):

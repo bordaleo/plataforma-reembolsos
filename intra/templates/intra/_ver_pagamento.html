@@ -1,0 +1,18 @@
+<dl class="dados">
+    <dt>Forma de pagamento</dt><dd>{{ perfil.get_forma_pagamento_display|default:"—" }}</dd>
+    {% if perfil.forma_pagamento == 'PIX' %}
+    <dt>Banco</dt><dd>{{ perfil.banco_pix|default:"—" }}</dd>
+    <dt>Chave PIX</dt><dd>{{ perfil.chave_pix|default:"—" }}</dd>
+    <dt>CPF/CNPJ</dt><dd>{{ perfil.cpf_pix|default:"—" }}</dd>
+    {% elif perfil.forma_pagamento == 'TRANSFERENCIA' %}
+    <dt>Banco</dt><dd>{{ perfil.banco|default:"—" }}</dd>
+    {% if perfil.banco == 'Carteira Digital' %}
+    <dt>Chave</dt><dd>{{ perfil.conta_numero|default:"—" }}</dd>
+    {% else %}
+    <dt>Agência</dt><dd>{{ perfil.agencia|default:"—" }}</dd>
+    <dt>Tipo de conta</dt><dd>{{ perfil.get_conta_tipo_display|default:"—" }}</dd>
+    <dt>Conta</dt><dd>{{ perfil.conta_numero|default:"—" }}</dd>
+    {% endif %}
+    <dt>CPF/CNPJ</dt><dd>{{ perfil.cpf_transferencia|default:"—" }}</dd>
+    {% endif %}
+</dl>

@@ -1,139 +1,84 @@
 {% extends "intra/base.html" %}
 {% load static %}
-{% block title %}Início - Plataforma de Reembolsos{% endblock %}
+{% block title %}Início{% endblock %}
 {% block extra_css %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js@7.2.0/minified/introjs.min.css">
 <link rel="stylesheet" href="{% static 'css/home.css' %}">
 {% endblock %}
 {% block content %}
-<div class="home-container">
-    <div class="welcome-hero" id="welcome-hero">
-        <div class="tour-actions">
-            <button class="tour-button" id="iniciar-tour-btn" onclick="iniciarTour()">
-                🎯 Iniciar Tour
-            </button>
-            <a href="{% static 'pdfs/manual-de-uso.pdf' %}" target="_blank" rel="noopener" class="tour-doc-button">
-                📘 Manual de uso
-            </a>
-            <a href="{% static 'pdfs/politica-de-reembolso.pdf' %}" target="_blank" rel="noopener" class="tour-doc-button">
-                📄 Política de Reembolso
-            </a>
-        </div>
-        <h1>Olá, {{ user_display_name }}! 👋</h1>
-        <p class="welcome-subtitle">Bem-vindo à Plataforma de Reembolsos</p>
-    </div>
+<h1 class="page-title">Olá, {{ user_display_name }}</h1>
+<p class="page-intro">O que você quer fazer?</p>
 
-    {% if para_assinar %}
-    <div class="info-banner" style="margin: 0 0 1.5rem;">
-        <p><strong>Falta sua assinatura:</strong>
-        {% for s in para_assinar %}<a href="{% url 'intra:reembolso_assinar' s.pk %}?next=/">solicitação #{{ s.pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
-    </div>
+{% if para_assinar %}
+<p class="aviso aviso-ambar"><strong>Falta sua assinatura:</strong>
+    {% for s in para_assinar %}<a href="{% url 'intra:reembolso_assinar' s.pk %}?next=/">pedido #{{ s.pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+{% endif %}
+
+<div class="quick-actions">
+    {% if is_gestor_admin %}
+    <a href="{% url 'intra:aprovar_reembolsos' %}" class="action-card" data-tour-title="Aprovar reembolsos" data-tour-text="Aqui ficam os pedidos que o gestor já aprovou. Abra cada um, confira os comprovantes e aprove, escolhendo a data do pagamento, ou rejeite dizendo o motivo.">
+        <h2>Aprovar reembolsos</h2>
+        <p>Pedidos que esperam sua decisão ou o pagamento.</p>
+    </a>
+    <a href="{% url 'intra:ultimos_reembolsos' %}" class="action-card" data-tour-title="Últimos reembolsos" data-tour-text="Todos os pedidos em três listas: em processo, concluídos e rejeitados. Os filtros ajudam a achar por data, situação, centro de custo e tipo de despesa.">
+        <h2>Últimos reembolsos</h2>
+        <p>O histórico de todos os pedidos.</p>
+    </a>
+    <a href="{% url 'intra:dashboard_gestor' %}" class="action-card" data-tour-title="Dashboard" data-tour-text="Quanto foi pago, quanto está em processo e quais áreas gastam mais. Dá para exportar em PowerPoint e Excel.">
+        <h2>Dashboard</h2>
+        <p>Valores, gráficos e relatórios.</p>
+    </a>
+    <a href="{% url 'intra:gestores' %}" class="action-card" data-tour-title="Gestores" data-tour-text="Autorize ou remova quem pode aprovar pedidos. Quando alguém indica um gestor novo, você confirma aqui.">
+        <h2>Gestores</h2>
+        <p>Quem faz a primeira aprovação.</p>
+    </a>
+    <a href="{% url 'intra:gestao_cadastros' %}" class="action-card" data-tour-title="Gestão de cadastros" data-tour-text="Consulte e corrija o cadastro de quem usa a plataforma.">
+        <h2>Gestão de cadastros</h2>
+        <p>Acesso e dados de pagamento das pessoas.</p>
+    </a>
+    <a href="{% url 'intra:gestao_despesas' %}" class="action-card" data-tour-title="Catálogo de despesas" data-tour-text="Cadastre o que aparece no formulário de reembolso. Inativar tira do formulário sem apagar o histórico.">
+        <h2>Catálogo de despesas</h2>
+        <p>Programas, tipos e códigos do formulário.</p>
+    </a>
+    {% elif is_gestor_simples %}
+    <a href="{% url 'intra:reembolso' %}" class="action-card" data-tour-title="Pedir reembolso" data-tour-text="Escolha o centro de custo e o gestor, adicione as despesas e anexe os comprovantes. Um pedido pode ter várias despesas.">
+        <h2>Pedir reembolso</h2>
+        <p>Envie as despesas com os comprovantes.</p>
+    </a>
+    <a href="{% url 'intra:meus_reembolsos' %}" class="action-card" data-tour-title="Meus reembolsos" data-tour-text="Acompanhe cada pedido. Se algum for rejeitado, o motivo aparece aqui e você pode corrigir e reenviar.">
+        <h2>Meus reembolsos</h2>
+        <p>Seus pedidos e em que ponto estão.</p>
+    </a>
+    <a href="{% url 'intra:aprovar_reembolsos' %}" class="action-card" data-tour-title="Aprovar reembolsos" data-tour-text="Os pedidos que indicaram você como gestor. Confira os comprovantes e aprove, ou rejeite dizendo o motivo.">
+        <h2>Aprovar reembolsos</h2>
+        <p>Pedidos que esperam sua decisão.</p>
+    </a>
+    <a href="{% url 'intra:ultimos_reembolsos_gestor' %}" class="action-card" data-tour-title="Últimos reembolsos" data-tour-text="O histórico do que passou por você, com filtros para encontrar um pedido.">
+        <h2>Últimos reembolsos</h2>
+        <p>Os pedidos que você já decidiu.</p>
+    </a>
+    {% else %}
+    <a href="{% url 'intra:reembolso' %}" class="action-card" data-tour-title="Pedir reembolso" data-tour-text="Escolha o centro de custo e o gestor, adicione as despesas e anexe os comprovantes. Um pedido pode ter várias despesas.">
+        <h2>Pedir reembolso</h2>
+        <p>Envie as despesas com os comprovantes.</p>
+    </a>
+    <a href="{% url 'intra:meus_reembolsos' %}" class="action-card" data-tour-title="Meus reembolsos" data-tour-text="Acompanhe cada pedido. Se algum for rejeitado, o motivo aparece aqui e você pode corrigir e reenviar.">
+        <h2>Meus reembolsos</h2>
+        <p>Seus pedidos e em que ponto estão.</p>
+    </a>
     {% endif %}
-
-    <div class="quick-actions" id="quick-actions">
-        {% if is_gestor_admin %}
-        <a href="{% url 'intra:dashboard_gestor' %}" class="action-card" data-tour-step="1" data-tour-title="📊 Dashboard" data-tour-text="Acesse o Dashboard para visualizar estatísticas, gráficos e relatórios completos de todos os reembolsos do sistema. Aqui você encontra métricas importantes como valores pagos, taxas de aprovação e gastos por área.">
-            <span class="action-card-icon">📊</span>
-            <h3>Dashboard</h3>
-            <p>Visualize estatísticas e relatórios de reembolsos.</p>
-        </a>
-        <a href="/aprovar-reembolsos/" class="action-card" data-tour-step="2" data-tour-title="✅ Aprovar Reembolsos" data-tour-text="Aqui você pode revisar, aprovar ou rejeitar todas as solicitações de reembolso pendentes. Analise os documentos anexados antes de tomar uma decisão. Você também pode visualizar os detalhes completos de cada solicitação.">
-            <span class="action-card-icon">✅</span>
-            <h3>Aprovar Reembolsos</h3>
-            <p>Visualize e gerencie todas as solicitações de reembolso pendentes de aprovação.</p>
-        </a>
-        <a href="{% url 'intra:ultimos_reembolsos' %}" class="action-card" data-tour-step="3" data-tour-title="📋 Últimos Reembolsos" data-tour-text="Visualize o histórico completo de todas as solicitações, com filtros avançados por data, status, centro de custo e tipo de despesa. As solicitações são organizadas em três categorias: Em Processo, Concluídos e Rejeitados.">
-            <span class="action-card-icon">📋</span>
-            <h3>Últimos Reembolsos</h3>
-            <p>Acompanhe o histórico completo de todas as solicitações de reembolso.</p>
-        </a>
-        <a href="{% url 'intra:gestao_cadastros' %}" class="action-card" data-tour-step="4" data-tour-title="👥 Gestão de Cadastros" data-tour-text="Edite dados de acesso, perfil e senha dos usuários cadastrados na plataforma.">
-            <span class="action-card-icon">👥</span>
-            <h3>Gestão de Cadastros</h3>
-            <p>Consulte e edite os cadastros dos solicitantes.</p>
-        </a>
-        <a href="{% url 'intra:gestao_despesas' %}" class="action-card" data-tour-step="5" data-tour-title="🗂️ Catálogo de despesas" data-tour-text="Cadastre tipos de despesa, programas e códigos no orçamento. Ative ou inative itens sem apagar o histórico.">
-            <span class="action-card-icon">🗂️</span>
-            <h3>Catálogo de despesas</h3>
-            <p>Gerencie tipos, programas e códigos usados no formulário de reembolso.</p>
-        </a>
-        {% elif is_gestor_simples %}
-        <a href="{% url 'intra:reembolso' %}" class="action-card" data-tour-step="1" data-tour-title="➕ Criar Reembolso" data-tour-text="Crie uma nova solicitação de reembolso preenchendo os dados gerais (centro de custo e gestor), adicionando itens de despesa com códigos corretos e anexando os comprovantes necessários. Você pode adicionar múltiplos itens em uma única solicitação.">
-            <span class="action-card-icon">➕</span>
-            <h3>Reembolso</h3>
-            <p>Crie uma nova solicitação de reembolso de despesas de forma rápida e simples.</p>
-        </a>
-        <a href="/meus-reembolsos/" class="action-card" data-tour-step="2" data-tour-title="📄 Meus Reembolsos" data-tour-text="Acompanhe todas as suas solicitações de reembolso, veja o status de cada uma (pendente, aprovado, rejeitado, concluído) e acesse os detalhes quando necessário. Você também pode baixar o PDF de cada solicitação.">
-            <span class="action-card-icon">📄</span>
-            <h3>Meus Reembolsos</h3>
-            <p>Consulte o histórico e status de todas as suas solicitações de reembolso.</p>
-        </a>
-        <a href="/aprovar-reembolsos/" class="action-card" data-tour-step="3" data-tour-title="✅ Aprovar Reembolsos" data-tour-text="Como gestor, você pode aprovar ou rejeitar as solicitações dos seus solicitantes. Revise cuidadosamente os documentos anexados antes de aprovar. Você também pode visualizar todos os detalhes e itens de cada solicitação.">
-            <span class="action-card-icon">✅</span>
-            <h3>Aprovar Reembolsos</h3>
-            <p>Visualize e gerencie as solicitações de reembolso dos seus solicitantes.</p>
-        </a>
-        <a href="{% url 'intra:ultimos_reembolsos_gestor' %}" class="action-card" data-tour-step="4" data-tour-title="📋 Últimos Reembolsos" data-tour-text="Visualize todas as solicitações relacionadas à sua gestão, incluindo as que você aprovou, rejeitou ou que estão em processo. Use os filtros para encontrar solicitações específicas rapidamente.">
-            <span class="action-card-icon">📋</span>
-            <h3>Últimos Reembolsos</h3>
-            <p>Acompanhe todas as solicitações relacionadas à sua gestão.</p>
-        </a>
-        {% else %}
-        <a href="{% url 'intra:reembolso' %}" class="action-card" data-tour-step="1" data-tour-title="➕ Solicitar Reembolso" data-tour-text="Crie uma nova solicitação de reembolso preenchendo todos os campos obrigatórios: dados gerais (centro de custo e gestor), itens de despesa com códigos corretos e anexando os comprovantes necessários. Você pode adicionar múltiplos itens em uma única solicitação.">
-            <span class="action-card-icon">➕</span>
-            <h3>Solicitar Reembolso</h3>
-            <p>Crie uma nova solicitação de reembolso de despesas de forma rápida e simples.</p>
-        </a>
-        <a href="/meus-reembolsos/" class="action-card" data-tour-step="2" data-tour-title="📄 Meus Reembolsos" data-tour-text="Acompanhe o status de todas as suas solicitações. Você pode ver se estão pendentes, aprovadas, rejeitadas ou concluídas. Clique em cada uma para ver os detalhes completos e baixar o PDF quando disponível.">
-            <span class="action-card-icon">📄</span>
-            <h3>Meus Reembolsos</h3>
-            <p>Consulte o histórico e status de todas as suas solicitações de reembolso.</p>
-        </a>
-        {% endif %}
-    </div>
-
-    <div class="info-banner" id="info-banner" data-tour-step="{% if is_gestor_admin %}6{% elif is_gestor_simples %}5{% else %}3{% endif %}" data-tour-title="💡 Dicas Importantes" data-tour-text="{% if is_gestor_admin %}Como gestor administrativo, você tem acesso completo a todas as funcionalidades. Use o Dashboard para acompanhar métricas importantes e mantenha-se atualizado sobre todos os reembolsos do sistema. Revise cuidadosamente os documentos antes de aprovar ou rejeitar solicitações.{% elif is_gestor_simples %}Como gestor, você pode aprovar reembolsos dos seus solicitantes e também criar suas próprias solicitações. Revise cuidadosamente os documentos antes de aprovar. Mantenha seus dados bancários atualizados no seu perfil.{% else %}Mantenha seus dados bancários atualizados no seu perfil (acesse pelo menu lateral) e certifique-se de preencher todos os campos obrigatórios ao solicitar um reembolso. Anexe sempre os comprovantes necessários para agilizar a aprovação.{% endif %}">
-        <p><strong>💡 Dica:</strong> 
-        {% if is_gestor_admin %}
-            Como gestor administrativo, você tem acesso completo a todas as funcionalidades do sistema. Use o Dashboard para acompanhar métricas e estatísticas importantes.
-        {% elif is_gestor_simples %}
-            Você pode aprovar reembolsos dos seus solicitantes e também criar suas próprias solicitações. Revise cuidadosamente os documentos antes de aprovar.
-        {% else %}
-            Mantenha seus dados bancários atualizados e certifique-se de preencher todos os campos obrigatórios ao solicitar um reembolso.
-        {% endif %}
-        </p>
-    </div>
-    
-    <!-- Caixa de boas-vindas do tour (invisível até o tour começar) -->
-    <div id="tour-welcome-box" style="display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1000000; background: #ffffff; color: #2c3e50; padding: 3rem 2.5rem; border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.3); max-width: 500px; width: 90%; text-align: center; pointer-events: auto; border: 2px solid #e1e8ed;">
-        <h2 style="margin: 0 0 1rem; font-size: 1.5rem; color: #34495e; font-weight: 700;">Bem-vindo! 👋</h2>
-        <p style="margin: 0 0 1.5rem; font-size: 1rem; line-height: 1.6; color: #7f8c8d;">
-            {% if is_gestor_admin %}
-                Olá! Você é um Gestor Administrativo. Este tour vai te mostrar as principais funcionalidades disponíveis para você no sistema. Clique em 'Próximo' para começar!
-            {% elif is_gestor_simples %}
-                Olá! Este tour vai te mostrar como usar o sistema para aprovar reembolsos e criar suas próprias solicitações. Vamos começar!
-            {% else %}
-                Olá! Este tour vai te ajudar a entender como solicitar reembolsos e acompanhar suas solicitações. Vamos começar!
-            {% endif %}
-        </p>
-        <div class="tour-manual-links">
-            <a href="{% static 'pdfs/manual-de-uso.pdf' %}" target="_blank" rel="noopener" class="tour-manual-link">
-                Manual de uso
-            </a>
-            <a href="{% static 'pdfs/politica-de-reembolso.pdf' %}" target="_blank" rel="noopener" class="tour-manual-link">
-                Política de Reembolso
-            </a>
-        </div>
-    </div>
 </div>
 
-<!-- Intro.js CSS -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js@7.2.0/minified/introjs.min.css">
-
-<!-- Intro.js JavaScript -->
+<section class="card">
+    <div class="card-header"><h2>Ajuda</h2></div>
+    <div class="acoes">
+        <button type="button" class="btn" id="iniciar-tour-btn">Conhecer a tela</button>
+        <a href="{% static 'pdfs/manual-de-uso.pdf' %}" target="_blank" rel="noopener" class="btn">Manual de uso</a>
+        <a href="{% static 'pdfs/politica-de-reembolso.pdf' %}" target="_blank" rel="noopener" class="btn">Política de reembolso</a>
+    </div>
+</section>
+{% endblock %}
+{% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/intro.js@7.2.0/minified/intro.min.js"></script>
-
 <script src="{% static 'js/home.js' %}"></script>
-
-<link rel="stylesheet" href="{% static 'css/home_tour.css' %}">
-
 {% endblock %}

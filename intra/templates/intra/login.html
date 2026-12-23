@@ -1,57 +1,20 @@
-{% load static %}
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - Plataforma de Reembolsos</title>
-    <link rel="stylesheet" href="{% static 'css/login.css' %}">
-</head>
-<body>
-    <div class="login-wrapper">
-        <div class="login-box">
-            <div class="login-header">
-                <h2 class="login-title">Plataforma de Reembolsos</h2>
-                <p class="login-subtitle">Sistema de Gestão Interna</p>
-            </div>
-            <div class="login-box-content">
-                {% if DEMO %}<p style="margin:0 0 1rem;padding:.7rem 1rem;border-radius:6px;background:#fff3cd;color:#664d03;font-size:.95rem;line-height:1.45;">Demonstração com dados fictícios. Use a conta e a senha que você recebeu.</p>{% endif %}
-                {% if messages %}
-                <ul class="messages">
-                    {% for message in messages %}
-                    <li class="{{ message.tags }}">{{ message }}</li>
-                    {% endfor %}
-                </ul>
-                {% endif %}
-                <div class="form-section">
-                    <form method="post" action="{% url 'intra:login' %}">
-                        {% csrf_token %}
-                        {% if form.non_field_errors %}
-                        <ul class="errorlist">{{ form.non_field_errors }}</ul>
-                        {% endif %}
-                        <div class="form-group">
-                            <label for="id_email">E-mail</label>
-                            {{ form.email }}
-                            {% if form.email.errors %}
-                            <ul class="errorlist">{{ form.email.errors }}</ul>
-                            {% endif %}
-                        </div>
-                        <div class="form-group">
-                            <label for="id_password">Senha</label>
-                            {{ form.password }}
-                            {% if form.password.errors %}
-                            <ul class="errorlist">{{ form.password.errors }}</ul>
-                            {% endif %}
-                        </div>
-                        <button type="submit" class="btn btn-primary">Entrar</button>
-                    </form>
-                </div>
-                <div class="login-footer">
-                    <a href="{% url 'intra:esqueceu_acesso' %}">Primeiro acesso ou esqueceu sua senha?</a><br>
-                    <a href="{% url 'intra:manual' %}">Como usar a plataforma</a>
-                </div>
-            </div>
-        </div>
-    </div>
-</body>
-</html>
+{% extends "intra/_acesso.html" %}
+{% block title %}Entrar{% endblock %}
+{% block marca %}
+<h1>{{ marca.nome }}</h1>
+<p class="subtitle">Entre com seu e-mail e senha.</p>
+{% if DEMO %}<p class="aviso aviso-ambar">Demonstração com dados fictícios. Use a conta e a senha que você recebeu.</p>{% endif %}
+{% endblock %}
+{% block content %}
+<form method="post" action="{% url 'intra:login' %}">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="form-group"><label for="id_email">E-mail</label>{{ form.email }}{{ form.email.errors }}</div>
+    <div class="form-group"><label for="id_password">Senha</label>{{ form.password }}{{ form.password.errors }}</div>
+    <button type="submit" class="btn btn-primary">Entrar</button>
+</form>
+<div class="box-links">
+    <a href="{% url 'intra:esqueceu_acesso' %}">Primeiro acesso ou esqueceu a senha?</a><br>
+    <a href="{% url 'intra:manual' %}">Como usar a plataforma</a>
+</div>
+{% endblock %}

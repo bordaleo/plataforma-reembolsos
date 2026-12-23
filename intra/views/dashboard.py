@@ -13,17 +13,15 @@ from django.utils.timezone import localtime
 
 from ..catalogo import _tipos_despesa_choices, _tipos_despesa_labels, CENTROS_CUSTO
 from ..comum import _is_gestor
-from ..filtros import Filtros, q_concluido, q_em_processo, q_rejeitado, situacoes
+from ..filtros import (
+    Filtros, NOMES_DOS_STATUS, q_concluido, q_em_processo, q_rejeitado, situacoes, STATUS_EM_PROCESSO,
+)
 from ..models import ItemReembolso, SolicitacaoReembolso
-from ..situacao import _get_status_descritivo
+from ..situacao import _get_status_descritivo, etiqueta
 
 STATUS_DASHBOARD = [
-    ("", "Todos"),
-    ("concluido", "Concluído"),
-    ("em_processo", "Em Processo"),
-    (SolicitacaoReembolso.STATUS_REJEITADO, "Rejeitado"),
-    (SolicitacaoReembolso.STATUS_AGUARDANDO_PAGAMENTO, "Aguardando Pagamento"),
-    (SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS, "Pago - Aguardando Assinaturas"),
+    (status, NOMES_DOS_STATUS[status])
+    for status in ("concluido", "em_processo", SolicitacaoReembolso.STATUS_REJEITADO, *STATUS_EM_PROCESSO)
 ]
 
 
@@ -218,7 +216,7 @@ def dashboard_solicitacoes_json(request):
             "data_exibicao": localtime(data).strftime("%d/%m/%Y %H:%M"),
             "centro_custo": sol.centro_custo or "-",
             "valor_total": float(sol.valor_total),
-            "status_descritivo": _get_status_descritivo(sol),
+            "situacao": etiqueta(_get_status_descritivo(sol)),
         })
 
     return JsonResponse({

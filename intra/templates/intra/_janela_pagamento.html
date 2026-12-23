@@ -1,0 +1,25 @@
+<div id="janela-pagamento" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="pagamento-titulo">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h2 id="pagamento-titulo">Pagamento</h2>
+            <button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button>
+        </div>
+        <form method="post" id="form-pagamento" class="modal-body" data-carregando="Registrando pagamento...">
+            {% csrf_token %}
+            <input type="hidden" name="acao" value="aprovar">
+            <input type="hidden" name="ids_csv">
+            <div class="form-group">
+                <label for="data_pagamento">Data do pagamento</label>
+                <input type="date" name="data_pagamento" id="data_pagamento" required>
+            </div>
+            <label class="opcao-box" for="marcar_como_pago">
+                <input type="checkbox" name="marcar_como_pago" id="marcar_como_pago">
+                <span><strong>Já foi pago</strong><small>Marca como pago agora, sem agendar.</small></span>
+            </label>
+            <div class="modal-acoes">
+                <button type="button" class="btn" data-fechar>Cancelar</button>
+                <button type="submit" class="btn btn-primary">Confirmar</button>
+            </div>
+        </form>
+    </div>
+</div>

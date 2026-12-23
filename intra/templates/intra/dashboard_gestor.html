@@ -1,485 +1,144 @@
 {% extends "intra/base.html" %}
-{% load static %}
-{% load currency_filters %}
-{% block title %}Dashboard Executivo - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<!-- Chart.js -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-<link rel="stylesheet" href="{% static 'css/dashboard_gestor.css' %}">
-{% endblock %}
-
+{% load static currency_filters %}
+{% block title %}Dashboard{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/dashboard_gestor.css' %}">{% endblock %}
 {% block content %}
-<div class="dashboard-container">
-    <div class="dashboard-header">
-        <h1>📊 Dashboard Executivo de Reembolsos</h1>
-        <p>Análise completa e insights para gestão administrativa</p>
+<div class="card-header">
+    <h1 class="page-title">Dashboard</h1>
+    <div class="acoes">
+        <button type="button" class="btn" id="btn-abrir-pptx">Exportar PowerPoint</button>
+        <button type="button" class="btn" id="btn-exportar-excel">Exportar Excel</button>
     </div>
+</div>
 
-    <!-- Formulário de Filtros -->
-    <div class="filters-card">
-        <h2 class="filters-title">🔍 Filtros de Análise</h2>
-        <form method="get" action="{% url 'intra:dashboard_gestor' %}" class="filters-form" id="filters-form" onsubmit="return validarFiltrosDashboard(this);">
-            <div class="filters-grid">
-                <div class="filter-group">
-                    <label for="data_inicio">Data Início</label>
-                    <input type="date" id="data_inicio" name="data_inicio" value="{{ filtros.data_inicio }}" class="form-control" max="">
-                </div>
-                
-                <div class="filter-group">
-                    <label for="data_fim">Data Fim</label>
-                    <input type="date" id="data_fim" name="data_fim" value="{{ filtros.data_fim }}" class="form-control" max="">
-                </div>
-                
-                <div class="filter-group">
-                    <label for="status">Status</label>
-                    <select id="status" name="status" class="form-control">
-                        {% for value, label in status_choices %}
-                            <option value="{{ value }}" {% if filtros.status == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                
-                <div class="filter-group">
-                    <label for="centro_custo">Centro de Custo</label>
-                    <select id="centro_custo" name="centro_custo" class="form-control">
-                        <option value="">Todos</option>
-                        {% for value, label in centros_custo %}
-                            <option value="{{ value }}" {% if filtros.centro_custo == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                
-                <div class="filter-group">
-                    <label for="tipo_despesa">Tipo de Despesa</label>
-                    <select id="tipo_despesa" name="tipo_despesa" class="form-control">
-                        <option value="">Todos</option>
-                        {% for value, label in tipos_despesa %}
-                            <option value="{{ value }}" {% if filtros.tipo_despesa == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                
-                <div class="filter-group">
-                    <label for="id">ID da Solicitação</label>
-                    <input type="number" id="id" name="id" value="{{ filtros.id }}" placeholder="Ex: 123" class="form-control" min="1">
-                </div>
+{% include "intra/_filtros.html" %}
+
+<div class="kpi-grid">
+    <button type="button" class="kpi-card" data-lista="total">
+        <span class="kpi-nome">Total geral</span>
+        <strong>R$ {{ total_geral_valor|currency_br }}</strong>
+        <span class="texto-suave">{{ total_geral_count }} pedido{{ total_geral_count|pluralize }}</span>
+    </button>
+    <button type="button" class="kpi-card" data-lista="concluidos">
+        <span class="kpi-nome">Concluídos</span>
+        <strong>R$ {{ total_concluido|currency_br }}</strong>
+        <span class="texto-suave">{{ count_concluido }} pedido{{ count_concluido|pluralize }} · {{ taxa_aprovacao|floatformat:1 }}%</span>
+    </button>
+    <button type="button" class="kpi-card" data-lista="em_processo">
+        <span class="kpi-nome">Em processo</span>
+        <strong>R$ {{ total_em_processo|currency_br }}</strong>
+        <span class="texto-suave">{{ count_em_processo }} pedido{{ count_em_processo|pluralize }} · {{ taxa_em_processo|floatformat:1 }}%</span>
+    </button>
+    <button type="button" class="kpi-card" data-lista="rejeitados">
+        <span class="kpi-nome">Rejeitados</span>
+        <strong>R$ {{ total_rejeitado|currency_br }}</strong>
+        <span class="texto-suave">{{ count_rejeitado }} pedido{{ count_rejeitado|pluralize }} · {{ taxa_rejeicao|floatformat:1 }}%</span>
+    </button>
+</div>
+
+{% if area_mais_concluidos or area_mais_rejeitados %}
+<section class="card">
+    <div class="card-header"><h2>Destaques</h2></div>
+    <ul class="destaques">
+    {% if area_mais_concluidos %}<li><strong>{{ area_mais_concluidos.centro_label }}</strong> é a área com mais pedidos concluídos: {{ area_mais_concluidos.concluido_count }}, somando R$ {{ area_mais_concluidos.concluido_total|currency_br }}.</li>{% endif %}
+    {% if area_mais_rejeitados %}<li><strong>{{ area_mais_rejeitados.centro_label }}</strong> é a área com mais pedidos rejeitados: {{ area_mais_rejeitados.rejeitado_count }}, somando R$ {{ area_mais_rejeitados.rejeitado_total|currency_br }}.</li>{% endif %}
+    {% if area_maior_taxa_rejeicao.taxa_rejeicao > 0 %}<li><strong>{{ area_maior_taxa_rejeicao.centro_label }}</strong> tem a maior taxa de rejeição: {{ area_maior_taxa_rejeicao.taxa_rejeicao|floatformat:1 }}%.</li>{% endif %}
+    </ul>
+</section>
+{% endif %}
+
+<div class="charts-section">
+    <section class="card">
+        <h2>Por tipo de despesa</h2>
+        {% if gastos_por_tipo %}<div class="chart-container"><canvas id="tipoDespesaChart" role="img" aria-label="Gráfico: Por tipo de despesa"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+    </section>
+    <section class="card">
+        <h2>Por situação</h2>
+        {% if total_geral_count %}<div class="chart-container"><canvas id="statusGeralChart" role="img" aria-label="Gráfico: Por situação"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+    </section>
+    <section class="card largo">
+        <h2>Evolução mensal</h2>
+        {% if reembolsos_por_mes %}<div class="chart-container"><canvas id="evolucaoMensalChart" role="img" aria-label="Gráfico: Evolução mensal"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+    </section>
+    <section class="card largo">
+        <h2>Concluídos e rejeitados por área</h2>
+        {% if estatisticas_por_area %}<div class="chart-container"><canvas id="comparacaoAreasChart" role="img" aria-label="Gráfico: Concluídos e rejeitados por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+    </section>
+    <section class="card">
+        <h2>Taxa de aprovação por área</h2>
+        {% if estatisticas_por_area %}<div class="chart-container"><canvas id="taxaAprovacaoChart" role="img" aria-label="Gráfico: Taxa de aprovação por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+    </section>
+    <section class="card">
+        <h2>Taxa de rejeição por área</h2>
+        {% if estatisticas_por_area %}<div class="chart-container"><canvas id="taxaRejeicaoChart" role="img" aria-label="Gráfico: Taxa de rejeição por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+    </section>
+    <section class="card">
+        <h2>Valor total por área</h2>
+        {% if estatisticas_por_area %}<div class="chart-container"><canvas id="valorTotalAreaChart" role="img" aria-label="Gráfico: Valor total por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+    </section>
+    <section class="card">
+        <h2>Valor total por tipo de despesa</h2>
+        {% if gastos_por_tipo %}<div class="chart-container"><canvas id="valorTotalTipoDespesaChart" role="img" aria-label="Gráfico: Valor total por tipo de despesa"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+    </section>
+</div>
+
+<section class="card">
+    <div class="card-header"><h2>Números por área</h2><p>Da maior para a menor taxa de rejeição.</p></div>
+    {% if areas_ordenadas_taxa_rejeicao %}
+    <div class="tabela-wrapper">
+        <table class="tabela tabela-cartoes">
+            <thead><tr><th>Área</th><th class="valor">Pedidos</th><th class="valor">Concluídos</th><th class="valor">Em processo</th><th class="valor">Rejeitados</th><th class="valor">Aprovação</th><th class="valor">Rejeição</th></tr></thead>
+            <tbody>
+                {% for area in areas_ordenadas_taxa_rejeicao %}{% if area.count_geral > 0 %}
+                <tr>
+                    <td><strong>{{ area.centro_label }}</strong></td>
+                    <td data-label="Pedidos" class="valor">{{ area.count_geral }}</td>
+                    <td data-label="Concluídos" class="valor"><div>{{ area.concluido_count }}<small>R$ {{ area.concluido_total|currency_br }}</small></div></td>
+                    <td data-label="Em processo" class="valor"><div>{{ area.em_processo_count }}<small>R$ {{ area.em_processo_total|currency_br }}</small></div></td>
+                    <td data-label="Rejeitados" class="valor"><div>{{ area.rejeitado_count }}<small>R$ {{ area.rejeitado_total|currency_br }}</small></div></td>
+                    <td data-label="Aprovação" class="valor">{{ area.taxa_aprovacao|floatformat:1 }}%</td>
+                    <td data-label="Rejeição" class="valor">{{ area.taxa_rejeicao|floatformat:1 }}%</td>
+                </tr>
+                {% endif %}{% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p class="vazio">Sem dados.</p>{% endif %}
+</section>
+
+<div id="janela-pptx" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="pptx-titulo">
+    <div class="modal-box modal-largo">
+        <div class="modal-header"><h2 id="pptx-titulo">Exportar PowerPoint</h2><button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button></div>
+        <form id="form-pptx" class="modal-body" data-no-loading>
+            <p>Escolha os gráficos. Eles saem com os filtros que estão na tela.</p>
+            <div class="escolha-graficos">
+                <label><input type="checkbox" name="chart" value="tipoDespesaChart" checked> Por tipo de despesa</label>
+                <label><input type="checkbox" name="chart" value="statusGeralChart" checked> Por situação</label>
+                <label><input type="checkbox" name="chart" value="evolucaoMensalChart" checked> Evolução mensal</label>
+                <label><input type="checkbox" name="chart" value="comparacaoAreasChart" checked> Concluídos e rejeitados por área</label>
+                <label><input type="checkbox" name="chart" value="taxaAprovacaoChart" checked> Taxa de aprovação por área</label>
+                <label><input type="checkbox" name="chart" value="taxaRejeicaoChart" checked> Taxa de rejeição por área</label>
+                <label><input type="checkbox" name="chart" value="valorTotalAreaChart" checked> Valor total por área</label>
+                <label><input type="checkbox" name="chart" value="valorTotalTipoDespesaChart" checked> Valor total por tipo de despesa</label>
             </div>
-            
-            <div class="filters-actions">
-                <button type="submit" class="btn btn-primary">🔍 Filtrar</button>
-                <a href="{% url 'intra:dashboard_gestor' %}" class="btn btn-secondary">🗑️ Limpar</a>
-            </div>
+            <div class="form-group"><label for="titulo_capa">Título da capa</label><input type="text" id="titulo_capa" value="Dashboard de reembolsos"></div>
+            <div class="form-group"><label for="subtitulo_capa">Subtítulo da capa</label><input type="text" id="subtitulo_capa"></div>
+            <div class="modal-acoes"><button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" class="btn btn-primary">Gerar arquivo</button></div>
         </form>
-        <!-- Badges de Filtros Ativos -->
-        {% if active_filter_badges %}
-        <div class="active-filters">
-            <strong>Filtros ativos:</strong>
-            {% for badge in active_filter_badges %}
-                <span class="filter-badge">
-                    {{ badge.label }}
-                    <a href="{% url 'intra:dashboard_gestor' %}{{ badge.remove_url }}" class="badge-remove">×</a>
-                </span>
-            {% endfor %}
-        </div>
-        {% endif %}
-    </div>
-
-    <!-- KPIs Principais -->
-    <div class="kpi-grid">
-        <div class="kpi-card total" onclick="openSolicitacoesModal('total')">
-            <h3>📈 Total Geral</h3>
-            <p class="valor">R$ {{ total_geral_valor|currency_br }}</p>
-            <p class="count">{{ total_geral_count }} reembolso{{ total_geral_count|pluralize }} no total</p>
-        </div>
-        
-        <div class="kpi-card concluido" onclick="openSolicitacoesModal('concluidos')">
-            <h3>✅ Concluídos</h3>
-            <p class="valor">R$ {{ total_concluido|currency_br }}</p>
-            <p class="count">{{ count_concluido }} reembolso{{ count_concluido|pluralize }}</p>
-            <span class="percentual">{{ taxa_aprovacao }}% do total</span>
-        </div>
-        
-        <div class="kpi-card em-processo" onclick="openSolicitacoesModal('em_processo')">
-            <h3>⏳ Em Processo</h3>
-            <p class="valor">R$ {{ total_em_processo|currency_br }}</p>
-            <p class="count">{{ count_em_processo }} reembolso{{ count_em_processo|pluralize }}</p>
-            <span class="percentual">{{ taxa_em_processo }}% do total</span>
-        </div>
-        
-        <div class="kpi-card rejeitado" onclick="openSolicitacoesModal('rejeitados')">
-            <h3>❌ Rejeitados</h3>
-            <p class="valor">R$ {{ total_rejeitado|currency_br }}</p>
-            <p class="count">{{ count_rejeitado }} reembolso{{ count_rejeitado|pluralize }}</p>
-            <span class="percentual">{{ taxa_rejeicao }}% do total</span>
-        </div>
-    </div>
-
-    <!-- Insights e Análises -->
-    {% if area_mais_concluidos or area_mais_rejeitados or area_maior_taxa_rejeicao %}
-    <div class="insights-section">
-        <div class="insights-header">
-            <h2>💡 Insights e Análises</h2>
-            <div class="insights-export-actions">
-                <button type="button" class="btn btn-primary btn-exportar-pptx" onclick="abrirExportacaoPPTX()">📤 Exportar PPTX</button>
-                <button type="button" class="btn btn-exportar-excel" id="btn-exportar-excel" onclick="exportarExcel()">📊 Exportar Excel</button>
-            </div>
-        </div>
-        <div class="insights-grid">
-            {% if area_mais_concluidos %}
-            <div class="insight-card" data-table-type="concluidos" onclick="openTableModal('concluidos')">
-                <h3>🏆 Área com Mais Concluídos</h3>
-                <p><span class="highlight">{{ area_mais_concluidos.centro_label }}</span> lidera com <strong>{{ area_mais_concluidos.concluido_count }}</strong> reembolsos concluídos, totalizando <strong>R$ {{ area_mais_concluidos.concluido_total|currency_br }}</strong>.</p>
-            </div>
-            {% endif %}
-            
-            {% if area_mais_rejeitados %}
-            <div class="insight-card" data-table-type="rejeitados" onclick="openTableModal('rejeitados')">
-                <h3>⚠️ Área com Mais Rejeitados</h3>
-                <p><span class="highlight">{{ area_mais_rejeitados.centro_label }}</span> apresenta <strong>{{ area_mais_rejeitados.rejeitado_count }}</strong> reembolsos rejeitados, totalizando <strong>R$ {{ area_mais_rejeitados.rejeitado_total|currency_br }}</strong>.</p>
-            </div>
-            {% endif %}
-            
-            {% if area_maior_taxa_rejeicao and area_maior_taxa_rejeicao.taxa_rejeicao > 0 %}
-            <div class="insight-card" data-table-type="taxa_rejeicao" onclick="openTableModal('taxa_rejeicao')">
-                <h3>📊 Maior Taxa de Rejeição</h3>
-                <p><span class="highlight">{{ area_maior_taxa_rejeicao.centro_label }}</span> possui a maior taxa de rejeição com <strong>{{ area_maior_taxa_rejeicao.taxa_rejeicao|floatformat:1 }}%</strong> dos reembolsos rejeitados.</p>
-            </div>
-            {% endif %}
-        </div>
-    </div>
-    {% endif %}
-
-    <!-- Gráficos -->
-    <div class="charts-section">
-        <!-- Gráfico de Distribuição por Tipo de Despesa -->
-        <div class="chart-card">
-            <h2>🥧 Distribuição por Tipo de Despesa</h2>
-            {% if gastos_por_tipo %}
-            <div class="chart-container">
-                <canvas id="tipoDespesaChart"></canvas>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
-
-        <!-- Gráfico de Status Geral -->
-        <div class="chart-card">
-            <h2>📊 Distribuição de Status Geral</h2>
-            {% if total_geral_count > 0 %}
-            <div class="chart-container">
-                <canvas id="statusGeralChart"></canvas>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
-
-        <!-- Gráfico de Evolução Mensal -->
-        <div class="chart-card" style="grid-column: 1 / -1;">
-            <h2>📈 Evolução Mensal de Reembolsos</h2>
-            {% if reembolsos_por_mes %}
-            <div class="chart-container" style="height: 400px;">
-                <canvas id="evolucaoMensalChart"></canvas>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
-
-        <!-- Gráfico de Comparação por Área -->
-        <div class="chart-card" style="grid-column: 1 / -1;">
-            <h2>⚖️ Comparação: Concluídos vs Rejeitados por Área</h2>
-            {% if estatisticas_por_area %}
-            <div class="chart-container" style="height: 450px;">
-                <canvas id="comparacaoAreasChart"></canvas>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
-
-        <!-- Gráficos de Taxa lado a lado -->
-        <div class="chart-card taxa-chart">
-            <h2>📊 Taxa de Aprovação por Área</h2>
-            {% if estatisticas_por_area %}
-            <div class="chart-container">
-                <canvas id="taxaAprovacaoChart"></canvas>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
-
-        <div class="chart-card taxa-chart">
-            <h2>📊 Taxa de Rejeição por Área</h2>
-            {% if estatisticas_por_area %}
-            <div class="chart-container">
-                <canvas id="taxaRejeicaoChart"></canvas>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
-
-        <!-- Gráfico de Valor Total por Área -->
-        <div class="chart-card">
-            <h2>💰 Valor Total por Área</h2>
-            {% if estatisticas_por_area %}
-            <div class="chart-container">
-                <canvas id="valorTotalAreaChart"></canvas>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
-
-        <!-- Gráfico de Valor Total por Tipo de Despesa -->
-        <div class="chart-card">
-            <h2>💰 Valor Total por Tipo de Despesa</h2>
-            {% if gastos_por_tipo %}
-            <div class="chart-container">
-                <canvas id="valorTotalTipoDespesaChart"></canvas>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- Tabelas Detalhadas -->
-    <div class="tables-section">
-        <!-- Tabela: Rejeitados por Área -->
-        <div class="table-card">
-            <h2>❌ Rejeitados por Área</h2>
-            {% if areas_ordenadas_rejeitados %}
-            <div class="tabela-wrapper">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Área</th>
-                        <th>Quantidade</th>
-                        <th>Valor Total</th>
-                        <th>Taxa de Rejeição</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for area in areas_ordenadas_rejeitados %}
-                    {% if area.rejeitado_count > 0 %}
-                    <tr>
-                        <td><strong>{{ area.centro_label }}</strong></td>
-                        <td>
-                            <span class="badge-status rejeitado">{{ area.rejeitado_count }}</span>
-                        </td>
-                        <td><strong>R$ {{ area.rejeitado_total|currency_br }}</strong></td>
-                        <td>
-                            <span class="stat-badge rejeitado">{{ area.taxa_rejeicao|floatformat:1 }}%</span>
-                        </td>
-                    </tr>
-                    {% endif %}
-                    {% endfor %}
-                </tbody>
-            </table>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum reembolso rejeitado encontrado</div>
-            {% endif %}
-        </div>
-
-        <!-- Tabela: Concluídos por Área -->
-        <div class="table-card">
-            <h2>✅ Concluídos por Área</h2>
-            {% if areas_ordenadas_concluidos %}
-            <div class="tabela-wrapper">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Área</th>
-                        <th>Quantidade</th>
-                        <th>Valor Total</th>
-                        <th>Taxa de Aprovação</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for area in areas_ordenadas_concluidos %}
-                    {% if area.concluido_count > 0 %}
-                    <tr>
-                        <td><strong>{{ area.centro_label }}</strong></td>
-                        <td>
-                            <span class="badge-status concluido">{{ area.concluido_count }}</span>
-                        </td>
-                        <td><strong>R$ {{ area.concluido_total|currency_br }}</strong></td>
-                        <td>
-                            <span class="stat-badge concluido">{{ area.taxa_aprovacao|floatformat:1 }}%</span>
-                        </td>
-                    </tr>
-                    {% endif %}
-                    {% endfor %}
-                </tbody>
-            </table>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum reembolso concluído encontrado</div>
-            {% endif %}
-        </div>
-
-        <!-- Tabela: Taxa de Rejeição por Área (Ranking) -->
-        <div class="table-card full-width">
-            <h2>📊 Taxa de Rejeição por Área (Ranking)</h2>
-            {% if areas_ordenadas_taxa_rejeicao %}
-            <div class="tabela-wrapper">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Ranking</th>
-                        <th>Área</th>
-                        <th>Total de Reembolsos</th>
-                        <th>Concluídos</th>
-                        <th>Rejeitados</th>
-                        <th>Em Processo</th>
-                        <th>Taxa de Rejeição</th>
-                        <th>Taxa de Aprovação</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for area in areas_ordenadas_taxa_rejeicao %}
-                    {% if area.count_geral > 0 %}
-                    <tr>
-                        <td><strong>#{{ forloop.counter }}</strong></td>
-                        <td><strong>{{ area.centro_label }}</strong></td>
-                        <td>{{ area.count_geral }}</td>
-                        <td>
-                            <span class="badge-status concluido">{{ area.concluido_count }}</span>
-                            <br><small style="color: #7f8c8d;">R$ {{ area.concluido_total|currency_br }}</small>
-                        </td>
-                        <td>
-                            <span class="badge-status rejeitado">{{ area.rejeitado_count }}</span>
-                            <br><small style="color: #7f8c8d;">R$ {{ area.rejeitado_total|currency_br }}</small>
-                        </td>
-                        <td>
-                            <span class="badge-status em-processo">{{ area.em_processo_count }}</span>
-                            <br><small style="color: #7f8c8d;">R$ {{ area.em_processo_total|currency_br }}</small>
-                        </td>
-                        <td>
-                            <span class="stat-badge rejeitado">{{ area.taxa_rejeicao|floatformat:1 }}%</span>
-                        </td>
-                        <td>
-                            <span class="stat-badge concluido">{{ area.taxa_aprovacao|floatformat:1 }}%</span>
-                        </td>
-                    </tr>
-                    {% endif %}
-                    {% endfor %}
-                </tbody>
-            </table>
-            </div>
-            {% else %}
-            <div class="no-data">Nenhum dado disponível</div>
-            {% endif %}
-        </div>
     </div>
 </div>
 
-<!-- Modal de Erro de Validação -->
-<div id="modal-erro-validacao" class="modal-overlay" style="display: none;" onclick="closeErroValidacao(event)">
-    <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 500px;">
-        <div class="modal-header" style="background: linear-gradient(135deg, #e74c3c 0%, #c0392b 50%, #a93226 100%);">
-            <h2>Erro de Validação</h2>
-            <button class="modal-close" onclick="closeErroValidacao()">&times;</button>
-        </div>
-        <div class="modal-body" id="erro-validacao-content" style="text-align: center; padding: 2rem;">
-            <p style="color: #2c3e50; font-size: 1.1rem; margin: 0;"></p>
-        </div>
+<div id="janela-lista" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="lista-titulo">
+    <div class="modal-box modal-largo">
+        <div class="modal-header"><h2 id="lista-titulo"></h2><button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button></div>
+        <div class="modal-body" id="lista-conteudo"></div>
     </div>
 </div>
-
-<!-- Modal Exportar PPTX -->
-<div id="modal-exportar-pptx" class="modal-overlay" style="display:none;" aria-hidden="true" onclick="fecharExportacaoPPTX(event)">
-    <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 640px; width: 95%;">
-        <div class="modal-header">
-            <h2>Exportar gráficos para PPTX</h2>
-            <button class="modal-close" onclick="fecharExportacaoPPTX()">&times;</button>
-        </div>
-        <div class="modal-body">
-            <p>Selecione os gráficos que deseja incluir. Serão exportados com os <strong>filtros atuais</strong>.</p>
-            <form id="form-exportar-pptx" onsubmit="return false;">
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
-                    <label><input type="checkbox" name="chart" value="tipoDespesaChart" checked> Distribuição por Tipo de Despesa</label>
-                    <label><input type="checkbox" name="chart" value="statusGeralChart" checked> Distribuição de Status Geral</label>
-                    <label><input type="checkbox" name="chart" value="evolucaoMensalChart" checked> Evolução Mensal</label>
-                    <label><input type="checkbox" name="chart" value="comparacaoAreasChart" checked> Comparação por Área</label>
-                    <label><input type="checkbox" name="chart" value="taxaAprovacaoChart" checked> Taxa de Aprovação por Área</label>
-                    <label><input type="checkbox" name="chart" value="taxaRejeicaoChart" checked> Taxa de Rejeição por Área</label>
-                    <label><input type="checkbox" name="chart" value="valorTotalAreaChart" checked> Valor Total por Área</label>
-                    <label><input type="checkbox" name="chart" value="valorTotalTipoDespesaChart" checked> Valor Total por Tipo</label>
-                </div>
-                <div style="margin-top:1rem;">
-                    <label for="titulo_capa"><strong>Título da capa</strong></label>
-                    <input type="text" id="titulo_capa" class="form-control" placeholder="Dashboard de Reembolsos" value="Dashboard de Reembolsos">
-                </div>
-                <div style="margin-top:0.75rem;">
-                    <label for="subtitulo_capa"><strong>Subtítulo da capa</strong></label>
-                    <input type="text" id="subtitulo_capa" class="form-control" placeholder="Período e filtros">
-                </div>
-                <div class="filters-actions" style="margin-top:1rem;">
-                    <button type="button" class="btn btn-primary" onclick="exportarPPTX()">Gerar PPTX</button>
-                    <button type="button" class="btn btn-secondary" onclick="fecharExportacaoPPTX()">Cancelar</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-<!-- Modal para exibir tabelas -->
-<div id="tableModal" class="modal-overlay" onclick="closeTableModal(event)">
-    <div class="modal-content" onclick="event.stopPropagation()">
-        <div class="modal-header">
-            <h2 id="modalTitle"></h2>
-            <button class="modal-close" onclick="closeTableModal()">&times;</button>
-        </div>
-        <div class="modal-body" id="modalBody">
-            <!-- Conteúdo da tabela será inserido aqui via JavaScript -->
-        </div>
-    </div>
-</div>
-
-<!-- Modal para exibir solicitações -->
-<div id="solicitacoesModal" class="modal-overlay" onclick="closeSolicitacoesModal(event)">
-    <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 95%; width: 1400px;">
-        <div class="modal-header">
-            <h2 id="solicitacoesModalTitle"></h2>
-            <button class="modal-close" onclick="closeSolicitacoesModal()">&times;</button>
-        </div>
-        <div class="modal-body" id="solicitacoesModalBody">
-            <p style="text-align: center; color: #7f8c8d; padding: 2rem;">Carregando solicitações...</p>
-        </div>
-    </div>
-</div>
-
-<!-- Modal para ver detalhes da solicitação (reutilizado de ultimos_reembolsos_gestor) -->
-<div id="modal-ver-solicitacao" class="modal-overlay" style="display: none;" onclick="closeDetalhesSolicitacao(event)">
-    <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 90%; width: 900px; max-height: 90vh; overflow-y: auto;">
-        <div class="modal-header">
-            <h2>Detalhes da Solicitação</h2>
-            <button class="modal-close" onclick="closeDetalhesSolicitacao()">&times;</button>
-        </div>
-        <div class="modal-body" id="solicitacao-content">
-            <!-- Conteúdo será inserido via JavaScript -->
-        </div>
-    </div>
-</div>
-
-<!-- Modal Dados do Solicitante -->
-<div id="modal-dados-solicitante" class="modal-overlay" style="display: none;" onclick="closeDadosSolicitante(event)">
-    <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 90%; width: 800px; max-height: 90vh; overflow-y: auto;">
-        <div class="modal-header">
-            <h2>Dados do Solicitante</h2>
-            <button class="modal-close" onclick="closeDadosSolicitante()">&times;</button>
-        </div>
-        <div class="modal-body" id="dados-solicitante-content">
-            <!-- Conteúdo será inserido via JavaScript -->
-        </div>
-    </div>
-</div>
-
+{% include "intra/_janela_detalhe.html" %}
+{% endblock %}
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="{% static 'js/filtros.js' %}"></script>
+<script src="{% static 'js/detalhe_pedido.js' %}"></script>
 <script src="{% static 'js/dashboard_gestor.js' %}"></script>
 {% endblock %}

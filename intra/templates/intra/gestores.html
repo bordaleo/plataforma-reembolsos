@@ -1,86 +1,72 @@
 {% extends "intra/base.html" %}
-{% load static %}
-{% block title %}Gestores - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/gestores.css' %}">
-{% endblock %}
+{% block title %}Gestores{% endblock %}
 {% block content %}
 <h1 class="page-title">Gestores</h1>
 <p class="page-intro">Gestor é quem faz a primeira aprovação. Todo cadastro começa como solicitante; só quem está nesta lista aprova.</p>
 
 {% if pendentes %}
-<section class="card card-atencao">
-    <h2>Aguardando sua confirmação</h2>
-    <p>Alguém indicou estes e-mails como gestor em um pedido. Confirme apenas se você conhece a pessoa.</p>
-    {% for g in pendentes %}
-    <div class="linha">
-        <div class="linha-dados">
-            <strong>{{ g.email }}</strong>
-            <small>{% if g.indicado_por %}Indicado por {{ g.indicado_por.email }} · {% endif %}{{ g.aguardando }} pedido{{ g.aguardando|pluralize }} esperando · {% if g.tem_conta %}já tem conta{% else %}ainda sem conta{% endif %}</small>
-        </div>
-        <div class="acoes">
-            <form method="post" action="{% url 'intra:gestores_decidir' %}">{% csrf_token %}
+<section class="card">
+    <div class="card-header"><h2>Aguardando sua confirmação <span class="etiqueta etiqueta-ambar">{{ pendentes|length }}</span></h2>
+        <p>Alguém indicou estes e-mails como gestor em um pedido. Confirme apenas se você conhece a pessoa.</p></div>
+    <table class="tabela tabela-cartoes"><tbody>
+        {% for g in pendentes %}
+        <tr>
+            <td><strong>{{ g.email }}</strong><small>{% if g.indicado_por %}Indicado por {{ g.indicado_por.email }} · {% endif %}{{ g.aguardando }} pedido{{ g.aguardando|pluralize }} esperando · {% if g.tem_conta %}já tem conta{% else %}ainda sem conta{% endif %}</small></td>
+            <td class="col-acoes"><form method="post" action="{% url 'intra:gestores_decidir' %}" class="acoes">{% csrf_token %}
                 <input type="hidden" name="email" value="{{ g.email }}">
-                <button class="btn-g" name="acao" value="autorizar">Confirmar</button>
-                <button class="btn-g secundario" name="acao" value="recusar">Recusar</button>
-            </form>
-        </div>
-    </div>
-    {% endfor %}
+                <button class="btn btn-small btn-danger" name="acao" value="recusar">Recusar</button>
+                <button class="btn btn-small btn-primary" name="acao" value="autorizar">Confirmar</button>
+            </form></td>
+        </tr>
+        {% endfor %}
+    </tbody></table>
 </section>
 {% endif %}
 
 <section class="card">
-    <h2>Autorizar gestores</h2>
-    <p>Cole um ou vários e-mails. Quem ainda não tem conta já entra como gestor no primeiro acesso.</p>
+    <div class="card-header"><h2>Autorizar gestores</h2>
+        <p>Cole um ou vários e-mails. Quem ainda não tem conta já entra como gestor no primeiro acesso.</p></div>
     <form method="post" action="{% url 'intra:gestores_adicionar' %}">{% csrf_token %}
-        <div class="campo">
+        <div class="form-group">
             <label for="emails">E-mails</label>
-            <textarea id="emails" name="emails" required placeholder="ana@empresa.com.br&#10;joao@empresa.com.br"></textarea>
+            <textarea id="emails" name="emails" rows="3" required placeholder="ana@empresa.com.br&#10;joao@empresa.com.br"></textarea>
         </div>
-        <button class="btn-g" style="margin-top: .75rem;">Autorizar</button>
+        <button class="btn btn-primary">Autorizar</button>
     </form>
 </section>
 
 <section class="card">
-    <h2>Gestores autorizados ({{ autorizados|length }})</h2>
-    <p>Ao remover, os pedidos que esperam por essa pessoa voltam para quem fez, para indicar outro gestor.</p>
-    {% for g in autorizados %}
-    <div class="linha">
-        <div class="linha-dados">
-            <strong>{{ g.nome|default:g.email }}</strong>
-            <small>{% if g.nome %}{{ g.email }} · {% endif %}{% if g.tem_conta %}{{ g.aguardando }} pedido{{ g.aguardando|pluralize }} para aprovar{% else %}ainda não fez o primeiro acesso{% endif %}</small>
-        </div>
-        <div class="acoes">
-            <form method="post" action="{% url 'intra:gestores_decidir' %}" data-confirmar="Remover {{ g.email }} dos gestores?{% if g.aguardando %} {{ g.aguardando }} pedido(s) voltarão para quem fez.{% endif %}">{% csrf_token %}
+    <div class="card-header"><h2>Gestores autorizados ({{ autorizados|length }})</h2>
+        <p>Ao remover, os pedidos que esperam por essa pessoa voltam para quem fez, para indicar outro gestor.</p></div>
+    {% if autorizados %}
+    <table class="tabela tabela-cartoes"><tbody>
+        {% for g in autorizados %}
+        <tr>
+            <td><strong>{{ g.nome|default:g.email }}</strong><small>{% if g.nome %}{{ g.email }} · {% endif %}{% if g.tem_conta %}{{ g.aguardando }} pedido{{ g.aguardando|pluralize }} para aprovar{% else %}ainda não fez o primeiro acesso{% endif %}</small></td>
+            <td class="col-acoes"><form method="post" action="{% url 'intra:gestores_decidir' %}" class="acoes" data-confirmar="Remover {{ g.email }} dos gestores?{% if g.aguardando %} {{ g.aguardando }} pedido(s) voltarão para quem fez.{% endif %}">{% csrf_token %}
                 <input type="hidden" name="email" value="{{ g.email }}">
-                <button class="btn-g secundario" name="acao" value="recusar">Remover</button>
-            </form>
-        </div>
-    </div>
-    {% empty %}
-    <p class="vazio">Nenhum gestor ainda. Autorize o primeiro acima.</p>
-    {% endfor %}
+                <button class="btn btn-small btn-danger" name="acao" value="recusar">Remover</button>
+            </form></td>
+        </tr>
+        {% endfor %}
+    </tbody></table>
+    {% else %}<p class="vazio">Nenhum gestor ainda. Autorize o primeiro acima.</p>{% endif %}
 </section>
 
 {% if recusados %}
 <section class="card">
-    <h2>Não autorizados</h2>
-    <p>Estes e-mails não podem ser indicados em novos pedidos.</p>
-    {% for g in recusados %}
-    <div class="linha">
-        <div class="linha-dados"><strong>{{ g.email }}</strong></div>
-        <div class="acoes">
-            <form method="post" action="{% url 'intra:gestores_decidir' %}">{% csrf_token %}
+    <div class="card-header"><h2>Não autorizados</h2><p>Estes e-mails não podem ser indicados em novos pedidos.</p></div>
+    <table class="tabela tabela-cartoes"><tbody>
+        {% for g in recusados %}
+        <tr>
+            <td><strong>{{ g.email }}</strong></td>
+            <td class="col-acoes"><form method="post" action="{% url 'intra:gestores_decidir' %}" class="acoes">{% csrf_token %}
                 <input type="hidden" name="email" value="{{ g.email }}">
-                <button class="btn-g" name="acao" value="autorizar">Autorizar</button>
-            </form>
-        </div>
-    </div>
-    {% endfor %}
+                <button class="btn btn-small" name="acao" value="autorizar">Autorizar</button>
+            </form></td>
+        </tr>
+        {% endfor %}
+    </tbody></table>
 </section>
 {% endif %}
-{% endblock %}
-{% block extra_js %}
-<script src="{% static 'js/gestores.js' %}"></script>
 {% endblock %}

@@ -1,186 +1,21 @@
+{% extends "intra/_acesso.html" %}
 {% load static %}
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Completar cadastro - Plataforma de Reembolsos</title>
-    <link rel="stylesheet" href="{% static 'css/dados_pagamento.css' %}">
-    <link rel="stylesheet" href="{% static 'css/completar_cadastro.css' %}">
-</head>
-<body>
-    <div class="box">
-        <h1>Completar cadastro</h1>
-        <p class="subtitle">Para usar a Plataforma de Reembolsos, preencha seus dados abaixo.</p>
-        {% if messages %}
-        <ul class="messages">
-            {% for message in messages %}
-            <li class="{{ message.tags }}">{{ message }}</li>
-            {% endfor %}
-        </ul>
-        {% endif %}
-        <form method="post" action="{% url 'intra:completar_cadastro' %}">
-            {% csrf_token %}
-            
-            <div class="form-section">
-                <div class="section-title">Dados do Solicitante</div>
-                <div class="form-group">
-                    <label for="id_tipo_pessoa">
-                        {{ form.tipo_pessoa.label }}
-                        <span class="required">*</span>
-                    </label>
-                    {{ form.tipo_pessoa }}
-                    {% if form.tipo_pessoa.errors %}<ul class="errorlist">{{ form.tipo_pessoa.errors }}</ul>{% endif %}
-                </div>
-
-                <!-- Campos Pessoa Física -->
-                <div id="pf-fields" style="display: none;">
-                    <div class="form-group">
-                        <label for="id_nome_solicitante_pf">
-                            Nome completo
-                            <span class="required">*</span>
-                        </label>
-                        <input type="text" id="id_nome_solicitante_pf" class="form-control" placeholder="Nome completo" maxlength="200">
-                    </div>
-                </div>
-
-                <!-- Campos Pessoa Jurídica -->
-                <div id="pj-fields" style="display: none;">
-                    <div class="form-group">
-                        <label for="id_nome_solicitante_pj">
-                            Razão social
-                            <span class="required">*</span>
-                        </label>
-                        <input type="text" id="id_nome_solicitante_pj" class="form-control" placeholder="Razão social da empresa" maxlength="200">
-                    </div>
-                    <div class="form-group">
-                        <label for="id_cnpj">
-                            CNPJ
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.cnpj }}
-                        {% if form.cnpj.errors %}<ul class="errorlist">{{ form.cnpj.errors }}</ul>{% endif %}
-                    </div>
-                </div>
-
-                {{ form.nome_solicitante }}
-                {% if form.nome_solicitante.errors %}<ul class="errorlist">{{ form.nome_solicitante.errors }}</ul>{% endif %}
-            </div>
-
-            <div class="form-section">
-                <div class="section-title">Dados de Pagamento</div>
-                <p class="section-description">Escolha a forma de pagamento desejada</p>
-                
-                <div class="form-group">
-                    <label for="id_forma_pagamento">
-                        {{ form.forma_pagamento.label }}
-                        <span class="required">*</span>
-                    </label>
-                    {{ form.forma_pagamento }}
-                    {% if form.forma_pagamento.errors %}<ul class="errorlist">{{ form.forma_pagamento.errors }}</ul>{% endif %}
-                </div>
-
-                <!-- Campos para PIX -->
-                <div id="pix-fields" style="display: none;">
-                    <div class="form-group">
-                        <label for="id_banco_pix_select">
-                            Banco
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.banco_pix_select }}
-                        <div class="form-group" id="banco-pix-outro-group" style="display: none; margin-top: 0.5rem;">
-                            <label for="banco_pix_outro">
-                                Nome do Banco
-                                <span class="required">*</span>
-                            </label>
-                            <input type="text" id="banco_pix_outro" class="form-control" placeholder="Digite o nome do banco">
-                        </div>
-                        {{ form.banco_pix }}
-                        {% if form.banco_pix_select.errors or form.banco_pix.errors %}<ul class="errorlist">{{ form.banco_pix_select.errors }}{{ form.banco_pix.errors }}</ul>{% endif %}
-                    </div>
-                    <div class="form-group">
-                        <label for="id_chave_pix">
-                            {{ form.chave_pix.label }}
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.chave_pix }}
-                        {% if form.chave_pix.errors %}<ul class="errorlist">{{ form.chave_pix.errors }}</ul>{% endif %}
-                    </div>
-                    <div class="form-group">
-                        <label for="id_cpf_pix">
-                            {{ form.cpf_pix.label }}
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.cpf_pix }}
-                        {% if form.cpf_pix.errors %}<ul class="errorlist">{{ form.cpf_pix.errors }}</ul>{% endif %}
-                    </div>
-                </div>
-
-                <!-- Campos para Transferência Bancária -->
-                <div id="transferencia-fields" style="display: none;">
-                    <div class="form-group">
-                        <label for="id_banco_transf_select">
-                            Banco
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.banco_transf_select }}
-                        <div class="form-group" id="banco-transf-outro-group" style="display: none; margin-top: 0.5rem;">
-                            <label for="banco_transf_outro">
-                                Nome do Banco
-                                <span class="required">*</span>
-                            </label>
-                            <input type="text" id="banco_transf_outro" class="form-control" placeholder="Digite o nome do banco">
-                        </div>
-                        {{ form.banco }}
-                        {% if form.banco_transf_select.errors or form.banco.errors %}<ul class="errorlist">{{ form.banco_transf_select.errors }}{{ form.banco.errors }}</ul>{% endif %}
-                    </div>
-                    <div class="form-group" id="agencia-conta-group">
-                        <label for="id_agencia">
-                            {{ form.agencia.label }}
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.agencia }}
-                        {% if form.agencia.errors %}<ul class="errorlist">{{ form.agencia.errors }}</ul>{% endif %}
-                    </div>
-                    <div class="form-group" id="conta-tipo-group">
-                        <label for="id_conta_tipo">
-                            {{ form.conta_tipo.label }}
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.conta_tipo }}
-                        {% if form.conta_tipo.errors %}<ul class="errorlist">{{ form.conta_tipo.errors }}</ul>{% endif %}
-                    </div>
-                    <div class="form-group" id="conta-numero-group">
-                        <label for="id_conta_numero">
-                            {{ form.conta_numero.label }}
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.conta_numero }}
-                        {% if form.conta_numero.errors %}<ul class="errorlist">{{ form.conta_numero.errors }}</ul>{% endif %}
-                    </div>
-                    <div class="form-group" id="carteira-digital-group" style="display: none;">
-                        <label for="id_carteira_digital">
-                            Chave (E-mail, CPF ou Telefone)
-                            <span class="required">*</span>
-                        </label>
-                        <input type="text" id="id_carteira_digital" name="carteira_digital" class="form-control" placeholder="Digite e-mail, CPF ou telefone">
-                    </div>
-                    <div class="form-group">
-                        <label for="id_cpf_transferencia">
-                            {{ form.cpf_transferencia.label }}
-                            <span class="required">*</span>
-                        </label>
-                        {{ form.cpf_transferencia }}
-                        {% if form.cpf_transferencia.errors %}<ul class="errorlist">{{ form.cpf_transferencia.errors }}</ul>{% endif %}
-                    </div>
-                </div>
-            </div>
-
-            <input type="hidden" name="next" value="{{ request.GET.next }}">
-            <button type="submit" class="btn">Salvar e continuar</button>
-        </form>
-    </div>
-    <script src="{% static 'js/documentos.js' %}"></script>
-    <script src="{% static 'js/completar_cadastro.js' %}"></script>
-</body>
-</html>
+{% block title %}Completar cadastro{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/perfil.css' %}">{% endblock %}
+{% block largura %} box-larga{% endblock %}
+{% block marca %}<h1>Completar cadastro</h1><p class="subtitle">Falta pouco para usar a plataforma. Preencha seus dados.</p>{% endblock %}
+{% block content %}
+<form method="post" action="{% url 'intra:completar_cadastro' %}">
+    {% csrf_token %}
+    <h2 class="section-title">Seus dados</h2>
+    {% include "intra/_campos_pessoa.html" %}
+    <h2 class="section-title">Como você quer receber</h2>
+    {% include "intra/_campos_pagamento.html" %}
+    <input type="hidden" name="next" value="{{ request.GET.next }}">
+    <button type="submit" class="btn btn-primary">Salvar e continuar</button>
+</form>
+{% endblock %}
+{% block extra_js %}
+<script src="{% static 'js/documentos.js' %}"></script>
+<script src="{% static 'js/completar_cadastro.js' %}"></script>
+{% endblock %}

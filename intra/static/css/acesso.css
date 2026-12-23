@@ -1,0 +1,9 @@
+/* Telas fora do menu: login, senha e primeiro cadastro. */
+body { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 1rem; background: var(--marca); }
+.box { width: 100%; max-width: 420px; padding: 2rem; background: #fff; border-radius: var(--raio); }
+.box-larga { max-width: 560px; }
+.box h1 { margin: 0 0 0.25rem; font-size: 1.35rem; font-weight: 600; }
+.box .subtitle { margin: 0 0 1.5rem; color: var(--texto-suave); }
+.box form .btn { width: 100%; min-height: 44px; }
+.box-links { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--linha); text-align: center; line-height: 1.9; }
+@media (max-width: 480px) { .box { padding: 1.5rem 1.25rem; } }

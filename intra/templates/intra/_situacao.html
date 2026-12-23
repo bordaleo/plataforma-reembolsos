@@ -1,0 +1,3 @@
+{% load currency_filters %}{% with e=s.status_descritivo|etiqueta %}<span class="etiqueta etiqueta-{{ e.cor }}">{{ e.nome }}</span>{% endwith %}
+{% if s.status_descritivo == 'pagamento_agendado' and s.data_pagamento_programada %}<small>para {{ s.data_pagamento_programada|date:"d/m/Y" }}</small>{% endif %}
+{% if s.status_descritivo == 'pago_aguardando_assinaturas' and s.status_docusign_info.aguardando_assinatura %}<small>Falta: {% for p in s.status_docusign_info.aguardando_assinatura %}{{ p.nome }}{% if not forloop.last %}, {% endif %}{% endfor %}</small>{% endif %}

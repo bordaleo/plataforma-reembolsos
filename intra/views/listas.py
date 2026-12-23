@@ -9,7 +9,9 @@ from django.utils.timezone import localtime
 from ..catalogo import _tipos_despesa_choices, CENTROS_CUSTO
 from ..comum import _is_gestor, _is_gestor_simples
 from ..decisoes import processar_pagamentos_programados
-from ..filtros import Filtros, NENHUM, q_concluido, q_em_processo, q_rejeitado
+from ..filtros import (
+    Filtros, NOMES_DOS_STATUS, q_concluido, q_em_processo, q_rejeitado, STATUS_EM_PROCESSO,
+)
 from ..models import SolicitacaoReembolso
 from ..pedido_assinatura import (
     _consulta_docusign_sem_cache,
@@ -17,15 +19,12 @@ from ..pedido_assinatura import (
 )
 from ..situacao import _get_status_descritivo
 
-# Opções do filtro de status em cada tabela.
-STATUS_POR_TABELA = {
-    "concluidos": [(SolicitacaoReembolso.STATUS_CONCLUIDO, "Concluído")],
-    "rejeitados": [(SolicitacaoReembolso.STATUS_REJEITADO, "Rejeitado")],
-    "em-processo": [
-        (SolicitacaoReembolso.STATUS_AGUARDANDO_PAGAMENTO, "Aprovado - Aguardando pagamento"),
-        (SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO, "Solicitação aprovada - Pagamento agendado"),
-        (SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS, "Pago - Aguardando assinaturas"),
-    ],
+# As três listas da tela de últimos reembolsos e as opções do filtro de situação em cada uma.
+ABAS = {"em-processo": "Em processo", "concluidos": "Concluídos", "rejeitados": "Rejeitados"}
+STATUS_POR_ABA = {
+    "em-processo": STATUS_EM_PROCESSO,
+    "concluidos": (SolicitacaoReembolso.STATUS_CONCLUIDO,),
+    "rejeitados": (SolicitacaoReembolso.STATUS_REJEITADO,),
 }
 
 
@@ -51,7 +50,7 @@ def meus_reembolsos(request):
             sol.status_docusign = sol.status_docusign_info.get("status", sol.status_docusign)
         sol.status_descritivo = _get_status_descritivo(sol)
 
-    return render(request, "intra/meus_reembolsos.html", {"page_obj": page_obj})
+    return render(request, "intra/meus_reembolsos.html", {"page_obj": page_obj, "pedidos": solicitacoes})
 
 
 def _preparar(sol, campo_decisao):
@@ -68,65 +67,67 @@ def _preparar(sol, campo_decisao):
     sol.status_descritivo = _get_status_descritivo(sol)
 
 
-def _listar(request, template, tabelas, campo_decisao):
-    """Tela com três tabelas: em processo, rejeitados e concluídos.
+def _listar(request, pedidos_por_aba, campo_decisao):
+    """Tela com três listas: em processo, concluídos e rejeitados. Só a escolhida é montada.
 
-    `tabelas` diz quais pedidos entram em cada uma; `campo_decisao` é a data em
+    `pedidos_por_aba` diz quais pedidos entram em cada uma; `campo_decisao` é a data em
     que o papel desta tela decidiu.
     """
     filtros = Filtros.de(request.GET)
-    tabela_atual = request.GET.get("tabela_atual", "em-processo")
-    if tabela_atual not in STATUS_POR_TABELA:
-        tabela_atual = "em-processo"
+    atual = request.GET.get("tabela_atual")
+    if atual not in ABAS:
+        atual = "em-processo"
+    campo_data = {"em-processo": "criado_em", "rejeitados": campo_decisao, "concluidos": "concluido_em"}
 
-    contexto = {}
-    for tabela, campo_data in (
-        ("em-processo", "criado_em"),
-        ("rejeitados", campo_decisao),
-        ("concluidos", "concluido_em"),
-    ):
-        q = tabelas[tabela] & filtros.q(campo_data=campo_data) & filtros.q_tipo()
-        # O filtro de status vale só para a tabela que a pessoa está vendo.
-        if filtros.status and tabela == tabela_atual:
-            opcoes = dict(STATUS_POR_TABELA[tabela])
-            if tabela != "rejeitados":
-                q &= Q(status=filtros.status)
-            if filtros.status not in opcoes:
-                q = NENHUM
-        pedidos = SolicitacaoReembolso.objects.select_related("user").prefetch_related(
-            "user__perfil_solicitante"
-        ).filter(q).order_by(f"-{campo_data}")
-        nome = tabela.replace("-", "_")
-        pagina = Paginator(pedidos, 10).get_page(request.GET.get(f"page_{nome}"))
-        contexto[f"page_obj_{nome}"] = pagina
-        contexto[nome] = list(pagina)
-
-    status_docusign_map = _get_status_assinatura_docusign_parallel(
-        contexto["em_processo"],
-        use_cache=not _consulta_docusign_sem_cache(request),
-    )
-    for sol in contexto["em_processo"] + contexto["rejeitados"] + contexto["concluidos"]:
-        _preparar(sol, campo_decisao)
-    for sol in contexto["em_processo"]:
-        sol.status_docusign_info = status_docusign_map.get(sol.pk)
-        sol.pode_marcar_pago = sol.status == SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO and not sol.pago
-        sol.pode_reenviar_docusign = bool(
-            sol.pago
-            and (sol.envelope_id_docusign or "").strip()
-            and (sol.status_docusign or "").lower() not in ("completed", "signed", "voided", "declined")
+    consultas = {
+        aba: SolicitacaoReembolso.objects.filter(
+            pedidos_por_aba[aba] & filtros.q(campo_data=campo_data[aba]) & filtros.q_tipo()
         )
+        for aba in ABAS
+    }
+    # O filtro de situação vale só para a lista que a pessoa está vendo.
+    if filtros.status not in ("", *STATUS_POR_ABA[atual]):
+        consultas[atual] = consultas[atual].none()
+    elif filtros.status and atual != "rejeitados":
+        consultas[atual] = consultas[atual].filter(status=filtros.status)
 
-    return render(request, template, {
-        **contexto,
-        "tabela_atual": tabela_atual,
-        "tela": {
-            "emProcesso": len(contexto["em_processo"]),
-            "concluidos": len(contexto["concluidos"]),
-            "rejeitados": len(contexto["rejeitados"]),
-        },
+    pagina = Paginator(
+        consultas[atual].select_related("user").prefetch_related("user__perfil_solicitante").order_by(
+            f"-{campo_data[atual]}"
+        ),
+        10,
+    ).get_page(request.GET.get("page"))
+    pedidos = list(pagina)
+    if atual == "em-processo":
+        status_docusign_map = _get_status_assinatura_docusign_parallel(
+            pedidos, use_cache=not _consulta_docusign_sem_cache(request)
+        )
+    for sol in pedidos:
+        _preparar(sol, campo_decisao)
+        sol.data_da_lista = {
+            "em-processo": sol.criado_em_brasilia,
+            "rejeitados": sol.aprovado_em_brasilia,
+            "concluidos": sol.concluido_em_brasilia,
+        }[atual]
+        if atual == "em-processo":
+            sol.status_docusign_info = status_docusign_map.get(sol.pk)
+            sol.pode_reenviar_docusign = bool(
+                sol.pago
+                and (sol.envelope_id_docusign or "").strip()
+                and (sol.status_docusign or "").lower() not in ("completed", "signed", "voided", "declined")
+            )
+
+    return render(request, "intra/historico.html", {
+        "pedidos": pedidos,
+        "pagina": pagina,
+        "tabela_atual": atual,
+        "abas": [
+            {"id": aba, "nome": nome, "total": pagina.paginator.count if aba == atual else consultas[aba].count()}
+            for aba, nome in ABAS.items()
+        ],
         "filtros": filtros.como_dict(),
         "active_filter_badges": filtros.etiquetas(),
-        "status_choices": STATUS_POR_TABELA[tabela_atual],
+        "status_choices": [(status, NOMES_DOS_STATUS[status]) for status in STATUS_POR_ABA[atual]],
         "centros_custo": CENTROS_CUSTO,
         "tipos_despesa": _tipos_despesa_choices(ativos_apenas=False),
     })
@@ -141,7 +142,6 @@ def ultimos_reembolsos(request):
     processar_pagamentos_programados(request)
     return _listar(
         request,
-        "intra/ultimos_reembolsos.html",
         {"em-processo": q_em_processo(), "rejeitados": q_rejeitado(), "concluidos": q_concluido()},
         campo_decisao="aprovado_em_gestor_admin",
     )
@@ -157,7 +157,6 @@ def ultimos_reembolsos_gestor(request):
     rejeitado = Q(status_gestor=SolicitacaoReembolso.STATUS_REJEITADO)
     return _listar(
         request,
-        "intra/ultimos_reembolsos_gestor.html",
         {
             "em-processo": meus & ~rejeitado & ~q_concluido(),
             "rejeitados": meus & rejeitado,

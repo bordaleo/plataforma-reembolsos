@@ -1,96 +1,39 @@
 {% extends "intra/base.html" %}
-{% load static %}
-{% block title %}Gestão de Cadastros - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/gestao_cadastros.css' %}">
-{% endblock %}
+{% block title %}Gestão de cadastros{% endblock %}
 {% block content %}
-<h1 class="page-title">Gestão de Cadastros</h1>
-<p class="page-intro">Visualize e edite os dados de perfil de todos os usuários da plataforma.</p>
-
-{% if messages %}
-<ul class="messages">
-    {% for message in messages %}
-    <li class="{{ message.tags }}">{{ message }}</li>
-    {% endfor %}
-</ul>
-{% endif %}
-
+<h1 class="page-title">Gestão de cadastros</h1>
+<p class="page-intro">Dados de acesso e de pagamento de quem usa a plataforma.</p>
+<form method="get" class="filtros card">
+    <div class="form-group"><label for="q">Buscar</label><input type="search" id="q" name="q" value="{{ q }}" placeholder="E-mail, nome, razão social ou CNPJ"></div>
+    <div class="form-group">
+        <label for="tipo">Tipo de pessoa</label>
+        <select id="tipo" name="tipo">
+            <option value="">Todos</option>
+            <option value="PF" {% if tipo == 'PF' %}selected{% endif %}>Pessoa física</option>
+            <option value="PJ" {% if tipo == 'PJ' %}selected{% endif %}>Pessoa jurídica</option>
+        </select>
+    </div>
+    <div class="acoes"><button class="btn btn-primary">Filtrar</button>{% if q or tipo %}<a href="{% url 'intra:gestao_cadastros' %}" class="btn">Limpar</a>{% endif %}</div>
+</form>
 <div class="card">
-    <form method="get" class="filtros">
-        <div class="form-group">
-            <label for="q">Buscar</label>
-            <input type="text" id="q" name="q" value="{{ q }}" placeholder="E-mail, nome, razão social ou CNPJ">
-        </div>
-        <div class="form-group" style="max-width: 180px;">
-            <label for="tipo">Tipo de pessoa</label>
-            <select id="tipo" name="tipo">
-                <option value="">Todos</option>
-                <option value="PF" {% if tipo == 'PF' %}selected{% endif %}>Pessoa Física</option>
-                <option value="PJ" {% if tipo == 'PJ' %}selected{% endif %}>Pessoa Jurídica</option>
-            </select>
-        </div>
-        <button type="submit" class="btn">Filtrar</button>
-        {% if q or tipo %}
-        <a href="{% url 'intra:gestao_cadastros' %}" class="btn btn-secondary">Limpar</a>
-        {% endif %}
-    </form>
-
-    <p class="resumo">{{ total }} usuário{{ total|pluralize }} encontrado{{ total|pluralize }}</p>
-
+    <div class="card-header"><h2>{{ total }} pessoa{{ total|pluralize }}</h2></div>
     {% if page_obj.object_list %}
-    <div style="overflow-x: auto;">
-        <table class="tabela-cadastros">
-            <thead>
-                <tr>
-                    <th>E-mail</th>
-                    <th>Nome / Razão social</th>
-                    <th>Tipo</th>
-                    <th>Cadastro</th>
-                    <th>Ações</th>
-                </tr>
-            </thead>
+    <div class="tabela-wrapper">
+        <table class="tabela tabela-cartoes">
+            <thead><tr><th>Pessoa</th><th>Tipo</th><th>Cadastro</th><th></th></tr></thead>
             <tbody>
                 {% for u in page_obj %}
                 <tr>
-                    <td data-label="E-mail">{{ u.email|default:"—" }}</td>
-                    <td data-label="Nome">{{ u.perfil_solicitante.nome_solicitante|default:"—" }}</td>
-                    <td data-label="Tipo">
-                        {% if u.perfil_solicitante.tipo_pessoa == 'PJ' %}
-                        <span class="badge badge-pj">Pessoa Jurídica</span>
-                        {% else %}
-                        <span class="badge badge-pf">Pessoa Física</span>
-                        {% endif %}
-                    </td>
-                    <td data-label="Cadastro">
-                        {% if u.perfil_solicitante and u.perfil_solicitante.dados_completos %}
-                        <span class="badge badge-ok">Completo</span>
-                        {% else %}
-                        <span class="badge badge-pendente">Incompleto</span>
-                        {% endif %}
-                    </td>
-                    <td data-label="Ações">
-                        <a class="btn-editar" href="{% url 'intra:gestao_cadastro_editar' u.id %}">Editar</a>
-                    </td>
+                    <td><strong>{{ u.perfil_solicitante.nome_solicitante|default:"Sem nome" }}</strong><small>{{ u.email|default:"sem e-mail" }}</small></td>
+                    <td data-label="Tipo">{% if u.perfil_solicitante.tipo_pessoa == 'PJ' %}Pessoa jurídica{% else %}Pessoa física{% endif %}</td>
+                    <td data-label="Cadastro">{% if u.perfil_solicitante and u.perfil_solicitante.dados_completos %}<span class="etiqueta etiqueta-verde">Completo</span>{% else %}<span class="etiqueta etiqueta-ambar">Incompleto</span>{% endif %}</td>
+                    <td class="col-acoes"><div class="acoes"><a class="btn btn-small" href="{% url 'intra:gestao_cadastro_editar' u.id %}">Abrir</a></div></td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
-
-    {% if page_obj.paginator.num_pages > 1 %}
-    <div class="paginacao">
-        {% if page_obj.has_previous %}
-        <a href="?page={{ page_obj.previous_page_number }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if tipo %}&tipo={{ tipo }}{% endif %}">Anterior</a>
-        {% endif %}
-        <span class="atual">{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
-        {% if page_obj.has_next %}
-        <a href="?page={{ page_obj.next_page_number }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if tipo %}&tipo={{ tipo }}{% endif %}">Próxima</a>
-        {% endif %}
-    </div>
-    {% endif %}
-    {% else %}
-    <p class="vazio">Nenhum usuário encontrado.</p>
-    {% endif %}
+    {% include "intra/_paginacao.html" with pagina=page_obj %}
+    {% else %}<p class="vazio">Nenhuma pessoa encontrada.</p>{% endif %}
 </div>
 {% endblock %}

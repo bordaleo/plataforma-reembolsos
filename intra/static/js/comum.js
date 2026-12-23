@@ -9,6 +9,11 @@ function escapeHtml(texto) {
     return String(texto ?? '').replace(/[&<>"']/g, letra => mapa[letra]);
 }
 
-function formatarValor(v) {
-    return typeof v === 'number' ? v.toFixed(2).replace('.', ',') : v;
+// 1234.5 vira "1.234,50".
+function formatarValor(valor) {
+    return Number(valor || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function etiqueta(situacao) {
+    return `<span class="etiqueta etiqueta-${escapeHtml(situacao.cor)}">${escapeHtml(situacao.nome)}</span>`;
 }

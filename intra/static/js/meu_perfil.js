@@ -13,7 +13,7 @@
     } else {
         if (viewMode) viewMode.classList.remove('hidden');
         if (editMode) editMode.classList.remove('active');
-        if (btnEditar) btnEditar.style.display = 'block';
+        if (btnEditar) btnEditar.style.display = '';
     }
 
     if (btnEditar && btnCancelar && viewMode && editMode) {
@@ -26,7 +26,7 @@
         btnCancelar.addEventListener('click', function() {
             viewMode.classList.remove('hidden');
             editMode.classList.remove('active');
-            btnEditar.style.display = 'block';
+            btnEditar.style.display = '';
         });
     }
 })();
@@ -103,7 +103,7 @@
     } else {
         if (viewMode) viewMode.classList.remove('hidden');
         if (editMode) editMode.classList.remove('active');
-        if (btnEditar) btnEditar.style.display = 'block';
+        if (btnEditar) btnEditar.style.display = '';
     }
 
     if (btnEditar && btnCancelar && viewMode && editMode) {
@@ -121,7 +121,7 @@
             // A função de restaurar valores já está no código de validação
             viewMode.classList.remove('hidden');
             editMode.classList.remove('active');
-            btnEditar.style.display = 'block';
+            btnEditar.style.display = '';
         });
     }
 })();
@@ -389,33 +389,6 @@
     })();
 })();
 
-// Funcionalidade de mostrar/ocultar senha
-(function() {
-    const passwordToggles = document.querySelectorAll('.password-toggle');
-
-    passwordToggles.forEach(function(toggle) {
-        toggle.addEventListener('click', function() {
-            const targetId = this.getAttribute('data-target');
-            const passwordInput = document.getElementById(targetId);
-            const toggleIcon = this.querySelector('.toggle-icon');
-
-            if (passwordInput) {
-                if (passwordInput.type === 'password') {
-                    passwordInput.type = 'text';
-                    toggleIcon.textContent = '👁‍🗨';
-                    this.setAttribute('title', 'Ocultar senha');
-                    this.setAttribute('aria-label', 'Ocultar senha');
-                } else {
-                    passwordInput.type = 'password';
-                    toggleIcon.textContent = '👁';
-                    this.setAttribute('title', 'Mostrar senha');
-                    this.setAttribute('aria-label', 'Mostrar senha');
-                }
-            }
-        });
-    });
-})();
-
 // Validação do formulário antes de enviar e controle de alterações
 (function() {
     const form = document.getElementById('edit-mode');
@@ -535,7 +508,7 @@
 
                     if (viewMode) viewMode.classList.remove('hidden');
                     if (editMode) editMode.classList.remove('active');
-                    if (btnEditar) btnEditar.style.display = 'block';
+                    if (btnEditar) btnEditar.style.display = '';
                 }
             } else {
                 // Sem alterações, apenas voltar para modo de visualização
@@ -545,7 +518,7 @@
 
                 if (viewMode) viewMode.classList.remove('hidden');
                 if (editMode) editMode.classList.remove('active');
-                if (btnEditar) btnEditar.style.display = 'block';
+                if (btnEditar) btnEditar.style.display = '';
             }
         });
     }
@@ -741,10 +714,7 @@
             e.stopPropagation();
 
             // Ocultar loading se estiver visível
-            const loadingOverlay = document.getElementById('loading-overlay');
-            if (loadingOverlay) {
-                loadingOverlay.style.display = 'none';
-            }
+            hideLoading();
 
             // Garantir que o formulário permaneça em modo de edição
             const viewMode = document.getElementById('view-mode');

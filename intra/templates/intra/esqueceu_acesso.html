@@ -1,43 +1,18 @@
-{% load static %}<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Esqueceu seu acesso - Plataforma de Reembolsos</title>
-    <link rel="stylesheet" href="{% static 'css/esqueceu_acesso.css' %}">
-</head>
-<body>
-    <div class="box">
-        <h1>Não sabe ou Esqueceu seu acesso?</h1>
-        <p>Informe seu e-mail. Enviaremos um link para você criar ou redefinir sua senha.</p>
-        {% if messages %}
-        <ul class="messages">
-            {% for message in messages %}
-            <li class="{{ message.tags }}">{{ message }}</li>
-            {% endfor %}
-        </ul>
-        {% endif %}
-        {% if enviado %}
-        <p class="success-msg">Verifique seu e-mail, inclusive a caixa de spam. Enviamos as instruções de acesso. Sua senha atual continua valendo até você criar outra pelo link.</p>
-        <div class="links">
-            <a href="{% url 'intra:login' %}">Voltar ao login</a>
-        </div>
-        {% else %}
-        <form method="post" action="{% url 'intra:esqueceu_acesso' %}">
-            {% csrf_token %}
-            <div class="form-group">
-                <label for="id_email">E-mail</label>
-                {{ form.email }}
-                {% if form.email.errors %}<ul class="errorlist">{{ form.email.errors }}</ul>{% endif %}
-            </div>
-            <div class="btn-actions">
-                <div class="links">
-                    <a href="{% url 'intra:login' %}">Voltar ao login</a>
-                </div>
-                <button type="submit" class="btn btn-primary">Enviar</button>
-            </div>
-        </form>
-        {% endif %}
-    </div>
-</body>
-</html>
+{% extends "intra/_acesso.html" %}
+{% block title %}Primeiro acesso ou senha nova{% endblock %}
+{% block marca %}
+<h1>Primeiro acesso ou senha nova</h1>
+<p class="subtitle">Informe seu e-mail. Enviamos um link para você criar a senha.</p>
+{% endblock %}
+{% block content %}
+{% if enviado %}
+<p class="aviso aviso-verde">Verifique seu e-mail, inclusive a caixa de spam. Enviamos as instruções de acesso. Sua senha atual continua valendo até você criar outra pelo link.</p>
+{% else %}
+<form method="post" action="{% url 'intra:esqueceu_acesso' %}">
+    {% csrf_token %}
+    <div class="form-group"><label for="id_email">E-mail</label>{{ form.email }}{{ form.email.errors }}</div>
+    <button type="submit" class="btn btn-primary">Enviar link</button>
+</form>
+{% endif %}
+<div class="box-links"><a href="{% url 'intra:login' %}">Voltar para entrar</a></div>
+{% endblock %}

@@ -1,32 +1,15 @@
-{% load static %}<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Redefinir senha - Plataforma de Reembolsos</title>
-    <link rel="stylesheet" href="{% static 'css/redefinir_senha_confirm.css' %}">
-</head>
-<body>
-    <div class="box">
-        <h1>Nova senha</h1>
-        {% if validlink %}
-        <form method="post">
-            {% csrf_token %}
-            <div class="form-group">
-                <label for="id_new_password1">Nova senha</label>
-                {{ form.new_password1 }}
-                {% if form.new_password1.errors %}<ul class="errorlist">{{ form.new_password1.errors }}</ul>{% endif %}
-            </div>
-            <div class="form-group">
-                <label for="id_new_password2">Confirmar nova senha</label>
-                {{ form.new_password2 }}
-                {% if form.new_password2.errors %}<ul class="errorlist">{{ form.new_password2.errors }}</ul>{% endif %}
-            </div>
-            <button type="submit" class="btn">Redefinir senha</button>
-        </form>
-        {% else %}
-        <p>Este link de redefinição não é válido ou já foi utilizado. Solicite um novo no <a href="{% url 'intra:esqueceu_acesso' %}">esqueci meu acesso</a>.</p>
-        {% endif %}
-    </div>
-</body>
-</html>
+{% extends "intra/_acesso.html" %}
+{% block title %}Nova senha{% endblock %}
+{% block marca %}<h1>Nova senha</h1>{% endblock %}
+{% block content %}
+{% if validlink %}
+<form method="post">
+    {% csrf_token %}
+    <div class="form-group"><label for="id_new_password1">Nova senha</label>{{ form.new_password1 }}{{ form.new_password1.errors }}</div>
+    <div class="form-group"><label for="id_new_password2">Repita a nova senha</label>{{ form.new_password2 }}{{ form.new_password2.errors }}</div>
+    <button type="submit" class="btn btn-primary">Salvar senha</button>
+</form>
+{% else %}
+<p>Este link não vale mais ou já foi usado. <a href="{% url 'intra:esqueceu_acesso' %}">Peça um novo</a>.</p>
+{% endif %}
+{% endblock %}

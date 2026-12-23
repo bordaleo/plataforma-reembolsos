@@ -1,10 +1,5 @@
-﻿{% extends "intra/base.html" %}
-{% load static %}
-{% block title %}{% if eh_novo %}Adicionar{% else %}Editar{% endif %} Programa - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/cadastros.css' %}">
-<link rel="stylesheet" href="{% static 'css/gestao_programa_form.css' %}">
-{% endblock %}
+{% extends "intra/base.html" %}
+{% block title %}{% if eh_novo %}Adicionar{% else %}Editar{% endif %} Programa{% endblock %}
 {% block content %}
 <a class="voltar-link" href="{% url 'intra:gestao_despesas' %}">← Voltar para Catálogo de despesas</a>
 <h1 class="page-title">{% if eh_novo %}Adicionar programa{% else %}Editar programa{% endif %}</h1>
@@ -16,23 +11,18 @@
     {% endif %}
 </p>
 
-<div class="card">
-    <div class="card-header">
-        <h2>{% if eh_novo %}Novo programa{% else %}{{ programa.nome }}{% endif %}</h2>
-    </div>
-    <div class="card-body">
+<div class="card form-curto">
         <form method="post">
             {% csrf_token %}
             <div class="form-group">
-                <label for="nome">Nome *</label>
+                <label for="nome">Nome <span class="required">*</span></label>
                 <input type="text" id="nome" name="nome" maxlength="200" required value="{{ programa.nome|default:'' }}" placeholder="Ex.: Administrativo">
                 <p class="form-help">Texto exibido no campo Centro de Custo.</p>
             </div>
-            <div class="form-group" style="max-width: 180px;">
+            <div class="form-group">
                 <label for="ordem">Ordem na lista</label>
                 <input type="number" id="ordem" name="ordem" min="0" value="{{ programa.ordem|default:0 }}">
             </div>
-            <div class="opcoes">
                 <label class="opcao-box">
                     <input type="checkbox" name="ativo" {% if programa.ativo %}checked{% endif %}>
                     <span>
@@ -40,12 +30,10 @@
                         <small>Se desmarcado, o programa some do formulário, mas continua nas solicitações antigas.</small>
                     </span>
                 </label>
-            </div>
-            <div class="form-actions">
-                <button type="submit" class="btn">{% if eh_novo %}Adicionar programa{% else %}Salvar alteração{% endif %}</button>
-                <a class="btn btn-secondary" href="{% url 'intra:gestao_despesas' %}">Cancelar</a>
+            <div class="acoes">
+                <button type="submit" class="btn btn-primary">{% if eh_novo %}Adicionar programa{% else %}Salvar alteração{% endif %}</button>
+                <a class="btn" href="{% url 'intra:gestao_despesas' %}">Cancelar</a>
             </div>
         </form>
-    </div>
 </div>
 {% endblock %}

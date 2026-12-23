@@ -1,365 +1,103 @@
-// Função para mostrar loading
-function showLoading(message = 'Carregando...') {
-    const overlay = document.getElementById('loading-overlay');
-    const text = document.getElementById('loading-text');
-    if (overlay && text) {
-        text.textContent = message;
-        overlay.classList.add('active');
-    }
+// Comportamento comum a todas as telas: espera, avisos, janelas e menu.
+
+function showLoading(mensagem = 'Carregando...') {
+    document.getElementById('loading-text').textContent = mensagem;
+    document.getElementById('loading-overlay').classList.add('active');
 }
 
-// Função para ocultar loading
 function hideLoading() {
-    const overlay = document.getElementById('loading-overlay');
-    if (overlay) {
-        overlay.classList.remove('active');
-    }
+    document.getElementById('loading-overlay').classList.remove('active');
 }
 
-// Função para mostrar popup de sucesso (durationMs opcional; padrão 5s)
-function showSuccess(message = 'Operação realizada com sucesso.', durationMs) {
-    const overlay = document.getElementById('success-overlay');
-    const messageEl = document.getElementById('success-message');
-    if (overlay && messageEl) {
-        messageEl.textContent = message;
-        overlay.style.display = 'flex';
-        overlay.classList.add('active');
-        if (overlay._successCloseTimer) {
-            clearTimeout(overlay._successCloseTimer);
-            overlay._successCloseTimer = null;
-        }
-        var ms = (typeof durationMs === 'number' && durationMs > 0) ? durationMs : 5000;
-        overlay._successCloseTimer = setTimeout(function() {
-            overlay._successCloseTimer = null;
-            hideSuccess();
-        }, ms);
-    }
+function abrirJanela(id) {
+    const janela = document.getElementById(id);
+    if (!janela.classList.contains('aberto')) janela.voltarPara = document.activeElement;
+    janela.classList.add('aberto');
+    janela.querySelector('input:not([type="hidden"]), textarea, select, button')?.focus({ preventScroll: true });
 }
 
-// Função para ocultar popup de sucesso (global)
-function hideSuccess() {
-    const overlay = document.getElementById('success-overlay');
-    if (overlay) {
-        overlay.classList.remove('active');
-        // Ocultar completamente após animação
-        setTimeout(function() {
-            overlay.style.display = 'none';
-        }, 350);
-    }
+function fecharJanela(janela) {
+    if (!janela?.classList.contains('aberto')) return;
+    janela.classList.remove('aberto');
+    janela.voltarPara?.focus?.({ preventScroll: true });
+    janela.dispatchEvent(new Event('fechou'));
 }
 
-// Função para mostrar popup de erro
-function showError(message = 'Ocorreu um erro ao processar sua solicitação.') {
-    const overlay = document.getElementById('error-overlay');
-    const messageEl = document.getElementById('error-message');
-    if (overlay && messageEl) {
-        messageEl.textContent = message;
-        overlay.style.display = 'flex';
-        overlay.classList.add('active');
-        // Fechar automaticamente após 5 segundos
-        setTimeout(function() {
-            hideError();
-        }, 5000);
-    }
+function avisar(tipo, titulo, mensagem, fecharEm) {
+    const popup = document.getElementById('aviso-popup');
+    popup.dataset.tipo = tipo;
+    document.getElementById('aviso-titulo').textContent = titulo;
+    document.getElementById('aviso-texto').textContent = mensagem;
+    abrirJanela('aviso-popup');
+    clearTimeout(popup.relogio);
+    if (fecharEm) popup.relogio = setTimeout(() => fecharJanela(popup), fecharEm);
 }
 
-// Função para ocultar popup de erro
-function hideError() {
-    const overlay = document.getElementById('error-overlay');
-    if (overlay) {
-        overlay.classList.remove('active');
-        // Ocultar completamente após animação
-        setTimeout(function() {
-            overlay.style.display = 'none';
-        }, 350);
-    }
-}
+const showSuccess = (mensagem, ms = 6000) => avisar('success', 'Pronto', mensagem, ms);
+const showInfo = mensagem => avisar('info', 'Aviso', mensagem, 8000);
+const showError = mensagem => avisar('error', 'Não deu certo', mensagem);
 
-// Função para mostrar popup de informação
-function showInfo(message = 'Informação importante.') {
-    const overlay = document.getElementById('info-overlay');
-    const messageEl = document.getElementById('info-message');
-    if (overlay && messageEl) {
-        messageEl.textContent = message;
-        overlay.style.display = 'flex';
-        overlay.classList.add('active');
-        // Fechar automaticamente após 5 segundos
-        setTimeout(function() {
-            hideInfo();
-        }, 5000);
-    }
-}
+document.addEventListener('click', e => {
+    const janela = e.target.closest('.modal-overlay');
+    if (janela && (e.target === janela || e.target.closest('[data-fechar]'))) fecharJanela(janela);
 
-// Função para ocultar popup de informação
-function hideInfo() {
-    const overlay = document.getElementById('info-overlay');
-    if (overlay) {
-        overlay.classList.remove('active');
-        // Ocultar completamente após animação
-        setTimeout(function() {
-            overlay.style.display = 'none';
-        }, 350);
-    }
-}
+    const menuDaPessoa = document.getElementById('user-indicator');
+    if (menuDaPessoa && !menuDaPessoa.contains(e.target)) menuDaPessoa.open = false;
 
-// Tornar funções acessíveis globalmente
-window.hideSuccess = hideSuccess;
-window.hideError = hideError;
-window.hideInfo = hideInfo;
+    const link = e.target.closest('a[href]');
+    const sai = link && !link.target && !link.hasAttribute('download') && !('noLoading' in link.dataset)
+        && !/^(#|https?:|mailto:)/.test(link.getAttribute('href'));
+    if (sai && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey) showLoading('Carregando página...');
+});
 
-// Controlar dropdown do indicador de usuário
-document.addEventListener('DOMContentLoaded', function() {
-    const userIndicator = document.getElementById('user-indicator');
-    const userDropdown = document.getElementById('user-indicator-dropdown');
-
-    if (userIndicator && userDropdown) {
-        // Abrir/fechar dropdown ao clicar no indicador
-        userIndicator.addEventListener('click', function(e) {
-            e.stopPropagation();
-            const isActive = userDropdown.classList.contains('active');
-            if (isActive) {
-                userDropdown.classList.remove('active');
-                userIndicator.classList.remove('active');
-            } else {
-                userDropdown.classList.add('active');
-                userIndicator.classList.add('active');
-            }
-        });
-
-        // Fechar dropdown ao clicar fora
-        document.addEventListener('click', function(e) {
-            if (!userIndicator.contains(e.target)) {
-                userDropdown.classList.remove('active');
-                userIndicator.classList.remove('active');
-            }
-        });
-
-        // Fechar dropdown ao clicar em um item
-        const dropdownItems = userDropdown.querySelectorAll('.user-indicator-dropdown-item');
-        dropdownItems.forEach(function(item) {
-            item.addEventListener('click', function() {
-                userDropdown.classList.remove('active');
-                userIndicator.classList.remove('active');
-            });
-        });
+// Tab não sai da janela aberta, e Esc a fecha.
+document.addEventListener('keydown', e => {
+    const abertas = [...document.querySelectorAll('.modal-overlay.aberto')];
+    const janela = document.querySelector('#aviso-popup.aberto') || abertas.at(-1);
+    if (!janela) return;
+    if (e.key === 'Escape') fecharJanela(janela);
+    if (e.key !== 'Tab') return;
+    const campos = [...janela.querySelectorAll('a[href], button, input, select, textarea')]
+        .filter(campo => !campo.disabled && campo.offsetParent);
+    const [primeiro, ultimo] = [campos[0], campos.at(-1)];
+    if (!janela.contains(document.activeElement) || document.activeElement === (e.shiftKey ? primeiro : ultimo)) {
+        e.preventDefault();
+        (e.shiftKey ? ultimo : primeiro)?.focus();
     }
 });
 
-// Interceptar todos os formulários
-document.addEventListener('DOMContentLoaded', function() {
-    // Formulários de submissão
-    const forms = document.querySelectorAll('form');
-    forms.forEach(form => {
-        // Verificar se já tem onsubmit definido (inline ou via atributo)
-        const existingOnsubmit = form.getAttribute('onsubmit');
-        if (existingOnsubmit && existingOnsubmit.includes('showLoading')) {
-            // Já tem loading definido, não adicionar outro
-            return;
-        }
-
-        form.addEventListener('submit', function(e) {
-            // Se outro handler preveniu o submit, não mostrar loading
-            if (e.defaultPrevented) {
-                return;
-            }
-            const submitBtn = form.querySelector('button[type="submit"], input[type="submit"]');
-            if (submitBtn && !form.dataset.noLoading) {
-                let message = 'Processando...';
-
-                // Detectar tipo de formulário por classe ou ID
-                if (form.id === 'form-reembolso') {
-                    var acaoEl = form.querySelector('#acao-reembolso');
-                    var acaoVal = acaoEl ? acaoEl.value : '';
-                    if (acaoVal === 'rascunho' || window.reembolsoSalvandoRascunho) {
-                        message = 'Salvando rascunho...';
-                    } else {
-                        message = 'Enviando solicitação de reembolso...';
-                    }
-                } else if (form.id === 'form-rejeitar') {
-                    message = 'Rejeitando solicitação...';
-                } else if (form.classList.contains('search-form')) {
-                    message = 'Buscando solicitações...';
-                } else if (form.classList.contains('filters-form')) {
-                    message = 'Aplicando filtros...';
-                } else if (form.action && form.action.includes('reembolso') && form.action.includes('decidir')) {
-                    const acao = form.querySelector('input[name="acao"]');
-                    if (acao && acao.value === 'aprovar') {
-                        message = 'Aprovando solicitação...';
-                    } else if (acao && acao.value === 'rejeitar') {
-                        message = 'Rejeitando solicitação...';
-                    }
-                } else if (form.action && form.action.includes('perfil')) {
-                    message = 'Salvando perfil...';
-                } else if (form.action && form.action.includes('login')) {
-                    message = 'Entrando...';
-                } else if (form.action && form.action.includes('completar-cadastro')) {
-                    message = 'Completando cadastro...';
-                }
-                showLoading(message);
-            }
-        });
-    });
-
-    // Links de navegação (exceto logout, links externos e links com onclick)
-    const navLinks = document.querySelectorAll('a[href]:not([href^="#"]):not([href^="http"]):not([href*="logout"])');
-    navLinks.forEach(link => {
-        // Não interceptar se já tem onclick com loading
-        const existingOnclick = link.getAttribute('onclick');
-        if (existingOnclick && existingOnclick.includes('showLoading')) {
-            return;
-        }
-
-        link.addEventListener('click', function(e) {
-            if (!this.dataset.noLoading && !this.target && !this.classList.contains('pagination-btn')) {
-                showLoading('Carregando página...');
-            }
-        });
-    });
+// data-confirmar pergunta antes de enviar; data-no-loading não mostra a espera.
+document.addEventListener('submit', e => {
+    const form = e.target;
+    if (e.defaultPrevented) return;
+    if (form.dataset.confirmar && !confirm(form.dataset.confirmar)) {
+        e.preventDefault();
+        return;
+    }
+    if (!('noLoading' in form.dataset)) showLoading(form.dataset.carregando || 'Processando...');
 });
 
-// Ocultar loading quando a página carregar completamente
-window.addEventListener('load', function() {
-    hideLoading();
+// O navegador pode voltar a uma tela que ficou parada na espera.
+window.addEventListener('pageshow', hideLoading);
+window.addEventListener('error', hideLoading);
+
+window.addEventListener('load', () => {
+    const mensagens = [...document.querySelectorAll('#mensagens li')];
+    if (!mensagens.length) return;
+    const tem = tipo => mensagens.some(m => m.dataset.tipo.includes(tipo));
+    const mostrar = tem('error') || tem('warning') ? showError : tem('success') ? showSuccess : showInfo;
+    mostrar(mensagens.map(m => m.textContent).join('\n'));
 });
 
-// Verificar mensagens do Django e exibir pop-ups apropriados
-(function() {
-    var successMessages = [];
-    var errorMessages = [];
-    var infoMessages = [];
-
-    const listas = { success: successMessages, error: errorMessages, info: infoMessages };
-    document.querySelectorAll('#mensagens li').forEach(function(item) {
-        if (listas[item.dataset.tipo]) listas[item.dataset.tipo].push(item.textContent);
-    });
-
-    // Exibir pop-ups quando a página carregar
-    window.addEventListener('load', function() {
-        setTimeout(function() {
-            // Prioridade: erro > sucesso > informação
-            if (errorMessages.length > 0) {
-                showError(errorMessages[0]);
-            } else if (successMessages.length > 0) {
-                var msg0 = successMessages[0];
-                // Pagamento imediato: +5s no temporizador (10s total)
-                var pagouAgora = msg0.indexOf('não foi preciso agendar') !== -1
-                    && msg0.indexOf('marcada como paga') !== -1;
-                showSuccess(msg0, pagouAgora ? 10000 : undefined);
-            } else if (infoMessages.length > 0) {
-                showInfo(infoMessages[0]);
-            }
-        }, 300);
-    });
-})();
-
-// Ocultar loading em caso de erro
-window.addEventListener('error', function() {
-    hideLoading();
-});
-
-// Fechar popups ao clicar nos botões OK
-document.addEventListener('DOMContentLoaded', function() {
-    // Popup de sucesso
-    const successCloseBtn = document.getElementById('success-close-btn');
-    if (successCloseBtn) {
-        successCloseBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            hideSuccess();
-        });
-    }
-
-    const successOverlay = document.getElementById('success-overlay');
-    if (successOverlay) {
-        successOverlay.addEventListener('click', function(e) {
-            if (e.target === this) {
-                hideSuccess();
-            }
-        });
-    }
-
-    // Popup de erro
-    const errorCloseBtn = document.getElementById('error-close-btn');
-    if (errorCloseBtn) {
-        errorCloseBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            hideError();
-        });
-    }
-
-    const errorOverlay = document.getElementById('error-overlay');
-    if (errorOverlay) {
-        errorOverlay.addEventListener('click', function(e) {
-            if (e.target === this) {
-                hideError();
-            }
-        });
-    }
-
-    // Popup de informação
-    const infoCloseBtn = document.getElementById('info-close-btn');
-    if (infoCloseBtn) {
-        infoCloseBtn.addEventListener('click', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            hideInfo();
-        });
-    }
-
-    const infoOverlay = document.getElementById('info-overlay');
-    if (infoOverlay) {
-        infoOverlay.addEventListener('click', function(e) {
-            if (e.target === this) {
-                hideInfo();
-            }
-        });
-    }
-});
-
-// Mobile Menu Toggle
-(function() {
-    const mobileMenuToggle = document.getElementById('mobile-menu-toggle');
-    const sidebar = document.getElementById('sidebar');
-    const mobileMenuOverlay = document.getElementById('mobile-menu-overlay');
-
-    if (mobileMenuToggle && sidebar && mobileMenuOverlay) {
-        function toggleSidebar() {
-            sidebar.classList.toggle('active');
-            mobileMenuOverlay.classList.toggle('active');
-        }
-
-        function closeSidebar() {
-            sidebar.classList.remove('active');
-            mobileMenuOverlay.classList.remove('active');
-        }
-
-        mobileMenuToggle.addEventListener('click', function(e) {
-            e.stopPropagation();
-            toggleSidebar();
-        });
-
-        mobileMenuOverlay.addEventListener('click', closeSidebar);
-
-        // Fechar ao clicar em um link do menu
-        const sidebarLinks = sidebar.querySelectorAll('a');
-        sidebarLinks.forEach(function(link) {
-            link.addEventListener('click', function() {
-                if (window.innerWidth <= 768) {
-                    closeSidebar();
-                }
-            });
-        });
-
-        // Fechar ao redimensionar para desktop
-        let resizeTimer;
-        window.addEventListener('resize', function() {
-            clearTimeout(resizeTimer);
-            resizeTimer = setTimeout(function() {
-                if (window.innerWidth > 768) {
-                    closeSidebar();
-                }
-            }, 250);
-        });
-    }
+(function () {
+    const botao = document.getElementById('mobile-menu-toggle');
+    const menu = document.getElementById('sidebar');
+    const fundo = document.getElementById('mobile-menu-overlay');
+    const mudar = aberto => {
+        menu.classList.toggle('active', aberto);
+        fundo.classList.toggle('active', aberto);
+        botao.setAttribute('aria-expanded', aberto);
+    };
+    botao.addEventListener('click', () => mudar(!menu.classList.contains('active')));
+    fundo.addEventListener('click', () => mudar(false));
 })();

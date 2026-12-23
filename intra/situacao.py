@@ -73,18 +73,31 @@ def _get_status_descritivo(solicitacao):
     return 'aguardando_gestor'
 
 
-STATUS_ADMIN_CHOICES = [
-    ("aguardando_gestor", "Aguardando aprovação de gestor"),
-    ("aguardando_gestor_admin", "Aguardando aprovação de gestor administrativo"),
-    ("aguardando_pagamento", "Aprovado - Aguardando pagamento"),
-    ("pagamento_agendado", "Solicitação aprovada - Pagamento agendado"),
-    ("pago_aguardando_assinaturas", "Pago - Aguardando assinaturas"),
-    ("rejeitado_gestor", "Rejeitado pelo gestor"),
-    ("rejeitado_gestor_admin", "Rejeitado pelo gestor administrativo"),
-    ("concluido", "Concluído"),
-]
+# O nome e a cor de cada situação, iguais em todas as telas.
+SITUACOES = {
+    "rascunho": ("Rascunho", "cinza"),
+    "aguardando_gestor": ("Aguarda gestor", "ambar"),
+    "aguardando_gestor_admin": ("Aguarda financeiro", "ambar"),
+    "aguardando_pagamento": ("Aguarda pagamento", "azul"),
+    "pagamento_agendado": ("Pagamento agendado", "azul"),
+    "pago_aguardando_assinaturas": ("Aguarda assinatura", "azul"),
+    "rejeitado_gestor": ("Rejeitado pelo gestor", "vermelho"),
+    "rejeitado_gestor_admin": ("Rejeitado pelo financeiro", "vermelho"),
+    "concluido": ("Concluído", "verde"),
+}
 
 
+def nome_da_situacao(situacao):
+    return SITUACOES.get(situacao, (situacao, ""))[0]
+
+
+def etiqueta(situacao):
+    nome, cor = SITUACOES.get(situacao, ("Em processo", "cinza"))
+    return {"nome": nome, "cor": cor}
+
+
+# O financeiro pode pôr o pedido em qualquer situação, menos devolver ao rascunho.
+STATUS_ADMIN_CHOICES = [(chave, nome) for chave, (nome, _) in SITUACOES.items() if chave != "rascunho"]
 STATUS_ADMIN_LABELS = dict(STATUS_ADMIN_CHOICES)
 
 

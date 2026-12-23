@@ -1,288 +1,101 @@
-﻿{% extends "intra/base.html" %}
-{% load static %}
-{% block title %}Catálogo de despesas - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/gestao_despesas.css' %}">
-{% endblock %}
+{% extends "intra/base.html" %}
+{% load currency_filters %}
+{% block title %}Catálogo de despesas{% endblock %}
 {% block content %}
-<div class="page-head">
-    <div>
-        <h1 class="page-title">Catálogo de despesas</h1>
-        <p class="page-intro">Gerencie as opções do formulário de reembolso. Use os botões para cadastrar; a edição abre em outra tela.</p>
-    </div>
-    <div class="page-actions">
-        <a class="btn" href="{% url 'intra:gestao_programa_novo' %}">Adicionar programa</a>
-        <a class="btn" href="{% url 'intra:gestao_tipo_despesa_novo' %}">Adicionar tipo</a>
-        <a class="btn btn-secondary" href="{% url 'intra:gestao_codigo_orcamento_novo' %}">Adicionar código</a>
-    </div>
-</div>
+<h1 class="page-title">Catálogo de despesas</h1>
+<p class="page-intro">As opções que aparecem no formulário de reembolso.</p>
 
-<div class="card">
-    <div class="card-head">
-        <h2>Programas</h2>
-        <a class="btn btn-small" href="{% url 'intra:gestao_programa_novo' %}">Adicionar programa</a>
-    </div>
+<section class="card">
+    <div class="card-header"><h2>Programas ({{ total_programas }})</h2><a class="btn btn-small btn-primary" href="{% url 'intra:gestao_programa_novo' %}">Adicionar programa</a></div>
     <form method="get" class="filtros">
         {% if q_tipo %}<input type="hidden" name="q_tipo" value="{{ q_tipo }}">{% endif %}
         {% if q_codigo %}<input type="hidden" name="q_codigo" value="{{ q_codigo }}">{% endif %}
         {% if programa_filtro %}<input type="hidden" name="programa" value="{{ programa_filtro }}">{% endif %}
-        <div class="form-group">
-            <label for="q_programa">Pesquisar programa</label>
-            <input type="text" id="q_programa" name="q_programa" value="{{ q_programa }}" placeholder="Nome do programa">
-        </div>
-        <button type="submit" class="btn">Filtrar</button>
-        {% if q_programa %}
-        <a class="btn btn-secondary" href="{% url 'intra:gestao_despesas' %}{% if q_tipo or q_codigo or programa_filtro %}?{% if q_tipo %}q_tipo={{ q_tipo|urlencode }}{% endif %}{% if q_tipo and q_codigo %}&{% endif %}{% if q_codigo %}q_codigo={{ q_codigo|urlencode }}{% endif %}{% if programa_filtro %}{% if q_tipo or q_codigo %}&{% endif %}programa={{ programa_filtro|urlencode }}{% endif %}{% endif %}">Limpar</a>
-        {% endif %}
+        <div class="form-group"><label for="q_programa">Pesquisar programa</label><input type="search" id="q_programa" name="q_programa" value="{{ q_programa }}" placeholder="Nome do programa"></div>
+        <div class="acoes"><button class="btn">Filtrar</button>{% if q_programa %}<a class="btn" href="{% endereco_sem 'q_programa' 'page' %}">Limpar</a>{% endif %}</div>
     </form>
-    <p class="resumo">{{ total_programas }} programa{{ total_programas|pluralize }} encontrado{{ total_programas|pluralize }}</p>
-
     {% if programas_cadastro %}
-    <div style="overflow-x: auto;">
-        <table class="tabela-gestao">
-            <thead>
-                <tr>
-                    <th>Nome</th>
-                    <th>Códigos</th>
-                    <th>Ordem</th>
-                    <th>Status</th>
-                    <th class="col-acoes">Ações</th>
-                </tr>
-            </thead>
+    <div class="tabela-wrapper">
+        <table class="tabela tabela-cartoes">
+            <thead><tr><th>Nome</th><th>Códigos</th><th>Ordem</th><th>Situação</th><th></th></tr></thead>
             <tbody>
-                {% for p in programas_cadastro %}
+                {% for item in programas_cadastro %}
                 <tr>
-                    <td data-label="Nome">{{ p.nome }}</td>
-                    <td data-label="Códigos">{{ p.qtd_codigos }}</td>
-                    <td data-label="Ordem">{{ p.ordem }}</td>
-                    <td data-label="Status">
-                        {% if p.ativo %}
-                        <span class="badge badge-ok">Ativo</span>
-                        {% else %}
-                        <span class="badge badge-off">Inativo</span>
-                        {% endif %}
-                    </td>
-                    <td data-label="Ações" class="col-acoes">
-                        <div class="acoes">
-                            <a class="btn btn-small" href="{% url 'intra:gestao_programa_editar' p.pk %}">Editar</a>
-                            <form method="post">
-                                {% csrf_token %}
-                                <input type="hidden" name="acao" value="toggle_programa">
-                                <input type="hidden" name="programa_id" value="{{ p.pk }}">
-                                <input type="hidden" name="q_tipo" value="{{ q_tipo }}">
-                                <input type="hidden" name="q_codigo" value="{{ q_codigo }}">
-                                <input type="hidden" name="q_programa" value="{{ q_programa }}">
-                                <input type="hidden" name="programa_filtro" value="{{ programa_filtro }}">
-                                <button type="submit" class="btn btn-small btn-secondary">{% if p.ativo %}Inativar{% else %}Ativar{% endif %}</button>
-                            </form>
-                            <form method="post" onsubmit="return confirm('Excluir o programa {{ p.nome }}?');">
-                                {% csrf_token %}
-                                <input type="hidden" name="acao" value="excluir_programa">
-                                <input type="hidden" name="programa_id" value="{{ p.pk }}">
-                                <input type="hidden" name="q_tipo" value="{{ q_tipo }}">
-                                <input type="hidden" name="q_codigo" value="{{ q_codigo }}">
-                                <input type="hidden" name="q_programa" value="{{ q_programa }}">
-                                <input type="hidden" name="programa_filtro" value="{{ programa_filtro }}">
-                                <button type="submit" class="btn btn-small btn-danger">Excluir</button>
-                            </form>
-                        </div>
-                    </td>
+                    <td><strong>{{ item.nome }}</strong></td>
+                    <td data-label="Códigos">{{ item.qtd_codigos }}</td>
+                    <td data-label="Ordem">{{ item.ordem }}</td>
+                    <td data-label="Situação">{% include "intra/_ativo.html" %}</td>
+                    <td class="col-acoes">{% url 'intra:gestao_programa_editar' item.pk as editar %}{% include "intra/_catalogo_acoes.html" with tipo="programa" nome=item.nome %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
-    {% else %}
-    <p class="vazio">{% if q_programa %}Nenhum programa encontrado para essa pesquisa.{% else %}Nenhum programa cadastrado.{% endif %}</p>
-    {% endif %}
-</div>
+    {% else %}<p class="vazio">{% if q_programa %}Nenhum programa encontrado.{% else %}Nenhum programa cadastrado.{% endif %}</p>{% endif %}
+</section>
 
-<div class="card">
-    <div class="card-head">
-        <h2>Tipos de despesa</h2>
-        <a class="btn btn-small" href="{% url 'intra:gestao_tipo_despesa_novo' %}">Adicionar tipo</a>
-    </div>
+<section class="card">
+    <div class="card-header"><h2>Tipos de despesa ({{ total_tipos }})</h2><a class="btn btn-small btn-primary" href="{% url 'intra:gestao_tipo_despesa_novo' %}">Adicionar tipo</a></div>
     <form method="get" class="filtros">
         {% if q_codigo %}<input type="hidden" name="q_codigo" value="{{ q_codigo }}">{% endif %}
         {% if q_programa %}<input type="hidden" name="q_programa" value="{{ q_programa }}">{% endif %}
         {% if programa_filtro %}<input type="hidden" name="programa" value="{{ programa_filtro }}">{% endif %}
-        <div class="form-group">
-            <label for="q_tipo">Pesquisar tipo</label>
-            <input type="text" id="q_tipo" name="q_tipo" value="{{ q_tipo }}" placeholder="Nome, código interno ou rótulo do PDF">
-        </div>
-        <button type="submit" class="btn">Filtrar</button>
-        {% if q_tipo %}
-        <a class="btn btn-secondary" href="{% url 'intra:gestao_despesas' %}{% if q_codigo or programa_filtro %}?{% if q_codigo %}q_codigo={{ q_codigo|urlencode }}{% endif %}{% if q_codigo and programa_filtro %}&{% endif %}{% if programa_filtro %}programa={{ programa_filtro|urlencode }}{% endif %}{% endif %}">Limpar</a>
-        {% endif %}
+        <div class="form-group"><label for="q_tipo">Pesquisar tipo</label><input type="search" id="q_tipo" name="q_tipo" value="{{ q_tipo }}" placeholder="Nome, código interno ou rótulo do PDF"></div>
+        <div class="acoes"><button class="btn">Filtrar</button>{% if q_tipo %}<a class="btn" href="{% endereco_sem 'q_tipo' 'page' %}">Limpar</a>{% endif %}</div>
     </form>
-    <p class="resumo">{{ total_tipos }} tipo{{ total_tipos|pluralize }} encontrado{{ total_tipos|pluralize }}</p>
-
     {% if tipos %}
-    <div style="overflow-x: auto;">
-        <table class="tabela-gestao">
-            <thead>
-                <tr>
-                    <th>Nome</th>
-                    <th>PDF</th>
-                    <th>Ordem</th>
-                    <th>Status</th>
-                    <th>Opções</th>
-                    <th class="col-acoes">Ações</th>
-                </tr>
-            </thead>
+    <div class="tabela-wrapper">
+        <table class="tabela tabela-cartoes">
+            <thead><tr><th>Nome</th><th>No PDF</th><th>Ordem</th><th>Opções</th><th>Situação</th><th></th></tr></thead>
             <tbody>
-                {% for t in tipos %}
+                {% for item in tipos %}
                 <tr>
-                    <td data-label="Nome">
-                        {{ t.nome }}
-                        <div class="codigo-interno">{{ t.codigo }}</div>
-                    </td>
-                    <td data-label="PDF">{{ t.rotulo_pdf|default:t.nome }}</td>
-                    <td data-label="Ordem">{{ t.ordem }}</td>
-                    <td data-label="Status">
-                        {% if t.ativo %}
-                        <span class="badge badge-ok">Ativo</span>
-                        {% else %}
-                        <span class="badge badge-off">Inativo</span>
-                        {% endif %}
-                    </td>
-                    <td data-label="Opções">
-                        {% if t.exige_km %}<span class="badge badge-km">KM</span>{% endif %}
-                        {% if t.anexo_opcional %}<span class="badge badge-anexo">Anexo opcional</span>{% endif %}
-                        {% if not t.exige_km and not t.anexo_opcional %}—{% endif %}
-                    </td>
-                    <td data-label="Ações" class="col-acoes">
-                        <div class="acoes">
-                            <a class="btn btn-small" href="{% url 'intra:gestao_tipo_despesa_editar' t.pk %}">Editar</a>
-                            <form method="post">
-                                {% csrf_token %}
-                                <input type="hidden" name="acao" value="toggle_tipo">
-                                <input type="hidden" name="tipo_id" value="{{ t.pk }}">
-                                <input type="hidden" name="q_tipo" value="{{ q_tipo }}">
-                                <input type="hidden" name="q_codigo" value="{{ q_codigo }}">
-                                <input type="hidden" name="q_programa" value="{{ q_programa }}">
-                                <input type="hidden" name="programa_filtro" value="{{ programa_filtro }}">
-                                <button type="submit" class="btn btn-small btn-secondary">{% if t.ativo %}Inativar{% else %}Ativar{% endif %}</button>
-                            </form>
-                            <form method="post" onsubmit="return confirm('Excluir o tipo {{ t.nome }}?');">
-                                {% csrf_token %}
-                                <input type="hidden" name="acao" value="excluir_tipo">
-                                <input type="hidden" name="tipo_id" value="{{ t.pk }}">
-                                <input type="hidden" name="q_tipo" value="{{ q_tipo }}">
-                                <input type="hidden" name="q_codigo" value="{{ q_codigo }}">
-                                <input type="hidden" name="q_programa" value="{{ q_programa }}">
-                                <input type="hidden" name="programa_filtro" value="{{ programa_filtro }}">
-                                <button type="submit" class="btn btn-small btn-danger">Excluir</button>
-                            </form>
-                        </div>
-                    </td>
+                    <td><strong>{{ item.nome }}</strong><small>{{ item.codigo }}</small></td>
+                    <td data-label="No PDF">{{ item.rotulo_pdf|default:item.nome }}</td>
+                    <td data-label="Ordem">{{ item.ordem }}</td>
+                    <td data-label="Opções">{% if item.exige_km %}Por km{% endif %}{% if item.exige_km and item.anexo_opcional %}, {% endif %}{% if item.anexo_opcional %}Anexo opcional{% endif %}{% if not item.exige_km and not item.anexo_opcional %}—{% endif %}</td>
+                    <td data-label="Situação">{% include "intra/_ativo.html" %}</td>
+                    <td class="col-acoes">{% url 'intra:gestao_tipo_despesa_editar' item.pk as editar %}{% include "intra/_catalogo_acoes.html" with tipo="tipo" nome=item.nome %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
-    {% else %}
-    <p class="vazio">{% if q_tipo %}Nenhum tipo encontrado para essa pesquisa.{% else %}Nenhum tipo de despesa cadastrado.{% endif %}</p>
-    {% endif %}
-</div>
+    {% else %}<p class="vazio">{% if q_tipo %}Nenhum tipo encontrado.{% else %}Nenhum tipo de despesa cadastrado.{% endif %}</p>{% endif %}
+</section>
 
-<div class="card">
-    <div class="card-head">
-        <h2>Códigos no orçamento</h2>
-        <a class="btn btn-small" href="{% url 'intra:gestao_codigo_orcamento_novo' %}">Adicionar código</a>
-    </div>
+<section class="card">
+    <div class="card-header"><h2>Códigos no orçamento ({{ total_codigos }})</h2><a class="btn btn-small btn-primary" href="{% url 'intra:gestao_codigo_orcamento_novo' %}">Adicionar código</a></div>
     <form method="get" class="filtros">
         {% if q_tipo %}<input type="hidden" name="q_tipo" value="{{ q_tipo }}">{% endif %}
         {% if q_programa %}<input type="hidden" name="q_programa" value="{{ q_programa }}">{% endif %}
+        <div class="form-group"><label for="q_codigo">Pesquisar código</label><input type="search" id="q_codigo" name="q_codigo" value="{{ q_codigo }}" placeholder="Código, descrição ou programa"></div>
         <div class="form-group">
-            <label for="q_codigo">Pesquisar código</label>
-            <input type="text" id="q_codigo" name="q_codigo" value="{{ q_codigo }}" placeholder="Código, descrição ou programa">
-        </div>
-        <div class="form-group" style="max-width: 240px;">
             <label for="filtro_programa">Programa</label>
             <select id="filtro_programa" name="programa">
                 <option value="">Todos</option>
-                {% for p in programas %}
-                <option value="{{ p }}" {% if programa_filtro == p %}selected{% endif %}>{{ p }}</option>
-                {% endfor %}
+                {% for p in programas %}<option value="{{ p }}" {% if programa_filtro == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
             </select>
         </div>
-        <button type="submit" class="btn">Filtrar</button>
-        {% if q_codigo or programa_filtro %}
-        <a class="btn btn-secondary" href="{% url 'intra:gestao_despesas' %}{% if q_tipo or q_programa %}?{% if q_tipo %}q_tipo={{ q_tipo|urlencode }}{% endif %}{% if q_tipo and q_programa %}&{% endif %}{% if q_programa %}q_programa={{ q_programa|urlencode }}{% endif %}{% endif %}">Limpar</a>
-        {% endif %}
+        <div class="acoes"><button class="btn">Filtrar</button>{% if q_codigo or programa_filtro %}<a class="btn" href="{% endereco_sem 'q_codigo' 'programa' 'page' %}">Limpar</a>{% endif %}</div>
     </form>
-    <p class="resumo">{{ total_codigos }} código{{ total_codigos|pluralize }} encontrado{{ total_codigos|pluralize }}</p>
-
     {% if page_obj.object_list %}
-    <div style="overflow-x: auto;">
-        <table class="tabela-gestao">
-            <thead>
-                <tr>
-                    <th>Programa</th>
-                    <th>Código</th>
-                    <th>Descrição</th>
-                    <th>Status</th>
-                    <th class="col-acoes">Ações</th>
-                </tr>
-            </thead>
+    <div class="tabela-wrapper">
+        <table class="tabela tabela-cartoes">
+            <thead><tr><th>Código</th><th>Programa</th><th>Situação</th><th></th></tr></thead>
             <tbody>
-                {% for c in page_obj %}
+                {% for item in page_obj %}
                 <tr>
-                    <td data-label="Programa">{{ c.PROGRAMA|default:"—" }}</td>
-                    <td data-label="Código">{{ c.CODIGO }}</td>
-                    <td data-label="Descrição">{{ c.DESCRICAO|default:"—" }}</td>
-                    <td data-label="Status">
-                        {% if c.ativo %}
-                        <span class="badge badge-ok">Ativo</span>
-                        {% else %}
-                        <span class="badge badge-off">Inativo</span>
-                        {% endif %}
-                    </td>
-                    <td data-label="Ações" class="col-acoes">
-                        <div class="acoes">
-                            <a class="btn btn-small" href="{% url 'intra:gestao_codigo_orcamento_editar' c.pk %}">Editar</a>
-                            <form method="post">
-                                {% csrf_token %}
-                                <input type="hidden" name="acao" value="toggle_codigo">
-                                <input type="hidden" name="codigo_id" value="{{ c.pk }}">
-                                <input type="hidden" name="q_tipo" value="{{ q_tipo }}">
-                                <input type="hidden" name="q_codigo" value="{{ q_codigo }}">
-                                <input type="hidden" name="q_programa" value="{{ q_programa }}">
-                                <input type="hidden" name="programa_filtro" value="{{ programa_filtro }}">
-                                <button type="submit" class="btn btn-small btn-secondary">{% if c.ativo %}Inativar{% else %}Ativar{% endif %}</button>
-                            </form>
-                            <form method="post" onsubmit="return confirm('Excluir o código {{ c.CODIGO }}?');">
-                                {% csrf_token %}
-                                <input type="hidden" name="acao" value="excluir_codigo">
-                                <input type="hidden" name="codigo_id" value="{{ c.pk }}">
-                                <input type="hidden" name="q_tipo" value="{{ q_tipo }}">
-                                <input type="hidden" name="q_codigo" value="{{ q_codigo }}">
-                                <input type="hidden" name="q_programa" value="{{ q_programa }}">
-                                <input type="hidden" name="programa_filtro" value="{{ programa_filtro }}">
-                                <button type="submit" class="btn btn-small btn-danger">Excluir</button>
-                            </form>
-                        </div>
-                    </td>
+                    <td><strong>{{ item.CODIGO }}</strong><small>{{ item.DESCRICAO|default:"" }}</small></td>
+                    <td data-label="Programa">{{ item.PROGRAMA|default:"—" }}</td>
+                    <td data-label="Situação">{% include "intra/_ativo.html" %}</td>
+                    <td class="col-acoes">{% url 'intra:gestao_codigo_orcamento_editar' item.pk as editar %}{% include "intra/_catalogo_acoes.html" with tipo="codigo" nome=item.CODIGO %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
-
-    {% if page_obj.paginator.num_pages > 1 %}
-    <div class="paginacao">
-        {% if page_obj.has_previous %}
-        <a href="?page={{ page_obj.previous_page_number }}{% if q_tipo %}&q_tipo={{ q_tipo|urlencode }}{% endif %}{% if q_codigo %}&q_codigo={{ q_codigo|urlencode }}{% endif %}{% if q_programa %}&q_programa={{ q_programa|urlencode }}{% endif %}{% if programa_filtro %}&programa={{ programa_filtro|urlencode }}{% endif %}">Anterior</a>
-        {% endif %}
-        <span class="atual">{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
-        {% if page_obj.has_next %}
-        <a href="?page={{ page_obj.next_page_number }}{% if q_tipo %}&q_tipo={{ q_tipo|urlencode }}{% endif %}{% if q_codigo %}&q_codigo={{ q_codigo|urlencode }}{% endif %}{% if q_programa %}&q_programa={{ q_programa|urlencode }}{% endif %}{% if programa_filtro %}&programa={{ programa_filtro|urlencode }}{% endif %}">Próxima</a>
-        {% endif %}
-    </div>
-    {% endif %}
-    {% else %}
-    <p class="vazio">{% if q_codigo or programa_filtro %}Nenhum código encontrado para essa pesquisa.{% else %}Nenhum código no orçamento cadastrado.{% endif %}</p>
-    {% endif %}
-</div>
+    {% include "intra/_paginacao.html" with pagina=page_obj %}
+    {% else %}<p class="vazio">{% if q_codigo or programa_filtro %}Nenhum código encontrado.{% else %}Nenhum código no orçamento cadastrado.{% endif %}</p>{% endif %}
+</section>
 {% endblock %}

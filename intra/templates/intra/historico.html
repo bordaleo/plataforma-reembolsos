@@ -1,0 +1,58 @@
+{% extends "intra/base.html" %}
+{% load static currency_filters %}
+{% block title %}Últimos reembolsos{% endblock %}
+{% block content %}
+<h1 class="page-title">Últimos reembolsos</h1>
+<p class="page-intro">{% if is_gestor_admin %}Todos os pedidos que já passaram pelo gestor.{% else %}Os pedidos que você já decidiu.{% endif %}</p>
+
+<nav class="abas" aria-label="Listas">
+    {% for aba in abas %}<a href="{% endereco tabela_atual=aba.id status=None page=None %}"{% if aba.id == tabela_atual %} aria-current="page"{% endif %}>{{ aba.nome }} ({{ aba.total }})</a>{% endfor %}
+</nav>
+
+{% include "intra/_filtros.html" %}
+
+<div class="card">
+    {% if pedidos %}
+    <div class="tabela-wrapper">
+        <table class="tabela tabela-cartoes">
+            <thead><tr><th>Pedido</th><th>{% if tabela_atual == 'concluidos' %}Concluído em{% elif tabela_atual == 'rejeitados' %}Rejeitado em{% else %}Enviado em{% endif %}</th><th class="valor">Valor</th><th>Situação</th><th></th></tr></thead>
+            <tbody>
+                {% for s in pedidos %}
+                <tr>
+                    <td>{% include "intra/_pedido.html" with data=s.criado_em_brasilia %}</td>
+                    <td data-label="Data">{{ s.data_da_lista|date:"d/m/Y H:i"|default:"—" }}</td>
+                    <td data-label="Valor" class="valor">R$ {{ s.valor_total|currency_br }}</td>
+                    <td data-label="Situação"><div>{% include "intra/_situacao.html" %}</div></td>
+                    <td class="col-acoes"><div class="acoes">
+                        <button type="button" class="btn btn-small js-ver" data-pk="{{ s.pk }}">Ver</button>
+                        {% if is_gestor_admin and tabela_atual == 'em-processo' %}
+                            {% if s.status_descritivo == 'pagamento_agendado' %}
+                            <button type="button" class="btn btn-small js-pagar" data-pk="{{ s.pk }}" data-data="{{ s.data_pagamento_programada|date:'Y-m-d' }}">Mudar data</button>
+                            {% elif s.status_descritivo == 'aguardando_pagamento' %}
+                            <form method="post" action="{% url 'intra:reembolso_marcar_pago' s.pk %}" data-confirmar="Marcar o pedido #{{ s.pk }} como pago?">{% csrf_token %}<button class="btn btn-primary btn-small">Marcar pago</button></form>
+                            {% elif s.pago and not s.envelope_id_docusign %}
+                            <form method="post" action="{% url 'intra:reembolso_enviar_docusign' s.pk %}" data-confirmar="Pedir assinatura do pedido #{{ s.pk }}? Quem ainda não assinou recebe um e-mail com o link.">{% csrf_token %}<button class="btn btn-small">Pedir assinatura</button></form>
+                            {% elif s.pode_reenviar_docusign %}
+                            <form method="post" action="{% url 'intra:reembolso_reenviar_docusign' s.pk %}" data-confirmar="Reenviar o pedido de assinatura do DocuSign para quem ainda não assinou o pedido #{{ s.pk }}?">{% csrf_token %}<button class="btn btn-small">Reenviar DocuSign</button></form>
+                            {% endif %}
+                        {% endif %}
+                        {% if s|pode_assinar:request.user.email %}{% include "intra/_botao_assinar.html" %}{% endif %}
+                    </div></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% include "intra/_paginacao.html" %}
+    {% else %}
+    <p class="vazio">Nenhum pedido nesta lista{% if active_filter_badges %} com esses filtros{% endif %}.</p>
+    {% endif %}
+</div>
+{% include "intra/_janela_detalhe.html" %}
+{% if is_gestor_admin %}{% include "intra/_janela_pagamento.html" %}{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script src="{% static 'js/filtros.js' %}"></script>
+<script src="{% static 'js/detalhe_pedido.js' %}"></script>
+{% if is_gestor_admin %}<script src="{% static 'js/pagamento.js' %}"></script>{% endif %}
+{% endblock %}

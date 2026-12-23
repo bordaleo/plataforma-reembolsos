@@ -4,7 +4,7 @@ from django.utils.timezone import localtime
 from .catalogo import _tipos_despesa_labels
 from .models import CentroCusto, SolicitacaoReembolso as S
 from .pedido_assinatura import _get_status_assinatura_docusign
-from .situacao import _formatar_acao_historico, _get_status_descritivo
+from .situacao import _formatar_acao_historico, _get_status_descritivo, etiqueta
 from .views.anexos import url_do_anexo
 
 CAMPOS_DE_PAGAMENTO = (
@@ -94,13 +94,15 @@ def _comum(sol):
     assinatura = _get_status_assinatura_docusign(sol) if sol.status_gestor_admin == S.STATUS_APROVADO else None
     if assinatura:
         sol.status_docusign = assinatura.get("status", sol.status_docusign)
+    situacao = _get_status_descritivo(sol)
     dados = {
         "pk": sol.pk,
         "centro_custo": sol.centro_custo or "",
         "valor_total": float(sol.valor_total),
         "criado_em": _quando(sol.criado_em),
         "status": sol.status,
-        "status_descritivo": _get_status_descritivo(sol),
+        "status_descritivo": situacao,
+        "situacao": etiqueta(situacao),
         "status_docusign": assinatura,
         "motivo_rejeicao": _motivo_rejeicao(sol),
         "itens": _itens(itens, codigos),

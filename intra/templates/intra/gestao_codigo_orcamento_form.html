@@ -1,10 +1,5 @@
-﻿{% extends "intra/base.html" %}
-{% load static %}
-{% block title %}{% if eh_novo %}Adicionar{% else %}Editar{% endif %} Código no Orçamento - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/cadastros.css' %}">
-<link rel="stylesheet" href="{% static 'css/gestao_codigo_orcamento_form.css' %}">
-{% endblock %}
+{% extends "intra/base.html" %}
+{% block title %}{% if eh_novo %}Adicionar{% else %}Editar{% endif %} Código no Orçamento{% endblock %}
 {% block content %}
 <a class="voltar-link" href="{% url 'intra:gestao_despesas' %}">← Voltar para Catálogo de despesas</a>
 <h1 class="page-title">{% if eh_novo %}Adicionar código no orçamento{% else %}Editar código no orçamento{% endif %}</h1>
@@ -16,15 +11,11 @@
     {% endif %}
 </p>
 
-<div class="card">
-    <div class="card-header">
-        <h2>{% if eh_novo %}Novo código{% else %}{{ registro.CODIGO }} — {{ registro.PROGRAMA }}{% endif %}</h2>
-    </div>
-    <div class="card-body">
+<div class="card form-curto">
         <form method="post">
             {% csrf_token %}
             <div class="form-group">
-                <label for="programa">Programa *</label>
+                <label for="programa">Programa <span class="required">*</span></label>
                 <select id="programa" name="programa" required>
                     <option value="">Selecione...</option>
                     {% for p in programas %}
@@ -34,25 +25,24 @@
                 <p class="form-help">Não encontrou o programa? <a href="{% url 'intra:gestao_programa_novo' %}">Cadastre um novo</a>.</p>
             </div>
             <div class="form-group">
-                <label for="codigo">Código *</label>
+                <label for="codigo">Código <span class="required">*</span></label>
                 <input type="text" id="codigo" name="codigo" required value="{{ registro.CODIGO|default:'' }}" placeholder="Ex.: 3.1">
             </div>
             <div class="form-group">
-                <label for="descricao">Descrição *</label>
+                <label for="descricao">Descrição <span class="required">*</span></label>
                 <input type="text" id="descricao" name="descricao" required value="{{ registro.DESCRICAO|default:'' }}" placeholder="Ex.: Transporte">
             </div>
-            <label class="opcao-box" style="display:flex;align-items:flex-start;gap:0.7rem;padding:0.85rem 1rem;border:2px solid #e1e8ed;border-radius:8px;cursor:pointer;margin-bottom:1.25rem;">
-                <input type="checkbox" name="ativo" {% if registro.ativo %}checked{% endif %} style="margin-top:0.2rem;">
+            <label class="opcao-box">
+                <input type="checkbox" name="ativo" {% if registro.ativo %}checked{% endif %}>
                 <span>
-                    <strong style="display:block;color:#2c3e50;font-size:0.9rem;">Ativo</strong>
-                    <small style="display:block;margin-top:0.2rem;color:#7f8c8d;font-size:0.8rem;">Se desmarcado, o código some do formulário de reembolso, mas continua nas solicitações antigas.</small>
+                    <strong>Ativo</strong>
+                    <small>Se desmarcado, o código some do formulário de reembolso, mas continua nas solicitações antigas.</small>
                 </span>
             </label>
-            <div class="form-actions">
-                <button type="submit" class="btn">{% if eh_novo %}Adicionar código{% else %}Salvar alteração{% endif %}</button>
-                <a class="btn btn-secondary" href="{% url 'intra:gestao_despesas' %}">Cancelar</a>
+            <div class="acoes">
+                <button type="submit" class="btn btn-primary">{% if eh_novo %}Adicionar código{% else %}Salvar alteração{% endif %}</button>
+                <a class="btn" href="{% url 'intra:gestao_despesas' %}">Cancelar</a>
             </div>
         </form>
-    </div>
 </div>
 {% endblock %}

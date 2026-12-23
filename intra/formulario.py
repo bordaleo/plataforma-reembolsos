@@ -138,6 +138,8 @@ def _capturar_dados_pagamento_post(request):
     transf_agencia = request.POST.get("transf_agencia", "").strip()
     transf_conta_tipo = request.POST.get("transf_conta_tipo", "").strip()
     transf_conta_numero = request.POST.get("transf_conta_numero", "").strip()
+    if transf_banco == "Carteira Digital":
+        transf_conta_numero = request.POST.get("transf_carteira_digital", "").strip() or transf_conta_numero
     transf_cpf = request.POST.get("transf_cpf", "").strip()
     nome_gestor = request.POST.get("nome_gestor", "").strip()
     return {
@@ -303,7 +305,6 @@ def _build_contexto_formulario_reembolso(
     eh_edicao_admin=False,
     next_url=None,
     dados_post=None,
-    abrir_modal_sem_alteracoes=False,
 ):
     programas = _programas_formulario(
         incluir=solicitacao_editar.centro_custo if solicitacao_editar else None
@@ -366,7 +367,6 @@ def _build_contexto_formulario_reembolso(
             "codigosPorPrograma": codigos_por_programa,
             "email": request.user.email,
             "podeDeixarIncompleto": eh_rascunho or eh_edicao_admin,
-            "exigeAlteracao": bool(solicitacao_editar) and not eh_rascunho and not eh_edicao_admin,
             "perfil": _dados_do_perfil(perfil),
             "dadosPost": _textos(dados_post.get, ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO])
             if dados_post
@@ -381,7 +381,6 @@ def _build_contexto_formulario_reembolso(
         "eh_rascunho": eh_rascunho,
         "eh_edicao_admin": eh_edicao_admin,
         "next_url": next_url or "",
-        "abrir_modal_sem_alteracoes": abrir_modal_sem_alteracoes,
         "bancos_choices": BANCOS_CHOICES_REEMBOLSO,
         "status_admin_choices": STATUS_ADMIN_CHOICES,
         "status_admin_atual": "",

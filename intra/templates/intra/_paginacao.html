@@ -1,0 +1,11 @@
+{% load currency_filters %}
+{% if pagina.has_other_pages %}
+<nav class="paginacao" aria-label="Páginas">
+    <span>{{ pagina.start_index }} a {{ pagina.end_index }} de {{ pagina.paginator.count }}</span>
+    <div class="acoes">
+        {% if pagina.has_previous %}<a class="btn btn-small" href="{% endereco page=pagina.previous_page_number %}">Anterior</a>{% endif %}
+        <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+        {% if pagina.has_next %}<a class="btn btn-small" href="{% endereco page=pagina.next_page_number %}">Próxima</a>{% endif %}
+    </div>
+</nav>
+{% endif %}

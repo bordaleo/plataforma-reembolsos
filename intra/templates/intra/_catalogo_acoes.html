@@ -1,0 +1,15 @@
+<div class="acoes">
+    <a class="btn btn-small" href="{{ editar }}">Editar</a>
+    <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="acao" value="toggle_{{ tipo }}">
+        {% include "intra/_catalogo_campos.html" %}
+        <button class="btn btn-small">{% if item.ativo %}Inativar{% else %}Ativar{% endif %}</button>
+    </form>
+    <form method="post" data-confirmar="Excluir {{ nome }}?">
+        {% csrf_token %}
+        <input type="hidden" name="acao" value="excluir_{{ tipo }}">
+        {% include "intra/_catalogo_campos.html" %}
+        <button class="btn btn-small btn-danger">Excluir</button>
+    </form>
+</div>

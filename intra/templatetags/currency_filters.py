@@ -1,5 +1,7 @@
 from django import template
 
+from ..situacao import etiqueta
+
 register = template.Library()
 
 
@@ -27,35 +29,31 @@ def pode_assinar(solicitacao, email):
     return False
 
 
-@register.filter(name='currency_br')
-def currency_br(value):
-    """
-    Formata um valor numérico como moeda brasileira com separadores de milhar.
-    Exemplo: 133511.48 -> "133.511,48"
-    """
-    if value is None:
-        return "0,00"
-    
+@register.filter
+def currency_br(valor):
+    """133511.48 vira "133.511,48"."""
     try:
-        # Converter para float se necessário
-        valor = float(value)
-        
-        # Formatar com 2 casas decimais
-        valor_str = f"{valor:.2f}"
-        
-        # Separar parte inteira e decimal
-        partes = valor_str.split('.')
-        parte_inteira = partes[0]
-        parte_decimal = partes[1] if len(partes) > 1 else "00"
-        
-        # Adicionar separadores de milhar (ponto)
-        parte_inteira_formatada = ""
-        for i, digito in enumerate(reversed(parte_inteira)):
-            if i > 0 and i % 3 == 0:
-                parte_inteira_formatada = "." + parte_inteira_formatada
-            parte_inteira_formatada = digito + parte_inteira_formatada
-        
-        # Retornar no formato brasileiro: 133.511,48
-        return f"{parte_inteira_formatada},{parte_decimal}"
+        return f"{float(valor or 0):,.2f}".translate(str.maketrans(",.", ".,"))
     except (ValueError, TypeError):
         return "0,00"
+
+
+@register.filter(name="etiqueta")
+def etiqueta_da_situacao(situacao):
+    return etiqueta(situacao)
+
+
+@register.simple_tag(takes_context=True)
+def endereco(context, **mudancas):
+    """O endereço da tela atual com outros parâmetros; `None` tira o parâmetro."""
+    parametros = context["request"].GET.copy()
+    for nome, valor in mudancas.items():
+        parametros.pop(nome, None)
+        if valor is not None:
+            parametros[nome] = valor
+    return "?" + parametros.urlencode()
+
+
+@register.simple_tag(takes_context=True)
+def endereco_sem(context, *nomes):
+    return endereco(context, **dict.fromkeys(nomes))

@@ -1,45 +1,21 @@
 {% extends "intra/base.html" %}
 {% load static %}
-{% block title %}Reembolso - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/reembolso.css' %}">
-{% endblock %}
+{% block title %}Pedir reembolso{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/reembolso.css' %}">{% endblock %}
 {% block content %}
-<h1 class="page-title">{% if eh_edicao_admin %}Modificar Solicitação #{{ solicitacao_editar.pk }}{% elif eh_rascunho %}Continuar Rascunho{% elif solicitacao_editar %}Editar Solicitação de Reembolso{% else %}Solicitação de Reembolso{% endif %}</h1>
+<h1 class="page-title">{% if eh_edicao_admin %}Modificar o pedido #{{ solicitacao_editar.pk }}{% elif eh_rascunho %}Continuar o rascunho #{{ solicitacao_editar.pk }}{% elif solicitacao_editar %}Corrigir o pedido #{{ solicitacao_editar.pk }}{% else %}Pedir reembolso{% endif %}</h1>
 
 {% if eh_edicao_admin %}
-<div class="card" style="margin-bottom: 1.5rem; border-left: 4px solid #2c5282;">
-    <div style="padding: 1rem 1.5rem;">
-        <h3 style="margin: 0 0 0.5rem; font-size: 1.1rem; font-weight: 700; color: #2c5282;">Edição pelo Gestor Administrativo</h3>
-        <p style="margin: 0; color: #2c3e50; font-size: 0.95rem; line-height: 1.6;">
-            Você pode alterar qualquer campo desta solicitação. O status atual de aprovação será mantido. Também é possível <strong>excluir</strong> a solicitação permanentemente.
-        </p>
-    </div>
-</div>
-{% elif solicitacao_editar and not eh_rascunho %}
-<div class="card" style="margin-bottom: 1.5rem; border-left: 4px solid #e53e3e;">
-    <div style="padding: 1rem 1.5rem;">
-        <h3 style="margin: 0 0 0.75rem; font-size: 1.1rem; font-weight: 700; color: #e53e3e;">Motivo da Rejeição</h3>
-        <p style="margin: 0; color: #2c3e50; font-size: 0.95rem; line-height: 1.6; white-space: pre-wrap;">
-            {% if solicitacao_editar.motivo_rejeicao_gestor %}
-                {{ solicitacao_editar.motivo_rejeicao_gestor }}
-            {% elif solicitacao_editar.motivo_rejeicao_gestor_admin %}
-                {{ solicitacao_editar.motivo_rejeicao_gestor_admin }}
-            {% else %}
-                Nenhum motivo informado.
-            {% endif %}
-        </p>
-    </div>
-</div>
+<p class="page-intro">Você pode mudar qualquer campo. A aprovação atual é mantida e a mudança fica no histórico.</p>
 {% elif eh_rascunho %}
-<div class="card" style="margin-bottom: 1.5rem; border-left: 4px solid #3182ce;">
-    <div style="padding: 1rem 1.5rem;">
-        <h3 style="margin: 0 0 0.5rem; font-size: 1.1rem; font-weight: 700; color: #3182ce;">Rascunho em andamento</h3>
-        <p style="margin: 0; color: #2c3e50; font-size: 0.95rem; line-height: 1.6;">
-            Você está editando o rascunho <strong>#{{ solicitacao_editar.pk }}</strong>. Use <strong>Salvar rascunho</strong> para continuar depois ou <strong>Enviar solicitação</strong> quando estiver pronto.
-        </p>
-    </div>
+<p class="page-intro">Salve de novo para continuar depois, ou envie quando estiver pronto.</p>
+{% elif solicitacao_editar %}
+<div class="aviso aviso-vermelho">
+    <h3>Motivo da rejeição</h3>
+    <p class="texto-livre">{{ solicitacao_editar.motivo_rejeicao_gestor|default:solicitacao_editar.motivo_rejeicao_gestor_admin|default:"Nenhum motivo informado." }}</p>
 </div>
+{% else %}
+<p class="page-intro">Informe as despesas e anexe os comprovantes. Seu gestor recebe o pedido por e-mail.</p>
 {% endif %}
 
 <form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso">
@@ -57,11 +33,11 @@
 
     <div class="card">
         <div class="card-header">
-            <h2>Dados Gerais</h2>
+            <h2>Dados gerais</h2>
         </div>
         <div class="dados-gerais-grid">
             <div class="form-group">
-                <label for="centro_custo">Centro de Custo <span style="color: #e74c3c;">*</span></label>
+                <label for="centro_custo">Centro de custo <span class="required">*</span></label>
                 <select name="centro_custo" id="centro_custo" required class="form-control">
                     <option value="">Selecione...</option>
                     {% for programa in programas %}
@@ -70,7 +46,7 @@
                 </select>
             </div>
             <div class="form-group">
-                <label for="nome_gestor">E-mail do Gestor(a)/Aprovador(a)<span style="color: #e74c3c;">*</span></label>
+                <label for="nome_gestor">E-mail do gestor(a) <span class="required">*</span></label>
                 <input type="email" name="nome_gestor" id="nome_gestor" required class="form-control"
                        value="{% if solicitacao_editar and solicitacao_editar.nome_gestor %}{{ solicitacao_editar.nome_gestor }}{% elif perfil %}{{ perfil.nome_gestor|default:'' }}{% endif %}" 
                        placeholder="Digite o e-mail do gestor/aprovador">
@@ -78,30 +54,30 @@
         </div>
         {% if eh_edicao_admin %}
         <div class="form-group">
-            <label for="status_descritivo">Status da solicitação</label>
+            <label for="status_descritivo">Situação do pedido</label>
             <select name="status_admin" id="status_descritivo" class="form-control" form="form-reembolso">
                 {% for opcao in status_admin_choices %}
                 <option value="{{ opcao.0 }}" {% if opcao.0 == status_admin_atual %}selected{% endif %}>{{ opcao.1 }}</option>
                 {% endfor %}
             </select>
-            <p style="margin: 0.5rem 0 0; font-size: 0.85rem; color: #7f8c8d;">A alteração de status não dispara e-mails automáticos de aprovação ou rejeição.</p>
+            <p class="form-help">Mudar a situação não dispara e-mails automáticos de aprovação ou rejeição.</p>
         </div>
         {% endif %}
     </div>
 
     <div class="card">
-        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
-            <h2>Itens de Despesa</h2>
-            <span class="contador-itens" id="contador-itens">1 item</span>
+        <div class="card-header">
+            <h2>Despesas</h2>
+            <span class="etiqueta" id="contador-itens">1 item</span>
         </div>
         <div id="linhas-container">
             <div class="linha-despesa" data-index="0">
                 <div class="form-group">
-                    <label>Data da Despesa <span style="color: #e74c3c;">*</span></label>
+                    <label>Data da despesa <span class="required">*</span></label>
                     <input type="date" name="data_despesa_0" required class="form-control" max="">
                 </div>
                 <div class="form-group">
-                    <label>Tipo de Despesa <span style="color: #e74c3c;">*</span></label>
+                    <label>Tipo de despesa <span class="required">*</span></label>
                     <select name="tipo_despesa_0" required class="form-control">
                         <option value="">Selecione...</option>
                         {% for valor, label in tipos_despesa %}
@@ -110,7 +86,7 @@
                     </select>
                 </div>
                 <div class="form-group">
-                    <label>Código no Orçamento <span style="color: #e74c3c;">*</span></label>
+                    <label>Código no orçamento <span class="required">*</span></label>
                     <select name="cod_despesa_0" id="cod_despesa_0" required class="form-control">
                         <option value="">Selecione...</option>
                         {% for c in codigos %}
@@ -118,27 +94,27 @@
                         {% endfor %}
                         <option value="Outro">Outro</option>
                     </select>
-                    <input type="text" name="cod_despesa_outro_0" id="cod_despesa_outro_0" class="form-control" placeholder="Digite o código no orçamento" maxlength="50" style="margin-top: 8px; display: none;">
+                    <input type="text" name="cod_despesa_outro_0" id="cod_despesa_outro_0" class="form-control" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;">
                 </div>
                 <div class="form-group-desc-valor-linha">
                     <div class="desc-valor-campos">
                         <div class="campo-desc-inner">
-                            <label>Descrição <span style="color: #e74c3c;">*</span></label>
+                            <label>Descrição <span class="required">*</span></label>
                             <input type="text" name="descricao_0" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300">
                         </div>
                         <div class="campo-valor-inner">
-                            <label>Valor Solicitado (R$) <span style="color: #e74c3c;">*</span></label>
+                            <label>Valor (R$) <span class="required">*</span></label>
                             <input type="text" name="valor_0" step="0.01" min="0" placeholder="0,00" required class="form-control">
                             <input type="hidden" name="km_0" value="">
                         </div>
                         <div class="campo-anexo-inner">
-                            <label>Anexo <span class="anexo-required" style="color: #e74c3c;">*</span></label>
+                            <label>Anexo <span class="anexo-required required">*</span></label>
                             <div class="anexo-wrapper">
                                 <input type="file" name="anexo_0" accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.svg,image/*" required class="input-anexo" id="anexo-input-0">
                                 <label for="anexo-input-0" class="custom-file-label" id="anexo-label-0">Clique para selecionar um arquivo</label>
                                 <div class="anexo-info hidden" id="anexo-info-0">
                                     <span class="nome-arquivo"></span>
-                                    <button type="button" class="btn-remover-arquivo">Remover</button>
+                                    <button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button>
                                 </div>
                             </div>
                         </div>
@@ -148,35 +124,30 @@
                     </div>
                 </div>
                 <div class="acoes-linha-container" style="display: none;">
-                    <div></div>
-                    <button type="button" class="btn-remover" title="Remover este item">Remover Item</button>
+                    <button type="button" class="btn btn-small btn-danger btn-remover">Remover item</button>
                 </div>
             </div>
         </div>
-        <div class="btn-add-container">
-            <button type="button" class="add-linha" id="btn-add-linha">Adicionar Item</button>
-        </div>
-        <div id="valor-total-container" class="valor-total-container">
-            <strong>Total: <span id="valor-total">R$ 0,00</span></strong>
-        </div>
+        <div class="rodape-itens">
+        <button type="button" class="btn" id="btn-add-linha">Adicionar outra despesa</button>
+        <strong class="valor-total">Total: <span id="valor-total">R$ 0,00</span></strong>
+    </div>
     </div>
 
     <div class="card">
         <div class="card-header">
-            <h2>Forma de Pagamento</h2>
+            <h2>Forma de pagamento</h2>
         </div>
         <div class="form-group">
-            <label for="forma_pagamento">Forma de Pagamento <span style="color: #e74c3c;">*</span></label>
-            <div style="display: flex; gap: 0.75rem; align-items: stretch;">
-                <select name="forma_pagamento" id="forma_pagamento" required class="form-control" style="flex: 1;">
+            <label for="forma_pagamento">Forma de pagamento <span class="required">*</span></label>
+            <div class="forma-e-perfil">
+                <select name="forma_pagamento" id="forma_pagamento" required class="form-control">
                     <option value="">Selecione...</option>
                     <option value="PIX">PIX</option>
-                    <option value="TRANSFERENCIA">Transferência Bancária</option>
+                    <option value="TRANSFERENCIA">Transferência bancária</option>
                 </select>
                 {% if perfil and perfil.forma_pagamento %}
-                <button type="button" id="btn-usar-dados-perfil" class="btn btn-primary" style="padding: 0.75rem 1.5rem; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.95rem; transition: all 0.2s; white-space: nowrap; align-self: stretch;">
-                    📋 Usar dados do perfil
-                </button>
+                <button type="button" id="btn-usar-dados-perfil" class="btn">Usar dados do perfil</button>
                 {% endif %}
             </div>
         </div>
@@ -184,28 +155,28 @@
         <!-- Campos para PIX -->
         <div id="campos-pix" class="campos-pagamento" style="display: none;">
             <div class="form-group">
-                <label for="pix_chave">Chave PIX <span style="color: #e74c3c;">*</span></label>
+                <label for="pix_chave">Chave PIX <span class="required">*</span></label>
                 <input type="text" name="pix_chave" id="pix_chave" class="form-control" 
                        placeholder="CPF, e-mail, telefone ou chave aleatória">
             </div>
             <div class="form-group">
-                <label for="pix_banco">Banco <span style="color: #e74c3c;">*</span></label>
+                <label for="pix_banco">Banco <span class="required">*</span></label>
                 <select name="pix_banco" id="pix_banco" class="form-control" required>
                     {% for value, label in bancos_choices %}
                         <option value="{{ value }}">{{ label }}</option>
                     {% endfor %}
                 </select>
-                <div class="form-group" id="pix-banco-outro-group" style="display: none; margin-top: 0.5rem;">
+                <div class="campo-outro" id="pix-banco-outro-group" style="display: none;">
                     <label for="pix_banco_outro">
-                        Nome do Banco
-                        <span style="color: #e74c3c;">*</span>
+                        Nome do banco
+                        <span class="required">*</span>
                     </label>
                     <input type="text" id="pix_banco_outro" name="pix_banco_outro" class="form-control" 
                            placeholder="Digite o nome do banco">
                 </div>
             </div>
             <div class="form-group">
-                <label for="pix_cpf">CPF/CNPJ <span style="color: #e74c3c;">*</span></label>
+                <label for="pix_cpf">CPF/CNPJ <span class="required">*</span></label>
                 <input type="text" name="pix_cpf" id="pix_cpf" class="form-control" 
                        placeholder="CPF ou CNPJ" maxlength="18">
             </div>
@@ -214,46 +185,46 @@
         <!-- Campos para Transferência -->
         <div id="campos-transferencia" class="campos-pagamento" style="display: none;">
             <div class="form-group">
-                <label for="transf_banco">Banco <span style="color: #e74c3c;">*</span></label>
+                <label for="transf_banco">Banco <span class="required">*</span></label>
                 <select name="transf_banco" id="transf_banco" class="form-control" required>
                     {% for value, label in bancos_choices %}
                         <option value="{{ value }}">{{ label }}</option>
                     {% endfor %}
                 </select>
-                <div class="form-group" id="transf-banco-outro-group" style="display: none; margin-top: 0.5rem;">
+                <div class="campo-outro" id="transf-banco-outro-group" style="display: none;">
                     <label for="transf_banco_outro">
-                        Nome do Banco
-                        <span style="color: #e74c3c;">*</span>
+                        Nome do banco
+                        <span class="required">*</span>
                     </label>
                     <input type="text" id="transf_banco_outro" name="transf_banco_outro" class="form-control" 
                            placeholder="Digite o nome do banco">
                 </div>
             </div>
             <div class="form-group" id="transf-agencia-group">
-                <label for="transf_agencia">Agência <span style="color: #e74c3c;">*</span></label>
+                <label for="transf_agencia">Agência <span class="required">*</span></label>
                 <input type="text" name="transf_agencia" id="transf_agencia" class="form-control" 
                        placeholder="0000" maxlength="20">
             </div>
             <div class="form-group" id="transf-conta-tipo-group">
-                <label for="transf_conta_tipo">Tipo de Conta <span style="color: #e74c3c;">*</span></label>
+                <label for="transf_conta_tipo">Tipo de conta <span class="required">*</span></label>
                 <select name="transf_conta_tipo" id="transf_conta_tipo" class="form-control">
                     <option value="">Selecione...</option>
-                    <option value="CORRENTE">Conta Corrente</option>
+                    <option value="CORRENTE">Conta corrente</option>
                     <option value="POUPANCA">Poupança</option>
                 </select>
             </div>
             <div class="form-group" id="transf-conta-numero-group">
-                <label for="transf_conta_numero">Conta Corrente ou Poupança <span style="color: #e74c3c;">*</span></label>
+                <label for="transf_conta_numero">Número da conta <span class="required">*</span></label>
                 <input type="text" name="transf_conta_numero" id="transf_conta_numero" class="form-control" 
                        placeholder="000000" maxlength="30">
             </div>
             <div class="form-group" id="transf-carteira-digital-group" style="display: none;">
-                <label for="transf_carteira_digital">Chave (E-mail, CPF ou Telefone) <span style="color: #e74c3c;">*</span></label>
+                <label for="transf_carteira_digital">Chave (E-mail, CPF ou Telefone) <span class="required">*</span></label>
                 <input type="text" name="transf_carteira_digital" id="transf_carteira_digital" class="form-control" 
                        placeholder="Digite e-mail, CPF ou telefone">
             </div>
             <div class="form-group">
-                <label for="transf_cpf">CPF/CNPJ <span style="color: #e74c3c;">*</span></label>
+                <label for="transf_cpf">CPF/CNPJ <span class="required">*</span></label>
                 <input type="text" name="transf_cpf" id="transf_cpf" class="form-control" 
                        placeholder="CPF ou CNPJ" maxlength="18">
             </div>
@@ -264,58 +235,32 @@
         {% if eh_edicao_admin %}
         <button type="submit" class="btn btn-primary" id="btn-enviar-solicitacao" data-acao="enviar">Salvar alterações</button>
         {% else %}
-        <button type="submit" class="btn-salvar-rascunho" id="btn-salvar-rascunho" data-acao="rascunho" formnovalidate>Salvar rascunho</button>
-        <button type="submit" class="btn btn-primary" id="btn-enviar-solicitacao" data-acao="enviar" style="margin: 0;">
-            {% if eh_rascunho %}Enviar solicitação{% elif solicitacao_editar %}Reenviar solicitação{% else %}Enviar solicitação{% endif %}
+        <button type="submit" class="btn" id="btn-salvar-rascunho" data-acao="rascunho" formnovalidate>Salvar rascunho</button>
+        <button type="submit" class="btn btn-primary" id="btn-enviar-solicitacao" data-acao="enviar">
+            {% if eh_rascunho %}Enviar pedido{% elif solicitacao_editar %}Reenviar pedido{% else %}Enviar pedido{% endif %}
         </button>
         {% endif %}
     </div>
 </form>
 
 {% if eh_edicao_admin and solicitacao_editar %}
-<form method="post" action="{% url 'intra:reembolso_admin_excluir' solicitacao_editar.pk %}" id="form-excluir-admin" class="card" style="margin-top: 1.5rem; border-left: 4px solid #c53030;">
+<form method="post" action="{% url 'intra:reembolso_admin_excluir' solicitacao_editar.pk %}" id="form-excluir-admin" class="card" data-confirmar="Excluir de vez o pedido #{{ solicitacao_editar.pk }}? Não dá para desfazer.">
     {% csrf_token %}
-    {% if next_url %}<input type="hidden" name="next" value="{{ next_url|escape }}">{% endif %}
-    <div style="padding: 1.25rem 1.5rem;">
-        <h3 style="margin: 0 0 0.5rem; font-size: 1.1rem; font-weight: 700; color: #c53030;">Zona de exclusão</h3>
-        <p style="margin: 0 0 1rem; color: #4a5568; font-size: 0.95rem; line-height: 1.5;">
-            Esta ação remove permanentemente a solicitação #{{ solicitacao_editar.pk }} e não pode ser desfeita.
-        </p>
-        <button type="submit" class="btn" style="width: 100%; background: #c53030; color: #fff; border: none; padding: 1.1rem 1.5rem; border-radius: 10px; font-size: 1.15rem; font-weight: 700; cursor: pointer; letter-spacing: 0.02em;">
-            Excluir solicitação
-        </button>
-    </div>
+    {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+    <div class="card-header"><h2>Excluir o pedido</h2><p>Apaga o pedido #{{ solicitacao_editar.pk }} de vez. Não dá para desfazer.</p></div>
+    <button type="submit" class="btn btn-danger">Excluir pedido</button>
 </form>
-<script src="{% static 'js/reembolso_excluir.js' %}"></script>
 {% endif %}
 
-
-<!-- Popup KM para Deslocamento -->
-<div id="modal-deslocamento" class="modal-overlay" aria-hidden="true">
+<div id="modal-deslocamento" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="deslocamento-titulo">
     <div class="modal-box">
-        <h3>Deslocamento — Informe a quilometragem</h3>
-        <div class="form-group">
-            <label for="modal-km">KM</label>
-            <input type="number" id="modal-km" min="0" step="0.01" placeholder="Ex: 50">
-        </div>
-        <p style="margin:0; font-size:0.9rem; color:#666;">Valor será calculado: KM × R$ 1,10</p>
-        <div class="modal-botoes">
-            <button type="button" class="btn btn-secondary" id="modal-cancelar">Cancelar</button>
-            <button type="button" class="btn btn-primary" id="modal-confirmar">Confirmar</button>
+        <div class="modal-header"><h2 id="deslocamento-titulo">Quantos quilômetros?</h2></div>
+        <div class="modal-body">
+            <div class="form-group"><label for="modal-km">Distância em km</label><input type="number" id="modal-km" min="0" step="0.01" placeholder="Ex.: 50"></div>
+            <p class="texto-suave">O valor é calculado: km × R$ 1,10.</p>
+            <div class="modal-acoes"><button type="button" class="btn" data-fechar>Cancelar</button><button type="button" class="btn btn-primary" id="modal-confirmar">Confirmar</button></div>
         </div>
     </div>
 </div>
-
-<!-- Popup de Alerta - Nenhuma Alteração -->
-<div id="modal-sem-alteracoes" class="modal-overlay" aria-hidden="true" data-auto-open="{% if abrir_modal_sem_alteracoes %}1{% else %}0{% endif %}">
-    <div class="modal-alerta">
-        <h3>⚠️ Nenhuma Alteração Detectada</h3>
-        <p>Você não fez nenhuma alteração na solicitação. Para reenviar, é necessário modificar pelo menos um campo.</p>
-        <div class="modal-botoes">
-            <button type="button" class="btn btn-primary" id="modal-alerta-fechar">Entendi</button>
-        </div>
-    </div>
-</div>
-
-<script src="{% static 'js/reembolso.js' %}"></script>
 {% endblock %}
+{% block extra_js %}<script src="{% static 'js/reembolso.js' %}"></script>{% endblock %}

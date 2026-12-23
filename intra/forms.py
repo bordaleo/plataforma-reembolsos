@@ -135,7 +135,7 @@ class CompletarCadastroForm(forms.ModelForm):
             "nome_solicitante": "Nome / Razão social",
             "tipo_pessoa": "Tipo de pessoa",
             "cnpj": "CNPJ",
-            "forma_pagamento": "Forma de Pagamento",
+            "forma_pagamento": "Forma de pagamento",
             "chave_pix": "Chave PIX",
             "banco_pix": "Banco",
             "cpf_pix": "CPF/CNPJ",
@@ -432,7 +432,7 @@ class EditarPagamentoForm(forms.ModelForm):
             "cpf_transferencia": forms.TextInput(attrs={"placeholder": "CPF ou CNPJ"}),
         }
         labels = {
-            "forma_pagamento": "Forma de Pagamento",
+            "forma_pagamento": "Forma de pagamento",
             "chave_pix": "Chave PIX",
             "banco_pix": "Banco",
             "cpf_pix": "CPF/CNPJ",
@@ -672,7 +672,7 @@ class AdminAlterarSenhaForm(forms.Form):
     """Gestor administrativo redefine a senha de um usuário (sem senha atual)."""
 
     nova_senha = forms.CharField(
-        label="Nova Senha",
+        label="Nova senha",
         widget=forms.PasswordInput(attrs={
             "placeholder": "Digite a nova senha",
             "class": "form-control",
@@ -686,7 +686,7 @@ class AdminAlterarSenhaForm(forms.Form):
         },
     )
     confirmar_senha = forms.CharField(
-        label="Confirmar Nova Senha",
+        label="Confirmar nova senha",
         widget=forms.PasswordInput(attrs={
             "placeholder": "Confirme a nova senha",
             "class": "form-control",
@@ -765,7 +765,7 @@ class TrocarSenhaForm(forms.Form):
     """Formulário para trocar a senha do usuário."""
 
     senha_atual = forms.CharField(
-        label="Senha Atual",
+        label="Senha atual",
         widget=forms.PasswordInput(attrs={
             "placeholder": "Digite sua senha atual",
             "class": "form-control"
@@ -774,7 +774,7 @@ class TrocarSenhaForm(forms.Form):
     )
 
     nova_senha = forms.CharField(
-        label="Nova Senha",
+        label="Nova senha",
         widget=forms.PasswordInput(attrs={
             "placeholder": "Digite sua nova senha",
             "class": "form-control"
@@ -784,7 +784,7 @@ class TrocarSenhaForm(forms.Form):
     )
 
     confirmar_senha = forms.CharField(
-        label="Confirmar Nova Senha",
+        label="Confirmar nova senha",
         widget=forms.PasswordInput(attrs={
             "placeholder": "Confirme sua nova senha",
             "class": "form-control"

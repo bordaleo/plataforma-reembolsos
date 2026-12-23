@@ -1,0 +1,6 @@
+<dl class="dados">
+    <dt>E-mail</dt><dd>{{ usuario.email|default:"—" }}</dd>
+    <dt>Tipo de pessoa</dt><dd>{% if perfil.tipo_pessoa == 'PJ' %}Pessoa jurídica{% else %}Pessoa física{% endif %}</dd>
+    <dt>{% if perfil.tipo_pessoa == 'PJ' %}Razão social{% else %}Nome{% endif %}</dt><dd>{{ perfil.nome_solicitante|default:"—" }}</dd>
+    {% if perfil.tipo_pessoa == 'PJ' %}<dt>CNPJ</dt><dd>{{ perfil.cnpj|default:"—" }}</dd>{% endif %}
+</dl>

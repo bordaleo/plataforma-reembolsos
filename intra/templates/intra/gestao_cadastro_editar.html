@@ -1,268 +1,57 @@
 {% extends "intra/base.html" %}
 {% load static %}
-{% block title %}Editar Cadastro - Plataforma de Reembolsos{% endblock %}
-{% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/dados_pagamento.css' %}">
-<link rel="stylesheet" href="{% static 'css/gestao_cadastro_editar.css' %}">
-{% endblock %}
+{% block title %}Cadastro de {{ usuario.email }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/perfil.css' %}">{% endblock %}
 {% block content %}
-<a class="voltar-link" href="{% url 'intra:gestao_cadastros' %}">← Voltar para Gestão de Cadastros</a>
-<h1 class="page-title">Editar Cadastro</h1>
-<p class="page-intro">Gerencie acesso, senha e dados de pagamento de <strong>{{ usuario.email }}</strong>.</p>
+<a class="voltar-link" href="{% url 'intra:gestao_cadastros' %}">← Gestão de cadastros</a>
+<h1 class="page-title">{{ perfil.nome_solicitante|default:usuario.email }}</h1>
+<p class="page-intro">{{ usuario.email }}</p>
 
-{% if messages %}
-<ul class="messages">
-    {% for message in messages %}
-    <li class="{{ message.tags }}">{{ message }}</li>
-    {% endfor %}
-</ul>
-{% endif %}
-
-<div class="card">
-    <div class="card-header">
-        <h2>Dados de Acesso</h2>
-        <button type="button" id="btn-editar-acesso" class="btn-edit">✏️ Editar</button>
-    </div>
-
-    <div id="view-mode-acesso" class="view-mode">
-        <dl class="perfil-lista">
-            <dt>E-mail</dt>
-            <dd>{{ usuario.email|default:"—" }}</dd>
-            <dt>Tipo de pessoa</dt>
-            <dd>{% if perfil.tipo_pessoa == 'PJ' %}Pessoa Jurídica{% else %}Pessoa Física{% endif %}</dd>
-            <dt>{% if perfil.tipo_pessoa == 'PJ' %}Razão social{% else %}Nome{% endif %}</dt>
-            <dd>{{ perfil.nome_solicitante|default:"—" }}</dd>
-            {% if perfil.tipo_pessoa == 'PJ' %}
-            <dt>CNPJ</dt>
-            <dd>{{ perfil.cnpj|default:"—" }}</dd>
-            {% endif %}
-        </dl>
-    </div>
-
+<section class="card">
+    <div class="card-header"><h2>Dados de acesso</h2><button type="button" id="btn-editar-acesso" class="btn btn-small">Editar</button></div>
+    <div id="view-mode-acesso" class="view-mode">{% include "intra/_ver_pessoa.html" with usuario=usuario %}</div>
     <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="edit-mode-acesso" class="edit-mode" data-no-loading>
         {% csrf_token %}
         <input type="hidden" name="editar_acesso" value="1">
-
-        <div class="form-section">
-            <div class="form-group">
-                <label for="id_email">
-                    {{ acesso_form.email.label }}
-                    <span class="required">*</span>
-                </label>
-                {{ acesso_form.email }}
-                {% if acesso_form.email.errors %}<ul class="errorlist">{{ acesso_form.email.errors }}</ul>{% endif %}
-            </div>
-
-            <div class="form-group">
-                <label for="id_tipo_pessoa">
-                    {{ acesso_form.tipo_pessoa.label }}
-                    <span class="required">*</span>
-                </label>
-                {{ acesso_form.tipo_pessoa }}
-                {% if acesso_form.tipo_pessoa.errors %}<ul class="errorlist">{{ acesso_form.tipo_pessoa.errors }}</ul>{% endif %}
-            </div>
-
-            <div id="pf-fields-acesso" style="display: none;">
-                <div class="form-group">
-                    <label for="id_nome_solicitante_pf">Nome completo <span class="required">*</span></label>
-                    <input type="text" id="id_nome_solicitante_pf" class="form-control" placeholder="Nome completo" maxlength="200">
-                </div>
-            </div>
-
-            <div id="pj-fields-acesso" style="display: none;">
-                <div class="form-group">
-                    <label for="id_nome_solicitante_pj">Razão social <span class="required">*</span></label>
-                    <input type="text" id="id_nome_solicitante_pj" class="form-control" placeholder="Razão social da empresa" maxlength="200">
-                </div>
-                <div class="form-group">
-                    <label for="id_cnpj">CNPJ <span class="required">*</span></label>
-                    {{ acesso_form.cnpj }}
-                    {% if acesso_form.cnpj.errors %}<ul class="errorlist">{{ acesso_form.cnpj.errors }}</ul>{% endif %}
-                </div>
-            </div>
-
-            {{ acesso_form.nome_solicitante }}
-            {% if acesso_form.nome_solicitante.errors %}<ul class="errorlist">{{ acesso_form.nome_solicitante.errors }}</ul>{% endif %}
-        </div>
-
-        <div class="btn-actions">
-            <button type="button" id="btn-cancelar-acesso" class="btn-cancel">Cancelar</button>
-            <button type="submit" class="btn">Salvar Alterações</button>
-        </div>
+        <div class="form-group"><label for="id_email">{{ acesso_form.email.label }} <span class="required">*</span></label>{{ acesso_form.email }}{{ acesso_form.email.errors }}</div>
+        {% include "intra/_campos_pessoa.html" with form=acesso_form sufixo="-acesso" %}
+        <div class="acoes acoes-fim"><button type="button" id="btn-cancelar-acesso" class="btn">Cancelar</button><button type="submit" class="btn btn-primary">Salvar</button></div>
     </form>
-</div>
+</section>
 
-<div class="card">
-    <div class="card-header">
-        <h2>Alterar Senha</h2>
-    </div>
-    <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="form-alterar-senha" data-no-loading>
-        {% csrf_token %}
-        <input type="hidden" name="alterar_senha" value="1">
-        <div class="form-section">
-            <p class="section-description">Defina uma nova senha para este usuário (mínimo 8 caracteres).</p>
-            <div class="form-group">
-                <label for="id_nova_senha">{{ senha_form.nova_senha.label }} <span class="required">*</span></label>
-                <div class="password-wrapper">
-                    {{ senha_form.nova_senha }}
-                    <button type="button" class="password-toggle" data-target="id_nova_senha" aria-label="Mostrar senha">👁</button>
-                </div>
-                {% if senha_form.nova_senha.errors %}<ul class="errorlist">{{ senha_form.nova_senha.errors }}</ul>{% endif %}
-            </div>
-            <div class="form-group">
-                <label for="id_confirmar_senha">{{ senha_form.confirmar_senha.label }} <span class="required">*</span></label>
-                <div class="password-wrapper">
-                    {{ senha_form.confirmar_senha }}
-                    <button type="button" class="password-toggle" data-target="id_confirmar_senha" aria-label="Mostrar senha">👁</button>
-                </div>
-                {% if senha_form.confirmar_senha.errors %}<ul class="errorlist">{{ senha_form.confirmar_senha.errors }}</ul>{% endif %}
-                {% if senha_form.non_field_errors %}<ul class="errorlist">{{ senha_form.non_field_errors }}</ul>{% endif %}
-            </div>
-        </div>
-        <div class="btn-actions">
-            <button type="submit" class="btn">Alterar Senha</button>
-        </div>
-    </form>
-</div>
-
-<div class="card">
-    <div class="card-header">
-        <h2>Dados de Pagamento</h2>
-        <button type="button" id="btn-editar" class="btn-edit">✏️ Editar</button>
-    </div>
-
-    <div id="view-mode" class="view-mode">
-        <dl class="perfil-lista">
-            <dt>Forma de Pagamento</dt>
-            <dd>{{ perfil.get_forma_pagamento_display|default:"—" }}</dd>
-            {% if perfil.forma_pagamento == 'PIX' %}
-            <dt>Banco (PIX)</dt>
-            <dd>{{ perfil.banco_pix|default:"—" }}</dd>
-            <dt>Chave PIX</dt>
-            <dd>{{ perfil.chave_pix|default:"—" }}</dd>
-            <dt>CPF/CNPJ (PIX)</dt>
-            <dd>{{ perfil.cpf_pix|default:"—" }}</dd>
-            {% elif perfil.forma_pagamento == 'TRANSFERENCIA' %}
-            <dt>Banco</dt>
-            <dd>{{ perfil.banco|default:"—" }}</dd>
-            <dt>Agência</dt>
-            <dd>{{ perfil.agencia|default:"—" }}</dd>
-            <dt>Tipo de Conta</dt>
-            <dd>{{ perfil.get_conta_tipo_display|default:"—" }}</dd>
-            <dt>Conta</dt>
-            <dd>{{ perfil.conta_numero|default:"—" }}</dd>
-            <dt>CPF/CNPJ (Transferência)</dt>
-            <dd>{{ perfil.cpf_transferencia|default:"—" }}</dd>
-            {% endif %}
-        </dl>
-    </div>
-
+<section class="card">
+    <div class="card-header"><h2>Dados de pagamento</h2><button type="button" id="btn-editar" class="btn btn-small">Editar</button></div>
+    <div id="view-mode" class="view-mode">{% include "intra/_ver_pagamento.html" %}</div>
     <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="edit-mode" class="edit-mode" data-no-loading>
         {% csrf_token %}
         <input type="hidden" name="editar_pagamento" value="1">
-        <div class="form-section">
-            <p class="section-description">Escolha a forma de pagamento desejada (CPF ou CNPJ)</p>
-            <div class="form-group">
-                <label for="id_forma_pagamento">{{ form.forma_pagamento.label }} <span class="required">*</span></label>
-                {{ form.forma_pagamento }}
-                {% if form.forma_pagamento.errors %}<ul class="errorlist">{{ form.forma_pagamento.errors }}</ul>{% endif %}
-            </div>
-
-            <div id="pix-fields" style="display: none;">
-                <div class="form-group">
-                    <label for="id_banco_pix_select">Banco <span class="required">*</span></label>
-                    {{ form.banco_pix_select }}
-                    <div class="form-group" id="banco-pix-outro-group" style="display: none; margin-top: 0.5rem;">
-                        <label for="banco_pix_outro">Nome do Banco <span class="required">*</span></label>
-                        <input type="text" id="banco_pix_outro" class="form-control" placeholder="Digite o nome do banco">
-                    </div>
-                    {{ form.banco_pix }}
-                    {% if form.banco_pix_select.errors or form.banco_pix.errors %}<ul class="errorlist">{{ form.banco_pix_select.errors }}{{ form.banco_pix.errors }}</ul>{% endif %}
-                </div>
-                <div class="form-group">
-                    <label for="id_chave_pix">{{ form.chave_pix.label }} <span class="required">*</span></label>
-                    {{ form.chave_pix }}
-                    {% if form.chave_pix.errors %}<ul class="errorlist">{{ form.chave_pix.errors }}</ul>{% endif %}
-                </div>
-                <div class="form-group">
-                    <label for="id_cpf_pix">CPF/CNPJ <span class="required">*</span></label>
-                    {{ form.cpf_pix }}
-                    {% if form.cpf_pix.errors %}<ul class="errorlist">{{ form.cpf_pix.errors }}</ul>{% endif %}
-                </div>
-            </div>
-
-            <div id="transferencia-fields" style="display: none;">
-                <div class="form-group">
-                    <label for="id_banco_transf_select">Banco <span class="required">*</span></label>
-                    {{ form.banco_transf_select }}
-                    <div class="form-group" id="banco-transf-outro-group" style="display: none; margin-top: 0.5rem;">
-                        <label for="banco_transf_outro">Nome do Banco <span class="required">*</span></label>
-                        <input type="text" id="banco_transf_outro" class="form-control" placeholder="Digite o nome do banco">
-                    </div>
-                    {{ form.banco }}
-                    {% if form.banco_transf_select.errors or form.banco.errors %}<ul class="errorlist">{{ form.banco_transf_select.errors }}{{ form.banco.errors }}</ul>{% endif %}
-                </div>
-                <div class="form-group" id="agencia-conta-group">
-                    <label for="id_agencia">{{ form.agencia.label }} <span class="required">*</span></label>
-                    {{ form.agencia }}
-                    {% if form.agencia.errors %}<ul class="errorlist">{{ form.agencia.errors }}</ul>{% endif %}
-                </div>
-                <div class="form-group" id="conta-tipo-group">
-                    <label for="id_conta_tipo">{{ form.conta_tipo.label }} <span class="required">*</span></label>
-                    {{ form.conta_tipo }}
-                    {% if form.conta_tipo.errors %}<ul class="errorlist">{{ form.conta_tipo.errors }}</ul>{% endif %}
-                </div>
-                <div class="form-group" id="conta-numero-group">
-                    <label for="id_conta_numero">{{ form.conta_numero.label }} <span class="required">*</span></label>
-                    {{ form.conta_numero }}
-                    {% if form.conta_numero.errors %}<ul class="errorlist">{{ form.conta_numero.errors }}</ul>{% endif %}
-                </div>
-                <div class="form-group" id="carteira-digital-group" style="display: none;">
-                    <label for="id_carteira_digital">Chave (E-mail, CPF ou Telefone) <span class="required">*</span></label>
-                    <input type="text" id="id_carteira_digital" name="carteira_digital" class="form-control" placeholder="Digite e-mail, CPF ou telefone" value="{% if perfil.banco == 'Carteira Digital' %}{{ perfil.conta_numero }}{% endif %}">
-                </div>
-                <div class="form-group">
-                    <label for="id_cpf_transferencia">CPF/CNPJ <span class="required">*</span></label>
-                    {{ form.cpf_transferencia }}
-                    {% if form.cpf_transferencia.errors %}<ul class="errorlist">{{ form.cpf_transferencia.errors }}</ul>{% endif %}
-                </div>
-            </div>
-        </div>
-        <div class="btn-actions">
-            <button type="button" id="btn-cancelar" class="btn-cancel">Cancelar</button>
-            <button type="submit" class="btn">Salvar Alterações</button>
-        </div>
+        {% if perfil.banco == 'Carteira Digital' %}{% include "intra/_campos_pagamento.html" with chave_carteira=perfil.conta_numero %}{% else %}{% include "intra/_campos_pagamento.html" %}{% endif %}
+        <div class="acoes acoes-fim"><button type="button" id="btn-cancelar" class="btn">Cancelar</button><button type="submit" class="btn btn-primary">Salvar</button></div>
     </form>
-</div>
+</section>
 
-<div class="card">
-    <div class="card-header">
-        <h2>Solicitações de Reembolso</h2>
-    </div>
+<section class="card">
+    <div class="card-header"><h2>Senha</h2></div>
+    <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="form-alterar-senha" data-no-loading>
+        {% csrf_token %}
+        <input type="hidden" name="alterar_senha" value="1">
+        {% include "intra/_campo_senha.html" with campo=senha_form.nova_senha %}
+        {% include "intra/_campo_senha.html" with campo=senha_form.confirmar_senha %}
+        {{ senha_form.non_field_errors }}
+        <div class="acoes acoes-fim"><button type="submit" class="btn btn-primary">Trocar senha</button></div>
+    </form>
+</section>
 
-    <div class="solicitacoes-resumo">
-        <span class="chip">Em processo: {{ solicitacoes_em_processo|length }}</span>
-        <span class="chip">Rejeitadas: {{ solicitacoes_rejeitadas|length }}</span>
-        <span class="chip">Concluídas: {{ solicitacoes_concluidas|length }}</span>
-    </div>
-
-    {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Em processo" lista=solicitacoes_em_processo tipo="processo" %}
-    {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Rejeitadas" lista=solicitacoes_rejeitadas tipo="rejeitado" %}
-    {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Concluídas" lista=solicitacoes_concluidas tipo="concluido" %}
-</div>
-
-<!-- Modal Ver Solicitação -->
-<div id="modal-ver-solicitacao" class="modal-overlay" aria-hidden="true">
-    <div class="modal-box">
-        <div class="modal-header">
-            <h2>Detalhes da Solicitação</h2>
-            <button type="button" class="modal-fechar" id="modal-ver-solicitacao-fechar" aria-label="Fechar">&times;</button>
-        </div>
-        <div class="modal-body" id="solicitacao-content">
-            <p style="text-align: center; color: #7f8c8d; padding: 2rem;">Carregando dados...</p>
-        </div>
-    </div>
-</div>
-
+<section class="card">
+    <div class="card-header"><h2>Pedidos</h2></div>
+    {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Em processo" lista=solicitacoes_em_processo %}
+    {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Concluídos" lista=solicitacoes_concluidas %}
+    {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Rejeitados" lista=solicitacoes_rejeitadas %}
+</section>
+{% include "intra/_janela_detalhe.html" %}
+{% endblock %}
+{% block extra_js %}
+<script src="{% static 'js/senha.js' %}"></script>
 <script src="{% static 'js/gestao_cadastro_editar.js' %}"></script>
+<script src="{% static 'js/detalhe_pedido.js' %}"></script>
 {% endblock %}

@@ -1,0 +1,24 @@
+<div class="form-group"><label for="id_forma_pagamento">{{ form.forma_pagamento.label }} <span class="required">*</span></label>{{ form.forma_pagamento }}{{ form.forma_pagamento.errors }}</div>
+<div id="pix-fields" style="display: none;">
+    <div class="form-group">
+        <label for="id_banco_pix_select">Banco <span class="required">*</span></label>
+        {{ form.banco_pix_select }}
+        <div class="campo-outro" id="banco-pix-outro-group" style="display: none;"><label for="banco_pix_outro">Nome do banco <span class="required">*</span></label><input type="text" id="banco_pix_outro"></div>
+        {{ form.banco_pix }}{{ form.banco_pix_select.errors }}{{ form.banco_pix.errors }}
+    </div>
+    <div class="form-group"><label for="id_chave_pix">{{ form.chave_pix.label }} <span class="required">*</span></label>{{ form.chave_pix }}{{ form.chave_pix.errors }}</div>
+    <div class="form-group"><label for="id_cpf_pix">CPF/CNPJ <span class="required">*</span></label>{{ form.cpf_pix }}{{ form.cpf_pix.errors }}</div>
+</div>
+<div id="transferencia-fields" style="display: none;">
+    <div class="form-group">
+        <label for="id_banco_transf_select">Banco <span class="required">*</span></label>
+        {{ form.banco_transf_select }}
+        <div class="campo-outro" id="banco-transf-outro-group" style="display: none;"><label for="banco_transf_outro">Nome do banco <span class="required">*</span></label><input type="text" id="banco_transf_outro"></div>
+        {{ form.banco }}{{ form.banco_transf_select.errors }}{{ form.banco.errors }}
+    </div>
+    <div class="form-group" id="agencia-conta-group"><label for="id_agencia">{{ form.agencia.label }} <span class="required">*</span></label>{{ form.agencia }}{{ form.agencia.errors }}</div>
+    <div class="form-group" id="conta-tipo-group"><label for="id_conta_tipo">{{ form.conta_tipo.label }} <span class="required">*</span></label>{{ form.conta_tipo }}{{ form.conta_tipo.errors }}</div>
+    <div class="form-group" id="conta-numero-group"><label for="id_conta_numero">{{ form.conta_numero.label }} <span class="required">*</span></label>{{ form.conta_numero }}{{ form.conta_numero.errors }}</div>
+    <div class="form-group" id="carteira-digital-group" style="display: none;"><label for="id_carteira_digital">Chave (e-mail, CPF ou telefone) <span class="required">*</span></label><input type="text" id="id_carteira_digital" name="carteira_digital"{% if chave_carteira %} value="{{ chave_carteira }}"{% endif %}></div>
+    <div class="form-group"><label for="id_cpf_transferencia">CPF/CNPJ <span class="required">*</span></label>{{ form.cpf_transferencia }}{{ form.cpf_transferencia.errors }}</div>
+</div>

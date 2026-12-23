@@ -298,7 +298,7 @@ def _enviar_pedido(request, editado):
             messages.warning(
                 request, "Nenhuma alteração detectada. Faça alguma mudança antes de reenviar a solicitação."
             )
-            return redirect(f"{reverse('intra:reembolso')}?editar={editado.pk}&sem_alteracoes=1")
+            return redirect(f"{reverse('intra:reembolso')}?editar={editado.pk}")
         historico = "Solicitação editada e reenviada após rejeição." + _motivo_da_rejeicao(editado)
         if alteracoes:
             historico += " Alterações realizadas: " + "; ".join(alteracoes)
@@ -348,5 +348,4 @@ def reembolso(request):
         request,
         solicitacao_editar=editado,
         eh_rascunho=bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO,
-        abrir_modal_sem_alteracoes=request.GET.get("sem_alteracoes", "").strip() == "1",
     ))

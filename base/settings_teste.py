@@ -3,6 +3,7 @@
 `python manage.py test` usa este arquivo sozinho, mesmo que o ambiente
 tenha DATABASE_URL ou chaves de produção.
 """
+import os
 import tempfile
 
 from .settings import *  # noqa: F401,F403
@@ -10,6 +11,15 @@ from .settings import *  # noqa: F401,F403
 DATABASES = {
     "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
 }
+# Só na verificação do GitHub: PostgreSQL descartável, sempre na própria máquina.
+if os.environ.get("TESTE_BANCO") == "postgres":
+    DATABASES["default"] = {
+        "ENGINE": "django.db.backends.postgresql",
+        "HOST": "127.0.0.1",
+        "PORT": "5432",
+        "USER": "postgres",
+        "NAME": "postgres",
+    }
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 EMAIL_HOST = "localhost"
 EMAIL_HOST_USER = ""

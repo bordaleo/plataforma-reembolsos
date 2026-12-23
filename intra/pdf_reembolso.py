@@ -1,9 +1,7 @@
 """
 Gera PDF de reembolso conforme modelo MODELO_REEMBOLSO.pdf
 """
-import os
 from io import BytesIO
-from django.conf import settings
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
@@ -221,7 +219,7 @@ def gerar_pdf(solicitacao):
                 for page in reader.pages:
                     writer.add_page(page)
                 arquivo.close()
-            except Exception as e:
+            except Exception:
                 # Se houver erro ao ler o PDF, continua com os outros
                 pass
         if len(writer.pages) > 0:
@@ -253,7 +251,7 @@ def gerar_pdf(solicitacao):
                         reader_img = PdfReader(BytesIO(img_pdf))
                         for page in reader_img.pages:
                             writer_final.add_page(page)
-                except Exception as e:
+                except Exception:
                     # Se houver erro, continua
                     pass
         
@@ -359,7 +357,6 @@ def _gerar_folha_rosto(solicitacao):
     y -= 8 * mm
     
     # --- Tabela: Nota de débito para Reembolso de Despesas ---
-    y_table_start = y
     c.setFont("Helvetica-Bold", 10)
     c.drawString(margin_left, y, "Nota de débito para Reembolso de Despesas")
     y -= 6 * mm
@@ -797,5 +794,5 @@ def _gerar_pdf_imagem(anexo):
         c.save()
         buffer.seek(0)
         return buffer.getvalue()
-    except Exception as e:
+    except Exception:
         return None

@@ -27,7 +27,6 @@ import re
 import time
 import unicodedata
 from urllib.parse import urlencode
-from functools import wraps
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from django.core.cache import cache
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -3476,7 +3475,6 @@ def dashboard_gestor(request):
     queryset_rejeitados = SolicitacaoReembolso.objects.filter(filtros_rejeitados)
     
     # Para compatibilidade com código existente, manter queryset_base
-    queryset_base = queryset_concluidos
     
     # Calcular totais e contagens para cada categoria
     # Se houver filtro de tipo de despesa, calcular baseado nos itens
@@ -3781,7 +3779,6 @@ def dashboard_gestor(request):
         doze_meses_atras = timezone.now() - timedelta(days=365)
     
     # Reembolsos por mês - combinar todas as categorias
-    from django.db.models import F
     reembolsos_por_mes = SolicitacaoReembolso.objects.filter(
         Q(criado_em__gte=doze_meses_atras) & filtros_comuns
     ).annotate(
@@ -6019,13 +6016,6 @@ def reembolso(request):
                     messages.error(request, gestores.motivo_para_nao_indicar(nome_gestor))
                     erro_validacao = True
             
-            # Validar CPF/CNPJ
-            import re
-            def validar_cpf_cnpj(valor):
-                if not valor:
-                    return False
-                numeros = re.sub(r'\D', '', valor)
-                return len(numeros) == 11 or len(numeros) == 14
             
             if forma_pagamento == "PIX" and pix_cpf:
                 if not validar_cpf_cnpj(pix_cpf):

@@ -1,0 +1,55 @@
+from django.contrib import messages
+from django.http import HttpResponse
+from django.shortcuts import redirect, render
+
+from . import assinaturas
+
+
+def assinar_no_sistema(request, sol, voltar):
+    """Tela de leitura e assinatura. Chamada por `reembolso_assinar`."""
+    papel = assinaturas.papel_de(request.user, sol)
+    if not papel:
+        return HttpResponse("Você não é parte deste documento.", status=403)
+    if not sol.pago or sol.concluido:
+        messages.error(request, "Esta solicitação não está aguardando assinatura.")
+        return redirect(voltar)
+
+    erro = ""
+    if request.method == "POST":
+        if request.POST.get("aceite") != "on":
+            erro = "Marque que leu e concorda com o documento."
+        elif not request.user.check_password(request.POST.get("senha", "")):
+            erro = "Senha incorreta. Nada foi assinado."
+        else:
+            try:
+                sol = assinaturas.assinar(
+                    sol,
+                    request.user,
+                    request.POST.get("documento", ""),
+                    # Atrás de um proxy, o endereço da pessoa vem neste cabeçalho.
+                    ip=request.META.get("HTTP_X_FORWARDED_FOR")
+                    or request.META.get("REMOTE_ADDR", ""),
+                    navegador=request.META.get("HTTP_USER_AGENT", ""),
+                )
+            except assinaturas.ErroAssinatura as e:
+                erro = str(e)
+            else:
+                fim = " Todos assinaram e o pedido foi concluído." if sol.concluido else ""
+                messages.success(request, f"Solicitação #{sol.pk} assinada.{fim}")
+                return redirect(voltar)
+
+    documento = assinaturas.preparar(sol)
+    partes = assinaturas.signatarios(sol)
+    return render(
+        request,
+        "intra/assinar.html",
+        {
+            "sol": sol,
+            "documento": documento,
+            "partes": partes,
+            "ja_assinou": any(p["papel"] == papel and p["assinatura"] for p in partes),
+            "termo": assinaturas.TERMO,
+            "erro": erro,
+            "voltar": voltar,
+        },
+    )

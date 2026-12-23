@@ -242,6 +242,13 @@
         <p class="welcome-subtitle">Bem-vindo à Plataforma de Reembolsos</p>
     </div>
 
+    {% if para_assinar %}
+    <div class="info-banner" style="margin: 0 0 1.5rem;">
+        <p><strong>Falta sua assinatura:</strong>
+        {% for s in para_assinar %}<a href="{% url 'intra:reembolso_assinar' s.pk %}?next=/">solicitação #{{ s.pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+    </div>
+    {% endif %}
+
     <div class="quick-actions" id="quick-actions">
         {% if is_gestor_admin %}
         <a href="{% url 'intra:dashboard_gestor' %}" class="action-card" data-tour-step="1" data-tour-title="📊 Dashboard" data-tour-text="Acesse o Dashboard para visualizar estatísticas, gráficos e relatórios completos de todos os reembolsos do sistema. Aqui você encontra métricas importantes como valores pagos, taxas de aprovação e gastos por área.">

@@ -21,7 +21,7 @@ Atuei na construção técnica da plataforma, desde o entendimento dos requisito
 * Solicitação de reembolsos com despesas, centro de custo, código orçamentário e comprovantes
 * Fluxo de aprovação em dois níveis
 * Registro de motivos de rejeição
-* Assinatura eletrônica integrada ao DocuSign
+* Assinatura eletrônica no próprio sistema, com comprovante no PDF (DocuSign opcional)
 * Geração automática de documentos em PDF
 * Cadastro de dados para pagamento via PIX ou transferência
 * Dashboard gerencial para acompanhamento das solicitações
@@ -40,7 +40,7 @@ Atuei na construção técnica da plataforma, desde o entendimento dos requisito
 
 **Integrações e serviços**
 
-* DocuSign REST API
+* DocuSign REST API (opcional)
 * Amazon S3
 * Boto3
 
@@ -66,6 +66,7 @@ plataforma-reembolsos/
 │   ├── models.py               # Modelos e dados
 │   ├── views.py                # Regras e fluxos da aplicação
 │   ├── forms.py                # Formulários e validações
+│   ├── assinaturas.py          # Assinatura no próprio sistema
 │   ├── docusign_integration.py # Integração com DocuSign
 │   ├── pdf_reembolso.py        # Geração de documentos
 │   └── templates/              # Interface
@@ -77,9 +78,11 @@ plataforma-reembolsos/
 
 ## Decisões técnicas
 
-### Integração com DocuSign
+### Assinatura eletrônica
 
-A assinatura eletrônica foi implementada utilizando a API do DocuSign com autenticação JWT e assinatura RS256.
+Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo.
+
+Para usar o DocuSign, defina `ASSINATURA_PROVEDOR=docusign`. Essa integração usa autenticação JWT e assinatura RS256.
 
 As credenciais e a chave privada são mantidas em variáveis de ambiente, evitando o armazenamento de informações sensíveis no código.
 

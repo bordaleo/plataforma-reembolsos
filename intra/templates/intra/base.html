@@ -1065,11 +1065,10 @@
                         showError(errorMessages[0]);
                     } else if (successMessages.length > 0) {
                         var msg0 = successMessages[0];
-                        // Pagamento programado + DocuSign: +5s no temporizador (10s total)
-                        var isPagamentoProgramadoDocusign = msg0.indexOf('Data de pagamento programada para') !== -1
-                            && msg0.indexOf('marcada como paga') !== -1
-                            && msg0.indexOf('DocuSign') !== -1;
-                        showSuccess(msg0, isPagamentoProgramadoDocusign ? 10000 : undefined);
+                        // Pagamento imediato: +5s no temporizador (10s total)
+                        var pagouAgora = msg0.indexOf('não foi preciso agendar') !== -1
+                            && msg0.indexOf('marcada como paga') !== -1;
+                        showSuccess(msg0, pagouAgora ? 10000 : undefined);
                     } else if (infoMessages.length > 0) {
                         showInfo(infoMessages[0]);
                     }

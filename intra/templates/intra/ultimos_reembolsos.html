@@ -1231,10 +1231,10 @@
                             <button type="button" class="btn-marcar-pago js-modal-confirm-post" style="background: #5c4d7d; border-color: #5c4d7d; margin-bottom: 6px;"
                                 data-post-url="{% url 'intra:reembolso_enviar_docusign' s.pk %}"
                                 data-accent="enviar"
-                                data-titulo="Enviar ao DocuSign"
-                                data-texto="O PDF desta solicitação será enviado ao DocuSign para assinatura eletrônica. Os signatários receberão a notificação por e-mail."
-                                data-btn-confirmar="Enviar ao DocuSign"
-                                data-solicitacao-id="{{ s.pk }}">Enviar DocuSign</button>
+                                data-titulo="Pedir assinatura"
+                                data-texto="Quem ainda não assinou recebe um e-mail com o link para assinar."
+                                data-btn-confirmar="Pedir assinatura"
+                                data-solicitacao-id="{{ s.pk }}">Pedir assinatura</button>
                             <br>
                         {% endif %}
                         {% if s.pode_reenviar_docusign %}
@@ -1308,10 +1308,10 @@
                         <button type="button" class="btn-marcar-pago js-modal-confirm-post" style="width: 100%; background: #5c4d7d; border-color: #5c4d7d;"
                             data-post-url="{% url 'intra:reembolso_enviar_docusign' s.pk %}"
                             data-accent="enviar"
-                            data-titulo="Enviar ao DocuSign"
-                            data-texto="O PDF desta solicitação será enviado ao DocuSign para assinatura eletrônica. Os signatários receberão a notificação por e-mail."
-                            data-btn-confirmar="Enviar ao DocuSign"
-                            data-solicitacao-id="{{ s.pk }}">Enviar DocuSign</button>
+                            data-titulo="Pedir assinatura"
+                            data-texto="Quem ainda não assinou recebe um e-mail com o link para assinar."
+                            data-btn-confirmar="Pedir assinatura"
+                            data-solicitacao-id="{{ s.pk }}">Pedir assinatura</button>
                     {% endif %}
                     {% if s.pode_reenviar_docusign %}
                         <button type="button" class="btn-marcar-pago js-modal-confirm-post" style="width: 100%; background: #6c5ce7; border-color: #6c5ce7;"
@@ -2608,7 +2608,7 @@
             if (confirmPostSending) return;
             var accent = modalConfirmPost.getAttribute('data-docusign-accent') || 'reenviar';
             var msg = accent === 'enviar'
-                ? 'Enviando ao DocuSign, aguarde…'
+                ? 'Avisando, aguarde…'
                 : 'Reenviando ao DocuSign, aguarde…';
             confirmPostSending = true;
             if (elEnviandoConfirmPost) {

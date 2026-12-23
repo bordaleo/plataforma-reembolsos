@@ -62,9 +62,13 @@
                 <tr><td>Aguardando o gestor administrativo</td><td>O gestor aprovou. Falta o financeiro.</td></tr>
                 <tr><td>Aguardando pagamento ou pagamento agendado</td><td>Está aprovado. O financeiro vai pagar.</td></tr>
                 <tr><td>Rejeitado</td><td>Clique em <strong>Ver</strong> para ler o motivo. Depois clique em <strong>Editar</strong>, corrija e envie de novo.</td></tr>
-                <tr><td>Pago, aguardando assinaturas</td><td>Clique em <strong>Assinar agora</strong>. Quando todos assinam, o pedido é concluído.</td></tr>
+                <tr><td>Pago, aguardando assinaturas</td><td>Falta assinar. Veja abaixo.</td></tr>
             </tbody>
         </table></div>
+        <h3>Assinar depois do pagamento</h3>
+        <p>Quem pediu e o gestor que aprovou recebem um e-mail com o link. A tela inicial também avisa. Leia o documento, marque que concorda e confirme com sua senha da plataforma.</p>
+        <figure><img src="{% static 'manual/assinar.webp' %}" width="820" alt="Campos para concordar e assinar com a senha" loading="lazy"></figure>
+        <p>Quando os dois assinam, o pedido é concluído e o PDF ganha uma página com o comprovante das assinaturas.</p>
     </section>
 
     <section id="aprovar">
@@ -85,6 +89,7 @@
         <p>Depois do gestor, o pedido aparece para você em <strong>Aprovar Reembolsos</strong>. Ao aprovar, informe a data do pagamento ou marque como pago.</p>
         <figure><img src="{% static 'manual/programar.webp' %}" width="640" alt="Janela para programar a data do pagamento ou marcar como pago" loading="lazy"></figure>
         <p>A plataforma registra o pagamento, mas não transfere o dinheiro. Faça o PIX ou a transferência no seu banco.</p>
+        <p>Se alguém demorar a assinar, clique em <strong>Pedir assinatura</strong> em <strong>Últimos Reembolsos</strong>. Só quem falta recebe o lembrete. Se você mudar um pedido já assinado, as assinaturas deixam de valer e são pedidas de novo.</p>
         <h3>Autorizar gestores antes do primeiro acesso</h3>
         <p>Em <strong>Gestores</strong>, cole os e-mails de quem aprova e clique em <strong>Autorizar</strong>. Quem está na lista já entra como gestor.</p>
         <h3>Confirmar quem foi indicado em um pedido</h3>

@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import GestorAutorizado, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .models import AssinaturaReembolso, GestorAutorizado, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 
 User = get_user_model()
 
@@ -32,6 +32,23 @@ class RegraUsuarioAdmin(admin.ModelAdmin):
     list_filter = ("role",)
     search_fields = ("user__email",)
     autocomplete_fields = ("user",)
+
+
+@admin.register(AssinaturaReembolso)
+class AssinaturaReembolsoAdmin(admin.ModelAdmin):
+    """Só consulta: assinatura não é criada, mudada nem apagada à mão."""
+
+    list_display = ("documento", "papel", "nome", "email", "assinado_em", "ip")
+    search_fields = ("nome", "email")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(GestorAutorizado)

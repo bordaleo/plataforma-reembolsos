@@ -30,6 +30,7 @@ from urllib.parse import urlencode
 from functools import wraps
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from django.core.cache import cache
+from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.csrf import ensure_csrf_cookie
 
 # Configurar logger para debug
@@ -46,8 +47,9 @@ from .forms import (
     TrocarSenhaForm,
 )
 from .models import PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, ItemReembolso, CentroCusto, HistoricoReembolso, TipoDespesa, Programa
-from . import gestores
+from . import assinaturas, gestores
 from .enderecos import url_publica
+from .views_assinatura import assinar_no_sistema
 from .pdf_reembolso import gerar_pdf
 from .permissao import pode_decidir_como_gestor, pode_ver_solicitacao
 from .docusign_integration import (
@@ -108,7 +110,7 @@ def _get_status_assinatura_docusign(solicitacao, use_cache=True):
     Usa cache para evitar consultas desnecessárias ao DocuSign.
     """
     if not solicitacao.envelope_id_docusign:
-        return None
+        return assinaturas.situacao(solicitacao)
     
     envelope_id = solicitacao.envelope_id_docusign
     
@@ -227,9 +229,9 @@ def _get_status_assinatura_docusign_parallel(solicitacoes, use_cache=True):
     resultados = {}
     
     for sol in solicitacoes:
-        # Se não tem envelope_id, retornar None
+        # Sem envelope: a assinatura é no próprio sistema, sem consulta externa
         if not sol.envelope_id_docusign:
-            resultados[sol.pk] = None
+            resultados[sol.pk] = assinaturas.situacao(sol)
         # Se já está completed ou signed, não precisa consultar (mas retornar None para manter compatibilidade)
         elif sol.status_docusign and sol.status_docusign.lower() in ['completed', 'signed']:
             resultados[sol.pk] = None
@@ -377,10 +379,41 @@ def _enviar_docusign_para_solicitacao(sol):
         return "error", str(e)
 
 
-def _processar_pagamentos_programados():
+def _pedir_assinaturas(sol, request):
+    """
+    Depois de pagar: guarda o documento e avisa quem assina, ou envia ao DocuSign.
+    Retorna o mesmo que _enviar_docusign_para_solicitacao.
+    """
+    if not assinaturas.interna(sol):
+        return _enviar_docusign_para_solicitacao(sol)
+    try:
+        assinaturas.preparar(sol)
+        assinaturas.avisar(sol, request)
+        return "ok", None
+    except Exception:
+        logger.exception("Erro ao pedir assinaturas da solicitação #%s", sol.pk)
+        return "error", "não foi possível gerar o documento"
+
+
+def _avisar_pagamento(request, resultado, inicio=""):
+    """Mensagem única para quem acabou de marcar como paga."""
+    tag, erro = resultado
+    if tag == "error":
+        messages.warning(
+            request,
+            f"{inicio}Solicitação marcada como paga, mas o pedido de assinatura falhou: {erro}.",
+        )
+    else:
+        messages.success(
+            request,
+            f"{inicio}Solicitação marcada como paga. Quem precisa assinar foi avisado por e-mail.",
+        )
+
+
+def _processar_pagamentos_programados(request):
     """
     Verifica solicitações com data de pagamento programada que já passou
-    e as marca como pagas automaticamente, enviando para DocuSign.
+    e as marca como pagas automaticamente, pedindo as assinaturas.
     Usa cache para evitar processamento repetido em requisições consecutivas.
     """
     from datetime import date
@@ -417,15 +450,15 @@ def _processar_pagamentos_programados():
             sol.data_pagamento_programada = None  # Limpar data programada após processar
             sol.save()
             
-            tag, extra = _enviar_docusign_para_solicitacao(sol)
+            tag, extra = _pedir_assinaturas(sol, request)
             if tag == "ok":
                 logger.info(
-                    "Pagamento programado processado automaticamente. Solicitação #%s enviada ao DocuSign.",
+                    "Pagamento programado processado automaticamente. Assinaturas pedidas na solicitação #%s.",
                     sol.pk,
                 )
             elif tag == "error":
                 logger.error(
-                    "Erro DocuSign ao processar pagamento programado (solicitação #%s): %s",
+                    "Erro ao pedir assinaturas no pagamento programado (solicitação #%s): %s",
                     sol.pk,
                     extra,
                 )
@@ -470,7 +503,9 @@ def _get_status_descritivo(solicitacao):
         return 'rejeitado_gestor_admin'
     
     # Se foi pago e está aguardando assinaturas
-    if solicitacao.pago and solicitacao.envelope_id_docusign:
+    if solicitacao.pago and (
+        solicitacao.envelope_id_docusign or assinaturas.interna(solicitacao)
+    ):
         # Verificar status do DocuSign
         status_docusign = solicitacao.status_docusign or ''
         if status_docusign.lower() in ['completed', 'signed']:
@@ -1813,7 +1848,11 @@ def completar_cadastro_view(request):
 @login_required
 def home(request):
     """Página inicial com sidebar."""
-    return render(request, "intra/home.html")
+    return render(
+        request,
+        "intra/home.html",
+        {"para_assinar": assinaturas.pendentes_de(request.user)},
+    )
 
 
 @login_required
@@ -2121,6 +2160,7 @@ def meus_reembolsos(request):
 
 
 @login_required
+@xframe_options_sameorigin
 def reembolso_pdf(request, pk):
     """Gera PDF da solicitação de reembolso (solicitante, gestor ou gestor administrativo).
     Se houver envelope_id do DocuSign, retorna o PDF assinado."""
@@ -2130,6 +2170,17 @@ def reembolso_pdf(request, pk):
     if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return HttpResponse("Rascunhos não possuem PDF.", status=404)
     
+    # Assinatura no sistema: sempre o documento guardado, com o comprovante
+    documento = None if sol.envelope_id_docusign else assinaturas.documento_atual(sol)
+    if documento:
+        try:
+            pdf_bytes = assinaturas.pdf_final(sol, documento)
+        except assinaturas.ErroAssinatura as e:
+            return HttpResponse(str(e), status=503)
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = f'inline; filename="reembolso_{sol.pk}.pdf"'
+        return response
+
     # Se houver envelope_id do DocuSign, tentar baixar o PDF assinado
     if sol.envelope_id_docusign:
         try:
@@ -2507,7 +2558,7 @@ def aprovar_reembolsos(request):
     
     # Processar pagamentos programados que já passaram da data (apenas para gestor admin)
     if is_gestor_admin:
-        _processar_pagamentos_programados()
+        _processar_pagamentos_programados(request)
     
     # Capturar parâmetro de busca
     busca = request.GET.get('busca', '').strip()
@@ -2634,9 +2685,8 @@ def aprovar_reembolsos(request):
             sol.pode_decidir = (sol.status_gestor_admin == SolicitacaoReembolso.STATUS_PENDENTE and sol.status_gestor == SolicitacaoReembolso.STATUS_APROVADO)
             # Pode marcar como pago se está aprovado pelo gestor admin e não está pago
             sol.pode_marcar_pago = (sol.status_gestor_admin == SolicitacaoReembolso.STATUS_APROVADO and not sol.pago)
-            # Pode concluir se está pago, tem envelope_id e está assinado
-            status_docusign = sol.status_docusign or ''
-            sol.pode_concluir = (sol.pago and sol.envelope_id_docusign and status_docusign.lower() in ['completed', 'signed'] and not sol.concluido)
+            # Pode concluir se está pago e assinado por todos
+            sol.pode_concluir = sol.pago and not sol.concluido and assinaturas.completa(sol)
         solicitacoes_com_data.append(sol)
     
     return render(
@@ -2855,10 +2905,10 @@ def reembolso_decidir_lote(request):
                     sol.status = SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS
                     sol.data_pagamento_programada = None
                     sol.save()
-                    tag, extra = _enviar_docusign_para_solicitacao(sol)
+                    tag, extra = _pedir_assinaturas(sol, request)
                     if tag not in ("ok", "skipped"):
                         logger.error(
-                            "DocuSign falhou (lote, solicitação #%s): %s",
+                            "Pedido de assinatura falhou (lote, solicitação #%s): %s",
                             sol.pk,
                             extra,
                         )
@@ -3039,22 +3089,7 @@ def reembolso_marcar_pago(request, pk):
         sol.status = SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS
         sol.save()
         
-        tag, extra = _enviar_docusign_para_solicitacao(sol)
-        if tag == "ok":
-            messages.success(
-                request,
-                "Solicitação marcada como paga. Documento enviado para assinatura no DocuSign.",
-            )
-        elif tag == "skipped":
-            messages.info(
-                request,
-                "Solicitação marcada como paga. Já havia registro de envio ao DocuSign.",
-            )
-        else:
-            messages.warning(
-                request,
-                f"Solicitação marcada como paga, mas o envio ao DocuSign falhou: {extra}",
-            )
+        _avisar_pagamento(request, _pedir_assinaturas(sol, request))
         
         return _voltar_para_origem(request)
     
@@ -3064,7 +3099,7 @@ def reembolso_marcar_pago(request, pk):
 
 @login_required
 def reembolso_enviar_docusign(request, pk):
-    """Reenvia ou cria o envelope DocuSign para solicitação já paga e sem envelope (correção operacional)."""
+    """Pede de novo as assinaturas que faltam. No DocuSign, cria o envelope que faltou."""
     if not _is_gestor(request.user):
         return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
     if request.method != "POST":
@@ -3073,14 +3108,14 @@ def reembolso_enviar_docusign(request, pk):
     if not sol.pago:
         messages.error(
             request,
-            "Só é possível enviar ao DocuSign depois que a solicitação estiver marcada como paga.",
+            "Só é possível pedir assinatura depois que a solicitação estiver marcada como paga.",
         )
         return redirect("intra:ultimos_reembolsos")
-    tag, extra = _enviar_docusign_para_solicitacao(sol)
+    tag, extra = _pedir_assinaturas(sol, request)
     if tag == "ok":
         messages.success(
             request,
-            f"Documento da solicitação #{sol.pk} enviado para assinatura no DocuSign.",
+            f"Quem falta assinar a solicitação #{sol.pk} foi avisado por e-mail.",
         )
     elif tag == "skipped":
         messages.info(
@@ -3088,15 +3123,17 @@ def reembolso_enviar_docusign(request, pk):
             "Esta solicitação já possui um envelope DocuSign registrado.",
         )
     else:
-        messages.error(request, f"Não foi possível enviar ao DocuSign: {extra}")
+        messages.error(request, f"Não foi possível pedir as assinaturas: {extra}.")
     return redirect("intra:ultimos_reembolsos")
 
 
 @login_required
 def reembolso_assinar(request, pk):
-    """Abre a tela de assinatura do DocuSign para o usuário que está na vez."""
+    """Abre a assinatura no próprio sistema ou, se o pedido está no DocuSign, a tela dele."""
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
     voltar = _safe_next_url(request.GET.get("next"), default_name="intra:meus_reembolsos")
+    if assinaturas.interna(sol):
+        return assinar_no_sistema(request, sol, voltar)
     if not sol.envelope_id_docusign:
         messages.error(request, "Esta solicitação ainda não foi enviada para assinatura.")
         return redirect(voltar)
@@ -3193,22 +3230,7 @@ def reembolso_programar_pagamento(request, pk):
         sol.data_pagamento_programada = None
         sol.save()
         
-        tag, extra = _enviar_docusign_para_solicitacao(sol)
-        if tag == "ok":
-            messages.success(
-                request,
-                "Solicitação marcada como paga. Documento enviado para assinatura no DocuSign.",
-            )
-        elif tag == "skipped":
-            messages.info(
-                request,
-                "Solicitação marcada como paga. Já havia registro de envio ao DocuSign.",
-            )
-        else:
-            messages.warning(
-                request,
-                f"Solicitação marcada como paga, mas o envio ao DocuSign falhou: {extra}",
-            )
+        _avisar_pagamento(request, _pedir_assinaturas(sol, request))
     elif data_pagamento:
         # Programar data de pagamento
         try:
@@ -3230,34 +3252,11 @@ def reembolso_programar_pagamento(request, pk):
                 sol.data_pagamento_programada = None  # Limpar data programada após processar
                 sol.save()
                 
-                tag, extra = _enviar_docusign_para_solicitacao(sol)
-                if tag == "ok":
-                    logger.info(
-                        "Pagamento programado imediato: solicitação #%s enviada ao DocuSign.",
-                        sol.pk,
-                    )
-                    messages.success(
-                        request,
-                        f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
-                        "Como a data é hoje ou já passou, a solicitação foi marcada como paga e enviada para assinatura no DocuSign.",
-                    )
-                elif tag == "skipped":
-                    messages.info(
-                        request,
-                        f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
-                        "Solicitação marcada como paga; já havia envio ao DocuSign registrado.",
-                    )
-                else:
-                    logger.error(
-                        "DocuSign falhou (pagamento imediato, solicitação #%s): %s",
-                        sol.pk,
-                        extra,
-                    )
-                    messages.warning(
-                        request,
-                        f"Data de pagamento programada para {data_obj.strftime('%d/%m/%Y')}. "
-                        f"Solicitação marcada como paga, mas o envio ao DocuSign falhou: {extra}",
-                    )
+                _avisar_pagamento(
+                    request,
+                    _pedir_assinaturas(sol, request),
+                    "Como a data de pagamento é hoje ou já passou, não foi preciso agendar. ",
+                )
             else:
                 # Data futura - programar e definir status como PAGAMENTO_AGENDADO
                 sol.status = SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO
@@ -3319,10 +3318,7 @@ def reembolso_concluir(request, pk):
             messages.error(request, "Apenas solicitações aprovadas podem ser concluídas.")
         elif not sol.pago:
             messages.error(request, "Esta solicitação ainda não foi paga.")
-        elif not sol.envelope_id_docusign or (sol.status_docusign or "").lower() not in (
-            "completed",
-            "signed",
-        ):
+        elif not assinaturas.completa(sol):
             messages.error(request, "A solicitação ainda não foi assinada por todas as partes.")
         else:
             sol.concluido = True
@@ -5597,6 +5593,7 @@ def reembolso_admin_editar(request, pk):
             )
             return render(request, "intra/reembolso.html", context)
 
+        retrato_antes = assinaturas.retrato(sol)
         anexos_existentes = {}
         for idx, item_antigo in enumerate(sol.itens.all()):
             if item_antigo.anexo:
@@ -5662,6 +5659,7 @@ def reembolso_admin_editar(request, pk):
             descricao=descricao_historico,
             usuario=request.user,
         )
+        assinaturas.substituir_se_mudou(sol, retrato_antes, request)
         aviso_gestor = ""
         if sol.status_gestor == SolicitacaoReembolso.STATUS_PENDENTE and nome_gestor:
             if not gestores.pode_aprovar(nome_gestor):
@@ -6323,7 +6321,7 @@ def ultimos_reembolsos(request):
         return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
     
     # Processar pagamentos programados que já passaram da data
-    _processar_pagamentos_programados()
+    _processar_pagamentos_programados(request)
     
     # Capturar filtros do GET
     data_inicio = request.GET.get('data_inicio', '')

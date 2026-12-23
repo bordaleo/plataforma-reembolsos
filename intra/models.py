@@ -355,6 +355,83 @@ class RegraUsuario(models.Model):
         return f"{self.user} — {self.get_role_display()}"
 
 
+def documento_assinatura_upload_to(instance, filename):
+    return f"reembolsos/assinaturas/{filename}"
+
+
+class DocumentoAssinatura(models.Model):
+    """PDF guardado como estava quando a assinatura foi pedida."""
+
+    solicitacao = models.ForeignKey(
+        SolicitacaoReembolso,
+        on_delete=models.CASCADE,
+        related_name="documentos_assinatura",
+    )
+    arquivo = models.FileField(
+        "Arquivo",
+        upload_to=documento_assinatura_upload_to,
+        storage=get_media_storage,
+        max_length=300,
+    )
+    sha256 = models.CharField("Impressão digital (SHA-256)", max_length=64)
+    criado_em = models.DateTimeField("Criado em", auto_now_add=True)
+    substituido_em = models.DateTimeField("Substituído em", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Documento para assinatura"
+        verbose_name_plural = "Documentos para assinatura"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["solicitacao"],
+                condition=models.Q(substituido_em=None),
+                name="um_documento_atual_por_solicitacao",
+            )
+        ]
+
+    def __str__(self):
+        return f"Documento da solicitação {self.solicitacao_id}"
+
+
+class AssinaturaReembolso(models.Model):
+    """Assinatura de uma das partes, com o que comprova quem assinou e o quê."""
+
+    SOLICITANTE = "SOLICITANTE"
+    GESTOR = "GESTOR"
+    PAPEL_CHOICES = [(SOLICITANTE, "Solicitante"), (GESTOR, "Gestor")]
+    PAPEL_CHOICES_DICT = dict(PAPEL_CHOICES)
+
+    documento = models.ForeignKey(
+        DocumentoAssinatura, on_delete=models.CASCADE, related_name="assinaturas"
+    )
+    papel = models.CharField("Papel", max_length=20, choices=PAPEL_CHOICES)
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="assinaturas_reembolso",
+    )
+    # Nome e e-mail do dia da assinatura, mesmo que o cadastro mude depois.
+    nome = models.CharField("Nome", max_length=200)
+    email = models.EmailField("E-mail", max_length=254)
+    ip = models.CharField("Endereço IP", max_length=200, blank=True)
+    navegador = models.CharField("Navegador", max_length=300, blank=True)
+    termo = models.TextField("Declaração aceita")
+    assinado_em = models.DateTimeField("Assinado em", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Assinatura"
+        verbose_name_plural = "Assinaturas"
+        ordering = ["assinado_em"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["documento", "papel"], name="uma_assinatura_por_papel"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.nome} ({self.get_papel_display()})"
+
+
 class GestorAutorizado(models.Model):
     """E-mail que pode fazer a primeira aprovação, mesmo antes de ter conta."""
 

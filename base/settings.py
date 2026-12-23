@@ -197,6 +197,9 @@ if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY and AWS_STORAGE_BUCKET_NAME:
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # DocuSign (JWT Grant). Configure via environment variables.
+# "interno": assinatura no próprio sistema. "docusign": exige as chaves abaixo.
+ASSINATURA_PROVEDOR = os.environ.get("ASSINATURA_PROVEDOR", "interno").strip().lower()
+
 DOCUSIGN_INTEGRATION_KEY = os.environ.get("DOCUSIGN_INTEGRATION_KEY", "")
 DOCUSIGN_USER_ID = os.environ.get("DOCUSIGN_USER_ID", "")
 DOCUSIGN_ACCOUNT_ID = os.environ.get("DOCUSIGN_ACCOUNT_ID", "")

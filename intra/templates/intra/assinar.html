@@ -1,0 +1,66 @@
+{% extends "intra/base.html" %}
+{% block title %}Assinar solicitação #{{ sol.pk }} - Plataforma de Reembolsos{% endblock %}
+{% block extra_css %}
+<style>
+    .card { background: #fff; border-radius: 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, .1); padding: 1.5rem; margin-bottom: 1.5rem; }
+    .card h2 { margin: 0 0 .75rem; font-size: 1.1rem; color: #2c3e50; }
+    .documento { width: 100%; height: 70vh; border: 1px solid #d1d9e0; border-radius: 6px; }
+    .abrir { display: inline-block; margin-bottom: .9rem; color: #1f5f9e; font-weight: 600; }
+    .partes { margin: 0; padding: 0; list-style: none; }
+    .partes li { padding: .65rem 0; border-top: 1px solid #e1e8ed; overflow-wrap: anywhere; }
+    .partes small { display: block; color: #5f6b76; }
+    .erro { margin: 0 0 1rem; padding: .8rem 1rem; border-left: 4px solid #a93226; background: #fdf0ee; color: #7b241c; }
+    .aceite { display: flex; gap: .6rem; align-items: flex-start; margin-bottom: 1.1rem; line-height: 1.5; }
+    .aceite input { margin-top: .3rem; flex: none; }
+    .senha label { display: block; font-weight: 600; margin-bottom: .35rem; color: #34495e; }
+    .senha input { width: 100%; max-width: 320px; padding: .7rem; border: 2px solid #d1d9e0; border-radius: 8px; font: inherit; box-sizing: border-box; }
+    .acoes-assinar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-top: 1.1rem; }
+    .btn-assinar-doc { padding: .75rem 1.5rem; border: 0; border-radius: 6px; background: #2c3e50; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    .btn-assinar-doc:hover { background: #1a252f; }
+    .digital { margin: 1.25rem 0 0; font-size: .8rem; color: #5f6b76; overflow-wrap: anywhere; }
+    @media (max-width: 768px) { .documento { display: none; } }
+</style>
+{% endblock %}
+{% block content %}
+<h1 class="page-title">Assinar solicitação #{{ sol.pk }}</h1>
+
+<section class="card">
+    <h2>1. Leia o documento</h2>
+    <a class="abrir" href="{% url 'intra:reembolso_pdf' sol.pk %}" target="_blank" rel="noopener">Abrir o documento em outra aba</a>
+    <iframe class="documento" src="{% url 'intra:reembolso_pdf' sol.pk %}" title="Documento da solicitação #{{ sol.pk }}"></iframe>
+</section>
+
+<section class="card">
+    <h2>Quem assina</h2>
+    <ul class="partes">
+        {% for p in partes %}
+        <li><strong>{{ p.nome }}</strong> ({{ p.papel_nome }})
+            <small>{% if p.assinatura %}Assinou em {{ p.assinatura.assinado_em|date:"d/m/Y H:i" }}{% else %}Ainda não assinou{% endif %}</small></li>
+        {% endfor %}
+    </ul>
+</section>
+
+<section class="card">
+    {% if ja_assinou %}
+    <h2>Você já assinou</h2>
+    <p>O pedido será concluído quando a outra parte assinar.</p>
+    <a href="{{ voltar }}">Voltar</a>
+    {% else %}
+    <h2>2. Assine com sua senha</h2>
+    {% if erro %}<p class="erro" role="alert">{{ erro }}</p>{% endif %}
+    <form method="post" action="?next={{ voltar|urlencode }}">{% csrf_token %}
+        <input type="hidden" name="documento" value="{{ documento.sha256 }}">
+        <label class="aceite"><input type="checkbox" name="aceite" required> <span>{{ termo }}</span></label>
+        <div class="senha">
+            <label for="senha">Sua senha da plataforma</label>
+            <input type="password" id="senha" name="senha" autocomplete="current-password" required>
+        </div>
+        <div class="acoes-assinar">
+            <button class="btn-assinar-doc">Assinar</button>
+            <a href="{{ voltar }}">Voltar sem assinar</a>
+        </div>
+    </form>
+    {% endif %}
+    <p class="digital">Ficam registrados seu nome, e-mail, data, hora, endereço IP e a impressão digital do documento: {{ documento.sha256 }}</p>
+</section>
+{% endblock %}

@@ -19,6 +19,7 @@ STORAGES = {
         "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
     },
 }
+ASSINATURA_PROVEDOR = "interno"
 DOCUSIGN_INTEGRATION_KEY = ""
 DOCUSIGN_USER_ID = ""
 DOCUSIGN_ACCOUNT_ID = ""

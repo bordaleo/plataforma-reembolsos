@@ -7,6 +7,8 @@ from django.utils import timezone
 from django.utils.deconstruct import deconstructible
 from django.utils.text import get_valid_filename
 
+from .pessoas import conta_do_email
+
 ANEXO_REEMBOLSO_UPLOAD_PREFIX = "reembolsos/anexos/"
 ANEXO_REEMBOLSO_MAX_PATH = 480  # margem para sufixo de unicidade do storage
 
@@ -302,8 +304,17 @@ class SolicitacaoReembolso(models.Model):
     )
     transf_conta_numero = models.CharField("Conta (Transferência)", max_length=30, blank=True, null=True)
     transf_cpf = models.CharField("CPF/CNPJ (Transferência)", max_length=18, blank=True, null=True)
-    # Campo para nome do gestor específico da solicitação
+    # E-mail digitado no pedido. Pode ser de alguém que ainda não tem conta.
     nome_gestor = models.CharField("Nome do Gestor", max_length=200, blank=True, null=True)
+    # Conta de quem faz a primeira aprovação. É por ela que o sistema decide quem pode agir.
+    gestor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pedidos_indicados",
+        verbose_name="Conta do gestor",
+    )
 
     class Meta:
         verbose_name = "Solicitação de reembolso"
@@ -313,6 +324,12 @@ class SolicitacaoReembolso(models.Model):
     def __str__(self):
         return f"Reembolso {self.pk} - {self.valor_total}"
 
+    def indicar_gestor(self, email):
+        """Troca o gestor indicado. A conta dele é ligada ao salvar."""
+        if (self.nome_gestor or "").strip().lower() != email.strip().lower():
+            self.gestor = None
+        self.nome_gestor = email or None
+
     def save(self, *args, **kwargs):
         # Evita inconsistência (ex.: status Concluído no admin sem marcar concluido),
         # que fazia o mesmo pedido aparecer em "Em processo" e em "Concluídos".
@@ -321,6 +338,8 @@ class SolicitacaoReembolso(models.Model):
         # Data de conclusão oficial: se concluído sem data, usa a do pagamento (quando houver), senão agora.
         if self.concluido and self.status == self.STATUS_CONCLUIDO and not self.concluido_em:
             self.concluido_em = self.pago_em or timezone.now()
+        if not kwargs.get("update_fields") and self.nome_gestor and not self.gestor_id:
+            self.gestor = conta_do_email(self.nome_gestor)
         super().save(*args, **kwargs)
 
 

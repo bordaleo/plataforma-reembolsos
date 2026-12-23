@@ -10,6 +10,7 @@ from reportlab.lib.utils import ImageReader
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from intra.docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
+from intra.pessoas import gestor_indicado
 
 try:
     from PyPDF2 import PdfReader, PdfWriter
@@ -232,43 +233,6 @@ def _gerar_folha_rosto(solicitacao):
     margin_left = 20 * mm
     margin_right = width - 20 * mm
 
-    def _resolver_nome_gestor_para_pdf(solic):
-        """
-        Resolve um nome amigável do gestor para exibir no PDF a partir do campo
-        solicitacao.nome_gestor (que armazena o e-mail informado no formulário).
-        - Se houver um usuário com esse e-mail, usa o nome do perfil (PerfilSolicitante.nome_solicitante)
-          ou o nome completo do usuário; como fallback, o e-mail do usuário.
-        - Se não houver usuário, deriva um nome do próprio e-mail (parte antes do @),
-          com formatação Title Case; como fallback final, retorna o texto original.
-        """
-        try:
-            from django.contrib.auth import get_user_model
-            from intra.models import PerfilSolicitante
-            User = get_user_model()
-            aprovador = (solic.nome_gestor or "").strip()
-            if not aprovador:
-                return "-"
-            try:
-                gestor_user = User.objects.get(email__iexact=aprovador)
-                try:
-                    perfil = PerfilSolicitante.objects.get(user=gestor_user)
-                    nome = (perfil.nome_solicitante or "").strip()
-                    if nome:
-                        return nome
-                except PerfilSolicitante.DoesNotExist:
-                    pass
-                nome = (gestor_user.get_full_name() or "").strip()
-                if nome:
-                    return nome
-                return gestor_user.email or "-"
-            except User.DoesNotExist:
-                if "@" in aprovador:
-                    candidato = aprovador.split("@")[0].replace(".", " ").replace("_", " ").strip()
-                    return candidato.title() or aprovador
-                return aprovador
-        except Exception:
-            return (solic.nome_gestor or "-")
-    
     # --- Cabeçalho neutro ---
     y_header = height - 15 * mm  # Mais para cima também
     c.setFont("Helvetica-Bold", 10)
@@ -661,7 +625,7 @@ def _gerar_folha_rosto(solicitacao):
     linha_largura = 50 * mm  # Largura da linha
     
     # Obter nome do gestor (texto legível; âncoras DocuSign são fixas e invisíveis)
-    nome_gestor = _resolver_nome_gestor_para_pdf(solicitacao)
+    nome_gestor = gestor_indicado(solicitacao)[1] or "-"
     tem_aprovador_no_pedido = bool((solicitacao.nome_gestor or "").strip())
     
     # Linha para Assinatura - Solicitante (âncora invisível para o DocuSign)

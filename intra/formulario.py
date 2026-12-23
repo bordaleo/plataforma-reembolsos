@@ -164,7 +164,7 @@ def _aplicar_dados_pagamento_solicitacao(sol, dados_pagamento):
     sol.transf_conta_tipo = dados_pagamento["transf_conta_tipo"] or None
     sol.transf_conta_numero = dados_pagamento["transf_conta_numero"] or None
     sol.transf_cpf = dados_pagamento["transf_cpf"] or None
-    sol.nome_gestor = dados_pagamento["nome_gestor"] or None
+    sol.indicar_gestor(dados_pagamento["nome_gestor"])
 
 
 def _item_tem_anexo_obrigatorio(item, request, anexos_existentes=None):

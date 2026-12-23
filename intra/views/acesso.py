@@ -166,6 +166,7 @@ def completar_cadastro_view(request):
         }
         request.user.regras_usuario.exclude(role__in=allowed_roles).delete()
         gestores.conceder_se_autorizado(request.user)
+        gestores.ligar_pedidos(request.user)
 
         messages.success(request, "Cadastro concluído. Você já pode usar a Plataforma de Reembolsos.")
         next_url = request.POST.get("next") or request.GET.get("next")

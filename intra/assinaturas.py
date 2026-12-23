@@ -14,7 +14,6 @@ import secrets
 from io import BytesIO
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.mail import send_mail
 from django.db import transaction
@@ -36,6 +35,7 @@ from .models import (
     SolicitacaoReembolso,
 )
 from .pdf_reembolso import gerar_pdf
+from .pessoas import nome_de
 
 logger = logging.getLogger(__name__)
 A = AssinaturaReembolso
@@ -59,23 +59,12 @@ def documento_atual(sol):
     return sol.documentos_assinatura.filter(substituido_em=None).first()
 
 
-def _nome(user):
-    perfil = getattr(user, "perfil_solicitante", None)
-    return getattr(perfil, "nome_solicitante", "") or user.get_full_name() or user.email
-
-
 def _gestor(sol):
     """Quem aprovou; na falta, o indicado. Nunca quem fez o pedido."""
-    if sol.aprovado_por_gestor_id and sol.aprovado_por_gestor_id != sol.user_id:
-        return sol.aprovado_por_gestor
-    if not sol.nome_gestor:
-        return None
-    return (
-        get_user_model()
-        .objects.filter(email__iexact=sol.nome_gestor.strip())
-        .exclude(pk=sol.user_id)
-        .first()
-    )
+    for conta in (sol.aprovado_por_gestor, sol.gestor):
+        if conta and conta.pk != sol.user_id:
+            return conta
+    return None
 
 
 def signatarios(sol):
@@ -91,7 +80,7 @@ def signatarios(sol):
             "papel": papel,
             "papel_nome": A.PAPEL_CHOICES_DICT[papel],
             "user_id": user.pk if user else None,
-            "nome": _nome(user) if user else nome,
+            "nome": nome_de(user) if user else nome,
             "email": user.email if user else email,
             "assinatura": feitas.get(papel),
         }
@@ -116,7 +105,7 @@ def completa(sol):
 def pendentes_de(user):
     """Pedidos pagos que esperam a assinatura desta pessoa."""
     abertos = SolicitacaoReembolso.objects.filter(pago=True, concluido=False).filter(
-        Q(user=user) | Q(aprovado_por_gestor=user) | Q(nome_gestor__iexact=user.email)
+        Q(user=user) | Q(aprovado_por_gestor=user) | Q(gestor=user)
     )
     return [
         sol
@@ -224,7 +213,7 @@ def assinar(sol, user, sha256, ip, navegador):
             documento=doc,
             papel=papel,
             usuario=user,
-            nome=_nome(user),
+            nome=nome_de(user),
             email=user.email,
             ip=ip[:200],
             navegador=navegador[:300],
@@ -234,7 +223,7 @@ def assinar(sol, user, sha256, ip, navegador):
             solicitacao=sol,
             usuario=user,
             acao="Assinada",
-            descricao=f"Assinatura de {_nome(user)} ({A.PAPEL_CHOICES_DICT[papel]}).",
+            descricao=f"Assinatura de {nome_de(user)} ({A.PAPEL_CHOICES_DICT[papel]}).",
         )
         if completa(sol) and not sol.concluido:
             sol.concluido = True

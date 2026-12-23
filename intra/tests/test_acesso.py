@@ -23,11 +23,6 @@ class AcessoASolicitacaoTest(BaseReembolso):
     def test_gestor_indicado_ve(self):
         self.conferir(self.chefe, self.solicitacao(), 200)
 
-    def test_gestor_indicado_pelo_nome_ve(self):
-        self.chefe.first_name, self.chefe.last_name = "Ana", "Lima"
-        self.chefe.save()
-        self.conferir(self.chefe, self.solicitacao(nome_gestor="ana lima"), 200)
-
     def test_financeiro_ve_todas(self):
         self.conferir(self.financeiro, self.solicitacao(), 200)
 

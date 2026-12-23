@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils.timezone import localtime
 
 from .models import PerfilSolicitante, RegraUsuario
-from .pedido_assinatura import _obter_dados_gestor_para_assinatura
+from .pessoas import gestor_indicado
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -332,7 +332,7 @@ def _enviar_email_aprovacao_final(solicitacao, aprovado=True):
             destinatarios.append(solicitacao.user.email)
         
         # Incluir aprovador informado na solicitação, quando houver.
-        email_aprovador, _ = _obter_dados_gestor_para_assinatura(solicitacao)
+        email_aprovador, _ = gestor_indicado(solicitacao)
         if email_aprovador and email_aprovador not in destinatarios:
             destinatarios.append(email_aprovador)
         

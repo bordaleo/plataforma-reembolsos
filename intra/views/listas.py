@@ -8,12 +8,12 @@ from django.utils.timezone import localtime
 
 from ..catalogo import _tipos_despesa_choices, CENTROS_CUSTO
 from ..comum import _is_gestor, _is_gestor_simples
+from ..decisoes import processar_pagamentos_programados
 from ..filtros import Filtros, NENHUM, q_concluido, q_em_processo, q_rejeitado
 from ..models import SolicitacaoReembolso
 from ..pedido_assinatura import (
     _consulta_docusign_sem_cache,
     _get_status_assinatura_docusign_parallel,
-    _processar_pagamentos_programados,
 )
 from ..situacao import _get_status_descritivo
 
@@ -133,7 +133,7 @@ def ultimos_reembolsos(request):
     if not _is_gestor(request.user):
         return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
 
-    _processar_pagamentos_programados(request)
+    processar_pagamentos_programados(request)
     return _listar(
         request,
         "intra/ultimos_reembolsos.html",

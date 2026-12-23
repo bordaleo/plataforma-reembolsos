@@ -85,11 +85,21 @@ def conceder_se_autorizado(user):
         RegraUsuario.objects.get_or_create(user=user, role=RegraUsuario.ROLE_GESTOR)
 
 
+def ligar_pedidos(user):
+    """Conta nova: assume os pedidos que já indicavam este e-mail."""
+    if user.email:
+        SolicitacaoReembolso.objects.filter(
+            gestor=None, nome_gestor__iexact=user.email.strip()
+        ).update(gestor=user)
+
+
 def pedidos_aguardando(email):
     """Pedidos parados na primeira aprovação à espera deste e-mail."""
     S = SolicitacaoReembolso
     return S.objects.filter(
-        nome_gestor__iexact=normalizar(email), status_gestor=S.STATUS_PENDENTE
+        Q(gestor__email__iexact=normalizar(email))
+        | Q(gestor=None, nome_gestor__iexact=normalizar(email)),
+        status_gestor=S.STATUS_PENDENTE,
     ).exclude(status=S.STATUS_RASCUNHO)
 
 
@@ -106,6 +116,7 @@ def autorizar(email, financeiro):
         registro.decidido_em = timezone.now()
         registro.save()
         for user in User.objects.filter(email__iexact=email):
+            ligar_pedidos(user)
             RegraUsuario.objects.get_or_create(user=user, role=RegraUsuario.ROLE_GESTOR)
     return list(pedidos_aguardando(email).select_related("user")) if esperava else []
 

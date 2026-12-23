@@ -10,12 +10,8 @@ def tem_papel(user, papel):
 
 
 def eh_gestor_indicado(user, solicitacao):
-    """O gestor é indicado na solicitação pelo nome completo ou pelo e-mail."""
-    indicado = (solicitacao.nome_gestor or "").strip().lower()
-    if not indicado:
-        return False
-    nome = " ".join(p.strip() for p in (user.first_name, user.last_name) if p.strip())
-    return indicado in {nome.lower(), (user.email or "").strip().lower()}
+    """Vale a conta ligada ao pedido, não o nome: duas pessoas podem ter o mesmo nome."""
+    return solicitacao.gestor_id is not None and solicitacao.gestor_id == user.pk
 
 
 def pode_decidir_como_gestor(user, solicitacao):

@@ -2,7 +2,7 @@
 Context processor para expor is_gestor nas templates.
 Gestor = usuário com regra "Gestor" ou "Gestor Administrativo" (Regras de usuários no Admin).
 """
-from .models import RegraUsuario, PerfilSolicitante
+from .models import GestorAutorizado, RegraUsuario, PerfilSolicitante
 
 
 def intra_context(request):
@@ -36,6 +36,11 @@ def intra_context(request):
             "is_gestor_simples": is_gestor_simples,
             "is_gestor_admin": is_gestor_admin,
             "user_display_name": user_display_name,
+            "gestores_pendentes": (
+                GestorAutorizado.objects.filter(situacao=GestorAutorizado.PENDENTE).count()
+                if is_gestor_admin
+                else 0
+            ),
         }
     except Exception:
         # Em caso de qualquer erro, retornar valores padrão seguros

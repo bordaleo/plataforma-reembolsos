@@ -14,6 +14,7 @@ _PATH_PODE_NAO_TER_CADASTRO = (
     "/esqueceu-acesso",
     "/completar-cadastro",
     "/redefinir-senha",
+    "/manual",
     "/admin",
     "/aprovar-reembolsos",
     "/buscar-gestores",

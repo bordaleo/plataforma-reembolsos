@@ -1,5 +1,6 @@
 from django.urls import path
-from . import views
+from django.views.generic import TemplateView
+from . import views, views_gestores
 
 app_name = "intra"
 
@@ -55,6 +56,9 @@ urlpatterns = [
         views.gestao_cadastro_editar,
         name="gestao_cadastro_editar",
     ),
+    path("gestores/", views_gestores.gestores_view, name="gestores"),
+    path("gestores/adicionar/", views_gestores.gestores_adicionar, name="gestores_adicionar"),
+    path("gestores/decidir/", views_gestores.gestores_decidir, name="gestores_decidir"),
     path("gestao-despesas/", views.gestao_despesas, name="gestao_despesas"),
     path(
         "gestao-despesas/tipo/novo/",
@@ -88,6 +92,7 @@ urlpatterns = [
     ),
     path("completar-cadastro/", views.completar_cadastro_view, name="completar_cadastro"),
     path("buscar-gestores/", views.buscar_gestores_json, name="buscar_gestores"),
+    path("manual/", TemplateView.as_view(template_name="intra/manual.html"), name="manual"),
     path("login/", views.login_view, name="login"),
     path("logout/", views.logout_view, name="logout"),
     path("esqueceu-acesso/", views.esqueceu_acesso_view, name="esqueceu_acesso"),

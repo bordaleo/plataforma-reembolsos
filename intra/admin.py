@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .models import GestorAutorizado, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 
 User = get_user_model()
 
@@ -32,6 +32,21 @@ class RegraUsuarioAdmin(admin.ModelAdmin):
     list_filter = ("role",)
     search_fields = ("user__email",)
     autocomplete_fields = ("user",)
+
+
+@admin.register(GestorAutorizado)
+class GestorAutorizadoAdmin(admin.ModelAdmin):
+    """Só consulta: autorizar ou recusar é pela tela de Gestores, que também ajusta o papel."""
+
+    list_display = ("email", "situacao", "indicado_por", "decidido_por", "decidido_em")
+    list_filter = ("situacao",)
+    search_fields = ("email",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(PerfilSolicitante)

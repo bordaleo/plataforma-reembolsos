@@ -355,6 +355,47 @@ class RegraUsuario(models.Model):
         return f"{self.user} — {self.get_role_display()}"
 
 
+class GestorAutorizado(models.Model):
+    """E-mail que pode fazer a primeira aprovação, mesmo antes de ter conta."""
+
+    PENDENTE = "PENDENTE"
+    AUTORIZADO = "AUTORIZADO"
+    RECUSADO = "RECUSADO"
+    SITUACAO_CHOICES = [
+        (PENDENTE, "Aguardando confirmação"),
+        (AUTORIZADO, "Autorizado"),
+        (RECUSADO, "Não autorizado"),
+    ]
+
+    email = models.EmailField("E-mail", max_length=254, unique=True)
+    situacao = models.CharField(
+        "Situação", max_length=20, choices=SITUACAO_CHOICES, default=PENDENTE
+    )
+    indicado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="gestores_indicados",
+    )
+    criado_em = models.DateTimeField("Criado em", auto_now_add=True)
+    decidido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="gestores_decididos",
+    )
+    decidido_em = models.DateTimeField("Decidido em", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Gestor autorizado"
+        verbose_name_plural = "Gestores autorizados"
+
+    def __str__(self):
+        return f"{self.email} ({self.get_situacao_display()})"
+
+
 class ItemReembolso(models.Model):
     """Item (linha) de uma solicitação de reembolso."""
 

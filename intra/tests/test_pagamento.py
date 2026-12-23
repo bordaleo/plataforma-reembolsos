@@ -139,7 +139,7 @@ class RotasTest(BaseReembolso):
         self.assertEqual(len(enderecos), len(set(enderecos)))
 
     def test_so_telas_de_acesso_abrem_sem_login(self):
-        publicas = {"login", "logout", "esqueceu_acesso", "redefinir_senha"}
+        publicas = {"manual", "login", "logout", "esqueceu_acesso", "redefinir_senha"}
         for rota in self.rotas():
             if rota.name in publicas:
                 continue

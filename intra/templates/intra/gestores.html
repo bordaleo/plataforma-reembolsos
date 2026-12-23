@@ -1,0 +1,109 @@
+{% extends "intra/base.html" %}
+{% block title %}Gestores - Plataforma de Reembolsos{% endblock %}
+{% block extra_css %}
+<style>
+    .page-intro { margin: 0 0 1.5rem; color: #5f6b76; max-width: 70ch; }
+    .card { background: #fff; border-radius: 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, .1); padding: 1.5rem; margin-bottom: 1.5rem; }
+    .card h2 { margin: 0 0 .35rem; font-size: 1.1rem; color: #2c3e50; }
+    .card > p { margin: 0 0 1rem; color: #5f6b76; font-size: .9rem; }
+    .card-atencao { border-left: 5px solid #d68910; }
+    .campo label { display: block; font-weight: 600; margin-bottom: .35rem; color: #34495e; }
+    .campo textarea { width: 100%; min-height: 6rem; padding: .7rem; border: 2px solid #d1d9e0; border-radius: 8px; font: inherit; box-sizing: border-box; }
+    .linha { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; padding: .85rem 0; border-top: 1px solid #e1e8ed; }
+    .linha-dados { min-width: 0; overflow-wrap: anywhere; }
+    .linha-dados small { display: block; color: #5f6b76; margin-top: .15rem; }
+    .acoes { display: flex; gap: .5rem; }
+    .acoes form { margin: 0; }
+    .btn-g { padding: .55rem 1rem; border: 1px solid #2c3e50; border-radius: 6px; background: #2c3e50; color: #fff; font-weight: 600; cursor: pointer; }
+    .btn-g:hover { background: #1a252f; }
+    .btn-g.secundario { background: #fff; color: #a93226; border-color: #a93226; }
+    .btn-g.secundario:hover { background: #fdf0ee; }
+    .vazio { color: #5f6b76; margin: 0; }
+</style>
+{% endblock %}
+{% block content %}
+<h1 class="page-title">Gestores</h1>
+<p class="page-intro">Gestor é quem faz a primeira aprovação. Todo cadastro começa como solicitante; só quem está nesta lista aprova.</p>
+
+{% if pendentes %}
+<section class="card card-atencao">
+    <h2>Aguardando sua confirmação</h2>
+    <p>Alguém indicou estes e-mails como gestor em um pedido. Confirme apenas se você conhece a pessoa.</p>
+    {% for g in pendentes %}
+    <div class="linha">
+        <div class="linha-dados">
+            <strong>{{ g.email }}</strong>
+            <small>{% if g.indicado_por %}Indicado por {{ g.indicado_por.email }} · {% endif %}{{ g.aguardando }} pedido{{ g.aguardando|pluralize }} esperando · {% if g.tem_conta %}já tem conta{% else %}ainda sem conta{% endif %}</small>
+        </div>
+        <div class="acoes">
+            <form method="post" action="{% url 'intra:gestores_decidir' %}">{% csrf_token %}
+                <input type="hidden" name="email" value="{{ g.email }}">
+                <button class="btn-g" name="acao" value="autorizar">Confirmar</button>
+                <button class="btn-g secundario" name="acao" value="recusar">Recusar</button>
+            </form>
+        </div>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
+
+<section class="card">
+    <h2>Autorizar gestores</h2>
+    <p>Cole um ou vários e-mails. Quem ainda não tem conta já entra como gestor no primeiro acesso.</p>
+    <form method="post" action="{% url 'intra:gestores_adicionar' %}">{% csrf_token %}
+        <div class="campo">
+            <label for="emails">E-mails</label>
+            <textarea id="emails" name="emails" required placeholder="ana@empresa.com.br&#10;joao@empresa.com.br"></textarea>
+        </div>
+        <button class="btn-g" style="margin-top: .75rem;">Autorizar</button>
+    </form>
+</section>
+
+<section class="card">
+    <h2>Gestores autorizados ({{ autorizados|length }})</h2>
+    <p>Ao remover, os pedidos que esperam por essa pessoa voltam para quem fez, para indicar outro gestor.</p>
+    {% for g in autorizados %}
+    <div class="linha">
+        <div class="linha-dados">
+            <strong>{{ g.nome|default:g.email }}</strong>
+            <small>{% if g.nome %}{{ g.email }} · {% endif %}{% if g.tem_conta %}{{ g.aguardando }} pedido{{ g.aguardando|pluralize }} para aprovar{% else %}ainda não fez o primeiro acesso{% endif %}</small>
+        </div>
+        <div class="acoes">
+            <form method="post" action="{% url 'intra:gestores_decidir' %}" data-confirmar="Remover {{ g.email }} dos gestores?{% if g.aguardando %} {{ g.aguardando }} pedido(s) voltarão para quem fez.{% endif %}">{% csrf_token %}
+                <input type="hidden" name="email" value="{{ g.email }}">
+                <button class="btn-g secundario" name="acao" value="recusar">Remover</button>
+            </form>
+        </div>
+    </div>
+    {% empty %}
+    <p class="vazio">Nenhum gestor ainda. Autorize o primeiro acima.</p>
+    {% endfor %}
+</section>
+
+{% if recusados %}
+<section class="card">
+    <h2>Não autorizados</h2>
+    <p>Estes e-mails não podem ser indicados em novos pedidos.</p>
+    {% for g in recusados %}
+    <div class="linha">
+        <div class="linha-dados"><strong>{{ g.email }}</strong></div>
+        <div class="acoes">
+            <form method="post" action="{% url 'intra:gestores_decidir' %}">{% csrf_token %}
+                <input type="hidden" name="email" value="{{ g.email }}">
+                <button class="btn-g" name="acao" value="autorizar">Autorizar</button>
+            </form>
+        </div>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script>
+document.querySelectorAll('form[data-confirmar]').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+        if (!confirm(form.dataset.confirmar)) e.preventDefault();
+    });
+});
+</script>
+{% endblock %}

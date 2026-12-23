@@ -46,6 +46,8 @@ from .forms import (
     TrocarSenhaForm,
 )
 from .models import PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, ItemReembolso, CentroCusto, HistoricoReembolso, TipoDespesa, Programa
+from . import gestores
+from .enderecos import url_publica
 from .pdf_reembolso import gerar_pdf
 from .permissao import pode_decidir_como_gestor, pode_ver_solicitacao
 from .docusign_integration import (
@@ -1652,18 +1654,6 @@ def logout_view(request):
     return redirect(settings.LOGOUT_REDIRECT_URL)
 
 
-def _url_publica(request, path):
-    """Endereço completo para e-mails e retornos externos, em HTTPS mesmo atrás do proxy."""
-    url = request.build_absolute_uri(path)
-    if url.startswith("https://"):
-        return url
-    for origin in getattr(settings, "CSRF_TRUSTED_ORIGINS", []) or []:
-        origin = (origin or "").rstrip("/")
-        if origin.startswith("https://") and "*" not in origin:
-            return origin + path
-    return url
-
-
 def _enviar_email_acesso(request, user, primeiro_acesso):
     """Envia o link de uso único para definir a senha. A senha atual continua valendo."""
     if _is_gestor(user):
@@ -1676,7 +1666,7 @@ def _enviar_email_acesso(request, user, primeiro_acesso):
             "Se não foi você quem pediu, ignore esta mensagem. Sua senha não mudou."
         )
     else:
-        link = _url_publica(
+        link = url_publica(
             request,
             reverse(
                 "intra:redefinir_senha",
@@ -1720,6 +1710,7 @@ def esqueceu_acesso_view(request):
         if primeiro_acesso:
             user = User.objects.create_user(username=email[:150], email=email)
             PerfilSolicitante.objects.get_or_create(user=user)
+            gestores.conceder_se_autorizado(user)
         try:
             if user.is_active:
                 _enviar_email_acesso(
@@ -1805,14 +1796,13 @@ def completar_cadastro_view(request):
         form.save()
 
         # Normaliza roles legadas após o primeiro cadastro.
-        # Mantém Gestor Administrativo quando existir; caso contrário, garante Gestor.
+        # Quem está na lista do financeiro entra como gestor; os demais, como solicitante.
         allowed_roles = {
             RegraUsuario.ROLE_GESTOR,
             RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO,
         }
         request.user.regras_usuario.exclude(role__in=allowed_roles).delete()
-        if not request.user.regras_usuario.filter(role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO).exists():
-            RegraUsuario.objects.get_or_create(user=request.user, role=RegraUsuario.ROLE_GESTOR)
+        gestores.conceder_se_autorizado(request.user)
 
         messages.success(request, "Cadastro concluído. Você já pode usar a Plataforma de Reembolsos.")
         next_url = request.POST.get("next") or request.GET.get("next")
@@ -3115,7 +3105,7 @@ def reembolso_assinar(request, pk):
         url = criar_url_assinatura(
             sol.envelope_id_docusign,
             email,
-            _url_publica(request, voltar),
+            url_publica(request, voltar),
         )
     except Exception as e:
         logger.warning("Falha ao abrir assinatura da solicitação #%s: %s", pk, e)
@@ -5542,6 +5532,9 @@ def reembolso_admin_editar(request, pk):
             if nome_gestor.lower() == (sol.user.email or "").strip().lower():
                 messages.error(request, "O Gestor(a)/Aprovador(a) não pode ser quem fez o pedido.")
                 erro_validacao = True
+            elif nome_gestor != (sol.nome_gestor or "") and gestores.motivo_para_nao_indicar(nome_gestor):
+                messages.error(request, gestores.motivo_para_nao_indicar(nome_gestor))
+                erro_validacao = True
 
         import re
 
@@ -5669,7 +5662,12 @@ def reembolso_admin_editar(request, pk):
             descricao=descricao_historico,
             usuario=request.user,
         )
-        messages.success(request, f"Solicitação #{sol.pk} modificada com sucesso.")
+        aviso_gestor = ""
+        if sol.status_gestor == SolicitacaoReembolso.STATUS_PENDENTE and nome_gestor:
+            if not gestores.pode_aprovar(nome_gestor):
+                gestores.pedir_confirmacao(request, sol)
+                aviso_gestor = f" Falta confirmar {nome_gestor} em Gestores para o pedido seguir."
+        messages.success(request, f"Solicitação #{sol.pk} modificada com sucesso.{aviso_gestor}")
         return redirect(next_url)
 
     context = _build_contexto_formulario_reembolso(
@@ -6010,6 +6008,9 @@ def reembolso(request):
                 if nome_gestor.lower() == (request.user.email or "").strip().lower():
                     messages.error(request, "O Gestor(a)/Aprovador(a) não pode ser quem fez o pedido.")
                     erro_validacao = True
+                elif not reenvio_direto_gestor_admin and gestores.motivo_para_nao_indicar(nome_gestor):
+                    messages.error(request, gestores.motivo_para_nao_indicar(nome_gestor))
+                    erro_validacao = True
             
             # Validar CPF/CNPJ
             import re
@@ -6287,23 +6288,30 @@ def reembolso(request):
             # Regra de encaminhamento:
             # - Reenvio após rejeição do gestor administrativo: volta direto para gestor administrativo.
             # - Nova solicitação: envia para o aprovador informado no campo de e-mail.
+            aviso_gestor = ""  # a janela de sucesso mostra uma mensagem só
             if reenvio_direto_gestor_admin:
                 sol.save()
                 _enviar_email_nova_solicitacao_gestor_admin(sol, request)
             else:
                 email_aprovador = nome_gestor if nome_gestor else None
-                if email_aprovador:
+                if email_aprovador and not gestores.pode_aprovar(email_aprovador):
+                    gestores.pedir_confirmacao(request, sol)
+                    aviso_gestor = (
+                        f" {email_aprovador} ainda não é gestor na plataforma: o financeiro foi "
+                        "avisado e o pedido segue assim que ele confirmar."
+                    )
+                elif email_aprovador:
                     _enviar_email_nova_solicitacao_gestor(sol, request, email_aprovador)
             # Verificar se foi edição
             editar_id_final = request.POST.get("editar_id", "").strip()
             if editar_id_final:
                 if eh_rascunho_envio:
-                    messages.success(request, f"Solicitação de reembolso enviada com sucesso! ID da solicitação: #{sol.pk}")
+                    messages.success(request, f"Solicitação de reembolso enviada com sucesso! ID da solicitação: #{sol.pk}.{aviso_gestor}")
                 else:
-                    messages.success(request, f"Solicitação de reembolso editada e reenviada com sucesso! ID da solicitação: #{sol.pk}")
+                    messages.success(request, f"Solicitação de reembolso editada e reenviada com sucesso! ID da solicitação: #{sol.pk}.{aviso_gestor}")
                 return redirect("intra:meus_reembolsos")
             else:
-                messages.success(request, f"Solicitação de reembolso enviada com sucesso! ID da solicitação: #{sol.pk}")
+                messages.success(request, f"Solicitação de reembolso enviada com sucesso! ID da solicitação: #{sol.pk}.{aviso_gestor}")
         return redirect("intra:reembolso")
     return render(request, "intra/reembolso.html", context)
 

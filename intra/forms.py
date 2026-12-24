@@ -1,9 +1,12 @@
+import re
+
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from .tentativas import erro_na_senha
-from .models import PerfilSolicitante
+from . import empresa
+from .models import Configuracao, PerfilSolicitante
 
 User = get_user_model()
 
@@ -827,3 +830,50 @@ class TrocarSenhaForm(forms.Form):
                 raise forms.ValidationError("A nova senha deve ser diferente da senha atual.")
 
         return cleaned_data
+
+
+class ConfiguracaoForm(forms.ModelForm):
+    """Marca e regras da empresa."""
+
+    novo_logo = forms.FileField(
+        required=False, widget=forms.FileInput(attrs={"accept": "image/png,image/jpeg,image/webp"})
+    )
+    tirar_logo = forms.BooleanField(required=False)
+
+    class Meta:
+        model = Configuracao
+        fields = ["nome", "cor", "financeiro_aprova_proprio", "limite_por_pedido"]
+        widgets = {
+            "cor": forms.TextInput(attrs={"type": "color"}),
+            "limite_por_pedido": forms.NumberInput(attrs={"min": "0.01", "step": "0.01"}),
+        }
+
+    cor_mudou = False
+
+    def clean_nome(self):
+        return " ".join(self.cleaned_data["nome"].split())
+
+    def clean_cor(self):
+        cor = self.cleaned_data["cor"].lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", cor):
+            raise forms.ValidationError("Escolha uma cor válida.")
+        legivel = empresa.cor_legivel(cor)
+        self.cor_mudou = legivel != cor
+        return legivel
+
+    def clean_limite_por_pedido(self):
+        limite = self.cleaned_data["limite_por_pedido"]
+        if limite is not None and limite <= 0:
+            raise forms.ValidationError("O limite precisa ser maior que zero. Deixe vazio para não ter limite.")
+        return limite
+
+    def clean_novo_logo(self):
+        arquivo = self.cleaned_data["novo_logo"]
+        return empresa.preparar_logo(arquivo) if arquivo else None
+
+    def save(self, commit=True):
+        if self.cleaned_data["novo_logo"]:
+            self.instance.logo = self.cleaned_data["novo_logo"]
+        elif self.cleaned_data["tirar_logo"]:
+            self.instance.logo = None
+        return super().save(commit)

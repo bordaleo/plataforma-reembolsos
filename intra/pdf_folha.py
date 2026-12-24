@@ -6,9 +6,12 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from io import BytesIO
 
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.colors import HexColor, black
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
+from . import empresa
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
 from .models import CentroCusto, TipoDespesa
 from .pessoas import gestor_indicado, nome_de
@@ -146,7 +149,15 @@ class Folha:
     def cabecalho(self):
         c, sol = self.c, self.sol
         self.y = ALTURA - 15 * mm
-        self.linha("PLATAFORMA DE REEMBOLSOS", 8 * mm, ("Helvetica-Bold", 10))
+        marca = empresa.atual()
+        if marca.logo:
+            c.drawImage(
+                ImageReader(BytesIO(bytes(marca.logo))), LARGURA - MARGEM - 40 * mm, self.y - 2 * mm,
+                40 * mm, 10 * mm, mask="auto", preserveAspectRatio=True, anchor="e",
+            )
+        c.setFillColor(HexColor(marca.cor))
+        self.linha(marca.nome, 8 * mm, ("Helvetica-Bold", 10))
+        c.setFillColor(black)
         c.setFont("Helvetica-Bold", 12)
         titulo = f"NOTA DE DÉBITO / REEMBOLSO - N° {sol.pk:02d}/{sol.criado_em.year}"
         c.drawString((LARGURA - c.stringWidth(titulo, "Helvetica-Bold", 12)) / 2, self.y, titulo)

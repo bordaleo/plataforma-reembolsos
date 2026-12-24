@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.urls import reverse
 
-from . import gestores
+from . import empresa, gestores
 from .catalogo import (
     _contexto_tipos_despesa,
     _programas_formulario,
@@ -384,6 +384,7 @@ def _build_contexto_formulario_reembolso(
         "bancos_choices": BANCOS_CHOICES_REEMBOLSO,
         "status_admin_choices": STATUS_ADMIN_CHOICES,
         "status_admin_atual": "",
+        "situacao_bloqueada": eh_edicao_admin and empresa.bloqueia_proprio_pedido(request.user, solicitacao_editar),
     }
     if eh_edicao_admin and solicitacao_editar:
         if dados_post and dados_post.get("status_descritivo"):

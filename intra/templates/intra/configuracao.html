@@ -1,0 +1,35 @@
+{% extends "intra/base.html" %}
+{% block title %}Configurações{% endblock %}
+{% block content %}
+<h1 class="page-title">Configurações</h1>
+<p class="page-intro">A marca da empresa e as regras de aprovação.</p>
+
+<form method="post" enctype="multipart/form-data" class="form-curto">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <section class="card">
+        <div class="card-header"><h2>Marca</h2><p>Aparece na entrada, no menu, nos e-mails e no PDF do pedido.</p></div>
+        <div class="form-group"><label for="id_nome">Nome <span class="required">*</span></label>{{ form.nome }}{{ form.nome.errors }}</div>
+        <div class="form-group">
+            <label for="id_cor">Cor</label>{{ form.cor }}{{ form.cor.errors }}
+            <p class="form-help">Usada no menu e nos botões. Cores claras são escurecidas para o texto ficar legível.</p>
+        </div>
+        <div class="form-group">
+            <label for="id_novo_logo">Logo</label>
+            {% if marca.logo %}<p><img class="marca-logo-atual" src="{{ marca.logo }}" alt="Logo atual"></p>{% endif %}
+            {{ form.novo_logo }}{{ form.novo_logo.errors }}
+            <p class="form-help">PNG, JPG ou WebP, até 2 MB. Sem logo, aparece a inicial do nome.</p>
+        </div>
+        {% if marca.logo %}<label class="opcao-box">{{ form.tirar_logo }}<span><strong>Tirar o logo</strong></span></label>{% endif %}
+    </section>
+    <section class="card">
+        <div class="card-header"><h2>Regras</h2></div>
+        <label class="opcao-box">{{ form.financeiro_aprova_proprio }}<span><strong>O financeiro pode aprovar o próprio pedido</strong><small>Desmarque se houver mais de uma pessoa no financeiro. Vale para a segunda aprovação.</small></span></label>
+        <div class="form-group">
+            <label for="id_limite_por_pedido">Limite por pedido (R$)</label>{{ form.limite_por_pedido }}{{ form.limite_por_pedido.errors }}
+            <p class="form-help">Quem pede não consegue enviar acima deste valor. Vazio: sem limite.</p>
+        </div>
+    </section>
+    <button type="submit" class="btn btn-primary">Salvar</button>
+</form>
+{% endblock %}

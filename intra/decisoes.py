@@ -11,7 +11,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
-from . import assinaturas
+from . import assinaturas, empresa
 from .emails import (
     _enviar_email_aprovacao_final,
     _enviar_email_aprovacao_gestor,
@@ -43,11 +43,12 @@ def fila_do_gestor(user):
     )
 
 
-def fila_do_financeiro():
-    """Pedidos aprovados pelo gestor que esperam a segunda aprovação."""
-    return S.objects.filter(
+def fila_do_financeiro(user):
+    """Pedidos aprovados pelo gestor que esperam a segunda aprovação desta pessoa."""
+    fila = S.objects.filter(
         status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_PENDENTE
     ).exclude(status=S.STATUS_RASCUNHO)
+    return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
 
 
 def _registrar(sol, user, acao, descricao):
@@ -88,15 +89,17 @@ def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False):
     return sol
 
 
-def _conferir_vez_do_financeiro(sol):
+def _conferir_vez_do_financeiro(sol, user):
     if sol.status_gestor != S.STATUS_APROVADO:
         raise NaoPermitido("Esta solicitação ainda não foi aprovada pelo gestor.")
     if sol.status_gestor_admin != S.STATUS_PENDENTE:
         raise NaoPermitido("Esta solicitação já foi processada pelo gestor administrativo.")
+    if empresa.bloqueia_proprio_pedido(user, sol):
+        raise NaoPermitido("Outra pessoa do financeiro precisa decidir o seu pedido.")
 
 
 def _aprovar_no_financeiro(sol, user, em_lote=False):
-    _conferir_vez_do_financeiro(sol)
+    _conferir_vez_do_financeiro(sol, user)
     sol.status_gestor_admin = S.STATUS_APROVADO
     sol.status = S.STATUS_AGUARDANDO_PAGAMENTO
     sol.pago = False
@@ -125,7 +128,7 @@ def rejeitar_no_financeiro(pk, user, motivo, em_lote=False):
         raise NaoPermitido(FALTA_MOTIVO)
     with transaction.atomic():
         sol = travar(pk)
-        _conferir_vez_do_financeiro(sol)
+        _conferir_vez_do_financeiro(sol, user)
         sol.status_gestor_admin = sol.status = S.STATUS_REJEITADO
         sol.aprovado_por_gestor_admin = user
         sol.aprovado_em_gestor_admin = timezone.now()

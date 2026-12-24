@@ -52,7 +52,9 @@
                        placeholder="Digite o e-mail do gestor/aprovador">
             </div>
         </div>
-        {% if eh_edicao_admin %}
+        {% if situacao_bloqueada %}
+        <p class="form-help">A situação deste pedido só pode ser mudada por outra pessoa do financeiro, porque ele é seu.</p>
+        {% elif eh_edicao_admin %}
         <div class="form-group">
             <label for="status_descritivo">Situação do pedido</label>
             <select name="status_admin" id="status_descritivo" class="form-control" form="form-reembolso">

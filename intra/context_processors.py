@@ -3,12 +3,30 @@ Context processor para expor is_gestor nas templates.
 Gestor = usuário com regra "Gestor" ou "Gestor Administrativo" (Regras de usuários no Admin).
 """
 from django.conf import settings
+from django.urls import reverse
 
+from . import empresa
 from .models import GestorAutorizado, RegraUsuario, PerfilSolicitante
 
 
 def demonstracao(request):
-    return {"DEMO": settings.DEMO, "marca": {"nome": "Plataforma de Reembolsos"}}
+    return {
+        "DEMO": settings.DEMO,
+        "PERSONALIZACAO_ATIVA": settings.PERSONALIZACAO_ATIVA,
+        "marca": marca(),
+    }
+
+
+def marca():
+    """Nome, cor e endereço do logo para as telas e os e-mails."""
+    config = empresa.atual()
+    versao = f"{config.atualizado_em:%Y%m%d%H%M%S}" if config.logo else ""
+    return {
+        "nome": config.nome,
+        "cor": config.cor,
+        "logo": f"{reverse('intra:marca_logo')}?v={versao}" if config.logo else "",
+        "propria": settings.PERSONALIZACAO_ATIVA,
+    }
 
 
 def intra_context(request):

@@ -22,17 +22,17 @@
     <button type="button" class="kpi-card" data-lista="concluidos">
         <span class="kpi-nome">Concluídos</span>
         <strong>R$ {{ total_concluido|currency_br }}</strong>
-        <span class="texto-suave">{{ count_concluido }} pedido{{ count_concluido|pluralize }} · {{ taxa_aprovacao|floatformat:1 }}%</span>
+        <span class="texto-suave">{{ count_concluido }} pedido{{ count_concluido|pluralize }} · {{ taxa_aprovacao|porcento }}</span>
     </button>
     <button type="button" class="kpi-card" data-lista="em_processo">
         <span class="kpi-nome">Em processo</span>
         <strong>R$ {{ total_em_processo|currency_br }}</strong>
-        <span class="texto-suave">{{ count_em_processo }} pedido{{ count_em_processo|pluralize }} · {{ taxa_em_processo|floatformat:1 }}%</span>
+        <span class="texto-suave">{{ count_em_processo }} pedido{{ count_em_processo|pluralize }} · {{ taxa_em_processo|porcento }}</span>
     </button>
     <button type="button" class="kpi-card" data-lista="rejeitados">
         <span class="kpi-nome">Rejeitados</span>
         <strong>R$ {{ total_rejeitado|currency_br }}</strong>
-        <span class="texto-suave">{{ count_rejeitado }} pedido{{ count_rejeitado|pluralize }} · {{ taxa_rejeicao|floatformat:1 }}%</span>
+        <span class="texto-suave">{{ count_rejeitado }} pedido{{ count_rejeitado|pluralize }} · {{ taxa_rejeicao|porcento }}</span>
     </button>
 </div>
 
@@ -42,7 +42,7 @@
     <ul class="destaques">
     {% if area_mais_concluidos %}<li><strong>{{ area_mais_concluidos.centro_label }}</strong> é a área com mais pedidos concluídos: {{ area_mais_concluidos.concluido_count }}, somando R$ {{ area_mais_concluidos.concluido_total|currency_br }}.</li>{% endif %}
     {% if area_mais_rejeitados %}<li><strong>{{ area_mais_rejeitados.centro_label }}</strong> é a área com mais pedidos rejeitados: {{ area_mais_rejeitados.rejeitado_count }}, somando R$ {{ area_mais_rejeitados.rejeitado_total|currency_br }}.</li>{% endif %}
-    {% if area_maior_taxa_rejeicao.taxa_rejeicao > 0 %}<li><strong>{{ area_maior_taxa_rejeicao.centro_label }}</strong> tem a maior taxa de rejeição: {{ area_maior_taxa_rejeicao.taxa_rejeicao|floatformat:1 }}%.</li>{% endif %}
+    {% if area_maior_taxa_rejeicao.taxa_rejeicao > 0 %}<li><strong>{{ area_maior_taxa_rejeicao.centro_label }}</strong> tem a maior taxa de rejeição: {{ area_maior_taxa_rejeicao.taxa_rejeicao|porcento }}.</li>{% endif %}
     </ul>
 </section>
 {% endif %}
@@ -96,8 +96,8 @@
                     <td data-label="Concluídos" class="valor"><div>{{ area.concluido_count }}<small>R$ {{ area.concluido_total|currency_br }}</small></div></td>
                     <td data-label="Em processo" class="valor"><div>{{ area.em_processo_count }}<small>R$ {{ area.em_processo_total|currency_br }}</small></div></td>
                     <td data-label="Rejeitados" class="valor"><div>{{ area.rejeitado_count }}<small>R$ {{ area.rejeitado_total|currency_br }}</small></div></td>
-                    <td data-label="Aprovação" class="valor">{{ area.taxa_aprovacao|floatformat:1 }}%</td>
-                    <td data-label="Rejeição" class="valor">{{ area.taxa_rejeicao|floatformat:1 }}%</td>
+                    <td data-label="Aprovação" class="valor">{{ area.taxa_aprovacao|porcento }}</td>
+                    <td data-label="Rejeição" class="valor">{{ area.taxa_rejeicao|porcento }}</td>
                 </tr>
                 {% endif %}{% endfor %}
             </tbody>

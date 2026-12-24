@@ -42,6 +42,12 @@ a { color: var(--azul); }
 
 .sidebar { width: 232px; flex-shrink: 0; background: var(--marca); color: #fff; }
 .sidebar-brand { padding: 1.4rem 1.25rem; font-size: 1rem; font-weight: 600; line-height: 1.35; }
+.marca-logo { display: block; box-sizing: border-box; max-width: 100%; height: 44px; margin-bottom: 0.7rem; padding: 0.3rem 0.5rem; border-radius: var(--raio-botao); background: #fff; object-fit: contain; }
+.marca-inicial { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; margin-bottom: 0.7rem; border-radius: var(--raio-botao); background: #fff; color: var(--marca); font-size: 1.2rem; font-weight: 700; }
+.box .marca-inicial { background: var(--marca); color: #fff; }
+.box .marca-logo { padding-left: 0; }
+.marca-logo-atual { max-width: 240px; max-height: 80px; }
+.form-group input[type="color"] { width: 90px; min-height: 42px; padding: 0.25rem; }
 .sidebar-nav { list-style: none; margin: 0; padding: 0 0.6rem 1rem; }
 .sidebar-nav a {
     display: block;

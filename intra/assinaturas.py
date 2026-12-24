@@ -27,6 +27,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from xml.sax.saxutils import escape
 
+from . import empresa
 from .enderecos import url_publica
 from .models import (
     AssinaturaReembolso,
@@ -161,7 +162,7 @@ def avisar(sol, request):
             continue
         try:
             send_mail(
-                f"Plataforma de Reembolsos - Assine a solicitação #{sol.pk}",
+                f"{empresa.atual().nome} - Assine a solicitação #{sol.pk}",
                 (
                     f"Olá, {parte['nome']},\n\n"
                     f"A solicitação #{sol.pk}, de R$ {valor}, "
@@ -304,7 +305,7 @@ def _comprovante(sol, doc):
     blocos += [
         Spacer(1, 8 * mm),
         p(
-            "Assinatura eletrônica feita na Plataforma de Reembolsos, com conta individual e "
+            f"Assinatura eletrônica feita em {empresa.atual().nome}, com conta individual e "
             "confirmação de senha. Qualquer mudança no documento altera a impressão digital."
         ),
     ]

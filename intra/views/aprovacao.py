@@ -59,7 +59,7 @@ def aprovar_reembolsos(request):
     if como_gestor:
         aprovaveis = pedidos = decisoes.fila_do_gestor(request.user)
     else:
-        aprovaveis = decisoes.fila_do_financeiro()
+        aprovaveis = decisoes.fila_do_financeiro(request.user)
         # O financeiro também vê o que já aprovou e ainda não pagou nem agendou.
         pedidos = aprovaveis | S.objects.filter(
             status_gestor_admin=S.STATUS_APROVADO, pago=False, data_pagamento_programada=None
@@ -207,7 +207,7 @@ def reembolso_decidir_lote(request):
         return redirect("intra:aprovar_reembolsos")
 
     user, aprovar = request.user, acao == "aprovar"
-    fila = decisoes.fila_do_gestor(user) if como_gestor else decisoes.fila_do_financeiro()
+    fila = decisoes.fila_do_gestor(user) if como_gestor else decisoes.fila_do_financeiro(user)
     final = ""
     try:
         ids = _ids_do_lote(request, aprovar, fila)

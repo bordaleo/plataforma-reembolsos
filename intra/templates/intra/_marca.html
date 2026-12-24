@@ -1,0 +1,1 @@
+{% if marca.logo %}<img class="marca-logo" src="{{ marca.logo }}" alt="">{% elif marca.propria %}<span class="marca-inicial" aria-hidden="true">{{ marca.nome|first|upper }}</span>{% endif %}

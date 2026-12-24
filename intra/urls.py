@@ -6,6 +6,7 @@ from .views import (
     aprovacao,
     cadastros,
     catalogo,
+    configuracao,
     consulta,
     dashboard,
     dashboard_exportar,
@@ -19,6 +20,8 @@ app_name = "intra"
 
 urlpatterns = [
     path("", acesso.home, name="home"),
+    path("configuracao/", configuracao.configuracao, name="configuracao"),
+    path("marca/logo.png", configuracao.marca_logo, name="marca_logo"),
     path("reembolso/", reembolso.reembolso, name="reembolso"),
     path("meus-reembolsos/", listas.meus_reembolsos, name="meus_reembolsos"),
     path("aprovar-reembolsos/", aprovacao.aprovar_reembolsos, name="aprovar_reembolsos"),

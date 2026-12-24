@@ -17,6 +17,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
+from . import empresa
 from .enderecos import url_publica
 from .models import (
     GestorAutorizado,
@@ -175,7 +176,7 @@ def pedir_confirmacao(request, solicitacao):
     if not criado:
         return registro
     _enviar(
-        "Plataforma de Reembolsos - Confirmar novo gestor",
+        f"{empresa.atual().nome} - Confirmar novo gestor",
         (
             "Olá,\n\n"
             f"{solicitacao.user.email} indicou {email} como gestor na solicitação "
@@ -194,7 +195,7 @@ def pedir_confirmacao(request, solicitacao):
 def avisar_devolucao(request, devolvidos):
     for sol in devolvidos:
         _enviar(
-            f"Plataforma de Reembolsos - Solicitação #{sol.pk} devolvida",
+            f"{empresa.atual().nome} - Solicitação #{sol.pk} devolvida",
             (
                 f"Olá,\n\nSua solicitação #{sol.pk} foi devolvida.\n\n"
                 f"{MOTIVO_DEVOLUCAO}\n\nAcesse:\n"

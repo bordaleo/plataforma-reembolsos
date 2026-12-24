@@ -8,9 +8,10 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, gestores
+from .. import assinaturas, empresa, gestores
 from ..comum import _is_gestor, _safe_next_url
 from ..emails import (
+    _moeda,
     _enviar_email_nova_solicitacao_gestor,
     _enviar_email_nova_solicitacao_gestor_admin,
 )
@@ -123,7 +124,7 @@ def reembolso_admin_editar(request, pk):
     retrato_antes = assinaturas.retrato(sol)
     alteracoes = _alteracoes_do_financeiro(sol, request, centro_custo, itens, valor_total, dados_pagamento)
     status_atual = _get_status_descritivo(sol)
-    status_alvo = (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
+    status_alvo = "" if empresa.bloqueia_proprio_pedido(request.user, sol) else (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
 
     with transaction.atomic():
         if status_alvo in STATUS_ADMIN_LABELS and status_alvo != status_atual:
@@ -286,6 +287,9 @@ def _enviar_pedido(request, editado):
         request, centro_custo, itens, dados_pagamento, request.user, anexos,
         gestor_ja_aceito=volta_ao_financeiro,
     )
+    limite = empresa.atual().limite_por_pedido
+    if limite is not None and valor_total > limite:
+        erros.append(f"O pedido passa do limite de {_moeda(limite)}.")
     if erros:
         return _mostrar_erros(
             request, erros, centro_custo, dados_pagamento, solicitacao_editar=editado, eh_rascunho=eh_rascunho

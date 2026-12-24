@@ -1,7 +1,7 @@
 {% extends "intra/_acesso.html" %}
 {% block title %}Entrar{% endblock %}
 {% block marca %}
-<h1>{{ marca.nome }}</h1>
+{% include "intra/_marca.html" %}<h1>{{ marca.nome }}</h1>
 <p class="subtitle">Entre com seu e-mail e senha.</p>
 {% if DEMO %}<p class="aviso aviso-ambar">Demonstração com dados fictícios. Use a conta e a senha que você recebeu.</p>{% endif %}
 {% endblock %}

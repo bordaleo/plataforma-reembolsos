@@ -39,6 +39,9 @@ if not DEBUG:
 # Demonstração: dados fictícios, sem cadastro e sem envio de e-mail.
 DEMO = os.environ.get("DEMO", "").lower() == "true"
 
+# Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
+PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"
+
 
 # POST em HTTPS (Render, etc.): informe a URL pública com esquema, separada por vírgula se houver mais de uma.
 # Ex.: DJANGO_CSRF_TRUSTED_ORIGINS=https://sua-app.onrender.com

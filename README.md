@@ -14,7 +14,7 @@ Atuei na construção técnica da plataforma, desde o entendimento dos requisito
 
 | Início | Dashboard |
 |---|---|
-| ![Tela inicial da Plataforma de Reembolsos](docs/telas/inicio.webp) | ![Dashboard executivo de reembolsos (valores ocultos)](docs/telas/dashboard.webp) |
+| ![Tela inicial da Plataforma de Reembolsos](docs/telas/inicio.webp) | ![Dashboard de reembolsos, com dados fictícios](docs/telas/dashboard.webp) |
 
 ## Funcionalidades
 
@@ -71,6 +71,7 @@ plataforma-reembolsos/
 │   ├── filtros.py              # Filtros do dashboard, das listas e da exportação
 │   ├── formulario.py           # Leitura e gravação do formulário de reembolso
 │   ├── catalogo.py             # Programas, tipos de despesa e códigos
+│   ├── empresa.py              # Nome, logo, cor e regras da empresa
 │   ├── emails.py               # E-mails de cada etapa
 │   ├── pedido_assinatura.py    # O que acontece depois do pagamento
 │   ├── forms.py                # Formulários e validações
@@ -85,6 +86,10 @@ plataforma-reembolsos/
 ```
 
 ## Decisões técnicas
+
+### Personalização por empresa
+
+Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer se pode aprovar o próprio pedido e limitar o valor por pedido. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada.
 
 ### Assinatura eletrônica
 

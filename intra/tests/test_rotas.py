@@ -14,6 +14,7 @@ SO_LOGIN = (302, 200, 200, 200, 200)
 SO_FINANCEIRO = (302, 403, 403, 403, 200)
 CADASTROS = (302, 302, 302, 302, 200)
 PUBLICA = (200, 200, 200, 200, 200)
+DESLIGADA = (404, 404, 404, 404, 404)
 ROTAS = {
     "home": SO_LOGIN,
     "reembolso": SO_LOGIN,
@@ -22,6 +23,8 @@ ROTAS = {
     "completar_cadastro": SO_LOGIN,
     "buscar_gestores": SO_LOGIN,
     "manual": PUBLICA,
+    "configuracao": DESLIGADA,
+    "marca_logo": DESLIGADA,
     "esqueceu_acesso": PUBLICA,
     "login": (200, 302, 302, 302, 302),
     "aprovar_reembolsos": (302, 403, 403, 200, 200),

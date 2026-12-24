@@ -1,0 +1,22 @@
+<html>
+<head><meta charset="UTF-8"></head>
+<body style="margin: 0; padding: 20px 10px; background-color: #f5f7fa; font-family: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 15px; line-height: 1.55; color: #22313f;">
+    <div style="max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #dfe5eb; border-radius: 8px; overflow: hidden;">
+        <div style="padding: 14px 24px; background-color: {{ marca.cor }}; color: #ffffff; font-weight: 600;">{% if marca.logo %}<img src="cid:logo" alt="" height="32" style="height: 32px; padding: 4px 8px; margin-right: 10px; background-color: #ffffff; border-radius: 6px; vertical-align: middle;">{% endif %}{{ marca.nome }}</div>
+        <div style="padding: 24px;">
+            <h1 style="margin: 0 0 14px; font-size: 20px; font-weight: 600;">{% block titulo %}{% endblock %}</h1>
+            {% block texto %}{% endblock %}
+            <table style="width: 100%; border-collapse: collapse; margin: 18px 0;">
+                {% for rotulo, valor in linhas %}
+                <tr>
+                    <td style="padding: 8px 12px 8px 0; border-bottom: 1px solid #dfe5eb; color: #566573; vertical-align: top; width: 38%;">{{ rotulo }}</td>
+                    <td style="padding: 8px 0; border-bottom: 1px solid #dfe5eb; font-weight: 600; white-space: pre-wrap; word-break: break-word;">{{ valor }}</td>
+                </tr>
+                {% endfor %}
+            </table>
+            {% block fim %}{% endblock %}
+        </div>
+        <div style="padding: 14px 24px; border-top: 1px solid #dfe5eb; color: #566573; font-size: 13px;">E-mail automático. Não responda.</div>
+    </div>
+</body>
+</html>

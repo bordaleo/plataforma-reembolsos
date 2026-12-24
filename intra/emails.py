@@ -3,6 +3,7 @@
 O texto de cada aviso fica aqui; o desenho fica em templates/intra/emails/.
 """
 import logging
+from email.mime.image import MIMEImage
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -11,6 +12,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.timezone import localtime
 
+from . import empresa
 from .enderecos import url_publica
 from .models import RegraUsuario
 from .pessoas import gestor_indicado, nome_de
@@ -32,7 +34,7 @@ def _texto(saudacao, titulo, linhas, fecho):
     detalhes = "\n".join(f"{rotulo}: {valor}" for rotulo, valor in linhas)
     return (
         f"{saudacao},\n\n{'=' * 60}\n{titulo}\n{'=' * 60}\n\n"
-        f"DETALHES DA SOLICITAÇÃO:\n{'-' * 60}\n{detalhes}\n{'-' * 60}\n\n"
+        f"Detalhes do pedido:\n{'-' * 60}\n{detalhes}\n{'-' * 60}\n\n"
         f"{fecho}\n\n{ASSINATURA}"
     )
 
@@ -40,8 +42,17 @@ def _texto(saudacao, titulo, linhas, fecho):
 def _enviar(sol, assunto, para, texto, modelo, contexto):
     """Um e-mail que falha não pode desfazer nem travar a decisão."""
     try:
+        marca = empresa.atual()
         email = EmailMultiAlternatives(assunto, texto, settings.DEFAULT_FROM_EMAIL, para)
-        email.attach_alternative(render_to_string(f"intra/emails/{modelo}.html", contexto), "text/html")
+        email.attach_alternative(
+            render_to_string(f"intra/emails/{modelo}.html", {**contexto, "marca": marca}), "text/html"
+        )
+        if marca.logo:
+            logo = MIMEImage(bytes(marca.logo), "png")
+            logo.add_header("Content-ID", "<logo>")
+            logo.add_header("Content-Disposition", "inline", filename="logo.png")
+            email.mixed_subtype = "related"
+            email.attach(logo)
         email.send(fail_silently=True)
     except Exception:
         logger.exception("Erro ao enviar e-mail da solicitação #%s: %s", sol.pk, assunto)
@@ -59,14 +70,14 @@ def _avisar_decisao(sol, para, assunto, titulo, aprovado, rotulo_data, data, mot
     if not aprovado:
         motivo = motivo or "Não informado"
         fecho = f"Se tiver dúvidas sobre a rejeição, entre em contato com o {fecho}."
+        linhas.append(("Motivo da rejeição", motivo))
     nome = nome_de(sol.user)
-    texto = _texto(f"Olá {nome}", titulo, linhas + ([] if aprovado else [("Motivo da rejeição", motivo)]), fecho)
-    _enviar(sol, f"{assunto} - Plataforma de Reembolsos", para, texto, "decisao", {
+    texto = _texto(f"Olá {nome}", titulo, linhas, fecho)
+    _enviar(sol, f"{assunto} - {empresa.atual().nome}", para, texto, "decisao", {
         "nome": nome,
         "titulo": titulo,
         "aprovado": aprovado,
         "linhas": linhas,
-        "motivo": motivo,
         "fecho": fecho,
     })
 
@@ -79,7 +90,7 @@ def _enviar_email_aprovacao_gestor(solicitacao, aprovado=True):
         solicitacao,
         [solicitacao.user.email],
         f"Solicitação de Reembolso {'Aprovada' if aprovado else 'Rejeitada'} pelo Gestor",
-        f"SUA SOLICITAÇÃO DE REEMBOLSO FOI {'APROVADA' if aprovado else 'REJEITADA'} PELO GESTOR",
+        f"Seu pedido foi {'aprovado' if aprovado else 'rejeitado'} pelo gestor",
         aprovado,
         "Data da aprovação pelo gestor" if aprovado else "Data da rejeição",
         solicitacao.aprovado_em_gestor,
@@ -98,7 +109,7 @@ def _enviar_email_aprovacao_final(solicitacao, aprovado=True):
         solicitacao,
         para,
         "Solicitação de Reembolso " + ("Aprovada" if aprovado else "Rejeitada pelo Gestor Administrativo"),
-        "SUA SOLICITAÇÃO DE REEMBOLSO FOI " + ("APROVADA" if aprovado else "REJEITADA PELO GESTOR ADMINISTRATIVO"),
+        "Seu pedido foi " + ("aprovado" if aprovado else "rejeitado pelo financeiro"),
         aprovado,
         "Data da aprovação final" if aprovado else "Data da rejeição",
         solicitacao.aprovado_em_gestor_admin,
@@ -107,7 +118,7 @@ def _enviar_email_aprovacao_final(solicitacao, aprovado=True):
     )
 
 
-def _pedir_decisao(sol, request, para, assunto, titulo, situacao, visual):
+def _pedir_decisao(sol, request, para, assunto, titulo, situacao, aviso):
     """Avisa quem precisa decidir, com o botão que abre a tela de aprovação."""
     url = url_publica(request, reverse("intra:aprovar_reembolsos"))
     nome, valor = nome_de(sol.user), _moeda(sol.valor_total)
@@ -121,12 +132,10 @@ def _pedir_decisao(sol, request, para, assunto, titulo, situacao, visual):
     ]
     texto = _texto("Olá", titulo, linhas, f"Para visualizar e processar a solicitação, acesse:\n{url}")
     _enviar(sol, assunto, para, texto, "pedir_decisao", {
-        "sol": sol,
-        "nome": nome,
-        "valor": valor,
-        "data": localtime(sol.criado_em).strftime("%d/%m/%Y às %H:%M"),
+        "titulo": titulo,
+        "aviso": aviso,
+        "linhas": linhas,
         "url": url,
-        **visual,
     })
 
 
@@ -138,15 +147,10 @@ def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor):
         solicitacao,
         request,
         [email_gestor],
-        "Nova Solicitação de Reembolso Aguardando sua Aprovação - Plataforma de Reembolsos",
-        "NOVA SOLICITAÇÃO DE REEMBOLSO AGUARDANDO SUA APROVAÇÃO",
+        "Nova Solicitação de Reembolso Aguardando sua Aprovação - " + empresa.atual().nome,
+        "Novo pedido de reembolso para aprovar",
         "Pendente - Aguardando sua aprovação",
-        {
-            "titulo": "Nova Solicitação de Reembolso",
-            "subtitulo": "Aguardando sua aprovação",
-            "aviso": "Esta solicitação requer sua atenção",
-            "selo": "Pendente",
-        },
+        "Alguém indicou você como gestor. Confira os comprovantes e aprove ou rejeite.",
     )
 
 
@@ -163,12 +167,7 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
         request,
         para,
         "Nova Solicitação de Reembolso Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
-        "SOLICITAÇÃO DE REEMBOLSO APROVADA PELO GESTOR - AGUARDANDO SUA APROVAÇÃO",
+        "Pedido aprovado pelo gestor, falta sua aprovação",
         "Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
-        {
-            "titulo": "Solicitação Aprovada pelo Gestor",
-            "subtitulo": "Aguardando sua aprovação administrativa",
-            "aviso": "Esta solicitação foi aprovada pelo gestor e requer sua aprovação administrativa",
-            "selo": "Aprovada pelo Gestor",
-        },
+        "O gestor já aprovou. Confira e aprove para programar o pagamento, ou rejeite.",
     )

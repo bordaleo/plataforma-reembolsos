@@ -34,6 +34,13 @@ class FormularioTest(BaseReembolso):
             **campos,
         )
 
+    def test_carteira_digital_guarda_a_chave(self):
+        self.enviar(
+            forma_pagamento="TRANSFERENCIA", transf_banco="Carteira Digital",
+            transf_carteira_digital="eu@carteira.example", transf_cpf="11144477735",
+        )
+        self.assertEqual(S.objects.latest("pk").transf_conta_numero, "eu@carteira.example")
+
     def test_envia_pedido(self):
         self.assertRedirects(self.enviar(), URL)
         sol = S.objects.get()

@@ -616,3 +616,26 @@ class HistoricoReembolso(models.Model):
     
     def __str__(self):
         return f"{self.solicitacao.pk} - {self.acao} - {self.criado_em}"
+
+class Configuracao(models.Model):
+    """Marca e regras da empresa. Existe no máximo uma. Leia por `empresa.atual()`."""
+
+    nome = models.CharField("Nome", max_length=60, default="Plataforma de Reembolsos")
+    cor = models.CharField("Cor", max_length=7, default="#2c3e50")
+    logo = models.BinaryField("Logo em PNG", null=True, blank=True)
+    financeiro_aprova_proprio = models.BooleanField("Financeiro aprova o próprio pedido", default=True)
+    limite_por_pedido = models.DecimalField(
+        "Limite por pedido", max_digits=10, decimal_places=2, null=True, blank=True
+    )
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Configuração da empresa"
+        constraints = [models.CheckConstraint(condition=models.Q(pk=1), name="uma_configuracao")]
+
+    def __str__(self):
+        return self.nome
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)

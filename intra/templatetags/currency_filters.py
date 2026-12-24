@@ -57,3 +57,9 @@ def endereco(context, **mudancas):
 @register.simple_tag(takes_context=True)
 def endereco_sem(context, *nomes):
     return endereco(context, **dict.fromkeys(nomes))
+
+
+@register.filter
+def porcento(valor):
+    """57.14 vira 57,1%."""
+    return f"{float(valor or 0):.1f}%".replace(".", ",")

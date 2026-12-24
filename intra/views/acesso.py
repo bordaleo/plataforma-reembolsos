@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from .. import assinaturas, gestores, tentativas
+from .. import assinaturas, empresa, gestores, tentativas
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url, medir_tempo
 from ..enderecos import url_publica
 from ..forms import (
@@ -57,8 +57,9 @@ def logout_view(request):
 
 def _enviar_email_acesso(request, user, primeiro_acesso):
     """Envia o link de uso único para definir a senha. A senha atual continua valendo."""
+    nome = empresa.atual().nome
     if _is_gestor(user):
-        assunto = "Plataforma de Reembolsos - Pedido de nova senha"
+        assunto = f"{nome} - Pedido de nova senha"
         texto = (
             "Olá,\n\n"
             "Recebemos um pedido de nova senha para esta conta. A senha de Gestor "
@@ -79,11 +80,11 @@ def _enviar_email_acesso(request, user, primeiro_acesso):
         )
         validade = settings.PASSWORD_RESET_TIMEOUT // 3600
         if primeiro_acesso:
-            assunto = "Acesso à Plataforma de Reembolsos - Crie sua senha"
-            abertura = "Seu acesso à Plataforma de Reembolsos foi criado."
+            assunto = f"{nome} - Crie sua senha"
+            abertura = f"Seu acesso foi criado: {nome}."
             aviso = "Se não foi você quem pediu, ignore esta mensagem."
         else:
-            assunto = "Plataforma de Reembolsos - Redefinir senha"
+            assunto = f"{nome} - Redefinir senha"
             abertura = "Recebemos um pedido para redefinir sua senha."
             aviso = "Se não foi você quem pediu, ignore esta mensagem. Sua senha não mudou."
         texto = (
@@ -168,7 +169,7 @@ def completar_cadastro_view(request):
         gestores.conceder_se_autorizado(request.user)
         gestores.ligar_pedidos(request.user)
 
-        messages.success(request, "Cadastro concluído. Você já pode usar a Plataforma de Reembolsos.")
+        messages.success(request, "Cadastro concluído. Você já pode usar a plataforma.")
         next_url = request.POST.get("next") or request.GET.get("next")
         return redirect(_safe_next_url(next_url, default_name="intra:home"))
     return render(request, "intra/completar_cadastro.html", {"form": form})

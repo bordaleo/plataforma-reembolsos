@@ -141,7 +141,7 @@ class RotasTest(BaseReembolso):
     def test_so_telas_de_acesso_abrem_sem_login(self):
         publicas = {"manual", "login", "logout", "esqueceu_acesso", "redefinir_senha"}
         for rota in self.rotas():
-            if rota.name in publicas:
+            if rota.name in publicas | {"configuracao", "marca_logo"}:  # desligadas: test_configuracao
                 continue
             args = {n: 1 for n in rota.pattern.converters}
             url = reverse(f"intra:{rota.name}", kwargs=args)

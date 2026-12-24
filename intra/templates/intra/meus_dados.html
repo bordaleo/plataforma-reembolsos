@@ -1,0 +1,34 @@
+{% extends "intra/base.html" %}
+{% block title %}Meus dados e privacidade{% endblock %}
+{% block content %}
+<h1 class="page-title">Meus dados e privacidade</h1>
+<p class="page-intro">O que a plataforma guarda sobre você. Para saber por que e por quanto tempo, leia o <a href="{% url 'intra:privacidade' %}">aviso de privacidade</a>.</p>
+
+<section class="card">
+    <div class="card-header"><h2>Ver tudo</h2></div>
+    <p>Baixe um arquivo com seu cadastro, {{ total_pedidos }} pedido{{ total_pedidos|pluralize }}, comprovantes, assinaturas e o andamento de cada pedido. Os dados vêm em uma planilha do Excel.</p>
+    <form method="post" action="{% url 'intra:meus_dados_baixar' %}" data-no-loading>{% csrf_token %}<button class="btn btn-primary">Baixar meus dados</button></form>
+</section>
+
+<section class="card">
+    <div class="card-header"><h2>Corrigir</h2></div>
+    <p>Nome, documento e dados bancários você muda em Meu perfil. Para trocar o e-mail, fale com o financeiro.</p>
+    <a class="btn" href="{% url 'intra:meu_perfil' %}">Abrir Meu perfil</a>
+</section>
+
+<section class="card">
+    <div class="card-header"><h2>Excluir</h2></div>
+    {% if exclusao %}
+    <p class="aviso aviso-ambar">Você pediu a exclusão em {{ exclusao.criado_em|date:"d/m/Y" }}. O financeiro vai responder por e-mail.</p>
+    <form method="post" action="{% url 'intra:cancelar_exclusao' %}">{% csrf_token %}<button class="btn">Cancelar o pedido</button></form>
+    {% else %}
+    {% if recusada %}<p class="aviso">Seu último pedido não foi atendido. Motivo: {{ recusada.resposta }}</p>{% endif %}
+    <p>O financeiro confere se não há pedido em andamento e conclui a exclusão. Depois disso, você não entra mais com esta conta.</p>
+    {% include "intra/_o_que_apaga.html" %}
+    <form method="post" class="form-curto detalhe-parte" action="{% url 'intra:pedir_exclusao' %}">{% csrf_token %}
+        <div class="form-group"><label for="senha">Sua senha</label><input type="password" id="senha" name="senha" autocomplete="current-password" required></div>
+        <button class="btn btn-danger">Pedir exclusão dos meus dados</button>
+    </form>
+    {% endif %}
+</section>
+{% endblock %}

@@ -202,7 +202,7 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--marca); 
     font: inherit;
 }
 .form-group input:focus, .form-group select:focus, .form-group textarea:focus { outline: 0; border-color: var(--marca); box-shadow: 0 0 0 3px color-mix(in srgb, var(--marca) 18%, transparent); }
-.form-group input:disabled, .form-group select:disabled { background: var(--cinza-fundo); cursor: not-allowed; }
+.form-group input:disabled:not([type="checkbox"]):not([type="file"]), .form-group select:disabled { background: var(--cinza-fundo); cursor: not-allowed; }
 .form-group .error-field { border-color: var(--perigo) !important; }
 .form-help { margin: 0.3rem 0 0; color: var(--texto-suave); font-size: 0.85rem; }
 .form-curto { max-width: 620px; }

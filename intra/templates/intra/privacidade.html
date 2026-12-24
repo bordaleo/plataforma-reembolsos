@@ -1,0 +1,71 @@
+{% load static %}<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Aviso de privacidade - {{ marca.nome }}</title>
+    <link rel="stylesheet" href="{% static 'manual/manual.css' %}">
+</head>
+<body>
+<header class="topo"><div>
+    <h1>Aviso de privacidade</h1>
+    <p>Que dados a plataforma guarda, para quê e como você cuida deles.</p>
+    <a href="{% url 'intra:home' %}">Ir para a plataforma</a>
+    <a href="{% url 'intra:meus_dados' %}">Meus dados</a>
+</div></header>
+<main>
+    <section>
+        <h2>Quem é responsável</h2>
+        <p>A empresa ou organização que paga o seu reembolso decide como estes dados são usados. A plataforma guarda e organiza os dados para ela.</p>
+        <p>{% if contato %}Para falar sobre seus dados: <strong>{{ contato }}</strong>.{% else %}Para falar sobre seus dados, procure o financeiro da sua empresa.{% endif %}</p>
+    </section>
+    <section>
+        <h2>O que é guardado e para quê</h2>
+        <div class="tabela"><table>
+            <thead><tr><th>Dado</th><th>Para quê</th></tr></thead>
+            <tbody>
+                <tr><td>Nome, e-mail e senha</td><td>Entrar na plataforma e receber avisos dos pedidos. A senha é guardada de um jeito que ninguém consegue ler.</td></tr>
+                <tr><td>CPF ou CNPJ, PIX ou conta bancária</td><td>Pagar o reembolso a você.</td></tr>
+                <tr><td>Despesas e comprovantes</td><td>Conferir, aprovar e pagar o pedido, e comprovar o gasto depois.</td></tr>
+                <tr><td>Decisões, com nome, data e hora</td><td>Mostrar quem aprovou, rejeitou ou mudou cada pedido.</td></tr>
+                <tr><td>Endereço IP e navegador, ao assinar</td><td>Comprovar a assinatura eletrônica.</td></tr>
+                <tr><td>Tentativas de senha com o seu e-mail</td><td>Bloquear quem tenta adivinhar a senha. O bloqueio dura 15 minutos.</td></tr>
+            </tbody>
+        </table></div>
+        <p>A plataforma usa só os cookies necessários para manter você conectado e proteger os formulários. Não há cookies de propaganda.</p>
+    </section>
+    <section>
+        <h2>Quem vê</h2>
+        <ul>
+            <li>Você vê os seus pedidos.</li>
+            <li>O gestor vê os pedidos em que foi indicado.</li>
+            <li>O financeiro vê todos os pedidos e cadastros, inclusive CPF e dados bancários, porque precisa deles para pagar.</li>
+            <li>Os serviços que hospedam a plataforma, guardam os arquivos e enviam os e-mails processam os dados para ela funcionar.</li>
+            {% if docusign %}<li>O DocuSign recebe o documento do pedido, com nome e e-mail de quem assina.</li>{% endif %}
+            <li>Algumas telas carregam gráficos e a visita guiada do serviço jsDelivr, que recebe o endereço IP de quem abre a página.</li>
+        </ul>
+    </section>
+    <section>
+        <h2>Por quanto tempo</h2>
+        <ul>
+            <li>O cadastro fica enquanto a conta existir.</li>
+            <li>Rascunhos e pedidos que não foram pagos são apagados quando a conta é excluída.</li>
+            <li>Pedidos pagos ficam guardados por {{ anos }} anos depois da conclusão, mesmo que a conta seja excluída. A empresa precisa deles para comprovar o pagamento. Depois do prazo, podem ser apagados.</li>
+            <li>Quem aprovou ou assinou pedidos de colegas continua identificado neles enquanto esses pedidos existirem.</li>
+        </ul>
+    </section>
+    <section>
+        <h2>Seus direitos</h2>
+        <p>A Lei Geral de Proteção de Dados (Lei 13.709/2018) permite que você, sem custo:</p>
+        <ul>
+            <li>saiba se seus dados são usados e receba uma cópia deles;</li>
+            <li>corrija o que estiver errado ou desatualizado;</li>
+            <li>peça a exclusão, o bloqueio ou a anonimização, nos casos previstos na lei;</li>
+            <li>saiba com quem os dados foram compartilhados;</li>
+            <li>reclame à Autoridade Nacional de Proteção de Dados (ANPD).</li>
+        </ul>
+        <p>Baixar, corrigir e pedir a exclusão ficam em <a href="{% url 'intra:meus_dados' %}">Meus dados e privacidade</a>. Para o resto, {% if contato %}escreva para {{ contato }}{% else %}fale com o financeiro da sua empresa{% endif %}.</p>
+    </section>
+</main>
+</body>
+</html>

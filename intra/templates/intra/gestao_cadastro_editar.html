@@ -48,6 +48,43 @@
     {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Concluídos" lista=solicitacoes_concluidas %}
     {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Rejeitados" lista=solicitacoes_rejeitadas %}
 </section>
+
+<section class="card" id="dados-pessoais">
+    <div class="card-header"><h2>Dados pessoais</h2></div>
+    {% if exclusao %}<p class="aviso aviso-ambar">Esta pessoa pediu a exclusão dos dados em {{ exclusao.criado_em|date:"d/m/Y" }}.</p>{% endif %}
+    <form method="post" action="{% url 'intra:cadastro_dados' usuario.pk %}" data-no-loading>{% csrf_token %}
+        <input type="hidden" name="acao" value="baixar">
+        <p>A cópia traz o cadastro, os pedidos e os comprovantes desta pessoa.</p>
+        <button class="btn">Baixar cópia dos dados</button>
+    </form>
+    {% if exclusao %}
+    <div class="detalhe-parte">
+        <h3>Não excluir agora</h3>
+        <form method="post" class="form-curto" action="{% url 'intra:cadastro_dados' usuario.pk %}">{% csrf_token %}
+            <input type="hidden" name="acao" value="recusar">
+            <div class="form-group"><label for="motivo-recusa">Motivo</label><input id="motivo-recusa" name="motivo" maxlength="500" required><p class="form-help">A pessoa recebe este texto por e-mail.</p></div>
+            <button class="btn">Responder sem excluir</button>
+        </form>
+    </div>
+    {% endif %}
+    <div class="detalhe-parte">
+        <h3>Excluir os dados</h3>
+        {% if impedimentos %}
+        <p>Ainda não dá para excluir:</p>
+        <ul>{% for motivo in impedimentos %}<li>{{ motivo }}</li>{% endfor %}</ul>
+        {% else %}
+        {% include "intra/_o_que_apaga.html" %}
+        <br>
+        {% if resumo.docusign %}<p class="aviso aviso-ambar">{{ resumo.docusign }} pedido{{ resumo.docusign|pluralize }} tem cópia no DocuSign. Ela não é apagada por aqui.</p>{% endif %}
+        <form method="post" class="form-curto" action="{% url 'intra:cadastro_dados' usuario.pk %}">{% csrf_token %}
+            <input type="hidden" name="acao" value="excluir">
+            <label class="opcao-box"><input type="checkbox" required><span>Entendo que a exclusão não pode ser desfeita.</span></label>
+            <div class="form-group"><label for="senha-exclusao">Sua senha</label><input type="password" id="senha-exclusao" name="senha" autocomplete="current-password" required></div>
+            <button class="btn btn-danger">Excluir os dados desta pessoa</button>
+        </form>
+        {% endif %}
+    </div>
+</section>
 {% include "intra/_janela_detalhe.html" %}
 {% endblock %}
 {% block extra_js %}

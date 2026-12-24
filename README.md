@@ -99,6 +99,15 @@ Para usar o DocuSign, defina `ASSINATURA_PROVEDOR=docusign`. Essa integração u
 
 As credenciais e a chave privada são mantidas em variáveis de ambiente, evitando o armazenamento de informações sensíveis no código.
 
+### Dados pessoais (LGPD)
+
+* **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
+* **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
+* **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos ficam até o fim do prazo de guarda.
+* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5; confirme com a contabilidade). `python manage.py limpar_dados` mostra o que venceu, e `--confirmar` apaga. Nada é apagado sozinho.
+
+Cópias no DocuSign e nos backups do banco não são apagadas por aqui.
+
 ### Armazenamento de arquivos
 
 Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon S3 em produção, com configuração baseada em variáveis de ambiente.

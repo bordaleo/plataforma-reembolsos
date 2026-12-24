@@ -7,7 +7,7 @@ from email.mime.image import MIMEImage
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMultiAlternatives, send_mail
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.timezone import localtime
@@ -171,3 +171,41 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
         "Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
         "O gestor já aprovou. Confira e aprove para programar o pagamento, ou rejeite.",
     )
+
+
+def _enviar_texto(assunto, texto, para):
+    para = [e for e in para if e]
+    if not para:
+        return
+    try:
+        send_mail(f"{empresa.atual().nome} - {assunto}", texto, settings.DEFAULT_FROM_EMAIL, para)
+    except Exception:
+        logger.exception("Falha ao enviar e-mail: %s", assunto)
+
+
+def avisar_exclusao_pedida(request, pessoa):
+    """Avisa o financeiro que alguém pediu a exclusão dos dados."""
+    link = url_publica(request, reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]))
+    _enviar_texto(
+        "Pedido de exclusão de dados",
+        f"Olá,\n\n{nome_de(pessoa)} pediu a exclusão dos dados pessoais.\n\n"
+        f"Veja o que será apagado e responda em:\n{link}",
+        get_user_model().objects.filter(
+            is_active=True, regras_usuario__role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
+        ).values_list("email", flat=True),
+    )
+
+
+def avisar_exclusao_respondida(request, email, motivo="", guardados=0):
+    """Resposta a quem pediu. Vai para o e-mail que a conta tinha."""
+    aviso = url_publica(request, reverse("intra:privacidade"))
+    if motivo:
+        texto = f"Seu pedido de exclusão de dados não foi atendido agora.\n\nMotivo: {motivo}"
+    else:
+        texto = "Sua conta e seus dados pessoais foram excluídos."
+        if guardados:
+            texto += (
+                f"\n\n{guardados} pedido(s) pago(s) continuam guardados, com seu nome e os dados do "
+                f"pagamento, por até {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão."
+            )
+    _enviar_texto("Exclusão de dados", f"Olá,\n\n{texto}\n\nAviso de privacidade:\n{aviso}", [email])

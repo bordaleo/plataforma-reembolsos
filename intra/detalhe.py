@@ -4,6 +4,7 @@ from django.utils.timezone import localtime
 from .catalogo import _tipos_despesa_labels
 from .models import CentroCusto, SolicitacaoReembolso as S
 from .pedido_assinatura import _get_status_assinatura_docusign
+from .pessoas import nome_de
 from .situacao import _formatar_acao_historico, _get_status_descritivo, etiqueta
 from .views.anexos import url_do_anexo
 
@@ -72,10 +73,10 @@ def _historico(sol):
         {
             "acao": _formatar_acao_historico(h.acao),
             "descricao": h.descricao,
-            "usuario": (h.usuario.get_full_name() or h.usuario.email) if h.usuario else "Sistema",
+            "usuario": nome_de(h.usuario) if h.usuario else "Sistema",
             "data": _quando(h.criado_em),
         }
-        for h in sol.historico.select_related("usuario")
+        for h in sol.historico.select_related("usuario__perfil_solicitante")
     ]
 
 

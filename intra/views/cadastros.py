@@ -8,9 +8,10 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.timezone import localtime
 
+from .. import privacidade
 from ..comum import _is_gestor
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
-from ..models import PerfilSolicitante, RegraUsuario, SolicitacaoReembolso
+from ..models import PedidoExclusao, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso
 from ..situacao import _get_status_descritivo
 
 User = get_user_model()
@@ -73,6 +74,7 @@ def gestao_cadastros(request):
     usuarios = (
         User.objects.select_related("perfil_solicitante")
         .prefetch_related("regras_usuario")
+        .exclude(is_active=False, username__startswith=privacidade.SEM_CONTA)
         .order_by("email")
     )
 
@@ -109,6 +111,8 @@ def gestao_cadastros(request):
         "q": q,
         "tipo": tipo,
         "total": paginator.count,
+        "exclusoes": PedidoExclusao.objects.filter(situacao=PedidoExclusao.ABERTO)
+        .select_related("user__perfil_solicitante").order_by("criado_em"),
     })
 
 
@@ -120,6 +124,9 @@ def gestao_cadastro_editar(request, user_id):
         return redirect("intra:home")
 
     usuario = get_object_or_404(User, pk=user_id)
+    if privacidade.foi_excluida(usuario):
+        messages.error(request, "Os dados desta pessoa foram excluídos.")
+        return redirect("intra:gestao_cadastros")
     perfil, _ = PerfilSolicitante.objects.get_or_create(user=usuario)
 
     # Cadastros antigos sem tipo são tratados como Pessoa Física
@@ -194,6 +201,9 @@ def gestao_cadastro_editar(request, user_id):
         "acesso_form": acesso_form,
         "form": form,
         "senha_form": senha_form,
+        "exclusao": usuario.pedidos_exclusao.filter(situacao=PedidoExclusao.ABERTO).first(),
+        "impedimentos": privacidade.impedimentos(usuario, request.user),
+        "resumo": privacidade.resumo(usuario),
         "solicitacoes_em_processo": solicitacoes_em_processo,
         "solicitacoes_rejeitadas": solicitacoes_rejeitadas,
         "solicitacoes_concluidas": solicitacoes_concluidas,

@@ -12,6 +12,7 @@
     <h2 class="section-title">Como você quer receber</h2>
     {% include "intra/_campos_pagamento.html" %}
     <input type="hidden" name="next" value="{{ request.GET.next }}">
+    <p class="form-help">Usamos estes dados para pagar seus reembolsos. Leia o <a href="{% url 'intra:privacidade' %}">aviso de privacidade</a>.</p>
     <button type="submit" class="btn btn-primary">Salvar e continuar</button>
 </form>
 {% endblock %}

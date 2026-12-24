@@ -639,3 +639,36 @@ class Configuracao(models.Model):
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+
+
+class PedidoExclusao(models.Model):
+    """Pedido de exclusão dos dados pessoais e a resposta. Prova que foi atendido."""
+
+    ABERTO = "ABERTO"
+    ATENDIDO = "ATENDIDO"
+    RECUSADO = "RECUSADO"
+    SITUACAO_CHOICES = [(ABERTO, "Em aberto"), (ATENDIDO, "Atendido"), (RECUSADO, "Recusado")]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="pedidos_exclusao"
+    )
+    situacao = models.CharField("Situação", max_length=20, choices=SITUACAO_CHOICES, default=ABERTO)
+    resposta = models.CharField("Resposta", max_length=500, blank=True)
+    criado_em = models.DateTimeField("Pedido em", auto_now_add=True)
+    decidido_em = models.DateTimeField("Respondido em", null=True, blank=True)
+    decidido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        verbose_name = "Pedido de exclusão"
+        verbose_name_plural = "Pedidos de exclusão"
+        ordering = ["-criado_em"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"], condition=models.Q(situacao="ABERTO"), name="uma_exclusao_aberta_por_pessoa"
+            )
+        ]
+
+    def __str__(self):
+        return f"Exclusão #{self.pk} ({self.get_situacao_display()})"

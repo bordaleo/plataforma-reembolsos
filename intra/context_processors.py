@@ -6,7 +6,7 @@ from django.conf import settings
 from django.urls import reverse
 
 from . import empresa
-from .models import GestorAutorizado, RegraUsuario, PerfilSolicitante
+from .models import GestorAutorizado, PedidoExclusao, RegraUsuario, PerfilSolicitante
 
 
 def demonstracao(request):
@@ -62,6 +62,11 @@ def intra_context(request):
             "user_display_name": user_display_name,
             "gestores_pendentes": (
                 GestorAutorizado.objects.filter(situacao=GestorAutorizado.PENDENTE).count()
+                if is_gestor_admin
+                else 0
+            ),
+            "exclusoes_pendentes": (
+                PedidoExclusao.objects.filter(situacao=PedidoExclusao.ABERTO).count()
                 if is_gestor_admin
                 else 0
             ),

@@ -23,6 +23,8 @@ ROTAS = {
     "completar_cadastro": SO_LOGIN,
     "buscar_gestores": SO_LOGIN,
     "manual": PUBLICA,
+    "privacidade": PUBLICA,
+    "meus_dados": SO_LOGIN,
     "configuracao": DESLIGADA,
     "marca_logo": DESLIGADA,
     "esqueceu_acesso": PUBLICA,
@@ -52,6 +54,10 @@ ROTAS = {
 # Só recebem envio de formulário, ou têm teste próprio.
 FORA = {
     "logout",
+    "meus_dados_baixar",
+    "pedir_exclusao",
+    "cancelar_exclusao",
+    "cadastro_dados",
     "redefinir_senha",
     "dashboard_export_pptx",
     "dashboard_export_excel",

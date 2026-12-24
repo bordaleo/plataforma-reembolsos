@@ -40,6 +40,11 @@ if not DEBUG:
 DEMO = os.environ.get("DEMO", "").lower() == "true"
 
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
+# Quem responde por dados pessoais (e-mail ou telefone) e por quantos anos os pedidos pagos
+# ficam guardados. O prazo é decisão da empresa; depois dele, `limpar_dados` pode apagar.
+PRIVACIDADE_CONTATO = os.environ.get("PRIVACIDADE_CONTATO", "").strip()
+PRAZO_GUARDA_ANOS = int(os.environ.get("PRAZO_GUARDA_ANOS") or 5)
+
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"
 
 

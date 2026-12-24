@@ -3,6 +3,10 @@
 {% block content %}
 <h1 class="page-title">Gestão de cadastros</h1>
 <p class="page-intro">Dados de acesso e de pagamento de quem usa a plataforma.</p>
+{% if exclusoes %}
+<div class="aviso aviso-ambar"><strong>Pediram a exclusão dos dados:</strong>
+    {% for p in exclusoes %}<a href="{% url 'intra:gestao_cadastro_editar' p.user_id %}#dados-pessoais">{{ p.user.perfil_solicitante.nome_solicitante|default:p.user.email }}</a> ({{ p.criado_em|date:"d/m/Y" }}){% if not forloop.last %}, {% endif %}{% endfor %}</div>
+{% endif %}
 <form method="get" class="filtros card">
     <div class="form-group"><label for="q">Buscar</label><input type="search" id="q" name="q" value="{{ q }}" placeholder="E-mail, nome, razão social ou CNPJ"></div>
     <div class="form-group">

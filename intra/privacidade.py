@@ -1,0 +1,390 @@
+"""Dados pessoais: cópia para a pessoa, pedido de exclusão e prazo de guarda.
+
+O que se apaga e o que fica:
+
+- Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
+- Pedidos pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
+  empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
+"""
+import logging
+import os
+import tempfile
+import zipfile
+from datetime import timedelta
+from io import BytesIO
+
+from django.conf import settings
+from django.contrib.admin.models import LogEntry
+from django.contrib.auth import get_user_model
+from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+from openpyxl import Workbook
+from openpyxl.styles import Font
+
+from . import gestores
+from .models import (
+    AssinaturaReembolso,
+    DocumentoAssinatura,
+    GestorAutorizado,
+    HistoricoReembolso,
+    ItemReembolso,
+    PedidoExclusao,
+    PerfilSolicitante,
+    RegraUsuario,
+    SolicitacaoReembolso as S,
+    TentativaAcesso,
+)
+from .pessoas import nome_de
+
+logger = logging.getLogger(__name__)
+User = get_user_model()
+
+SEM_CONTA = "excluido-"
+PAGO = Q(pago=True) | Q(concluido=True)
+ENCERRADO = Q(concluido=True) | Q(status__in=[S.STATUS_RASCUNHO, S.STATUS_REJEITADO], pago=False)
+
+
+class NaoPodeExcluir(Exception):
+    """Mensagem pronta para mostrar à pessoa."""
+
+
+def foi_excluida(user):
+    return not user.is_active and user.username.startswith(SEM_CONTA)
+
+
+# --- Cópia dos dados ---
+
+
+def _texto(valor):
+    if valor is None:
+        return ""
+    if isinstance(valor, bool):
+        return "Sim" if valor else "Não"
+    if hasattr(valor, "tzinfo"):
+        return timezone.localtime(valor).strftime("%d/%m/%Y %H:%M")
+    if hasattr(valor, "strftime"):
+        return valor.strftime("%d/%m/%Y")
+    return str(valor)
+
+
+def _aba(livro, titulo, cabecalho, linhas):
+    aba = livro.create_sheet(titulo)
+    aba.append(cabecalho)
+    for celula in aba[1]:
+        celula.font = Font(bold=True)
+    for numero, linha in enumerate(linhas, 2):
+        for coluna, valor in enumerate(linha, 1):
+            celula = aba.cell(numero, coluna, _texto(valor)[:32000])
+            celula.data_type = "s"  # "=..." digitado por alguém é texto, não fórmula
+    for coluna in aba.columns:
+        maior = max(len(str(c.value or "")) for c in coluna)
+        aba.column_dimensions[coluna[0].column_letter].width = min(maior + 2, 60)
+    aba.freeze_panes = "A2"
+
+
+def _campos(objeto, fora=()):
+    """Pares de rótulo e valor de um registro, para nenhum campo novo ficar de fora."""
+    for campo in objeto._meta.fields:
+        if campo.name in fora or campo.is_relation:
+            continue
+        exibir = getattr(objeto, f"get_{campo.name}_display", None)
+        yield str(campo.verbose_name), exibir() if exibir else getattr(objeto, campo.name)
+
+
+def _planilha(user, pedidos):
+    livro = Workbook()
+    livro.remove(livro.active)
+    perfil = PerfilSolicitante.objects.filter(user=user).first()
+    cadastro = [
+        ("E-mail", user.email),
+        ("Conta criada em", user.date_joined),
+        ("Último acesso", user.last_login),
+        ("Permissões", ", ".join(r.get_role_display() for r in user.regras_usuario.all()) or "Solicitante"),
+    ]
+    if perfil:
+        cadastro += _campos(perfil, {"id"})
+    _aba(livro, "Cadastro", ["Dado", "Valor"], cadastro)
+
+    fora = {"id", "envelope_id_docusign", "status_docusign", "aprovado_em", "motivo_rejeicao"}
+    linhas = [[("Pedido", p.pk), *_campos(p, fora)] for p in pedidos]
+    rotulos = [r for r, _ in linhas[0]] if linhas else ["Pedido"]
+    _aba(livro, "Pedidos", rotulos, [[v for _, v in linha] for linha in linhas])
+
+    _aba(
+        livro, "Despesas",
+        ["Pedido", "Data", "Tipo", "Código", "Descrição", "Valor", "KM", "Comprovante"],
+        [
+            [p.pk, i.data_despesa, i.tipo_despesa, i.cod_despesa, i.descricao, i.valor, i.km, _nome_no_zip(p, i)]
+            for p in pedidos for i in p.itens.all()
+        ],
+    )
+    _aba(
+        livro, "Andamento", ["Pedido", "Data", "O que aconteceu", "Detalhe"],
+        [[p.pk, h.criado_em, h.acao, h.descricao] for p in pedidos for h in p.historico.all()],
+    )
+    _aba(
+        livro, "Decisões que tomei", ["Pedido", "Data", "Ação"],
+        HistoricoReembolso.objects.filter(usuario=user).exclude(solicitacao__user=user)
+        .order_by("criado_em").values_list("solicitacao_id", "criado_em", "acao"),
+    )
+    _aba(
+        livro, "Assinaturas", ["Pedido", "Data", "Nome", "E-mail", "Endereço IP", "Navegador"],
+        AssinaturaReembolso.objects.filter(usuario=user).values_list(
+            "documento__solicitacao_id", "assinado_em", "nome", "email", "ip", "navegador"
+        ),
+    )
+    saida = BytesIO()
+    livro.save(saida)
+    return saida.getvalue()
+
+
+def _nome_no_zip(pedido, item):
+    if not item.anexo:
+        return ""
+    return f"comprovantes/pedido-{pedido.pk}-{item.pk}-{os.path.basename(item.anexo.name)}"
+
+
+def copia(user):
+    """Arquivo ZIP com a planilha dos dados e os comprovantes da pessoa."""
+    pedidos = list(
+        S.objects.filter(user=user).order_by("pk").prefetch_related("itens", "historico")
+    )
+    faltam = []
+    # Acima de 10 MB vai para o disco, para não ocupar a memória do servidor.
+    saida = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024)
+    with zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as pacote:
+        pacote.writestr("meus-dados.xlsx", _planilha(user, pedidos))
+        for pedido in pedidos:
+            for item in pedido.itens.all():
+                nome = _nome_no_zip(pedido, item)
+                if not nome:
+                    continue
+                try:
+                    with item.anexo.open("rb") as origem, pacote.open(nome, "w") as destino:
+                        for parte in origem.chunks():
+                            destino.write(parte)
+                except Exception:
+                    logger.exception("Comprovante do item #%s fora da cópia", item.pk)
+                    faltam.append(nome)
+        if faltam:
+            pacote.writestr(
+                "LEIA-ME.txt",
+                "Não consegui incluir estes comprovantes. Peça ao financeiro:\n" + "\n".join(faltam),
+            )
+    saida.seek(0)
+    return saida
+
+
+# --- Apagar pedidos e arquivos ---
+
+
+def _em_uso(nome):
+    return (
+        ItemReembolso.objects.filter(anexo=nome).exists()
+        or DocumentoAssinatura.objects.filter(arquivo=nome).exists()
+    )
+
+
+def _apagar_arquivos(arquivos):
+    for armazenamento, nome in arquivos:
+        try:
+            if not _em_uso(nome):
+                armazenamento.delete(nome)
+        except Exception:
+            # Fica sem dono, e `limpar_dados` tenta de novo.
+            logger.exception("Não consegui apagar um arquivo")
+
+
+def apagar_pedido(sol):
+    """Apaga o pedido e, confirmada a gravação, os arquivos dele."""
+    arquivos = [(i.anexo.storage, i.anexo.name) for i in sol.itens.all() if i.anexo]
+    arquivos += [(d.arquivo.storage, d.arquivo.name) for d in sol.documentos_assinatura.all()]
+    sol.delete()
+    transaction.on_commit(lambda: _apagar_arquivos(arquivos))
+
+
+# --- Exclusão da pessoa ---
+
+
+def pedir_exclusao(user):
+    """Registra o pedido. Devolve o registro e se ele é novo."""
+    return PedidoExclusao.objects.get_or_create(user=user, situacao=PedidoExclusao.ABERTO)
+
+
+def recusar_exclusao(user, por, motivo):
+    """Responde que a exclusão não será feita. Devolve se havia pedido em aberto."""
+    return PedidoExclusao.objects.filter(user=user, situacao=PedidoExclusao.ABERTO).update(
+        situacao=PedidoExclusao.RECUSADO, resposta=motivo,
+        decidido_por=por, decidido_em=timezone.now(),
+    )
+
+
+def impedimentos(user, por=None):
+    """O que precisa ser resolvido antes de excluir, em frases prontas."""
+    motivos = []
+    if settings.DEMO:
+        motivos.append("Na demonstração, a exclusão fica desligada.")
+    if user.is_staff or user.is_superuser:
+        motivos.append("A conta é de administrador. Tire essa permissão no painel antes.")
+    if por and por.pk == user.pk:
+        motivos.append("Outra pessoa do financeiro precisa excluir a sua conta.")
+    proprios = S.objects.filter(user=user).exclude(ENCERRADO).count()
+    if proprios:
+        motivos.append(f"Há {proprios} pedido(s) em andamento feitos por esta pessoa.")
+    dos_outros = (
+        S.objects.filter(Q(gestor=user) | Q(aprovado_por_gestor=user))
+        .exclude(user=user).exclude(ENCERRADO).count()
+    )
+    if dos_outros:
+        motivos.append(f"Há {dos_outros} pedido(s) em andamento que dependem desta pessoa como gestor.")
+    financeiro = RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
+    if user.regras_usuario.filter(role=financeiro).exists() and not (
+        RegraUsuario.objects.filter(role=financeiro, user__is_active=True).exclude(user=user).exists()
+    ):
+        motivos.append("É a única pessoa do financeiro. Autorize outra antes.")
+    return motivos
+
+
+def resumo(user):
+    """O que será apagado e o que ficará guardado."""
+    pedidos = S.objects.filter(user=user)
+    return {
+        "apaga": pedidos.exclude(PAGO).count(),
+        "guarda": pedidos.filter(PAGO).count(),
+        "decidiu": S.objects.exclude(user=user).filter(_participou(user)).distinct().count(),
+        "docusign": pedidos.exclude(envelope_id_docusign=None).exclude(envelope_id_docusign="").count(),
+        "anos": settings.PRAZO_GUARDA_ANOS,
+    }
+
+
+def _participou(user):
+    return (
+        Q(aprovado_por_gestor=user) | Q(aprovado_por_gestor_admin=user) | Q(aprovado_por=user)
+        | Q(historico__usuario=user) | Q(documentos_assinatura__assinaturas__usuario=user)
+    )
+
+
+def _tem_registro(user):
+    return S.objects.filter(Q(user=user) | _participou(user)).exists()
+
+
+def _completar_pagamento(sol, perfil):
+    """Pedido antigo sem dados bancários usava os do cadastro no PDF. Passa a ter os seus."""
+    if sol.forma_pagamento or not perfil or not perfil.forma_pagamento:
+        return
+    sol.forma_pagamento = perfil.forma_pagamento
+    if perfil.forma_pagamento == "PIX":
+        sol.pix_chave, sol.pix_banco, sol.pix_cpf = perfil.chave_pix, perfil.banco_pix, perfil.cpf_pix
+    else:
+        sol.transf_banco, sol.transf_agencia = perfil.banco, perfil.agencia
+        sol.transf_conta_tipo, sol.transf_conta_numero = perfil.conta_tipo, perfil.conta_numero
+        sol.transf_cpf = perfil.cpf_transferencia
+    sol.save()
+
+
+def excluir(user, por):
+    """Apaga os dados pessoais. Devolve o resumo do que foi feito."""
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(pk=user.pk)
+        if foi_excluida(user):
+            raise NaoPodeExcluir("Esta pessoa já foi excluída.")
+        motivos = impedimentos(user, por)
+        if motivos:
+            raise NaoPodeExcluir(" ".join(motivos))
+        feito = resumo(user)
+        nome, email, usuario = nome_de(user), gestores.normalizar(user.email), user.username
+        perfil = PerfilSolicitante.objects.filter(user=user).first()
+
+        for sol in S.objects.filter(user=user).exclude(PAGO):
+            apagar_pedido(sol)
+        for sol in S.objects.filter(user=user):
+            _completar_pagamento(sol, perfil)
+        # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor.
+        S.objects.exclude(PAGO).filter(gestor=user).update(gestor=None, nome_gestor=None)
+
+        PedidoExclusao.objects.filter(user=user, situacao=PedidoExclusao.ABERTO).update(
+            situacao=PedidoExclusao.ATENDIDO, decidido_por=por, decidido_em=timezone.now()
+        )
+        if email:
+            GestorAutorizado.objects.filter(email=email).delete()
+        TentativaAcesso.objects.filter(chave__in=[c for c in (email, usuario.lower()) if c]).delete()
+        LogEntry.objects.filter(
+            content_type=ContentType.objects.get_for_model(User), object_id=str(user.pk)
+        ).update(object_repr="Pessoa excluída")
+
+        user.regras_usuario.all().delete()
+        PerfilSolicitante.objects.filter(user=user).delete()
+        if _tem_registro(user):
+            # O pagamento continua dizendo a quem foi feito e quem aprovou.
+            PerfilSolicitante.objects.create(
+                user=user, nome_solicitante=nome[:200],
+                tipo_pessoa=perfil.tipo_pessoa if perfil else "", cnpj=perfil.cnpj if perfil else "",
+            )
+            user.username = f"{SEM_CONTA}{user.pk}"
+            user.email = user.first_name = user.last_name = ""
+            user.is_active = False
+            user.last_login = None
+            user.set_unusable_password()
+            user.save()
+        else:
+            user.delete()
+    return feito
+
+
+# --- Prazo de guarda ---
+
+
+def pedidos_vencidos():
+    """Pedidos encerrados há mais tempo que o prazo de guarda."""
+    limite = timezone.now() - timedelta(days=365.25 * settings.PRAZO_GUARDA_ANOS)
+    return S.objects.filter(PAGO, concluido=True, concluido_em__lt=limite)
+
+
+def _listar(armazenamento, pasta):
+    try:
+        pastas, arquivos = armazenamento.listdir(pasta)
+    except FileNotFoundError:
+        return
+    yield from (f"{pasta}{a}" for a in arquivos if a)
+    for p in pastas:
+        yield from _listar(armazenamento, f"{pasta}{p}/")
+
+
+def arquivos_sem_dono():
+    """Comprovantes trocados ou de pedidos apagados. Ignora os do último dia."""
+    usados = set(ItemReembolso.objects.exclude(anexo=None).values_list("anexo", flat=True))
+    usados |= set(DocumentoAssinatura.objects.values_list("arquivo", flat=True))
+    ontem = timezone.now() - timedelta(days=1)
+    achados = []
+    for campo, pasta in (
+        (ItemReembolso._meta.get_field("anexo"), "reembolsos/anexos/"),
+        (DocumentoAssinatura._meta.get_field("arquivo"), "reembolsos/assinaturas/"),
+    ):
+        for nome in _listar(campo.storage, pasta):
+            nome = nome.replace("\\", "/")
+            if nome not in usados and campo.storage.get_modified_time(nome) < ontem:
+                achados.append((campo.storage, nome))
+    return achados
+
+
+def contas_sem_registro():
+    """Pessoas excluídas cujos pedidos já venceram: o nome não precisa mais ficar."""
+    fechadas = User.objects.filter(is_active=False, username__startswith=SEM_CONTA)
+    return [u for u in fechadas if not _tem_registro(u)]
+
+
+def limpar_vencidos():
+    """Apaga o que venceu. Devolve quantos pedidos, arquivos e nomes foram apagados."""
+    pedidos = 0
+    for sol in pedidos_vencidos():
+        with transaction.atomic():
+            apagar_pedido(sol)
+        pedidos += 1
+    arquivos = arquivos_sem_dono()
+    _apagar_arquivos(arquivos)
+    contas = contas_sem_registro()
+    for conta in contas:
+        conta.delete()
+    return pedidos, len(arquivos), len(contas)

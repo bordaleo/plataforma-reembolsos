@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, empresa, gestores
+from .. import assinaturas, empresa, gestores, privacidade
 from ..comum import _is_gestor, _safe_next_url
 from ..emails import (
     _moeda,
@@ -173,7 +173,8 @@ def reembolso_admin_excluir(request, pk):
     )
     sol_pk = sol.pk
     solicitante = sol.user.email if sol.user_id else "—"
-    sol.delete()
+    with transaction.atomic():
+        privacidade.apagar_pedido(sol)
     messages.success(
         request,
         f"Solicitação #{sol_pk} ({solicitante}) excluída com sucesso.",

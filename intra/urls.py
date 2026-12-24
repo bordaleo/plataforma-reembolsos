@@ -13,6 +13,7 @@ from .views import (
     gestores,
     listas,
     pagamento,
+    privacidade,
     reembolso,
 )
 
@@ -110,6 +111,12 @@ urlpatterns = [
     path("completar-cadastro/", acesso.completar_cadastro_view, name="completar_cadastro"),
     path("buscar-gestores/", cadastros.buscar_gestores_json, name="buscar_gestores"),
     path("manual/", TemplateView.as_view(template_name="intra/manual.html"), name="manual"),
+    path("privacidade/", privacidade.aviso, name="privacidade"),
+    path("privacidade/meus-dados/", privacidade.meus_dados, name="meus_dados"),
+    path("privacidade/baixar/", privacidade.baixar, name="meus_dados_baixar"),
+    path("privacidade/excluir/", privacidade.pedir_exclusao, name="pedir_exclusao"),
+    path("privacidade/cancelar/", privacidade.cancelar_exclusao, name="cancelar_exclusao"),
+    path("gestao-cadastros/<int:user_id>/dados/", privacidade.cadastro_dados, name="cadastro_dados"),
     path("login/", acesso.login_view, name="login"),
     path("logout/", acesso.logout_view, name="logout"),
     path("esqueceu-acesso/", acesso.esqueceu_acesso_view, name="esqueceu_acesso"),

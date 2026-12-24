@@ -28,41 +28,41 @@
     <section id="acesso">
         <h2>Entrar pela primeira vez ou trocar a senha</h2>
         <h3>1. Peça o link de acesso</h3>
-        <p>Na tela de login, clique em <strong>Primeiro acesso ou esqueceu sua senha?</strong> e informe seu e-mail de trabalho.</p>
+        <p>Na tela de login, clique em <strong>Primeiro acesso ou esqueceu a senha?</strong> e informe seu e-mail de trabalho.</p>
         <figure><img src="{% static 'manual/acesso.webp' %}" width="640" alt="Tela que pede o e-mail para enviar o link de acesso" loading="lazy"></figure>
         <h3>2. Crie sua senha</h3>
         <p>Abra o link que chegou no seu e-mail e escolha uma senha. O link vale por 24 horas e só funciona uma vez. Se não encontrar a mensagem, veja a caixa de spam.</p>
         <h3>3. Complete seu cadastro</h3>
-        <p>No primeiro acesso, informe seu nome e os dados em que quer receber: PIX ou transferência. Você pode mudar esses dados depois em <strong>Meu Perfil</strong>.</p>
+        <p>No primeiro acesso, informe seu nome e os dados em que quer receber: PIX ou transferência. Você pode mudar esses dados depois em <strong>Meu perfil</strong>.</p>
     </section>
 
     <section id="pedir">
         <h2>Pedir um reembolso</h2>
-        <p>No menu, clique em <strong>Reembolso</strong>.</p>
+        <p>No menu, clique em <strong>Pedir reembolso</strong>.</p>
         <h3>1. Informe o centro de custo e o gestor</h3>
         <p>Digite o e-mail do gestor que vai aprovar. Não pode ser o seu.</p>
-        <figure><img src="{% static 'manual/dados.webp' %}" width="820" alt="Campos Centro de Custo e E-mail do Gestor preenchidos" loading="lazy"></figure>
+        <figure><img src="{% static 'manual/dados.webp' %}" width="820" alt="Campos Centro de custo e E-mail do gestor preenchidos" loading="lazy"></figure>
         <p class="nota">Se essa pessoa ainda não for gestora na plataforma, o financeiro recebe um aviso para confirmar. Seu pedido segue assim que ele confirmar; você não precisa enviar de novo.</p>
         <h3>2. Preencha as despesas</h3>
-        <p>Para cada despesa, informe data, tipo, código no orçamento, descrição e valor, e anexe o comprovante. Para incluir outra, clique em <strong>Adicionar Item</strong>.</p>
+        <p>Para cada despesa, informe data, tipo, código no orçamento, descrição e valor, e anexe o comprovante. Para incluir outra, clique em <strong>Adicionar outra despesa</strong>.</p>
         <figure><img src="{% static 'manual/itens.webp' %}" width="820" alt="Item de despesa preenchido, com comprovante anexado e total calculado" loading="lazy"></figure>
         <h3>3. Escolha como receber e envie</h3>
-        <p><strong>Usar dados do perfil</strong> preenche os campos com o que está no seu cadastro. Confira e clique em <strong>Enviar solicitação</strong>. Se ainda faltar algo, use <strong>Salvar rascunho</strong>.</p>
+        <p><strong>Usar dados do perfil</strong> preenche os campos com o que está no seu cadastro. Confira e clique em <strong>Enviar pedido</strong>. Se ainda faltar algo, use <strong>Salvar rascunho</strong>.</p>
         <figure><img src="{% static 'manual/pagamento.webp' %}" width="820" alt="Forma de pagamento por PIX preenchida com dados do perfil" loading="lazy"></figure>
     </section>
 
     <section id="acompanhar">
         <h2>Acompanhar, corrigir e assinar</h2>
-        <p>Em <strong>Meus Reembolsos</strong> você vê a situação de cada pedido.</p>
+        <p>Em <strong>Meus reembolsos</strong> você vê a situação de cada pedido.</p>
         <figure><img src="{% static 'manual/acompanhar.webp' %}" width="860" alt="Lista de pedidos com a situação de cada um" loading="lazy"></figure>
         <div class="tabela"><table>
             <thead><tr><th>O pedido está</th><th>O que acontece agora</th></tr></thead>
             <tbody>
-                <tr><td>Aguardando o gestor</td><td>O gestor que você indicou precisa aprovar.</td></tr>
-                <tr><td>Aguardando o gestor administrativo</td><td>O gestor aprovou. Falta o financeiro.</td></tr>
-                <tr><td>Aguardando pagamento ou pagamento agendado</td><td>Está aprovado. O financeiro vai pagar.</td></tr>
+                <tr><td>Aguarda gestor</td><td>O gestor que você indicou precisa aprovar.</td></tr>
+                <tr><td>Aguarda financeiro</td><td>O gestor aprovou. Falta o financeiro.</td></tr>
+                <tr><td>Aguarda pagamento ou Pagamento agendado</td><td>Está aprovado. O financeiro vai pagar.</td></tr>
                 <tr><td>Rejeitado</td><td>Clique em <strong>Ver</strong> para ler o motivo. Depois clique em <strong>Editar</strong>, corrija e envie de novo.</td></tr>
-                <tr><td>Pago, aguardando assinaturas</td><td>Falta assinar. Veja abaixo.</td></tr>
+                <tr><td>Aguarda assinatura</td><td>Falta assinar. Veja abaixo.</td></tr>
             </tbody>
         </table></div>
         <h3>Assinar depois do pagamento</h3>
@@ -73,7 +73,7 @@
 
     <section id="aprovar">
         <h2>Aprovar pedidos (gestor)</h2>
-        <p>Em <strong>Aprovar Reembolsos</strong> aparecem só os pedidos que indicaram você.</p>
+        <p>Em <strong>Aprovar reembolsos</strong> aparecem só os pedidos que indicaram você.</p>
         <figure><img src="{% static 'manual/aprovar.webp' %}" width="860" alt="Lista de pedidos do gestor com os botões Aprovar e Rejeitar" loading="lazy"></figure>
         <ol>
             <li>Clique em <strong>Ver</strong> e confira os valores e os comprovantes.</li>
@@ -86,10 +86,10 @@
     <section id="financeiro">
         <h2>Aprovar, pagar e cuidar dos gestores (financeiro)</h2>
         <h3>Aprovar e pagar</h3>
-        <p>Depois do gestor, o pedido aparece para você em <strong>Aprovar Reembolsos</strong>. Ao aprovar, informe a data do pagamento ou marque como pago.</p>
+        <p>Depois do gestor, o pedido aparece para você em <strong>Aprovar reembolsos</strong>. Ao aprovar, informe a data do pagamento ou marque <strong>Já foi pago</strong>.</p>
         <figure><img src="{% static 'manual/programar.webp' %}" width="640" alt="Janela para programar a data do pagamento ou marcar como pago" loading="lazy"></figure>
         <p>A plataforma registra o pagamento, mas não transfere o dinheiro. Faça o PIX ou a transferência no seu banco.</p>
-        <p>Se alguém demorar a assinar, clique em <strong>Pedir assinatura</strong> em <strong>Últimos Reembolsos</strong>. Só quem falta recebe o lembrete. Se você mudar um pedido já assinado, as assinaturas deixam de valer e são pedidas de novo.</p>
+        <p>Se alguém demorar a assinar, clique em <strong>Pedir assinatura</strong> em <strong>Últimos reembolsos</strong>. Só quem falta recebe o lembrete. Se você mudar um pedido já assinado, as assinaturas deixam de valer e são pedidas de novo.</p>
         <h3>Autorizar gestores antes do primeiro acesso</h3>
         <p>Em <strong>Gestores</strong>, cole os e-mails de quem aprova e clique em <strong>Autorizar</strong>. Quem está na lista já entra como gestor.</p>
         <h3>Confirmar quem foi indicado em um pedido</h3>

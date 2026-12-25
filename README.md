@@ -69,6 +69,7 @@ plataforma-reembolsos/
 │   ├── permissao.py            # Quem pode ver e decidir
 │   ├── situacao.py             # Situação de cada pedido
 │   ├── filtros.py              # Filtros do dashboard, das listas e da exportação
+│   ├── painel.py               # Números do dashboard, usados na tela e nas exportações
 │   ├── formulario.py           # Leitura e gravação do formulário de reembolso
 │   ├── catalogo.py             # Programas, tipos de despesa e códigos
 │   ├── empresa.py              # Nome, logo, cor e regras da empresa

@@ -11,6 +11,7 @@
     </div>
 </div>
 
+<p class="page-intro">Os pedidos que o gestor aprovou. Os que ele recusou não chegam ao financeiro e não entram na conta.</p>
 {% include "intra/_filtros.html" %}
 
 <div class="kpi-grid">
@@ -49,47 +50,47 @@
 
 <div class="charts-section">
     <section class="card">
-        <h2>Por tipo de despesa</h2>
-        {% if gastos_por_tipo %}<div class="chart-container"><canvas id="tipoDespesaChart" role="img" aria-label="Gráfico: Por tipo de despesa"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+        <h2>Por tipo de despesa{{ so_tipos }}</h2>
+        {% if tipos %}<div class="chart-container"><canvas id="tipoDespesaChart" role="img" aria-label="Gráfico: Por tipo de despesa"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
     </section>
     <section class="card">
         <h2>Por situação</h2>
         {% if total_geral_count %}<div class="chart-container"><canvas id="statusGeralChart" role="img" aria-label="Gráfico: Por situação"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
     </section>
     <section class="card largo">
-        <h2>Evolução mensal</h2>
-        {% if reembolsos_por_mes %}<div class="chart-container"><canvas id="evolucaoMensalChart" role="img" aria-label="Gráfico: Evolução mensal"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+        <h2>Evolução mensal{{ so_meses }}</h2>
+        {% if meses %}<div class="chart-container"><canvas id="evolucaoMensalChart" role="img" aria-label="Gráfico: Evolução mensal"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
     </section>
     <section class="card largo">
         <h2>Concluídos e rejeitados por área</h2>
-        {% if estatisticas_por_area %}<div class="chart-container"><canvas id="comparacaoAreasChart" role="img" aria-label="Gráfico: Concluídos e rejeitados por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+        {% if areas %}<div class="chart-container"><canvas id="comparacaoAreasChart" role="img" aria-label="Gráfico: Concluídos e rejeitados por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
     </section>
     <section class="card">
         <h2>Taxa de aprovação por área</h2>
-        {% if estatisticas_por_area %}<div class="chart-container"><canvas id="taxaAprovacaoChart" role="img" aria-label="Gráfico: Taxa de aprovação por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+        {% if areas %}<div class="chart-container"><canvas id="taxaAprovacaoChart" role="img" aria-label="Gráfico: Taxa de aprovação por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
     </section>
     <section class="card">
         <h2>Taxa de rejeição por área</h2>
-        {% if estatisticas_por_area %}<div class="chart-container"><canvas id="taxaRejeicaoChart" role="img" aria-label="Gráfico: Taxa de rejeição por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+        {% if areas %}<div class="chart-container"><canvas id="taxaRejeicaoChart" role="img" aria-label="Gráfico: Taxa de rejeição por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
     </section>
     <section class="card">
         <h2>Valor total por área</h2>
-        {% if estatisticas_por_area %}<div class="chart-container"><canvas id="valorTotalAreaChart" role="img" aria-label="Gráfico: Valor total por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+        {% if areas %}<div class="chart-container"><canvas id="valorTotalAreaChart" role="img" aria-label="Gráfico: Valor total por área"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
     </section>
     <section class="card">
-        <h2>Valor total por tipo de despesa</h2>
-        {% if gastos_por_tipo %}<div class="chart-container"><canvas id="valorTotalTipoDespesaChart" role="img" aria-label="Gráfico: Valor total por tipo de despesa"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
+        <h2>Valor total por tipo de despesa{{ so_tipos }}</h2>
+        {% if tipos %}<div class="chart-container"><canvas id="valorTotalTipoDespesaChart" role="img" aria-label="Gráfico: Valor total por tipo de despesa"></canvas></div>{% else %}<p class="vazio">Sem dados.</p>{% endif %}
     </section>
 </div>
 
 <section class="card">
     <div class="card-header"><h2>Números por área</h2><p>Da maior para a menor taxa de rejeição.</p></div>
-    {% if areas_ordenadas_taxa_rejeicao %}
+    {% if areas_por_rejeicao %}
     <div class="tabela-wrapper">
         <table class="tabela tabela-cartoes">
             <thead><tr><th>Área</th><th class="valor">Pedidos</th><th class="valor">Concluídos</th><th class="valor">Em processo</th><th class="valor">Rejeitados</th><th class="valor">Aprovação</th><th class="valor">Rejeição</th></tr></thead>
             <tbody>
-                {% for area in areas_ordenadas_taxa_rejeicao %}{% if area.count_geral > 0 %}
+                {% for area in areas_por_rejeicao %}
                 <tr>
                     <td><strong>{{ area.centro_label }}</strong></td>
                     <td data-label="Pedidos" class="valor">{{ area.count_geral }}</td>
@@ -99,7 +100,7 @@
                     <td data-label="Aprovação" class="valor">{{ area.taxa_aprovacao|porcento }}</td>
                     <td data-label="Rejeição" class="valor">{{ area.taxa_rejeicao|porcento }}</td>
                 </tr>
-                {% endif %}{% endfor %}
+                {% endfor %}
             </tbody>
         </table>
     </div>
@@ -112,14 +113,14 @@
         <form id="form-pptx" class="modal-body" data-no-loading>
             <p>Escolha os gráficos. Eles saem com os filtros que estão na tela.</p>
             <div class="escolha-graficos">
-                <label><input type="checkbox" name="chart" value="tipoDespesaChart" checked> Por tipo de despesa</label>
+                <label><input type="checkbox" name="chart" value="tipoDespesaChart" checked> Por tipo de despesa{{ so_tipos }}</label>
                 <label><input type="checkbox" name="chart" value="statusGeralChart" checked> Por situação</label>
-                <label><input type="checkbox" name="chart" value="evolucaoMensalChart" checked> Evolução mensal</label>
+                <label><input type="checkbox" name="chart" value="evolucaoMensalChart" checked> Evolução mensal{{ so_meses }}</label>
                 <label><input type="checkbox" name="chart" value="comparacaoAreasChart" checked> Concluídos e rejeitados por área</label>
                 <label><input type="checkbox" name="chart" value="taxaAprovacaoChart" checked> Taxa de aprovação por área</label>
                 <label><input type="checkbox" name="chart" value="taxaRejeicaoChart" checked> Taxa de rejeição por área</label>
                 <label><input type="checkbox" name="chart" value="valorTotalAreaChart" checked> Valor total por área</label>
-                <label><input type="checkbox" name="chart" value="valorTotalTipoDespesaChart" checked> Valor total por tipo de despesa</label>
+                <label><input type="checkbox" name="chart" value="valorTotalTipoDespesaChart" checked> Valor total por tipo de despesa{{ so_tipos }}</label>
             </div>
             <div class="form-group"><label for="titulo_capa">Título da capa</label><input type="text" id="titulo_capa" value="Dashboard de reembolsos"></div>
             <div class="form-group"><label for="subtitulo_capa">Subtítulo da capa</label><input type="text" id="subtitulo_capa"></div>

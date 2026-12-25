@@ -23,6 +23,7 @@ from intra.models import (
     Programa,
     RegraUsuario,
     SolicitacaoReembolso as S,
+    TipoDespesa,
 )
 
 CPF = "123.456.789-09"  # fictício, com dígitos que conferem
@@ -38,13 +39,13 @@ CODIGOS = [
 PEDIDOS = [
     (1, "ana", 0, "REFEICAO", 0, "Almoço com cliente", "86.40", "gestor"),
     (2, "diego", 1, "ESTACIONAMENTO", 1, "Estacionamento em visita", "32.00", "gestor"),
-    (4, "ana", 0, "LOCOMOCAO", 1, "Táxi para reunião", "58.70", "financeiro"),
-    (6, "diego", 1, "OUTROS", 2, "Material para treinamento", "143.90", "pagar"),
+    (4, "ana", 0, "LOCOMACAO", 1, "Táxi para reunião", "58.70", "financeiro"),
+    (6, "diego", 1, "OUTROS_MATERIAIS", 2, "Material para treinamento", "143.90", "pagar"),
     (9, "ana", 0, "HOSPEDAGEM", 3, "Hotel em feira do setor", "412.00", "assinar"),
     (12, "diego", 1, "PEDAGIO", 1, "Pedágio de ida e volta", "27.80", "rejeitado"),
     (35, "ana", 0, "REFEICAO", 0, "Jantar em viagem", "94.50", "concluido"),
-    (48, "diego", 2, "OUTROS", 2, "Impressão de apostilas", "210.00", "concluido"),
-    (70, "ana", 0, "LOCOMOCAO", 1, "Aplicativo de transporte", "41.30", "concluido"),
+    (48, "diego", 2, "OUTROS_MATERIAIS", 2, "Impressão de apostilas", "210.00", "concluido"),
+    (70, "ana", 0, "LOCOMACAO", 1, "Aplicativo de transporte", "41.30", "concluido"),
     (95, "diego", 1, "HOSPEDAGEM", 3, "Hotel em visita técnica", "365.00", "concluido"),
 ]
 
@@ -103,6 +104,7 @@ class Command(BaseCommand):
         return user
 
     def _criar(self, senha):
+        TipoDespesa.objects.get_or_create(codigo="HOSPEDAGEM", defaults={"nome": "Hospedagem", "ordem": 99})
         Programa.objects.all().delete()
         CentroCusto.objects.all().delete()
         for ordem, nome in enumerate(PROGRAMAS):
@@ -175,3 +177,6 @@ class Command(BaseCommand):
                 assinaturas.assinar(sol, user, doc.sha256, "192.0.2.1", "Demonstração")
             AssinaturaReembolso.objects.filter(documento=doc).update(assinado_em=data)
             S.objects.filter(pk=sol.pk).update(concluido_em=data)
+        # Estas datas nascem com o dia de hoje.
+        sol.historico.update(criado_em=data)
+        sol.documentos_assinatura.update(criado_em=data)

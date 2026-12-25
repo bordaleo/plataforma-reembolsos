@@ -39,7 +39,7 @@ from .models import (
 )
 from .pdf_reembolso import ComprovanteIndisponivel, gerar_pdf
 from .pessoas import conta_que_assina_como_gestor, nome_de
-from .textos import em_uma_linha
+from .textos import em_uma_linha, imprimivel
 
 logger = logging.getLogger(__name__)
 A = AssinaturaReembolso
@@ -64,7 +64,8 @@ def interna(sol):
 
 
 def documento_atual(sol):
-    return sol.documentos_assinatura.filter(substituido_em=None).first()
+    # Escolhe aqui, e não no banco, para aproveitar os documentos que uma lista já trouxe.
+    return next((d for d in sol.documentos_assinatura.all() if d.substituido_em is None), None)
 
 
 def signatarios(sol):
@@ -106,7 +107,9 @@ def pendentes_de(user):
     """Pedidos pagos que esperam a assinatura desta pessoa."""
     abertos = SolicitacaoReembolso.objects.filter(pago=True, concluido=False).filter(
         Q(user=user) | Q(aprovado_por_gestor=user) | Q(gestor=user)
-    )
+    ).select_related(
+        "user__perfil_solicitante", "aprovado_por_gestor__perfil_solicitante", "gestor__perfil_solicitante"
+    ).prefetch_related("documentos_assinatura__assinaturas")
     return [
         sol
         for sol in abertos
@@ -307,7 +310,7 @@ def _comprovante(sol, doc):
     titulo = ParagraphStyle("titulo", base, fontName="Helvetica-Bold", fontSize=16, leading=22)
     parte = ParagraphStyle("parte", base, fontName="Helvetica-Bold", fontSize=11, spaceBefore=14)
     codigo = ParagraphStyle("codigo", base, fontName="Courier", fontSize=9)
-    p = lambda texto, estilo=base: Paragraph(escape(texto), estilo)  # noqa: E731
+    p = lambda texto, estilo=base: Paragraph(escape(imprimivel(texto)), estilo)  # noqa: E731
     blocos = [
         p("Comprovante de assinaturas", titulo),
         Spacer(1, 4 * mm),

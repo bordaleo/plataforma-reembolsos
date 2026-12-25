@@ -43,11 +43,11 @@ from .models import (
     TentativaAcesso,
 )
 from .pessoas import EXCLUIDA, SEM_CONTA, foi_excluida, nome_de
+from .textos import FORA_DO_XML
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
-FORA_DO_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")  # a planilha não aceita
 PAGAMENTO = ("PAGAMENTO_REALIZADO", "PAGAMENTO_DESFEITO")
 PAGO = (  # está pago ou já esteve
     Q(pago=True) | Q(concluido=True)
@@ -453,10 +453,12 @@ def limpar_vencidos():
     """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados."""
     registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in REGISTROS)
     pedidos = 0
-    for sol in pedidos_vencidos():
+    for pk in list(pedidos_vencidos().values_list("pk", flat=True)):
         with transaction.atomic():
-            apagar_pedido(sol)
-        pedidos += 1
+            # Confere de novo com o pedido travado: ele pode ter sido reaberto durante a limpeza.
+            if S.objects.select_for_update().filter(pk=pk) and (sol := pedidos_vencidos().filter(pk=pk).first()):
+                apagar_pedido(sol)
+                pedidos += 1
     arquivos = _apagar_arquivos(arquivos_sem_dono())
     contas = contas_sem_registro()
     for conta in contas:

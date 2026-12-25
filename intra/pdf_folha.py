@@ -17,6 +17,7 @@ from .catalogo import FATOR_REEMBOLSO_KM
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
 from .models import CentroCusto, TipoDespesa
 from .pessoas import gestor_que_assina, nome_de
+from .textos import imprimivel
 
 LARGURA, ALTURA = A4
 MARGEM = 20 * mm
@@ -81,11 +82,16 @@ def _km_do_item(item, exige_km):
     return None
 
 
+class Papel(canvas.Canvas):
+    def drawString(self, x, y, text, *args, **kwargs):
+        super().drawString(x, y, imprimivel(text), *args, **kwargs)
+
+
 def _quebrar(c, texto, largura, fonte, tamanho):
     """Divide o texto em linhas que cabem na coluna, partindo palavras longas."""
     cabe = lambda t: c.stringWidth(t, fonte, tamanho) <= largura  # noqa: E731
     linhas, atual = [], ""
-    for palavra in texto.split():
+    for palavra in imprimivel(texto).split():
         teste = f"{atual} {palavra}" if atual else palavra
         if cabe(teste):
             atual = teste
@@ -127,7 +133,7 @@ class Folha:
         self.perfil = getattr(sol.user, "perfil_solicitante", None)
         self.nome = nome_de(sol.user) or "-"
         self.saida = BytesIO()
-        self.c = canvas.Canvas(self.saida, pagesize=A4)
+        self.c = Papel(self.saida, pagesize=A4)
         self.y = ALTURA
 
     def gerar(self):
@@ -369,7 +375,9 @@ class Folha:
         c.drawString(x, y_linha, marca)
         c.restoreState()
         c.setFont("Helvetica", 9)
-        c.drawString(x, self.y, f"Assinatura — {nome}")
+        # Nome comprido desce para a linha de baixo, sem invadir a assinatura ao lado.
+        for n, texto in enumerate(_quebrar(c, f"Assinatura — {nome}", 65 * mm, "Helvetica", 9)):
+            c.drawString(x, self.y - n * 4 * mm, texto)
 
 
 def gerar_folha(sol):

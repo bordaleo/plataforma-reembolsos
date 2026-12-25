@@ -64,7 +64,8 @@
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.body.dataset.csrf },
             body: JSON.stringify(dados),
         });
-        if (!resposta.ok) throw new Error(`Exportação: ${resposta.status}`);
+        if (resposta.redirected) throw new Error('Sua sessão terminou. Entre de novo para exportar.');
+        if (!resposta.ok) throw new Error('Não foi possível gerar o arquivo. Tente de novo.');
         const nome = /filename="?([^"]+)"?/.exec(resposta.headers.get('Content-Disposition') || '')?.[1];
         const link = document.createElement('a');
         link.href = URL.createObjectURL(await resposta.blob());
@@ -80,7 +81,7 @@
             await tarefa();
         } catch (erro) {
             console.error(erro);
-            showError('Não foi possível gerar o arquivo. Tente de novo.');
+            showError(erro.message);
         } finally {
             botao.disabled = false;
             hideLoading();
@@ -88,18 +89,9 @@
     }
 
     const campo = id => document.getElementById(id);
-    const rotulo = id => (campo(id).value ? campo(id).selectedOptions[0].text.trim() : '');
-    const dia = id => campo(id).value.split('-').reverse().join('/') || '—';
-    const periodo = () => (campo('data_inicio').value || campo('data_fim').value ? `Período: ${dia('data_inicio')} a ${dia('data_fim')}` : '');
 
-    campo('btn-abrir-pptx')?.addEventListener('click', () => {
-        const partes = [
-            periodo(),
-            rotulo('status') && `Situação: ${rotulo('status')}`,
-            rotulo('centro_custo') && `Centro de custo: ${rotulo('centro_custo')}`,
-            rotulo('tipo_despesa') && `Tipo de despesa: ${rotulo('tipo_despesa')}`,
-        ].filter(Boolean);
-        campo('subtitulo_capa').value = partes.join(' | ') || 'Todos os pedidos';
+    campo('btn-abrir-pptx').addEventListener('click', () => {
+        campo('subtitulo_capa').value = TELA.descricao;
         abrirJanela('janela-pptx');
     });
 
@@ -123,47 +115,9 @@
         });
     });
 
-    campo('btn-exportar-excel')?.addEventListener('click', e => exportar(e.currentTarget, () => {
-        const filtros = Object.fromEntries(
-            ['data_inicio', 'data_fim', 'status', 'centro_custo', 'tipo_despesa', 'id'].map(id => [id, campo(id).value])
-        );
-        return baixar(TELA.urlExportExcel, {
-            filtros,
-            filtros_label: {
-                periodo: periodo(),
-                status: rotulo('status'),
-                centro_custo: rotulo('centro_custo'),
-                tipo_despesa: rotulo('tipo_despesa'),
-                id: filtros.id,
-            },
-            kpis: {
-                total_geral_valor: TELA.totalGeralValor,
-                total_geral_count: TELA.totalGeralCount,
-                total_concluido: TELA.totalConcluido,
-                count_concluido: TELA.countConcluido,
-                total_em_processo: TELA.totalEmProcesso,
-                count_em_processo: TELA.countEmProcesso,
-                total_rejeitado: TELA.totalRejeitado,
-                count_rejeitado: TELA.countRejeitado,
-                taxa_aprovacao: TELA.taxaAprovacao,
-                taxa_rejeicao: TELA.taxaRejeicao,
-                taxa_em_processo: TELA.taxaEmProcesso,
-            },
-            insights: {
-                area_mais_concluidos: TELA.areasOrdenadasConcluidos[0] || null,
-                area_mais_rejeitados: TELA.areasOrdenadasRejeitados[0] || null,
-                area_maior_taxa_rejeicao: TELA.areasOrdenadasTaxaRejeicao[0] || null,
-            },
-            areas: TELA.estatisticasPorArea,
-            tipos: { labels: TELA.tiposLabels, valores: TELA.tiposValores },
-            meses: {
-                labels: TELA.mesesLabels,
-                concluidos: TELA.mesesConcluidos,
-                em_processo: TELA.mesesEmProcesso,
-                rejeitados: TELA.mesesRejeitados,
-            },
-        }, 'dashboard_reembolsos.xlsx');
-    }));
+    campo('btn-exportar-excel').addEventListener('click', e => exportar(e.currentTarget, () => (
+        baixar(TELA.urlExportExcel, { filtros: TELA.filtros }, 'dashboard_reembolsos.xlsx')
+    )));
 
     // Gráficos. Verde, azul e vermelho são as cores das situações no resto da plataforma.
     if (typeof Chart === 'undefined') return;
@@ -202,7 +156,7 @@
     const parte = c => porcento((c.parsed / c.dataset.data.reduce((a, b) => a + b, 0)) * 100);
 
     // Tipos de despesa do maior para o menor; do oitavo em diante, somados em "Outros".
-    const tipos = TELA.tiposLabels.map((nome, i) => ({ nome, valor: TELA.tiposValores[i] || 0 })).sort((a, b) => b.valor - a.valor);
+    const tipos = TELA.tipos.map(t => ({ nome: t.tipo, valor: t.valor })).sort((a, b) => b.valor - a.valor);
     const fatias = tipos.length > 8
         ? [...tipos.slice(0, 7), { nome: 'Outros', valor: tipos.slice(7).reduce((soma, t) => soma + t.valor, 0) }]
         : tipos;
@@ -212,21 +166,21 @@
     });
 
     desenhar('statusGeralChart', 'doughnut', ['Concluídos', 'Em processo', 'Rejeitados'], [{
-        data: [TELA.countConcluido, TELA.countEmProcesso, TELA.countRejeitado],
+        data: [TELA.numeros.count_concluido, TELA.numeros.count_em_processo, TELA.numeros.count_rejeitado],
         backgroundColor: [COR.concluido, COR.processo, COR.rejeitado],
     }], { texto: c => ` ${pedidos(c.parsed)} (${parte(c)})`, opcoes: { cutout: '62%' } });
 
     const serie = (label, data, cor) => ({ label, data, borderColor: cor, backgroundColor: cor, borderWidth: 2, tension: 0.25 });
-    desenhar('evolucaoMensalChart', 'line', TELA.mesesLabels, [
-        serie('Concluídos', TELA.mesesConcluidos, COR.concluido),
-        serie('Em processo', TELA.mesesEmProcesso, COR.processo),
-        serie('Rejeitados', TELA.mesesRejeitados, COR.rejeitado),
+    desenhar('evolucaoMensalChart', 'line', TELA.meses.map(m => m.nome), [
+        serie('Concluídos', TELA.meses.map(m => m.concluido), COR.concluido),
+        serie('Em processo', TELA.meses.map(m => m.em_processo), COR.processo),
+        serie('Rejeitados', TELA.meses.map(m => m.rejeitado), COR.rejeitado),
     ], { texto: c => ` ${c.dataset.label}: ${reais(c.parsed.y)}`, eixo: reaisCurto });
 
     const barras = (label, data, cor) => ({ label, data, backgroundColor: cor, borderRadius: 3, maxBarThickness: 26 });
-    desenhar('comparacaoAreasChart', 'bar', TELA.areasLabels.slice(0, 15), [
-        barras('Concluídos', TELA.areasConcluidos.slice(0, 15), COR.concluido),
-        barras('Rejeitados', TELA.areasRejeitados.slice(0, 15), COR.rejeitado),
+    desenhar('comparacaoAreasChart', 'bar', TELA.areas.slice(0, 15).map(a => a.centro_label), [
+        barras('Concluídos', TELA.areas.slice(0, 15).map(a => a.concluido_total), COR.concluido),
+        barras('Rejeitados', TELA.areas.slice(0, 15).map(a => a.rejeitado_total), COR.rejeitado),
     ], { texto: c => ` ${c.dataset.label}: ${reais(c.parsed.y)}`, eixo: reaisCurto });
 
     // As dez maiores áreas em cada medida, em barras deitadas para o nome caber.
@@ -236,7 +190,7 @@
             texto: c => ` ${texto(c.parsed.x)}`, eixo, opcoes: { indexAxis: 'y' },
         });
     }
-    const areas = medida => TELA.estatisticasPorArea.map(a => ({ nome: a.centro_label, valor: a[medida] }));
+    const areas = medida => TELA.areas.map(a => ({ nome: a.centro_label, valor: a[medida] }));
     dezMaiores('taxaAprovacaoChart', areas('taxa_aprovacao'), COR.concluido, porcento, porcentoInteiro);
     dezMaiores('taxaRejeicaoChart', areas('taxa_rejeicao'), COR.rejeitado, porcento, porcentoInteiro);
     dezMaiores('valorTotalAreaChart', areas('total_geral'), MARCA, reais, reaisCurto);

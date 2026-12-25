@@ -4,14 +4,16 @@ from datetime import datetime
 
 from django.db.models import Q
 
-from .catalogo import _tipos_despesa_labels, CENTROS_CUSTO
+from .catalogo import _programas_centro_custo, _tipos_despesa_labels
 from .models import ItemReembolso, SolicitacaoReembolso as S
 from .situacao import nome_da_situacao
 from .textos import numero
 
 NENHUM = Q(pk__in=[])
 # Situações que só existem dentro de "Em processo".
+AGUARDA_FINANCEIRO = "AGUARDANDO_GESTOR_ADMIN"  # não é gravada: sai das duas decisões
 STATUS_EM_PROCESSO = (
+    AGUARDA_FINANCEIRO,
     S.STATUS_AGUARDANDO_PAGAMENTO,
     S.STATUS_PAGAMENTO_AGENDADO,
     S.STATUS_PAGO_AGUARDANDO_ASSINATURAS,
@@ -31,6 +33,12 @@ def _data(texto):
         return None
 
 
+def centros_de_custo():
+    """Os programas cadastrados e os que só aparecem em pedidos antigos."""
+    nos_pedidos = S.objects.exclude(centro_custo="").order_by("centro_custo").values_list("centro_custo", flat=True)
+    return list(dict.fromkeys([*_programas_centro_custo(), *nos_pedidos.distinct()]))
+
+
 @dataclass(frozen=True)
 class Filtros:
     """O que a pessoa escolheu na tela. Valor inválido é ignorado, não dá erro."""
@@ -48,18 +56,22 @@ class Filtros:
         return cls(**{campo: str(dados.get(campo) or "").strip() for campo in cls.__dataclass_fields__})
 
     @property
-    def tem_inicio(self):
-        return _data(self.data_inicio) is not None
+    def inicio(self):
+        return _data(self.data_inicio)
+
+    @property
+    def fim(self):
+        return _data(self.data_fim)
 
     def q(self, prefixo="", campo_data="criado_em"):
         """Número, período e centro de custo. O prefixo serve para partir dos itens."""
         q = Q()
         if numero(self.id) is not None:
             q &= Q(**{f"{prefixo}pk": numero(self.id)})
-        if _data(self.data_inicio):
-            q &= Q(**{f"{prefixo}{campo_data}__date__gte": _data(self.data_inicio)})
-        if _data(self.data_fim):
-            q &= Q(**{f"{prefixo}{campo_data}__date__lte": _data(self.data_fim)})
+        if self.inicio:
+            q &= Q(**{f"{prefixo}{campo_data}__date__gte": self.inicio})
+        if self.fim:
+            q &= Q(**{f"{prefixo}{campo_data}__date__lte": self.fim})
         if self.centro_custo:
             q &= Q(**{f"{prefixo}centro_custo": self.centro_custo})
         return q
@@ -79,7 +91,7 @@ class Filtros:
             "data_inicio": lambda v: f"Desde {_data(v):%d/%m/%Y}" if _data(v) else "",
             "data_fim": lambda v: f"Até {_data(v):%d/%m/%Y}" if _data(v) else "",
             "status": lambda v: f"Situação: {NOMES_DOS_STATUS.get(v, v)}",
-            "centro_custo": lambda v: f"Centro de custo: {dict(CENTROS_CUSTO).get(v, v)}",
+            "centro_custo": lambda v: f"Centro de custo: {v}",
             "tipo_despesa": lambda v: f"Tipo de despesa: {_tipos_despesa_labels().get(v, v)}",
             "id": lambda v: f"Pedido #{v}",
         }
@@ -103,6 +115,12 @@ def q_em_processo(prefixo=""):
     return (aprovado | agendado) & ~q_concluido(prefixo)
 
 
+def q_status(status, prefixo=""):
+    if status == AGUARDA_FINANCEIRO:
+        return Q(**{f"{prefixo}status_gestor": S.STATUS_APROVADO, f"{prefixo}status_gestor_admin": S.STATUS_PENDENTE})
+    return Q(**{f"{prefixo}status": status})
+
+
 def situacoes(status="", prefixo=""):
     """As três situações do dashboard; com status escolhido, só a que ele pede."""
     todas = {
@@ -120,5 +138,5 @@ def situacoes(status="", prefixo=""):
     if not escolhida:
         return todas
     if status in STATUS_EM_PROCESSO:
-        todas["em_processo"] = Q(**{f"{prefixo}status": status}) & ~q_concluido(prefixo)
+        todas["em_processo"] &= q_status(status, prefixo)
     return {nome: q if nome == escolhida else NENHUM for nome, q in todas.items()}

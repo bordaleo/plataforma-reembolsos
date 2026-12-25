@@ -6,16 +6,6 @@ from decimal import Decimal
 from .models import CentroCusto, Programa, SolicitacaoReembolso, TipoDespesa
 
 
-# Dados mockados para o formulário de reembolso
-CENTROS_CUSTO = [
-    ("CC001", "Administrativo"),
-    ("CC002", "Comercial"),
-    ("CC003", "Marketing"),
-    ("CC004", "TI / Tecnologia"),
-    ("CC005", "Operações"),
-]
-
-
 TIPOS_DESPESA = [
     ("DESLOCAMENTO", "Deslocamento"),
     ("LOCOMACAO", "Locomoção"),

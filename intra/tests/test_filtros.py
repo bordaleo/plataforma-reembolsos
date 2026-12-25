@@ -38,12 +38,12 @@ class FiltrosTest(BaseReembolso):
         self.assertEqual(self.totais(tipo_despesa="TAXI", status="concluido"), [0, 0, 0])
 
     def test_grafico_por_mes_segue_os_filtros(self):
-        self.assertEqual(self.painel(tipo_despesa="TAXI")["tela"]["mesesEmProcesso"], [30])
-        self.assertEqual(self.painel(status="concluido")["tela"]["mesesEmProcesso"], [0])
+        self.assertEqual(self.painel(tipo_despesa="TAXI")["meses"][0]["em_processo"], 30)
+        self.assertEqual(self.painel(status="concluido")["meses"][0]["em_processo"], 0)
 
     def test_gastos_por_tipo_segue_o_status(self):
-        self.assertEqual(sum(g["valor"] for g in self.painel(status="concluido")["gastos_por_tipo"]), 10)
-        self.assertEqual(sum(g["valor"] for g in self.painel(status="em_processo")["gastos_por_tipo"]), 40)
+        self.assertEqual(sum(g["valor"] for g in self.painel(status="concluido")["tipos"]), 10)
+        self.assertEqual(sum(g["valor"] for g in self.painel(status="em_processo")["tipos"]), 40)
 
     def test_valor_invalido_e_ignorado(self):
         self.assertEqual(self.totais(data_inicio="ontem", id="abc"), [10, 40, 5])

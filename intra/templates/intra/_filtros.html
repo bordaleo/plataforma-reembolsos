@@ -25,7 +25,7 @@
                 <label for="centro_custo">Centro de custo</label>
                 <select id="centro_custo" name="centro_custo">
                     <option value="">Todos</option>
-                    {% for valor, nome in centros_custo %}<option value="{{ valor }}" {% if filtros.centro_custo == valor %}selected{% endif %}>{{ nome }}</option>{% endfor %}
+                    {% for nome in centros_custo %}<option {% if filtros.centro_custo == nome %}selected{% endif %}>{{ nome }}</option>{% endfor %}
                 </select>
             </div>
             <div class="form-group">

@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from .. import assinaturas, decisoes, empresa, situacao
 from ..comum import _is_gestor, _is_gestor_simples, _versoes_da_tela
-from ..models import SolicitacaoReembolso
+from ..models import ItemReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _consulta_docusign_sem_cache, _get_status_assinatura_docusign_parallel
 from ..textos import numero
 from .listas import _preparar
@@ -33,6 +33,8 @@ def _buscar(pedidos, busca):
         Q(user__email__icontains=busca)
         | Q(centro_custo__icontains=busca)
         | Q(cod_despesa__icontains=busca)
+        | Q(pk__in=ItemReembolso.objects.filter(cod_despesa__icontains=busca).values("solicitacao_id"))
+        | Q(user__perfil_solicitante__nome_solicitante__icontains=busca)
         | Q(user__first_name__icontains=busca)
         | Q(user__last_name__icontains=busca)
     )
@@ -98,7 +100,7 @@ def aprovar_reembolsos(request):
         sol.status_docusign_info = status_docusign_map.get(sol.pk)
         if sol.status_docusign_info:
             sol.status_docusign = sol.status_docusign_info.get("status", sol.status_docusign)
-        _preparar(sol, "aprovado_em_gestor")
+        _preparar(sol)
         _marcar_acoes(sol, como_gestor)
 
     return render(request, "intra/aprovar_reembolsos.html", {

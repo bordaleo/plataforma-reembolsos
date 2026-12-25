@@ -3,7 +3,7 @@
 {% block title %}Últimos reembolsos{% endblock %}
 {% block content %}
 <h1 class="page-title">Últimos reembolsos</h1>
-<p class="page-intro">{% if is_gestor_admin %}Todos os pedidos que já passaram pelo gestor.{% else %}Os pedidos que você já decidiu.{% endif %}</p>
+<p class="page-intro">{% if is_gestor_admin %}Os pedidos que o gestor aprovou. Os que ele recusou não chegam ao financeiro e não aparecem aqui.{% else %}Os pedidos que você já decidiu.{% endif %}</p>
 
 <nav class="abas" aria-label="Listas">
     {% for aba in abas %}<a href="{% endereco tabela_atual=aba.id status=None page=None %}"{% if aba.id == tabela_atual %} aria-current="page"{% endif %}>{{ aba.nome }} ({{ aba.total }})</a>{% endfor %}

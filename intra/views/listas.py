@@ -1,17 +1,17 @@
 """Listas de pedidos de cada papel."""
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import Case, F, Q, When
 from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils.timezone import localtime
 
 from .. import empresa, situacao
-from ..catalogo import _tipos_despesa_choices, CENTROS_CUSTO
+from ..catalogo import _tipos_despesa_choices
 from ..comum import _is_gestor, _is_gestor_simples
 from ..decisoes import processar_pagamentos_programados
 from ..filtros import (
-    Filtros, NOMES_DOS_STATUS, q_concluido, q_em_processo, q_rejeitado, STATUS_EM_PROCESSO,
+    Filtros, NOMES_DOS_STATUS, centros_de_custo, q_concluido, q_em_processo, q_rejeitado, q_status, STATUS_EM_PROCESSO,
 )
 from ..formulario import _pode_editar_solicitacao_reembolso
 from ..models import SolicitacaoReembolso
@@ -56,34 +56,32 @@ def meus_reembolsos(request):
     return render(request, "intra/meus_reembolsos.html", {"page_obj": page_obj, "pedidos": solicitacoes})
 
 
-def _preparar(sol, campo_decisao):
-    """Acrescenta ao pedido o que as tabelas mostram."""
-    def em_brasilia(data):
-        return localtime(data) if data else None
+# A data da recusa é a de quem recusou.
+REJEITADO_EM = Case(When(q_rejeitado(), then="aprovado_em_gestor_admin"), default="aprovado_em_gestor")
 
-    sol.criado_em_brasilia = em_brasilia(sol.criado_em)
-    sol.aprovado_em_brasilia = em_brasilia(getattr(sol, campo_decisao))
-    sol.concluido_em_brasilia = em_brasilia(sol.concluido_em)
+
+def _preparar(sol):
+    """Acrescenta ao pedido o que as tabelas mostram."""
+    sol.criado_em_brasilia = localtime(sol.criado_em)
     perfil = getattr(sol.user, "perfil_solicitante", None)
     sol.nome_solicitante = (perfil.nome_solicitante if perfil else "") or ""
     sol.email_solicitante = sol.user.email or sol.user.username or "—"
     sol.status_descritivo = _get_status_descritivo(sol)
 
 
-def _listar(request, pedidos_por_aba, campo_decisao):
+def _listar(request, pedidos_por_aba):
     """Tela com três listas: em processo, concluídos e rejeitados. Só a escolhida é montada.
 
-    `pedidos_por_aba` diz quais pedidos entram em cada uma; `campo_decisao` é a data em
-    que o papel desta tela decidiu.
+    `pedidos_por_aba` diz quais pedidos entram em cada uma.
     """
     filtros = Filtros.de(request.GET)
     atual = request.GET.get("tabela_atual")
     if atual not in ABAS:
         atual = "em-processo"
-    campo_data = {"em-processo": "criado_em", "rejeitados": campo_decisao, "concluidos": "concluido_em"}
+    campo_data = {"em-processo": "criado_em", "rejeitados": "rejeitado_em", "concluidos": "concluido_em"}
 
     consultas = {
-        aba: SolicitacaoReembolso.objects.filter(
+        aba: SolicitacaoReembolso.objects.annotate(rejeitado_em=REJEITADO_EM).filter(
             pedidos_por_aba[aba] & filtros.q(campo_data=campo_data[aba]) & filtros.q_tipo()
         )
         for aba in ABAS
@@ -92,11 +90,11 @@ def _listar(request, pedidos_por_aba, campo_decisao):
     if filtros.status not in ("", *STATUS_POR_ABA[atual]):
         consultas[atual] = consultas[atual].none()
     elif filtros.status and atual != "rejeitados":
-        consultas[atual] = consultas[atual].filter(status=filtros.status)
+        consultas[atual] = consultas[atual].filter(q_status(filtros.status))
 
     pagina = Paginator(
         consultas[atual].select_related("user").prefetch_related("user__perfil_solicitante").order_by(
-            f"-{campo_data[atual]}"
+            F(campo_data[atual]).desc(nulls_last=True), "-pk"
         ),
         10,
     ).get_page(request.GET.get("page"))
@@ -109,12 +107,8 @@ def _listar(request, pedidos_por_aba, campo_decisao):
             pedidos, use_cache=not _consulta_docusign_sem_cache(request)
         )
     for sol in pedidos:
-        _preparar(sol, campo_decisao)
-        sol.data_da_lista = {
-            "em-processo": sol.criado_em_brasilia,
-            "rejeitados": sol.aprovado_em_brasilia,
-            "concluidos": sol.concluido_em_brasilia,
-        }[atual]
+        _preparar(sol)
+        sol.data_da_lista = getattr(sol, campo_data[atual])
         if atual == "em-processo":
             sol.versao = versoes.get(sol.pk, "")
             sol.pode_pagar = (
@@ -142,7 +136,7 @@ def _listar(request, pedidos_por_aba, campo_decisao):
         "filtros": filtros.como_dict(),
         "active_filter_badges": filtros.etiquetas(),
         "status_choices": [(status, NOMES_DOS_STATUS[status]) for status in STATUS_POR_ABA[atual]],
-        "centros_custo": CENTROS_CUSTO,
+        "centros_custo": centros_de_custo(),
         "tipos_despesa": _tipos_despesa_choices(ativos_apenas=False),
     })
 
@@ -157,7 +151,6 @@ def ultimos_reembolsos(request):
     return _listar(
         request,
         {"em-processo": q_em_processo(), "rejeitados": q_rejeitado(), "concluidos": q_concluido()},
-        campo_decisao="aprovado_em_gestor_admin",
     )
 
 
@@ -168,7 +161,7 @@ def ultimos_reembolsos_gestor(request):
         return HttpResponse("Acesso restrito a Gestores.", status=403)
 
     meus = Q(aprovado_por_gestor=request.user)
-    rejeitado = Q(status_gestor=SolicitacaoReembolso.STATUS_REJEITADO)
+    rejeitado = Q(status_gestor=SolicitacaoReembolso.STATUS_REJEITADO) | q_rejeitado()
     return _listar(
         request,
         {
@@ -176,5 +169,4 @@ def ultimos_reembolsos_gestor(request):
             "rejeitados": meus & rejeitado,
             "concluidos": meus & q_concluido(),
         },
-        campo_decisao="aprovado_em_gestor",
     )

@@ -34,6 +34,7 @@ class EmailAuthBackend(ModelBackend):
             contada = tentativas.registrar(tentativas.SENHA, email, por_nome=not kwargs.get("email"))
             if not contada:
                 raise PermissionDenied
+            request.tentativas_a_desfazer = contada  # o painel desfaz se a senha está certa e a conta não é de lá
             # Só conta se nenhum backend aceitar: veja `_login_errado`.
             request.marca_do_par = tentativas.marca_do_par(password, email)
         # O painel já deixou duas contas com o mesmo e-mail: entra a que tiver esta senha.

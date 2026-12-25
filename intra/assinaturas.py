@@ -83,6 +83,7 @@ def signatarios(sol):
             "user_id": user.pk if user else None,
             "nome": nome_de(user) if user else nome,
             "email": user.email if user else email,
+            "entra": bool(user and user.is_active),
             "assinatura": feitas.get(papel),
         }
         for papel, user, nome, email in linhas
@@ -167,7 +168,7 @@ def avisar(sol, request):
     for parte in signatarios(sol):
         if parte["assinatura"]:
             continue
-        if not parte["user_id"] or not parte["email"]:
+        if not parte["entra"] or not parte["email"]:  # sem conta ativa, não teria como assinar
             sem_aviso.append(parte["nome"])
             continue
         try:

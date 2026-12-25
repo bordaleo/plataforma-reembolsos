@@ -9,11 +9,13 @@ from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm
 from django.contrib.auth.views import PasswordChangeView
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
+from django.db.models import Q
 from django.urls import reverse
 
 from . import consultas, gestores, privacidade, tentativas
 from .emails import _enviar_email_nova_solicitacao_gestor
 from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .pessoas import travar_contas
 
 User = get_user_model()
 APAGANDO_A_CONTA = ("auth_user_delete", "auth_user_changelist")
@@ -28,6 +30,11 @@ class EntradaAdminForm(AdminAuthenticationForm):
         if tentativas.senha_bloqueada(self.cleaned_data.get("password")):
             return ValidationError(tentativas.AVISO_REPETIDA)
         return super().get_invalid_login_error()
+
+    def confirm_login_allowed(self, user):
+        # A senha está certa. Se a conta não é do painel, a recusa não conta como tentativa errada.
+        tentativas.desfazer(getattr(self.request, "tentativas_a_desfazer", []))
+        super().confirm_login_allowed(user)
 
 
 admin.site.login_form = EntradaAdminForm
@@ -103,11 +110,16 @@ class RegraUsuarioInline(admin.TabularInline):
 
 
 def _segurar_para_apagar(quem, pks):
-    """Segura a própria conta junto com as que vão sair, sempre na mesma ordem.
+    """Segura a lista de gestores, os pedidos e as contas, nesta ordem, como as outras telas. A própria conta também.
 
     Dois administradores que apagam um ao outro não ficam se esperando: o segundo descobre que já não tem conta.
     """
-    contas = {c.pk: c for c in User.objects.select_for_update().filter(pk__in=[quem.pk, *pks]).order_by("pk")}
+    emails = [gestores.normalizar(e) for e in User.objects.filter(pk__in=pks).values_list("email", flat=True)]
+    lista = Q(email__in=emails) | Q(indicado_por__in=pks) | Q(decidido_por__in=pks)
+    list(GestorAutorizado.objects.select_for_update().filter(lista).order_by("email"))
+    ligados = Q(user__in=pks) | Q(gestor__in=pks) | Q(aprovado_por_gestor__in=pks)
+    list(SolicitacaoReembolso.objects.select_for_update().filter(ligados).order_by("pk"))
+    contas = travar_contas(quem.pk, *pks, no_key=False)
     if quem.pk not in contas:
         raise PermissionDenied("Esta conta foi excluída.")
     return contas
@@ -133,7 +145,7 @@ class UserAdminComRegras(BaseUserAdmin):
             # podem salvar a conta um do outro. Ainda espera a troca feita pelo financeiro.
             if "email" in request.POST:  # a lista de gestores e os pedidos vêm antes da conta
                 gestores.travar(obj.email, request.POST["email"], pedidos=True)
-            obj = User.objects.select_for_update(no_key=True).filter(pk=obj.pk).first()
+            obj = travar_contas(request.user.pk, obj.pk).get(obj.pk)
         return obj
 
     def save_model(self, request, obj, form, change):
@@ -146,8 +158,21 @@ class UserAdminComRegras(BaseUserAdmin):
     def delete_queryset(self, request, queryset):
         with transaction.atomic():
             pks = list(queryset.values_list("pk", flat=True))
-            _segurar_para_apagar(request.user, pks)
-            User.objects.filter(pk__in=pks).delete()
+            contas = _segurar_para_apagar(request.user, pks)
+            pagos = []
+            for conta in (contas[pk] for pk in pks if pk in contas):
+                if any(privacidade.ja_foi_pago(sol) for sol in conta.solicitacoes_reembolso.all()):
+                    pagos.append(conta.get_username())
+                else:
+                    self.delete_model(request, conta)
+        if pagos:
+            messages.warning(request, f"Têm pedido pago agora há pouco e continuam: {', '.join(pagos)}.")
+
+    def delete_model(self, request, obj):
+        """Os pedidos saem um a um, com os arquivos de cada um."""
+        for sol in obj.solicitacoes_reembolso.order_by("pk"):
+            privacidade.apagar_pedido(sol)
+        obj.delete()
 
 
 # Só registra se o User ainda estiver com o admin padrão (evita duplicar)
@@ -175,7 +200,7 @@ class RegraUsuarioAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         # Espera a troca de senha ou de e-mail que o financeiro estiver fazendo nesta conta.
-        list(User.objects.select_for_update(no_key=True).filter(pk=obj.user_id))
+        travar_contas(request.user.pk, obj.user_id)
         super().save_model(request, obj, form, change)
 
 

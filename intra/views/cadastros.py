@@ -110,7 +110,7 @@ def _opcoes_do_acesso(quem, pessoa):
 def _trocar_senha(request, user_id):
     """Devolve o formulário se houver erro, ou None quando já respondeu com um aviso."""
     with transaction.atomic():
-        pessoa, _ = cadastro.travar(user_id)
+        pessoa, _ = cadastro.travar(user_id, request.user)
         if not _ainda_financeiro(request):
             return None
         if pessoa and pessoa.pk == request.user.pk:
@@ -140,7 +140,7 @@ def _editar_acesso(request, user_id):
     with transaction.atomic():
         if gestores.normalizar(request.POST.get("email")) != gestores.normalizar(antes):
             gestores.travar(antes, request.POST.get("email"), pedidos=True)
-        pessoa, perfil = cadastro.travar(user_id)
+        pessoa, perfil = cadastro.travar(user_id, request.user)
         if not _ainda_financeiro(request):
             return None
         if not pessoa:
@@ -167,7 +167,7 @@ def _editar_acesso(request, user_id):
 def _editar_pagamento(request, user_id):
     """PIX ou conta. O valor não vai para o registro nem para o e-mail. Devolve o mesmo que `_trocar_senha`."""
     with transaction.atomic():
-        pessoa, perfil = cadastro.travar(user_id)
+        pessoa, perfil = cadastro.travar(user_id, request.user)
         if not _ainda_financeiro(request):
             return None
         if not pessoa:

@@ -33,6 +33,15 @@ def conta_do_email(email):
     return get_user_model().objects.filter(email__iexact=email, is_active=True).order_by("pk").first()
 
 
+def travar_contas(*pks, no_key=True):
+    """As contas, por número, seguras até o fim da transação e sempre na mesma ordem.
+
+    Quem muda ou apaga a conta de outro segura também a própria, porque o registro do que fez aponta para ela.
+    """
+    contas = get_user_model().objects.select_for_update(no_key=no_key).filter(pk__in=pks).order_by("pk")
+    return {conta.pk: conta for conta in contas}
+
+
 def segurar(user, email=""):
     """Segura até o fim da transação a conta de quem age e a do e-mail indicado. Devolve se quem age segue ativo.
 

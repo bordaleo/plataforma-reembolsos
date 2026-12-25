@@ -94,6 +94,7 @@ class LimitePorContaTest(BaseReembolso):
     def test_senha_certa_na_porta_errada_nao_conta(self):
         for _ in range(12):
             self.painel(self.dono.email, SENHA)  # não é do painel
+            self.painel(self.dono.username, SENHA)
         self.assertEqual(self.login(self.dono.email, SENHA).status_code, 302)
 
     def test_todas_as_grafias_somam_dez(self):

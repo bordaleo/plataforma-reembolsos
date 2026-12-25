@@ -1,5 +1,6 @@
 """Entrar, criar conta, gravar o cadastro e o que o painel permite."""
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
@@ -388,9 +389,9 @@ class PagamentoDoCadastroTest(BaseReembolso):
     def test_quem_perdeu_o_papel_esperando_nao_grava(self):
         travar = cadastro.travar
 
-        def no_meio(pk):
+        def no_meio(*pks):
             RegraUsuario.objects.filter(user=self.financeiro).delete()
-            return travar(pk)
+            return travar(*pks)
 
         with mock.patch.object(cadastro, "travar", no_meio):
             self.mandar(self.dono)
@@ -433,9 +434,9 @@ class PagamentoDoCadastroTest(BaseReembolso):
                     self.aprovada(user=pessoa, pago=True, concluido=True, concluido_em=timezone.now())
                 self.entrar(pessoa)
 
-                def no_meio(pk):
-                    privacidade.excluir(User.objects.get(pk=pk), self.financeiro)
-                    return travar(pk)
+                def no_meio(*pks):
+                    privacidade.excluir(User.objects.get(pk=pks[0]), self.financeiro)
+                    return travar(*pks)
 
                 with self.subTest(url, paga=paga), mock.patch.object(cadastro, "travar", no_meio):
                     r = self.client.post(url, dados, follow=True)
@@ -638,18 +639,20 @@ class AoMesmoTempoTest(TransactionTestCase):
 
     def test_duas_pessoas_do_financeiro_mudam_o_cadastro_uma_da_outra(self):
         duas = [self.pessoa(nome, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO) for nome in ("fin", "fin2")]
-        porta, salvar = threading.Barrier(2, timeout=10), cadastro.salvar_pagamento
+        porta, travar = threading.Barrier(2, timeout=10), cadastro.travar
 
-        def as_duas_com_a_conta_travada(*args):
+        def ao_mesmo_tempo(*pks):
             porta.wait()
-            return salvar(*args)
+            achadas = travar(*pks)
+            time.sleep(0.5)  # com as contas seguras, a outra já chegou
+            return achadas
 
         def mudar(quem, pessoa):
             cliente = Client(raise_request_exception=False)
             cliente.force_login(quem)
             return lambda: cliente.post(reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]), PIX)
 
-        with mock.patch.object(cadastro, "salvar_pagamento", as_duas_com_a_conta_travada):
+        with mock.patch.object(cadastro, "travar", ao_mesmo_tempo):
             respostas = self.juntos(mudar(*duas), mudar(*duas[::-1]))
         self.assertEqual((respostas, MudancaAcesso.objects.count()), ([302, 302], 2))
 

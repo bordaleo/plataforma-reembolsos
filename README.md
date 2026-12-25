@@ -109,7 +109,7 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 
 O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Nas contas de administradores e de outras pessoas do financeiro, não: a própria pessoa troca a senha em Meu perfil, e o administrador troca a senha ou o e-mail no painel (`/admin/`).
 
-Cada troca feita pelo financeiro na conta de outra pessoa fica registrada (quem, de quem e quando, sem a senha), e a dona da conta recebe um e-mail. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
+Cada troca feita pelo financeiro na conta de outra pessoa fica registrada (quem, de quem e quando, sem a senha), e a plataforma avisa a dona da conta por e-mail. Se o e-mail não sair, a tela diz ao financeiro para contar à pessoa. Na demonstração, o aviso não é enviado. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
 
 ### Dados pessoais (LGPD)
 
@@ -210,6 +210,8 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
    4. Só então volte a abrir o sistema. Depois do passo 2, a versão nova também dá erro ao salvar.
 
    Se o passo 2 parar com `value too long`, alguém salvou um pedido durante o comando, e repetir não resolve. Com o sistema fora do ar, rode `python manage.py migrate intra 0036` e depois, de novo, `python manage.py migrate intra 0034`.
+
+Para voltar só à versão anterior ao registro de trocas de senha e e-mail, rode antes `python manage.py migrate intra 0036`: isso apaga esse registro. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
 
 ### Manual e política em PDF
 

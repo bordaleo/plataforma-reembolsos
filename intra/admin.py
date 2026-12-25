@@ -42,7 +42,9 @@ class UserAdminComRegras(BaseUserAdmin):
     def get_object(self, request, object_id, from_field=None):
         obj = super().get_object(request, object_id, from_field)
         if obj and request.method == "POST" and connection.in_atomic_block:
-            obj = User.objects.select_for_update().filter(pk=obj.pk).first()
+            # no_key: o registro de ações aponta para a conta de quem salva, e dois administradores
+            # podem salvar a conta um do outro. Ainda espera a troca feita pelo financeiro.
+            obj = User.objects.select_for_update(no_key=True).filter(pk=obj.pk).first()
         return obj
 
     def delete_queryset(self, request, queryset):

@@ -50,9 +50,9 @@ from ..textos import numero
 SEM_LUGAR_PARA_ARQUIVOS = "Não foi possível guardar os comprovantes agora. Tente de novo em alguns minutos."
 
 
-def _ler_formulario(request, rascunho=False):
-    """Centro de custo, itens, valor total e dados de pagamento enviados."""
-    itens, valor_total = _parse_itens_reembolso_post(request, rascunho=rascunho)
+def _ler_formulario(request, rascunho=False, sol=None):
+    """Centro de custo, itens, valor total e dados de pagamento enviados. `sol` é o pedido que a tela editava."""
+    itens, valor_total = _parse_itens_reembolso_post(request, rascunho=rascunho, sol=sol)
     return (
         request.POST.get("centro_custo", "").strip(),
         itens,
@@ -143,9 +143,10 @@ def reembolso_admin_editar(request, pk):
         try:
             return _salvar_edicao(request, pk, next_url)
         except ComprovanteNaoGuardado:
-            centro_custo, itens, _, dados_pagamento = _ler_formulario(request)
+            sol = SolicitacaoReembolso.objects.get(pk=pk)
+            centro_custo, itens, _, dados_pagamento = _ler_formulario(request, sol=sol)
             return _mostrar_edicao(
-                request, SolicitacaoReembolso.objects.get(pk=pk), next_url, request.POST.get("versao", ""),
+                request, sol, next_url, request.POST.get("versao", ""),
                 [SEM_LUGAR_PARA_ARQUIVOS], centro_custo, itens, dados_pagamento,
             )
 
@@ -211,7 +212,7 @@ def _mudar_situacao(sol, alvo, usuario, motivo, data):
 
 def _salvar_edicao(request, pk, next_url):
     """Relê o pedido com trava, confere se a tela ainda vale e grava tudo junto."""
-    centro_custo, itens, _, dados_pagamento = _ler_formulario(request)
+    centro_custo, itens, _, dados_pagamento = _ler_formulario(request, sol=SolicitacaoReembolso(pk=pk))
     nome_gestor = dados_pagamento["nome_gestor"]
     motivo, data = request.POST.get("motivo_rejeicao", "").strip()[:500], _data_do_pagamento(request)
     alvo = (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
@@ -443,8 +444,10 @@ def _tela_velha(request, sol, *lidos):
 
 
 def _salvar_rascunho(request, sol):
-    centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, rascunho=True)
-    centro_custo = centro_custo[:MAIOR_CENTRO_DE_CUSTO]
+    centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, rascunho=True, sol=sol)
+    # Cortado, o nome passaria no envio sem ser o de nenhum centro de custo.
+    centro_longo = len(centro_custo) > MAIOR_CENTRO_DE_CUSTO
+    centro_custo = "" if centro_longo else centro_custo
     erros = _erros_dos_valores(itens)
     if valor_total > MAIOR_VALOR:
         valor_total = ZERO  # não cabe no banco; a conta é refeita no envio
@@ -484,6 +487,8 @@ def _salvar_rascunho(request, sol):
             )
     for erro in erros:
         messages.warning(request, f"{erro} No rascunho ficou zero.")
+    if centro_longo:
+        messages.warning(request, f"O nome do centro de custo passa de {MAIOR_CENTRO_DE_CUSTO} letras. No rascunho ficou vazio.")
     for erro in recusados.values():
         messages.warning(request, f"{erro} No rascunho ficou vazio.")
     for erro in sem_comprovante.values():
@@ -497,7 +502,7 @@ def _salvar_rascunho(request, sol):
 
 def _enviar_pedido(request, editado):
     """Envia um pedido novo, um rascunho ou um pedido rejeitado que foi corrigido."""
-    centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request)
+    centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, sol=editado)
     with transaction.atomic():
         gestores.travar(dados_pagamento["nome_gestor"])
         if editado:
@@ -577,9 +582,11 @@ def _enviar_pedido(request, editado):
 @login_required
 def reembolso(request):
     """Formulário de reembolso: pedido novo, rascunho ou pedido rejeitado."""
-    editado = None
+    editado, versao = None, ""
     editar_id = request.GET.get("editar", "").strip() or request.POST.get("editar_id", "").strip()
     if editar_id:
+        # A versão vem antes dos dados: se o pedido mudar no meio, a tela já nasce velha e não salva.
+        versao = situacao.versoes([numero(editar_id)]).get(numero(editar_id), "")
         editado = SolicitacaoReembolso.objects.filter(
             pk=numero(editar_id), user=request.user
         ).first()
@@ -597,7 +604,7 @@ def reembolso(request):
         try:
             return gravar(request, editado)
         except ComprovanteNaoGuardado:
-            centro_custo, itens, _, dados_pagamento = _ler_formulario(request, rascunho=True)
+            centro_custo, itens, _, dados_pagamento = _ler_formulario(request, rascunho=True, sol=editado)
             return _mostrar_erros(
                 request, [SEM_LUGAR_PARA_ARQUIVOS], centro_custo, itens, dados_pagamento,
                 solicitacao_editar=editado, versao=request.POST.get("versao", ""),
@@ -608,5 +615,5 @@ def reembolso(request):
         request,
         solicitacao_editar=editado,
         eh_rascunho=bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO,
-        versao=situacao.versao(editado.pk) if editado else "",
+        versao=versao,
     ))

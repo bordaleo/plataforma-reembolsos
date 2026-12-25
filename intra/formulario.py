@@ -31,6 +31,7 @@ MAIOR_CENTRO_DE_CUSTO = SolicitacaoReembolso._meta.get_field("centro_custo").max
 MAIOR_TEXTO = {
     campo: ItemReembolso._meta.get_field(campo).max_length for campo in ("tipo_despesa", "cod_despesa", "descricao")
 }
+NOME_DO_TEXTO = {"tipo_despesa": "tipo de despesa", "cod_despesa": "código no orçamento", "descricao": "descrição"}
 
 
 class ComprovanteNaoGuardado(Exception):
@@ -84,11 +85,11 @@ def _ler_valor_e_km(request, idx, tipo, rascunho):
     return _duas_casas(km * FATOR_REEMBOLSO_KM), km
 
 
-def _parse_item_reembolso_post(request, idx, numero, rascunho=False):
-    """O item como foi enviado, com o `erro` de tipo, valor ou km. None se a linha está vazia."""
+def _parse_item_reembolso_post(request, idx, numero, rascunho=False, tem_comprovante=False):
+    """O item como foi enviado, com o `erro` de tipo, valor ou km. None se a linha está vazia e sem comprovante."""
     campos = ("tipo_despesa", "cod_despesa", "descricao", "data_despesa", "valor", "km")
     textos = {campo: request.POST.get(f"{campo}_{idx}", "").strip() for campo in campos}
-    if not any(textos.values()) and f"anexo_{idx}" not in request.FILES:
+    if not any(textos.values()) and f"anexo_{idx}" not in request.FILES and not tem_comprovante:
         return None
 
     tipo, cod_despesa = textos["tipo_despesa"], textos["cod_despesa"]
@@ -106,8 +107,7 @@ def _parse_item_reembolso_post(request, idx, numero, rascunho=False):
         if not tipo and not rascunho:
             raise ValueError("escolha o tipo de despesa.")
         if longos and not rascunho:
-            campo = ItemReembolso._meta.get_field(longos[0])
-            raise ValueError(f"{campo.verbose_name}: use até {campo.max_length} caracteres.")
+            raise ValueError(f"{NOME_DO_TEXTO[longos[0]]}: use até {MAIOR_TEXTO[longos[0]]} caracteres.")
         if textos["data"] and not data_despesa and not rascunho:
             raise ValueError("a data da despesa não existe.")
         valor, km = _ler_valor_e_km(request, idx, tipo, rascunho)
@@ -124,9 +124,10 @@ def _parse_item_reembolso_post(request, idx, numero, rascunho=False):
     }
 
 
-def _parse_itens_reembolso_post(request, rascunho=False):
+def _parse_itens_reembolso_post(request, rascunho=False, sol=None):
+    guardados = _anexos_atuais(sol, request) if sol else {}
     linhas = [
-        _parse_item_reembolso_post(request, idx, numero, rascunho=rascunho)
+        _parse_item_reembolso_post(request, idx, numero, rascunho, tem_comprovante=int(idx) in guardados)
         for numero, idx in enumerate(_coletar_indices_itens_post(request), 1)
     ]
     itens_dados = [item for item in linhas if item]
@@ -193,8 +194,12 @@ def _erros_dos_valores(itens):
 
 
 def _erros_das_datas(itens, sol=None):
-    """Só das datas novas: um pedido antigo com data estranha continua podendo ser corrigido."""
-    guardadas = {i.data_despesa for i in sol.itens.all()} if sol else set()
+    """Só das datas novas: um pedido antigo com data estranha continua podendo ser corrigido.
+
+    O rascunho aceita qualquer data, e por isso a dele é conferida no envio.
+    """
+    enviado = sol and sol.status != SolicitacaoReembolso.STATUS_RASCUNHO
+    guardadas = {i.data_despesa for i in sol.itens.all()} if enviado else set()
     # A tela usa o dia do computador da pessoa, que pode estar um à frente do servidor.
     ultima = timezone.localdate() + timedelta(days=1)
     return [
@@ -409,6 +414,7 @@ def _dados_da_solicitacao(sol):
         "pk": sol.pk,
         **_textos(lambda campo: getattr(sol, campo), ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO]),
         "transf_carteira_digital": sol.transf_conta_numero or "",
+        "proximo_item": sol.itens.count(),
         "itens": [
             {
                 "indice": indice,
@@ -433,7 +439,8 @@ def _dados_digitados(request, sol, dados_post, itens):
     for item in itens:
         indice = int(item["idx"])
         anexo = guardados.get(indice, {})
-        retirou = bool({f"anexo_{indice}", f"remover_anexo_{indice}"} & {*request.FILES, *request.POST})
+        # O navegador manda anexo_N vazio quando ninguém escolheu arquivo: só conta o que veio em FILES.
+        retirou = f"anexo_{indice}" in request.FILES or f"remover_anexo_{indice}" in request.POST
         removido = bool(anexo.get("anexo_url")) and retirou
         anexo = {} if removido else anexo
         linhas.append({
@@ -448,6 +455,8 @@ def _dados_digitados(request, sol, dados_post, itens):
         })
     return {
         "pk": sol.pk if sol else None,
+        # Um item novo com o número de um guardado ficaria com o comprovante dele.
+        "proximo_item": len(guardados),
         **_textos(dados_post.get, ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO]),
         "itens": linhas,
     }

@@ -1152,7 +1152,7 @@
         }
 
         // Preencher itens
-        if (sol.itens && sol.itens.length > 0) {
+        if (sol.itens && (sol.itens.length > 0 || sol.proximo_item)) {
             var container = document.getElementById('linhas-container');
             if (container) {
                 // Limpar todas as linhas existentes
@@ -1163,6 +1163,9 @@
                     novaLinha();
                     preencherLinha(container.lastElementChild, item, item.indice);
                 });
+                // E item novo não pode repetir o número de um guardado: ficaria com o comprovante dele.
+                count = Math.max(count, sol.proximo_item);
+                if (!sol.itens.length) novaLinha();
 
                 // Atualizar total após um pequeno delay para garantir que os valores foram preenchidos
                 setTimeout(function() {
@@ -1372,7 +1375,7 @@
         // Enter acionaria o primeiro botão, que salva o rascunho e sai da tela no meio do preenchimento.
         if (document.getElementById('btn-salvar-rascunho')) {
             form.addEventListener('keydown', function(e) {
-                if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+                if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'file') e.preventDefault();
             });
         }
 

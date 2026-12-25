@@ -70,6 +70,22 @@ class TelaVelhaTest(ComRascunho):
         self.assertContains(self.client.get(f"/reembolso/?editar={self.sol.pk}"), f'name="versao" value="{versao}"')
         self.assertContains(self.enviar("enviar", descricao_0=""), f'name="versao" value="{versao}"')
 
+    def test_pedido_que_nao_existe_volta_para_a_lista(self):
+        for pk in ("999999", "x"):
+            self.assertRedirects(self.client.get(f"/reembolso/?editar={pk}"), "/meus-reembolsos/")
+
+    def test_a_versao_da_tela_e_lida_antes_dos_dados(self):
+        ler, antes = situacao.versoes, situacao.versao(self.sol.pk)
+
+        def mudar_logo_depois(pks):
+            lidas = ler(pks)
+            S.objects.filter(pk=self.sol.pk).update(centro_custo="Outro")
+            return lidas
+
+        with patch.object(situacao, "versoes", side_effect=mudar_logo_depois):
+            tela = self.client.get(f"/reembolso/?editar={self.sol.pk}").context
+        self.assertEqual((tela["versao"], tela["tela"]["solicitacao"]["centro_custo"]), (antes, "Outro"))
+
     def test_tela_sem_versao_mostra_o_que_refazer_e_nao_grava_por_cima(self):
         for acao in ("rascunho", "enviar"):
             with self.subTest(acao):
@@ -95,6 +111,29 @@ class ComprovanteRetiradoTest(ComRascunho):
     def test_trocado_e_recusado_tambem_nao_volta_ao_antigo(self):
         item = self.enviar("enviar", descricao_0="", anexo_1=arquivo()).context["tela"]["solicitacao"]["itens"][1]
         self.assertEqual((item["anexo_url"], item["anexo_removido"]), (None, True))
+
+    def test_campo_de_arquivo_vazio_nao_retira_o_comprovante(self):
+        """O navegador manda o campo mesmo quando ninguém escolheu arquivo."""
+        dados = self.enviar("enviar", descricao_0="", anexo_1="").context["tela"]["solicitacao"]
+        self.assertTrue(dados["itens"][1]["anexo_url"])
+        self.assertFalse(dados["itens"][1]["anexo_removido"])
+        self.enviar(anexo_1="")
+        self.assertEqual(self.itens(), [("recibo", False), ("almoço", True)])
+
+    def test_item_novo_nao_recebe_o_numero_de_um_guardado(self):
+        recusado = self.enviar("enviar", tirar=["_1"], descricao_0="").context["tela"]["solicitacao"]
+        self.assertEqual((len(recusado["itens"]), recusado["proximo_item"]), (1, 2))
+        aberto = self.client.get(f"/reembolso/?editar={self.sol.pk}").context["tela"]["solicitacao"]
+        self.assertEqual(aberto["proximo_item"], 2)
+
+    def test_despesa_so_com_o_comprovante_continua_no_rascunho(self):
+        so_arquivo = {f"{campo}_1": "" for campo in ("tipo_despesa", "cod_despesa", "data_despesa", "descricao", "valor")}
+        for _ in range(2):
+            self.enviar(**so_arquivo)
+            self.assertEqual(self.itens(), [("recibo", False), ("", True)])
+        self.assertIn("escolha o tipo", self.avisos(self.enviar("enviar", **so_arquivo)))
+        self.enviar(**so_arquivo, remover_anexo_1="1")
+        self.assertEqual(self.itens(), [("recibo", False)])
 
     def test_escolher_outro_depois_de_retirar_guarda_o_novo(self):
         self.enviar(remover_anexo_1="1", anexo_1=arquivo())
@@ -158,9 +197,9 @@ class ItemConferidoTest(ComRascunho):
         self.enviar(descricao_0="a\x00b" + "x" * 400, cod_despesa_0="9" * 60, centro_custo="C\x00" + "c" * 60)
         item = self.sol.itens.first()
         self.assertEqual((item.descricao[:2], len(item.descricao), len(item.cod_despesa)), ("ab", 300, 50))
-        self.assertEqual(len(self.sol.centro_custo), 50)
+        self.assertEqual(self.sol.centro_custo, "")
         for campos, aviso in (
-            ({"descricao_0": "x" * 301}, "use até 300"), ({"cod_despesa_0": "9" * 51}, "use até 50"),
+            ({"descricao_0": "x" * 301}, "descrição: use até 300"), ({"cod_despesa_0": "9" * 51}, "use até 50"),
             ({"centro_custo": "c" * 51}, "passa de 50 letras"),
             ({"cod_despesa_0": "Outro", "cod_despesa_outro_0": "9" * 51}, "use até 50"),
         ):
@@ -174,7 +213,12 @@ class ItemConferidoTest(ComRascunho):
                 self.assertIn("data da despesa", self.avisos(self.enviar("enviar", data_despesa_0=data)))
         self.assertIn("com sucesso", self.avisos(self.enviar("enviar", data_despesa_0=hoje.isoformat())))
 
+    def test_data_estranha_do_rascunho_e_conferida_no_envio(self):
+        self.enviar(data_despesa_0="1998-01-10")
+        self.assertIn("data da despesa", self.avisos(self.enviar("enviar", data_despesa_0="1998-01-10")))
+
     def test_data_estranha_ja_guardada_nao_trava_a_correcao(self):
+        S.objects.filter(pk=self.sol.pk).update(status=S.STATUS_PENDENTE, status_gestor=S.STATUS_REJEITADO)
         self.sol.itens.filter(descricao="recibo").update(data_despesa="1998-01-10")
         self.assertIn("com sucesso", self.avisos(self.enviar("enviar", data_despesa_0="1998-01-10")))
 

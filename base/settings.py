@@ -11,7 +11,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import os
 
 import dj_database_url
@@ -26,25 +26,53 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "django-insecure-local-development-key")
+SECRET_KEY_DE_TESTE = "django-insecure-local-development-key"  # está no código: não protege nada
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", SECRET_KEY_DE_TESTE)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get("DJANGO_DEBUG", "True").lower() == "true"
+# Sem a variável, vale como publicado: um servidor mal configurado não sobe com chaves conhecidas.
+DEBUG = os.environ.get("DJANGO_DEBUG", "").strip().lower() == "true"
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 if not DEBUG:
     if not os.environ.get("DJANGO_SECRET_KEY"):
-        raise ImproperlyConfigured("Defina DJANGO_SECRET_KEY para publicar.")
+        raise ImproperlyConfigured(
+            "Defina DJANGO_SECRET_KEY para publicar. No seu computador, defina DJANGO_DEBUG=True."
+        )
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
 # Demonstração: dados fictícios, sem cadastro e sem envio de e-mail.
 DEMO = os.environ.get("DEMO", "").lower() == "true"
 
-# Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
+# Chaves que cifram CPF, PIX, agência e conta (`intra/protecao.py`), separadas por vírgula.
+# A primeira cifra e todas decifram. "SECRETAS" no nome faz o Django esconder o valor nas telas de erro.
+DADOS_CHAVES_SECRETAS = [c.strip() for c in os.environ.get("DADOS_CHAVE", "").split(",") if c.strip()]
+TEM_DADOS_CHAVE = bool(DADOS_CHAVES_SECRETAS)
+if TEM_DADOS_CHAVE and len(DADOS_CHAVES_SECRETAS[0]) < 32:
+    raise ImproperlyConfigured("A primeira chave de DADOS_CHAVE precisa ter pelo menos 32 caracteres.")
+if not DADOS_CHAVES_SECRETAS or DADOS_CHAVES_SECRETAS[0] == SECRET_KEY_DE_TESTE:
+    # A chave padrão está no código. Só serve para dados de teste, num banco desta máquina.
+    # "?hostaddr=" vale mais que o endereço: pode ser outra máquina.
+    endereco = urlsplit(DATABASE_URL)
+    banco_local = not DATABASE_URL or DATABASE_URL.startswith("sqlite") or (
+        endereco.hostname in ("localhost", "127.0.0.1", "::1")
+        and set(parse_qs(endereco.query).get("hostaddr", [])) <= {"127.0.0.1", "::1"}
+    )
+    if not ((DEBUG or DEMO) and banco_local):
+        raise ImproperlyConfigured(
+            "Defina DADOS_CHAVE para publicar. Para gerar: "
+            'python -c "import secrets; print(secrets.token_urlsafe(48))". '
+            "Guarde uma cópia fora do servidor: sem ela, CPF, PIX e contas não voltam. Se este "
+            "banco já foi usado sem ela, ponha no fim da lista o valor que SECRET_KEY tinha."
+        )
+    DADOS_CHAVES_SECRETAS = DADOS_CHAVES_SECRETAS or [SECRET_KEY]
+
 # Quem responde por dados pessoais (e-mail ou telefone) e por quantos anos os pedidos pagos
 # ficam guardados. O prazo é decisão da empresa; depois dele, `limpar_dados` pode apagar.
 PRIVACIDADE_CONTATO = os.environ.get("PRIVACIDADE_CONTATO", "").strip()
 PRAZO_GUARDA_ANOS = int(os.environ.get("PRAZO_GUARDA_ANOS") or 5)
 
+# Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"
 
 
@@ -131,7 +159,6 @@ DATABASES = {
         "NAME": BASE_DIR / "db.sqlite3",
     }
 }
-DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 if DATABASE_URL:
     DATABASES["default"] = dj_database_url.parse(DATABASE_URL)
 

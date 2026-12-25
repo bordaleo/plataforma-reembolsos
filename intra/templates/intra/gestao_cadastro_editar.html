@@ -57,6 +57,28 @@
         <p>A cópia traz o cadastro, os pedidos e os comprovantes desta pessoa.</p>
         <button class="btn">Baixar cópia dos dados</button>
     </form>
+    <div class="detalhe-parte">
+        <h3>Quem consultou</h3>
+        <p>Quando outra pessoa abriu, na plataforma, o CPF, o PIX ou a conta desta pessoa.</p>
+        {% if consultas %}
+        <div class="tabela-wrapper">
+            <table class="tabela tabela-cartoes">
+                <thead><tr><th>Quem</th><th>Onde</th><th>Pedido</th><th>Data</th></tr></thead>
+                <tbody>
+                    {% for c in consultas %}
+                    <tr>
+                        <td><strong>{{ c.nome }}</strong></td>
+                        <td data-label="Onde">{{ c.onde }}</td>
+                        <td data-label="Pedido">{% if c.pedido %}#{{ c.pedido }}{% else %}—{% endif %}</td>
+                        <td data-label="Data">{{ c.quando|date:"d/m/Y H:i" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if total_consultas > consultas|length %}<p>Estas são as {{ consultas|length }} mais recentes. <a href="?consultas=todas#dados-pessoais">Ver todas ({{ total_consultas }})</a></p>{% endif %}
+        {% else %}<p class="texto-suave">Ninguém.</p>{% endif %}
+    </div>
     {% if exclusao %}
     <div class="detalhe-parte">
         <h3>Não excluir agora</h3>

@@ -8,10 +8,10 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from .. import privacidade
+from .. import consultas, privacidade
 from ..comum import _is_gestor
 from ..emails import avisar_exclusao_pedida, avisar_exclusao_respondida
-from ..models import PedidoExclusao, SolicitacaoReembolso
+from ..models import ConsultaDados, PedidoExclusao, SolicitacaoReembolso
 from ..tentativas import erro_na_senha
 
 User = get_user_model()
@@ -82,7 +82,9 @@ def cadastro_dados(request, user_id):
         return redirect("intra:gestao_cadastros")
     acao, volta = request.POST.get("acao"), reverse("intra:gestao_cadastro_editar", args=[user_id])
     if acao == "baixar":
-        return _baixar(pessoa)
+        resposta = _baixar(pessoa)
+        consultas.registrar(request.user, pessoa, ConsultaDados.COPIA)
+        return resposta
     if acao == "recusar":
         motivo = request.POST.get("motivo", "").strip()[:500]
         if not motivo:

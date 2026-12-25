@@ -26,6 +26,15 @@ def _validar_documento_por_tipo(valor, tipo_pessoa):
     return valor
 
 
+def _validar_carteira_digital(chave):
+    """A chave vai para `conta_numero`, que é cifrado: o banco não confere o texto."""
+    if "\x00" in chave:
+        raise forms.ValidationError("Chave da carteira digital: há um caractere inválido. Digite de novo.")
+    maximo = PerfilSolicitante._meta.get_field("conta_numero").max_length
+    if len(chave) > maximo:
+        raise forms.ValidationError(f"Chave da carteira digital: use até {maximo} caracteres.")
+
+
 class LoginForm(forms.Form):
     email = forms.EmailField(
         label="E-mail",
@@ -290,6 +299,8 @@ class CompletarCadastroForm(forms.ModelForm):
             cleaned_data["banco_pix"] = ""
             cleaned_data["chave_pix"] = ""
             cleaned_data["cpf_pix"] = ""
+            if cleaned_data["banco"] == "Carteira Digital":
+                _validar_carteira_digital(self.data.get("carteira_digital", "").strip())
         
         return cleaned_data
 
@@ -560,6 +571,8 @@ class EditarPagamentoForm(forms.ModelForm):
             cleaned_data["banco_pix"] = ""
             cleaned_data["chave_pix"] = ""
             cleaned_data["cpf_pix"] = ""
+            if cleaned_data["banco"] == "Carteira Digital":
+                _validar_carteira_digital(self.data.get("carteira_digital", "").strip())
 
         return cleaned_data
 

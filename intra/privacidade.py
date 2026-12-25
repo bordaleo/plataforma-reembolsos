@@ -5,9 +5,12 @@ O que se apaga e o que fica:
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
 - Pedidos pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
   empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
+- Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando, ou
+  antes, junto com a conta, quando não resta pedido ligado à pessoa excluída.
 """
 import logging
 import os
+import re
 import tempfile
 import zipfile
 from datetime import timedelta
@@ -26,6 +29,7 @@ from openpyxl.styles import Font
 from . import gestores
 from .models import (
     AssinaturaReembolso,
+    ConsultaDados,
     DocumentoAssinatura,
     GestorAutorizado,
     HistoricoReembolso,
@@ -42,6 +46,7 @@ logger = logging.getLogger(__name__)
 User = get_user_model()
 
 SEM_CONTA = "excluido-"
+FORA_DO_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")  # a planilha não aceita
 PAGO = Q(pago=True) | Q(concluido=True)
 ENCERRADO = Q(concluido=True) | Q(status__in=[S.STATUS_RASCUNHO, S.STATUS_REJEITADO], pago=False)
 
@@ -76,7 +81,7 @@ def _aba(livro, titulo, cabecalho, linhas):
         celula.font = Font(bold=True)
     for numero, linha in enumerate(linhas, 2):
         for coluna, valor in enumerate(linha, 1):
-            celula = aba.cell(numero, coluna, _texto(valor)[:32000])
+            celula = aba.cell(numero, coluna, FORA_DO_XML.sub("", _texto(valor))[:32000])
             celula.data_type = "s"  # "=..." digitado por alguém é texto, não fórmula
     for coluna in aba.columns:
         maior = max(len(str(c.value or "")) for c in coluna)
@@ -188,13 +193,17 @@ def _em_uso(nome):
 
 
 def _apagar_arquivos(arquivos):
+    """Devolve quantos foram apagados."""
+    apagados = 0
     for armazenamento, nome in arquivos:
         try:
             if not _em_uso(nome):
                 armazenamento.delete(nome)
+                apagados += 1
         except Exception:
             # Fica sem dono, e `limpar_dados` tenta de novo.
             logger.exception("Não consegui apagar um arquivo")
+    return apagados
 
 
 def apagar_pedido(sol):
@@ -266,8 +275,8 @@ def _participou(user):
     )
 
 
-def _tem_registro(user):
-    return S.objects.filter(Q(user=user) | _participou(user)).exists()
+def _tem_registro(user, fora=()):
+    return S.objects.filter(Q(user=user) | _participou(user)).exclude(pk__in=fora).exists()
 
 
 def _completar_pagamento(sol, perfil):
@@ -336,10 +345,17 @@ def excluir(user, por):
 # --- Prazo de guarda ---
 
 
+def _limite():
+    return timezone.now() - timedelta(days=365.25 * settings.PRAZO_GUARDA_ANOS)
+
+
 def pedidos_vencidos():
     """Pedidos encerrados há mais tempo que o prazo de guarda."""
-    limite = timezone.now() - timedelta(days=365.25 * settings.PRAZO_GUARDA_ANOS)
-    return S.objects.filter(PAGO, concluido=True, concluido_em__lt=limite)
+    return S.objects.filter(PAGO, concluido=True, concluido_em__lt=_limite())
+
+
+def consultas_vencidas():
+    return ConsultaDados.objects.filter(criado_em__lt=_limite())
 
 
 def _listar(armazenamento, pasta):
@@ -369,22 +385,35 @@ def arquivos_sem_dono():
     return achados
 
 
-def contas_sem_registro():
-    """Pessoas excluídas cujos pedidos já venceram: o nome não precisa mais ficar."""
+def contas_sem_registro(fora=()):
+    """Pessoas excluídas cujos pedidos já venceram: o nome não precisa mais ficar.
+
+    `fora`: pedidos que ainda existem, mas serão apagados na mesma limpeza.
+    """
     fechadas = User.objects.filter(is_active=False, username__startswith=SEM_CONTA)
-    return [u for u in fechadas if not _tem_registro(u)]
+    return [u for u in fechadas if not _tem_registro(u, fora)]
+
+
+def contar_vencidos():
+    """O que `limpar_vencidos` apagaria agora, na mesma ordem."""
+    pedidos = set(pedidos_vencidos().values_list("pk", flat=True))
+    contas = contas_sem_registro(pedidos)
+    # O registro de consultas sai junto com a conta, mesmo dentro do prazo.
+    consultas = ConsultaDados.objects.filter(Q(criado_em__lt=_limite()) | Q(pessoa__in=contas)).count()
+    return len(pedidos), len(arquivos_sem_dono()), len(contas), consultas
 
 
 def limpar_vencidos():
-    """Apaga o que venceu. Devolve quantos pedidos, arquivos e nomes foram apagados."""
+    """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e consultas foram apagados."""
+    consultas, _ = consultas_vencidas().delete()
     pedidos = 0
     for sol in pedidos_vencidos():
         with transaction.atomic():
             apagar_pedido(sol)
         pedidos += 1
-    arquivos = arquivos_sem_dono()
-    _apagar_arquivos(arquivos)
+    arquivos = _apagar_arquivos(arquivos_sem_dono())
     contas = contas_sem_registro()
     for conta in contas:
-        conta.delete()
-    return pedidos, len(arquivos), len(contas)
+        _, por_tipo = conta.delete()
+        consultas += por_tipo.get(ConsultaDados._meta.label, 0)
+    return pedidos, arquivos, len(contas), consultas

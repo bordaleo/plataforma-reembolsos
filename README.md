@@ -107,6 +107,8 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 
 ### Dados pessoais (LGPD)
 
+* **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga. Os PDFs gerados e os documentos enviados para assinatura não são cifrados.
+* **Registro de consultas**: quando alguém abre esses dados de outra pessoa dentro da plataforma, ela guarda quem, onde e quando. O financeiro vê o registro no cadastro da pessoa. Quem abre o documento pelo e-mail do DocuSign aparece só no histórico do DocuSign, e comprovantes enviados não entram no registro.
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
 * **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos ficam até o fim do prazo de guarda.
@@ -158,9 +160,10 @@ venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Configure o arquivo `.env` a partir do `.env.example` e execute:
+No seu computador, basta `DJANGO_DEBUG=True` no terminal. Sem ela, o sistema se comporta como publicado e exige as chaves. As outras variáveis estão no `.env.example`; o arquivo `.env` não é lido sozinho.
 
-```bash
+```powershell
+$env:DJANGO_DEBUG="True"   # PowerShell. No cmd: set DJANGO_DEBUG=True. No Linux e no Mac: export DJANGO_DEBUG=True
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py runserver
@@ -187,6 +190,20 @@ No Render, use `bash build.sh` como comando de build. Ele instala as dependênci
 Os comprovantes só são abertos pelo sistema, com permissão. No S3, deixe o bucket privado.
 
 Para uma demonstração grátis com dados fictícios, crie um Blueprint no Render a partir do `render.yaml`. As contas são `ana`, `diego` (solicitantes), `bruno` (gestor) e `carla` (financeiro), todas `@empresa.example`. A senha fica na variável `DEMO_SENHA` do serviço.
+
+#### Atualizar um sistema em uso para a versão com dados cifrados
+
+1. Faça uma cópia do banco e confira se ela abre. As cópias antigas continuam com os dados em texto aberto.
+2. Crie `DADOS_CHAVE` e guarde uma cópia fora do servidor.
+3. Publique num horário sem uso. A versão anterior não entende o que foi cifrado: mostraria o texto cifrado nas telas e nos PDFs.
+4. Quando a versão nova estiver no ar, rode `python manage.py trocar_chave`: ele cifra o que a versão anterior tiver gravado durante a troca.
+5. Para voltar atrás, ninguém pode usar o sistema do primeiro ao último destes passos:
+   1. Tire o sistema do ar. No Render, em plano pago, ligue *Settings > Maintenance Mode*: o site para de responder e o acesso por SSH continua. Espere um minuto, para terminar o que já estava em andamento.
+   2. Rode `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave.
+   3. Publique a versão anterior.
+   4. Só então volte a abrir o sistema. Depois do passo 2, a versão nova também dá erro ao salvar.
+
+   Se o passo 2 parar com `value too long`, alguém salvou um pedido durante o comando, e repetir não resolve. Com o sistema fora do ar, rode `python manage.py migrate intra 0036` e depois, de novo, `python manage.py migrate intra 0034`.
 
 ### Manual e política em PDF
 

@@ -3,6 +3,7 @@ import os
 import zipfile
 from datetime import timedelta
 from io import BytesIO, StringIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
@@ -79,6 +80,13 @@ class CopiaTest(ComPedidos):
         self.assertEqual(pacote.read(comprovantes[0]), b"%PDF-comprovante")
         celula = livro["Despesas"]["E2"]
         self.assertEqual((celula.value, celula.data_type), ("=1+1", "s"))
+
+    def test_caractere_que_o_excel_nao_aceita_nao_impede_a_copia(self):
+        S.objects.filter(pk=self.pago.pk).update(centro_custo="Rio\x01 Sul", pix_chave="a\x1f\uffffb")
+        with zipfile.ZipFile(privacidade.copia(self.dono)) as pacote:
+            aba = load_workbook(BytesIO(pacote.read("meus-dados.xlsx")))["Pedidos"]
+        textos = {c.value for linha in aba for c in linha}
+        self.assertLessEqual({"Rio Sul", "ab"}, textos)
 
     def test_comprovante_perdido_nao_impede_a_copia(self):
         os.remove(self.pago.itens.get().anexo.path)
@@ -245,6 +253,15 @@ class PrazoTest(ComPedidos):
         S.objects.filter(pk=self.pago.pk).update(concluido_em=timezone.now() - timedelta(days=2000))
         self.limpar("--confirmar")
         self.assertFalse(User.objects.filter(pk=self.dono.pk).exists())
+
+    def test_arquivo_que_nao_saiu_nao_conta_como_apagado(self):
+        armazenamento = self.pago.itens.get().anexo.storage
+        velho = armazenamento.save("reembolsos/anexos/velho.pdf", ContentFile(b"x"))
+        ontem = (timezone.now() - timedelta(days=2)).timestamp()
+        os.utime(armazenamento.path(velho), (ontem, ontem))
+        with patch.object(type(armazenamento), "delete", side_effect=OSError("sem acesso")):
+            self.assertIn(" 0 arquivo(s)", self.limpar("--confirmar"))
+        self.assertIn(" 1 arquivo(s)", self.limpar("--confirmar"))
 
     def test_arquivo_sem_dono_espera_um_dia(self):
         anexo = self.pago.itens.get().anexo

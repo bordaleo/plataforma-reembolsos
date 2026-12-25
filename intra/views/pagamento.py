@@ -7,11 +7,11 @@ from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 
-from .. import assinaturas, decisoes
+from .. import assinaturas, consultas, decisoes
 from ..comum import _is_gestor, _safe_next_url, _voltar_para_origem
 from ..docusign_integration import criar_url_assinatura, reenviar_envelope_docusign
 from ..enderecos import url_publica
-from ..models import SolicitacaoReembolso
+from ..models import ConsultaDados, SolicitacaoReembolso
 from ..pedido_assinatura import _avisar_pagamento, _pedir_assinaturas
 from .assinatura import assinar_no_sistema
 
@@ -84,6 +84,8 @@ def reembolso_assinar(request, pk):
         logger.warning("Falha ao abrir assinatura da solicitação #%s: %s", pk, e)
         messages.error(request, str(e) or "Não foi possível abrir a assinatura.")
         return redirect(voltar)
+    # O documento no DocuSign traz CPF, PIX e conta.
+    consultas.registrar(request.user, sol.user, ConsultaDados.PDF, sol.pk)
     return redirect(url)
 
 

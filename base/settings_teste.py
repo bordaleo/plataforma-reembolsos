@@ -6,7 +6,10 @@ tenha DATABASE_URL ou chaves de produção.
 import os
 import tempfile
 
-from .settings import *  # noqa: F401,F403
+# Antes de ler o settings: os testes não dependem do que está no ambiente.
+os.environ.update(DJANGO_DEBUG="True", DADOS_CHAVE="", DATABASE_URL="")
+
+from .settings import *  # noqa: E402,F401,F403
 
 DATABASES = {
     "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
@@ -35,6 +38,8 @@ STORAGES = {
 AWS_ACCESS_KEY_ID = AWS_SECRET_ACCESS_KEY = AWS_STORAGE_BUCKET_NAME = ""
 _pasta_arquivos = tempfile.TemporaryDirectory(prefix="reembolsos-teste-")
 MEDIA_ROOT = _pasta_arquivos.name
+TEM_DADOS_CHAVE = True
+DADOS_CHAVES_SECRETAS = ["texto fixo dos testes, sem valor fora daqui"]
 DEMO = False
 PERSONALIZACAO_ATIVA = False
 ASSINATURA_PROVEDOR = "interno"

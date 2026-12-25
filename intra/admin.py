@@ -4,8 +4,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.core.exceptions import ValidationError
 
-from . import tentativas
-from .models import AssinaturaReembolso, GestorAutorizado, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from . import consultas, tentativas
+from .models import AssinaturaReembolso, ConsultaDados, GestorAutorizado, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 
 User = get_user_model()
 
@@ -83,15 +83,47 @@ class GestorAutorizadoAdmin(admin.ModelAdmin):
         return False
 
 
+@admin.register(ConsultaDados)
+class ConsultaDadosAdmin(admin.ModelAdmin):
+    """Só consulta: o registro de quem viu os dados não é criado, mudado nem apagado à mão."""
+
+    list_display = ("criado_em", "quem", "pessoa", "onde", "pedido")
+    list_filter = ("onde", "criado_em")
+    list_select_related = ("quem", "pessoa")
+    search_fields = ("quem__email", "pessoa__email")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        # Só sai junto com a pessoa, quando a conta dela é apagada no painel.
+        return request.resolver_match.url_name in ("auth_user_delete", "auth_user_changelist")
+
+
+class RegistraConsulta:
+    """Abrir o formulário mostra CPF, PIX e conta: fica registrado."""
+
+    def render_change_form(self, request, context, *args, obj=None, **kwargs):
+        # O `obj` já pode ter o que foi digitado e recusado. Vale o que está gravado.
+        gravado = obj and self.model.objects.select_related("user").get(pk=obj.pk)
+        if consultas.tem_dados(gravado):
+            pedido = gravado.pk if self.model is SolicitacaoReembolso else None
+            consultas.registrar(request.user, gravado.user, ConsultaDados.PAINEL, pedido)
+        return super().render_change_form(request, context, *args, obj=obj, **kwargs)
+
+
 @admin.register(PerfilSolicitante)
-class PerfilSolicitanteAdmin(admin.ModelAdmin):
+class PerfilSolicitanteAdmin(RegistraConsulta, admin.ModelAdmin):
     list_display = ("user", "nome_solicitante", "tipo_pessoa", "cnpj", "banco", "conta_tipo")
     list_filter = ("tipo_pessoa",)
     search_fields = ("nome_solicitante", "cnpj", "user__email")
 
 
 @admin.register(SolicitacaoReembolso)
-class SolicitacaoReembolsoAdmin(admin.ModelAdmin):
+class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
     list_display = ("user", "centro_custo", "cod_despesa", "valor_total", "status", "criado_em")
     list_filter = ("status", "criado_em")
     search_fields = ("user__email", "centro_custo", "cod_despesa")

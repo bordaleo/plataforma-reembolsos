@@ -400,10 +400,14 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
             juntos.wait()
             return conta
 
-        def salvar(quem, conta):
+        def entrar(quem):
+            # Antes das duas linhas: a entrada grava na conta, que a outra pode já ter travado.
+            cliente = Client(raise_request_exception=False)
+            cliente.force_login(quem)
+            return cliente
+
+        def salvar(cliente, conta):
             try:
-                cliente = Client(raise_request_exception=False)
-                cliente.force_login(quem)
                 respostas.append(cliente.post(reverse("admin:auth_user_change", args=[conta.pk]), {
                     "username": conta.username, "email": conta.email, "first_name": "Salva", "is_active": "on",
                     "is_staff": "on", "is_superuser": "on", "date_joined_0": "2026-01-01", "date_joined_1": "10:00:00",
@@ -413,7 +417,8 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
                 connections.close_all()
 
         with patch.object(UserAdminComRegras, "get_object", as_duas_travadas):
-            linhas = [threading.Thread(target=salvar, args=par) for par in ((self.raiz, outra), (outra, self.raiz))]
+            pares = ((entrar(self.raiz), outra), (entrar(outra), self.raiz))
+            linhas = [threading.Thread(target=salvar, args=par) for par in pares]
             for linha in linhas:
                 linha.start()
             for linha in linhas:

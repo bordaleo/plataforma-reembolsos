@@ -1445,11 +1445,11 @@
                     var km = item.km !== null
                         ? centesimos(item.km)
                         : Math.round(valorCentavos * 100 / CENTAVOS_POR_KM);
-                    if (kmEl && km > 0) kmEl.value = (km / 100).toFixed(2);
+                    if (kmEl && (km > 0 || item.km !== null)) kmEl.value = (km / 100).toFixed(2);
                     if (valorEl) valorEl.readOnly = true;
                     if (!TELA.mantemValor) valorCentavos = centavosDoKm(km);
                 }
-                if (valorEl && valorCentavos > 0) {
+                if (valorEl && (valorCentavos > 0 || item.km !== null)) {
                     valorEl.value = formatarCentavos(valorCentavos);
                     setTimeout(function() {
                         if (typeof atualizarTotal === 'function') {

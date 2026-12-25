@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import FieldError, ValidationError
 from django.core.management import CommandError, call_command
-from django.db import connection, transaction
+from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.urls import reverse
@@ -162,19 +162,56 @@ class MigracaoTest(TransactionTestCase):
             self.assertEqual(gravado(PerfilSolicitante, "cpf_pix", perfil.pk), "")
             self.assertEqual(gravado(PerfilSolicitante, "cnpj", perfil.pk), "11.222.333/0001-81")
 
-            # Rodar de novo não cifra o que já está cifrado.
-            antes = gravado(S, "pix_chave", pedidos[0].pk)
-            with transaction.atomic():
-                mudados = protecao.regravar(
-                    Pedido, ("pix_chave",), lambda t: t if protecao.cifrado(t) else protecao.cifrar(t)
-                )
-            self.assertEqual((mudados, gravado(S, "pix_chave", pedidos[0].pk)), (0, antes))
-
             self.migrar(("intra", "0034_pedido_exclusao"))
         self.assertEqual(
             [gravado(S, "pix_chave", p.pk) for p in pedidos], [f"chave {n}" for n in range(5)]
         )
         self.assertEqual(gravado(PerfilSolicitante, "chave_pix", perfil.pk), "ação@example.test")
+
+
+    def pedidos_antigos(self, *chaves):
+        antigo = self.migrar(("intra", "0034_pedido_exclusao"))
+        user = antigo.get_model("auth", "User").objects.create(username="antiga")
+        Pedido = antigo.get_model("intra", "SolicitacaoReembolso")
+        return [Pedido.objects.create(user=user, cod_despesa="1", pix_chave=c).pk for c in chaves]
+
+    def lidas(self, pks):
+        return [S.objects.values_list("pix_chave", flat=True).get(pk=pk) for pk in pks]
+
+    def test_nao_cifra_duas_vezes_nem_se_engana_com_o_prefixo(self):
+        pks = self.pedidos_antigos("antiga", "c1:minha chave", "nova")
+        self.migrar(("intra", "0035_protecao_dados"))
+        S.objects.filter(pk=pks[2]).update(pix_chave="nova")  # gravada pelo sistema novo
+        cifrada = gravado(S, "pix_chave", pks[2])
+        self.migrar(("intra", "0036_cifrar_dados_antigos"))
+        self.assertEqual(self.lidas(pks), ["antiga", "c1:minha chave", "nova"])
+        self.assertEqual(gravado(S, "pix_chave", pks[2]), cifrada)
+        self.assertTrue(gravado(S, "pix_chave", pks[1]).startswith("c1:gAAAA"))
+
+    def test_parada_no_meio_nao_deixa_pela_metade(self):
+        pks = self.pedidos_antigos("a", "b", "c")
+        certa, chamadas = protecao.cifrar, []
+
+        def cai_na_terceira(texto):
+            chamadas.append(texto)
+            if len(chamadas) == 3:
+                raise RuntimeError("servidor caiu")
+            return certa(texto)
+
+        with patch.object(protecao, "LOTE", 1), patch.object(protecao, "cifrar", cai_na_terceira):
+            with self.assertRaisesMessage(RuntimeError, "servidor caiu"):
+                self.migrar(("intra", "0036_cifrar_dados_antigos"))
+        self.assertEqual([gravado(S, "pix_chave", pk) for pk in pks], ["a", "b", "c"])
+        self.migrar(("intra", "0036_cifrar_dados_antigos"))
+        self.assertEqual(self.lidas(pks), ["a", "b", "c"])
+
+    def test_volta_com_a_chave_errada_nao_muda_nada(self):
+        pks = self.pedidos_antigos("a", "b")
+        self.migrar(("intra", "0036_cifrar_dados_antigos"))
+        antes = [gravado(S, "pix_chave", pk) for pk in pks]
+        with override_settings(DADOS_CHAVES_SECRETAS=[NOVA]), self.assertRaises(protecao.ChaveErrada):
+            self.migrar(("intra", "0035_protecao_dados"))
+        self.assertEqual([gravado(S, "pix_chave", pk) for pk in pks], antes)
 
 
 class ChaveNoAmbienteTest(SimpleTestCase):
@@ -214,6 +251,23 @@ class ChaveNoAmbienteTest(SimpleTestCase):
         for ambiente in ({}, {"DATABASE_URL": perto}, {"DATABASE_URL": "sqlite:///x.sqlite3"}):
             with self.subTest(ambiente):
                 self.assertEqual(self.ler(DJANGO_DEBUG="True", **ambiente).stdout.strip(), "1")
+
+
+class TamanhoNoCadastroTest(BaseReembolso):
+    def test_chave_da_carteira_digital_grande_demais(self):
+        """Vai para `conta_numero`; antes o PostgreSQL barrava, agora quem confere é o formulário."""
+        dados = {
+            "forma_pagamento": "TRANSFERENCIA", "banco_transf_select": "Carteira Digital", "banco": "Carteira Digital",
+            "cpf_transferencia": "529.982.247-25", "conta_numero": "1", "agencia": "1", "conta_tipo": "CORRENTE",
+            "editar_pagamento": "1",
+        }
+        url = reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
+        self.entrar(self.financeiro)
+        r = self.client.post(url, {**dados, "carteira_digital": "x" * 31})
+        self.assertContains(r, "Chave da carteira digital: use até 30 caracteres.")
+        r = self.client.post(url, {**dados, "carteira_digital": "x" * 30})
+        self.assertEqual(r.status_code, 302, r.context and r.context["form"].errors)
+        self.assertEqual(PerfilSolicitante.objects.get(user=self.dono).conta_numero, "x" * 30)
 
 
 class RegistroTest(BaseReembolso):

@@ -191,6 +191,13 @@ Os comprovantes só são abertos pelo sistema, com permissão. No S3, deixe o bu
 
 Para uma demonstração grátis com dados fictícios, crie um Blueprint no Render a partir do `render.yaml`. As contas são `ana`, `diego` (solicitantes), `bruno` (gestor) e `carla` (financeiro), todas `@empresa.example`. A senha fica na variável `DEMO_SENHA` do serviço.
 
+#### Atualizar um sistema em uso para a versão com dados cifrados
+
+1. Faça uma cópia do banco e confira se ela abre. As cópias antigas continuam com os dados em texto aberto.
+2. Crie `DADOS_CHAVE` e guarde uma cópia fora do servidor.
+3. Publique num horário sem uso. A versão anterior não entende o que foi cifrado: mostraria o texto cifrado nas telas e nos PDFs.
+4. Para voltar atrás, rode antes `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave. Só depois publique a versão anterior.
+
 ### Manual e política em PDF
 
 Os PDFs da tela inicial saem de `intra/templates/intra/manual.html` e de `docs/modelos/politica-de-reembolso.html`. Depois de mudar um deles, rode `python docs/gerar_pdfs.py`. A política é um modelo com valores de exemplo: ajuste antes de usar.

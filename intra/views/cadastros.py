@@ -8,10 +8,10 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.timezone import localtime
 
-from .. import privacidade
+from .. import consultas, privacidade
 from ..comum import _is_gestor
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
-from ..models import PedidoExclusao, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso
+from ..models import ConsultaDados, PedidoExclusao, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso
 from ..situacao import _get_status_descritivo
 
 User = get_user_model()
@@ -195,6 +195,9 @@ def gestao_cadastro_editar(request, user_id):
         elif status != "rascunho":
             solicitacoes_em_processo.append(sol)
 
+    if consultas.tem_dados(PerfilSolicitante.objects.get(pk=perfil.pk)):
+        consultas.registrar(request.user, usuario, ConsultaDados.CADASTRO)
+
     return render(request, "intra/gestao_cadastro_editar.html", {
         "usuario": usuario,
         "perfil": perfil,
@@ -204,6 +207,7 @@ def gestao_cadastro_editar(request, user_id):
         "exclusao": usuario.pedidos_exclusao.filter(situacao=PedidoExclusao.ABERTO).first(),
         "impedimentos": privacidade.impedimentos(usuario, request.user),
         "resumo": privacidade.resumo(usuario),
+        "consultas": consultas.ultimas(usuario),
         "solicitacoes_em_processo": solicitacoes_em_processo,
         "solicitacoes_rejeitadas": solicitacoes_rejeitadas,
         "solicitacoes_concluidas": solicitacoes_concluidas,

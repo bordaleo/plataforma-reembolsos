@@ -5,6 +5,7 @@ O que se apaga e o que fica:
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
 - Pedidos pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
   empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
+- Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando.
 """
 import logging
 import os
@@ -26,6 +27,7 @@ from openpyxl.styles import Font
 from . import gestores
 from .models import (
     AssinaturaReembolso,
+    ConsultaDados,
     DocumentoAssinatura,
     GestorAutorizado,
     HistoricoReembolso,
@@ -336,10 +338,17 @@ def excluir(user, por):
 # --- Prazo de guarda ---
 
 
+def _limite():
+    return timezone.now() - timedelta(days=365.25 * settings.PRAZO_GUARDA_ANOS)
+
+
 def pedidos_vencidos():
     """Pedidos encerrados há mais tempo que o prazo de guarda."""
-    limite = timezone.now() - timedelta(days=365.25 * settings.PRAZO_GUARDA_ANOS)
-    return S.objects.filter(PAGO, concluido=True, concluido_em__lt=limite)
+    return S.objects.filter(PAGO, concluido=True, concluido_em__lt=_limite())
+
+
+def consultas_vencidas():
+    return ConsultaDados.objects.filter(criado_em__lt=_limite())
 
 
 def _listar(armazenamento, pasta):
@@ -376,7 +385,8 @@ def contas_sem_registro():
 
 
 def limpar_vencidos():
-    """Apaga o que venceu. Devolve quantos pedidos, arquivos e nomes foram apagados."""
+    """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e consultas foram apagados."""
+    consultas, _ = consultas_vencidas().delete()
     pedidos = 0
     for sol in pedidos_vencidos():
         with transaction.atomic():
@@ -387,4 +397,4 @@ def limpar_vencidos():
     contas = contas_sem_registro()
     for conta in contas:
         conta.delete()
-    return pedidos, len(arquivos), len(contas)
+    return pedidos, len(arquivos), len(contas), consultas

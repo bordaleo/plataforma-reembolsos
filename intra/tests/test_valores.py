@@ -154,6 +154,15 @@ class ValoresTest(BaseReembolso):
                 self.assertEqual(S.objects.latest("pk").itens.count(), len(itens))
                 self.assertIn(aviso, self.avisos(self.client.get("/meus-reembolsos/"))[0])
 
+    def test_dado_bancario_grande_demais(self):
+        """O banco não confere o tamanho dos campos cifrados."""
+        campos = {"forma_pagamento": "PIX", "pix_chave": "x" * 101}
+        erro = "Chave PIX: use até 100 caracteres."
+        self.assertRecusa(erro, self.item(0), **campos)
+        self.enviar(self.item(0), acao="rascunho", **campos)
+        self.assertIsNone(S.objects.get().pix_chave)
+        self.assertIn(erro, self.avisos(self.client.get("/meus-reembolsos/"))[0])
+
     # --- Edição ---
 
     def editar_admin(self, sol, *itens):

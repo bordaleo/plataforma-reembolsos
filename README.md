@@ -101,6 +101,8 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 
 ### Dados pessoais (LGPD)
 
+* **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga. Os PDFs gerados e os documentos enviados para assinatura não são cifrados.
+* **Registro de consultas**: quando alguém abre esses dados de outra pessoa, o sistema guarda quem, onde e quando. O financeiro vê o registro no cadastro da pessoa.
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
 * **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos ficam até o fim do prazo de guarda.

@@ -171,6 +171,16 @@ def _capturar_dados_pagamento_post(request):
     }
 
 
+def _dados_longos_demais(dados_pagamento):
+    """Campos que passam do tamanho do modelo. O banco não confere os cifrados."""
+    campos = {campo: SolicitacaoReembolso._meta.get_field(campo) for campo in dados_pagamento}
+    return {
+        nome: f"{campo.verbose_name}: use até {campo.max_length} caracteres."
+        for nome, campo in campos.items()
+        if campo.max_length and len(dados_pagamento[nome]) > campo.max_length
+    }
+
+
 def _aplicar_dados_pagamento_solicitacao(sol, dados_pagamento):
     sol.forma_pagamento = dados_pagamento["forma_pagamento"] or None
     sol.pix_chave = dados_pagamento["pix_chave"] or None
@@ -226,6 +236,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
     if not itens:
         erros.append("Informe ao menos um item de despesa.")
     erros += _erros_dos_valores(itens)
+    erros += _dados_longos_demais(dados_pagamento).values()
 
     gestor = dados_pagamento["nome_gestor"]
     if gestor:

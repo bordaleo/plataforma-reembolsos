@@ -8,6 +8,7 @@ from django.utils.deconstruct import deconstructible
 from django.utils.text import get_valid_filename
 
 from .pessoas import conta_do_email
+from .protecao import CampoProtegido
 
 ANEXO_REEMBOLSO_UPLOAD_PREFIX = "reembolsos/anexos/"
 ANEXO_REEMBOLSO_MAX_PATH = 480  # margem para sufixo de unicidade do storage
@@ -87,20 +88,20 @@ class PerfilSolicitante(models.Model):
         blank=True,
     )
     # Campos para PIX
-    chave_pix = models.CharField("Chave PIX", max_length=100, blank=True)
+    chave_pix = CampoProtegido("Chave PIX", max_length=100, blank=True)
     banco_pix = models.CharField("Banco (PIX)", max_length=100, blank=True)
-    cpf_pix = models.CharField("CPF/CNPJ (PIX)", max_length=18, blank=True)
+    cpf_pix = CampoProtegido("CPF/CNPJ (PIX)", max_length=18, blank=True)
     # Campos para Transferência Bancária
     banco = models.CharField("Banco", max_length=100, blank=True)
-    agencia = models.CharField("Agência", max_length=20, blank=True)
+    agencia = CampoProtegido("Agência", max_length=20, blank=True)
     conta_tipo = models.CharField(
         "Tipo de conta",
         max_length=10,
         choices=CONTA_TIPO,
         blank=True,
     )
-    conta_numero = models.CharField("Conta Corrente ou Poupança", max_length=30, blank=True)
-    cpf_transferencia = models.CharField("CPF/CNPJ (Transferência)", max_length=18, blank=True)
+    conta_numero = CampoProtegido("Conta Corrente ou Poupança", max_length=30, blank=True)
+    cpf_transferencia = CampoProtegido("CPF/CNPJ (Transferência)", max_length=18, blank=True)
     # Campos de gestor (mantidos para compatibilidade, mas não mais obrigatórios no cadastro)
     nome_gestor = models.CharField("Nome do gestor", max_length=200, blank=True)
     email_gestor = models.EmailField("E-mail do gestor", max_length=200, blank=True)
@@ -289,12 +290,12 @@ class SolicitacaoReembolso(models.Model):
         null=True,
     )
     # Campos para PIX
-    pix_chave = models.CharField("Chave PIX", max_length=100, blank=True, null=True)
+    pix_chave = CampoProtegido("Chave PIX", max_length=100, blank=True, null=True)
     pix_banco = models.CharField("Banco (PIX)", max_length=100, blank=True, null=True)
-    pix_cpf = models.CharField("CPF/CNPJ (PIX)", max_length=18, blank=True, null=True)
+    pix_cpf = CampoProtegido("CPF/CNPJ (PIX)", max_length=18, blank=True, null=True)
     # Campos para Transferência
     transf_banco = models.CharField("Banco (Transferência)", max_length=100, blank=True, null=True)
-    transf_agencia = models.CharField("Agência (Transferência)", max_length=20, blank=True, null=True)
+    transf_agencia = CampoProtegido("Agência (Transferência)", max_length=20, blank=True, null=True)
     transf_conta_tipo = models.CharField(
         "Tipo de Conta (Transferência)",
         max_length=10,
@@ -302,8 +303,8 @@ class SolicitacaoReembolso(models.Model):
         blank=True,
         null=True,
     )
-    transf_conta_numero = models.CharField("Conta (Transferência)", max_length=30, blank=True, null=True)
-    transf_cpf = models.CharField("CPF/CNPJ (Transferência)", max_length=18, blank=True, null=True)
+    transf_conta_numero = CampoProtegido("Conta (Transferência)", max_length=30, blank=True, null=True)
+    transf_cpf = CampoProtegido("CPF/CNPJ (Transferência)", max_length=18, blank=True, null=True)
     # E-mail digitado no pedido. Pode ser de alguém que ainda não tem conta.
     nome_gestor = models.CharField("Nome do Gestor", max_length=200, blank=True, null=True)
     # Conta de quem faz a primeira aprovação. É por ela que o sistema decide quem pode agir.
@@ -672,3 +673,48 @@ class PedidoExclusao(models.Model):
 
     def __str__(self):
         return f"Exclusão #{self.pk} ({self.get_situacao_display()})"
+
+
+class ConsultaDados(models.Model):
+    """Quem viu CPF, PIX ou conta de outra pessoa. Grave por `consultas.registrar`."""
+
+    DETALHE = "DETALHE"
+    PDF = "PDF"
+    EDICAO = "EDICAO"
+    CADASTRO = "CADASTRO"
+    COPIA = "COPIA"
+    PAINEL = "PAINEL"
+    ONDE_CHOICES = [
+        (DETALHE, "Detalhe do pedido"),
+        (PDF, "PDF do pedido"),
+        (EDICAO, "Edição do pedido"),
+        (CADASTRO, "Cadastro"),
+        (COPIA, "Cópia dos dados"),
+        (PAINEL, "Painel de administração"),
+    ]
+
+    pessoa = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="consultas_recebidas",
+        verbose_name="Dona dos dados",
+    )
+    quem = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="consultas_feitas",
+        verbose_name="Quem consultou",
+    )
+    # Só o número: o registro continua contando a história se o pedido for apagado.
+    pedido = models.PositiveBigIntegerField("Pedido", null=True)
+    onde = models.CharField("Onde", max_length=20, choices=ONDE_CHOICES)
+    criado_em = models.DateTimeField("Data", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Consulta a dados pessoais"
+        verbose_name_plural = "Consultas a dados pessoais"
+        ordering = ["-criado_em", "-pk"]
+
+    def __str__(self):
+        return f"{self.get_onde_display()} - {self.criado_em}"

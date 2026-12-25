@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, empresa, gestores, privacidade
+from .. import assinaturas, consultas, empresa, gestores, privacidade
 from ..comum import _is_gestor, _safe_next_url
 from ..emails import (
     _moeda,
@@ -20,6 +20,7 @@ from ..formulario import (
     _aplicar_dados_pagamento_solicitacao,
     _build_contexto_formulario_reembolso,
     _capturar_dados_pagamento_post,
+    _dados_longos_demais,
     _erros_do_pedido,
     _erros_dos_valores,
     _manter_valor_sem_mudanca,
@@ -29,7 +30,7 @@ from ..formulario import (
     MAIOR_VALOR,
     ZERO,
 )
-from ..models import HistoricoReembolso, SolicitacaoReembolso
+from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..situacao import _aplicar_status_admin, _get_status_descritivo, STATUS_ADMIN_LABELS
 
 
@@ -113,6 +114,7 @@ def reembolso_admin_editar(request, pk):
     )
     contexto = {"solicitacao_editar": sol, "eh_edicao_admin": True, "next_url": next_url}
     if request.method != "POST":
+        consultas.registrar_pedido(request.user, sol, ConsultaDados.EDICAO)
         return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(request, **contexto))
 
     centro_custo, itens, _, dados_pagamento = _ler_formulario(request)
@@ -124,6 +126,7 @@ def reembolso_admin_editar(request, pk):
         gestor_ja_aceito=nome_gestor == (sol.nome_gestor or ""),
     )
     if erros:
+        consultas.registrar_pedido(request.user, sol, ConsultaDados.EDICAO)
         return _mostrar_erros(request, erros, centro_custo, dados_pagamento, **contexto)
 
     retrato_antes = assinaturas.retrato(sol)
@@ -272,6 +275,8 @@ def _salvar_rascunho(request, sol):
     erros = _erros_dos_valores(itens)
     if valor_total > MAIOR_VALOR:
         valor_total = ZERO  # não cabe no banco; a conta é refeita no envio
+    longos = _dados_longos_demais(dados_pagamento)
+    dados_pagamento.update(dict.fromkeys(longos, ""))
     anexos = _anexos_atuais(sol) if sol else {}
     sol = sol or SolicitacaoReembolso(user=request.user)
     sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
@@ -279,6 +284,8 @@ def _salvar_rascunho(request, sol):
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
     for erro in erros:
         messages.warning(request, f"{erro} No rascunho ficou zero.")
+    for erro in longos.values():
+        messages.warning(request, f"{erro} No rascunho ficou vazio.")
     messages.success(
         request,
         f"Rascunho #{sol.pk} salvo! Você pode continuar depois em Meus Reembolsos, clicando em Continuar.",

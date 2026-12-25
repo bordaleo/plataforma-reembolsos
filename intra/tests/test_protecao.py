@@ -1,0 +1,314 @@
+"""CPF, PIX e conta cifrados no banco, e registro de quem viu os de outra pessoa."""
+import os
+import subprocess
+import sys
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import patch
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.exceptions import FieldError, ValidationError
+from django.core.management import CommandError, call_command
+from django.db import connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from .. import consultas, privacidade, protecao
+from ..models import ConsultaDados as C, PerfilSolicitante, SolicitacaoReembolso
+from .base import SENHA, S, BaseReembolso
+
+User = get_user_model()
+NOVA = "outro texto fixo dos testes, também sem valor"
+ANTIGA = settings.DADOS_CHAVES_SECRETAS[0]
+
+
+def gravado(modelo, campo, pk):
+    """O que está no banco de verdade, sem passar pelo campo."""
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {campo} FROM {modelo._meta.db_table} WHERE id = %s", [pk])
+        return cursor.fetchone()[0]
+
+
+class CampoTest(BaseReembolso):
+    def test_banco_guarda_cifrado_e_o_sistema_le_aberto(self):
+        sol = self.solicitacao(pix_cpf="", transf_cpf=None)
+        no_banco = gravado(S, "pix_chave", sol.pk)
+        self.assertTrue(no_banco.startswith("c1:"))
+        self.assertNotIn("PIX-SECRETA", no_banco)
+        self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "PIX-SECRETA")
+        self.assertEqual(S.objects.values_list("pix_chave", flat=True).get(pk=sol.pk), "PIX-SECRETA")
+        self.assertEqual((gravado(S, "pix_cpf", sol.pk), gravado(S, "transf_cpf", sol.pk)), ("", None))
+
+    def test_todo_jeito_de_gravar_cifra(self):
+        sol = self.solicitacao()
+        S.objects.filter(pk=sol.pk).update(pix_chave="Ação 1")
+        self.assertTrue(gravado(S, "pix_chave", sol.pk).startswith("c1:"))
+        sol.pix_chave = "Ação 2"
+        S.objects.bulk_update([sol], ["pix_chave"])
+        self.assertTrue(gravado(S, "pix_chave", sol.pk).startswith("c1:"))
+        sol.refresh_from_db()
+        self.assertEqual(sol.pix_chave, "Ação 2")
+
+    def test_lista_de_campos_confere_com_os_modelos(self):
+        for modelo in (PerfilSolicitante, SolicitacaoReembolso):
+            campos = {f.name for f in modelo._meta.fields if isinstance(f, protecao.CampoProtegido)}
+            self.assertEqual(campos, set(protecao.CAMPOS[modelo.__name__]))
+
+    def test_tamanho_vale_para_o_texto_digitado(self):
+        perfil = self.dono.perfil_solicitante
+        perfil.cpf_pix = "1" * 18
+        perfil.clean_fields()
+        perfil.cpf_pix = "1" * 19
+        with self.assertRaises(ValidationError):
+            perfil.clean_fields()
+
+    def test_busca_pelo_campo_da_erro(self):
+        self.assertEqual(S.objects.filter(pix_chave__isnull=True).count(), 0)
+        for busca in ({"pix_chave": "x"}, {"pix_chave__icontains": "x"}, {"pix_chave__in": ["x"]},
+                      {"user__perfil_solicitante__cpf_pix": "x"}):
+            with self.subTest(busca), self.assertRaises(FieldError):
+                S.objects.filter(**busca).count()
+
+    def test_chave_errada_da_erro_sem_mostrar_o_dado(self):
+        sol = self.solicitacao()
+        with override_settings(DADOS_CHAVES_SECRETAS=[NOVA]):
+            with self.assertRaises(protecao.ChaveErrada) as erro:
+                S.objects.get(pk=sol.pk)
+        self.assertNotIn(protecao.PREFIXO, str(erro.exception))
+
+
+class TrocarChaveTest(BaseReembolso):
+    def trocar(self, *chaves):
+        saida = StringIO()
+        with override_settings(DADOS_CHAVES_SECRETAS=list(chaves)):
+            call_command("trocar_chave", stdout=saida)
+        return saida.getvalue()
+
+    def test_troca_tudo_e_a_antiga_pode_sair(self):
+        sol = self.solicitacao()
+        saida = self.trocar(NOVA, ANTIGA)
+        self.assertIn("Solicitações de reembolso: 1", saida)
+        self.assertIn("Perfis dos solicitantes: 5", saida)
+        self.assertNotIn("PIX-SECRETA", saida)
+        with override_settings(DADOS_CHAVES_SECRETAS=[NOVA]):
+            self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "PIX-SECRETA")
+            self.assertEqual(PerfilSolicitante.objects.get(user=self.dono).cpf_pix, "000")
+
+    def test_sem_a_antiga_nada_muda(self):
+        # O primeiro lote abre com a chave nova e o segundo não: a troca inteira volta atrás.
+        sol = self.solicitacao()
+        with override_settings(DADOS_CHAVES_SECRETAS=[NOVA]):
+            for campo in protecao.CAMPOS["PerfilSolicitante"]:
+                PerfilSolicitante.objects.update(**{campo: "x"})
+        antes = gravado(PerfilSolicitante, "cpf_pix", self.dono.perfil_solicitante.pk)
+        with self.assertRaisesMessage(CommandError, "Nada foi mudado"):
+            self.trocar(NOVA)
+        self.assertEqual(gravado(PerfilSolicitante, "cpf_pix", self.dono.perfil_solicitante.pk), antes)
+        self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "PIX-SECRETA")
+
+
+class MigracaoTest(TransactionTestCase):
+    """Dados antigos em texto puro: ida, repetição e volta."""
+
+    def migrar(self, *alvos):
+        executor = MigrationExecutor(connection)
+        executor.migrate(list(alvos) or executor.loader.graph.leaf_nodes())
+        return MigrationExecutor(connection).loader.project_state(list(alvos)).apps if alvos else None
+
+    def setUp(self):
+        self.addCleanup(self.migrar)
+
+    def test_ida_e_volta(self):
+        antigo = self.migrar(("intra", "0034_pedido_exclusao"))
+        user = antigo.get_model("auth", "User").objects.create(username="antiga")
+        perfil = antigo.get_model("intra", "PerfilSolicitante").objects.create(
+            user=user, chave_pix="ação@example.test", cpf_pix="", cnpj="11.222.333/0001-81"
+        )
+        Pedido = antigo.get_model("intra", "SolicitacaoReembolso")
+        with patch.object(protecao, "LOTE", 2):
+            pedidos = [
+                Pedido.objects.create(user=user, cod_despesa="1", pix_chave=f"chave {n}", pix_cpf=None)
+                for n in range(5)
+            ]
+            novo = self.migrar(("intra", "0036_cifrar_dados_antigos"))
+            Pedido = novo.get_model("intra", "SolicitacaoReembolso")
+            for n, pedido in enumerate(pedidos):
+                self.assertTrue(gravado(S, "pix_chave", pedido.pk).startswith("c1:"))
+                self.assertIsNone(gravado(S, "pix_cpf", pedido.pk))
+                lido = Pedido.objects.get(pk=pedido.pk)
+                self.assertEqual((lido.pix_chave, lido.criado_em), (f"chave {n}", pedido.criado_em))
+            self.assertTrue(gravado(PerfilSolicitante, "chave_pix", perfil.pk).startswith("c1:"))
+            self.assertEqual(gravado(PerfilSolicitante, "cpf_pix", perfil.pk), "")
+            self.assertEqual(gravado(PerfilSolicitante, "cnpj", perfil.pk), "11.222.333/0001-81")
+
+            # Rodar de novo não cifra o que já está cifrado.
+            antes = gravado(S, "pix_chave", pedidos[0].pk)
+            with transaction.atomic():
+                mudados = protecao.regravar(
+                    Pedido, ("pix_chave",), lambda t: t if protecao.cifrado(t) else protecao.cifrar(t)
+                )
+            self.assertEqual((mudados, gravado(S, "pix_chave", pedidos[0].pk)), (0, antes))
+
+            self.migrar(("intra", "0034_pedido_exclusao"))
+        self.assertEqual(
+            [gravado(S, "pix_chave", p.pk) for p in pedidos], [f"chave {n}" for n in range(5)]
+        )
+        self.assertEqual(gravado(PerfilSolicitante, "chave_pix", perfil.pk), "ação@example.test")
+
+
+class ChaveNoAmbienteTest(SimpleTestCase):
+    def ler(self, **ambiente):
+        limpo = {c: v for c, v in os.environ.items() if not c.startswith(("DADOS_", "DJANGO_", "DEMO"))}
+        return subprocess.run(
+            [sys.executable, "-c", "from base import settings as s; print(len(s.DADOS_CHAVES_SECRETAS))"],
+            env={**limpo, "DJANGO_SECRET_KEY": "x" * 40, **ambiente},
+            cwd=settings.BASE_DIR, capture_output=True, text=True,
+        )
+
+    def test_producao_exige_chave_longa(self):
+        real = {"DJANGO_DEBUG": "False"}
+        for chave in ("", " , ", "curta"):
+            with self.subTest(chave):
+                resposta = self.ler(**real, DADOS_CHAVE=chave)
+                self.assertNotEqual(resposta.returncode, 0)
+                self.assertIn("DADOS_CHAVE", resposta.stderr)
+        self.assertEqual(self.ler(**real, DADOS_CHAVE=f"{'a' * 40}, {'b' * 40}").stdout.strip(), "2")
+        self.assertEqual(self.ler(**real, DEMO="True").stdout.strip(), "1")
+
+
+class RegistroTest(BaseReembolso):
+    def setUp(self):
+        super().setUp()
+        self.sol = self.solicitacao()
+
+    def registros(self):
+        return list(C.objects.order_by("pk").values_list("quem", "pessoa", "onde", "pedido"))
+
+    def test_cada_lugar_que_mostra_registra(self):
+        admin = User.objects.create_superuser("raiz", "raiz@example.test", SENHA)
+        perfil, sol = self.dono.perfil_solicitante, self.sol
+        casos = [
+            (self.chefe, f"/reembolso/{sol.pk}/pdf/", C.PDF, sol.pk),
+            (self.chefe, reverse("intra:reembolso_detalhe_gestor_json", args=[sol.pk]), C.DETALHE, sol.pk),
+            (self.financeiro, reverse("intra:reembolso_admin_editar", args=[sol.pk]), C.EDICAO, sol.pk),
+            (self.financeiro, reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]), C.CADASTRO, None),
+            (admin, reverse("admin:intra_perfilsolicitante_change", args=[perfil.pk]), C.PAINEL, None),
+            (admin, reverse("admin:intra_solicitacaoreembolso_change", args=[sol.pk]), C.PAINEL, sol.pk),
+        ]
+        for quem, url, onde, pedido in casos:
+            with self.subTest(url):
+                C.objects.all().delete()
+                self.entrar(quem)
+                for _ in range(2):  # repetir em seguida não repete o registro
+                    self.assertEqual(self.client.get(url).status_code, 200)
+                self.assertEqual(self.registros(), [(quem.pk, self.dono.pk, onde, pedido)])
+
+    def test_copia_pelo_financeiro_registra_e_a_propria_nao(self):
+        self.entrar(self.dono).post(reverse("intra:meus_dados_baixar"))
+        self.assertEqual(self.registros(), [])
+        self.entrar(self.financeiro).post(
+            reverse("intra:cadastro_dados", args=[self.dono.pk]), {"acao": "baixar"}
+        )
+        self.assertEqual(self.registros(), [(self.financeiro.pk, self.dono.pk, C.COPIA, None)])
+
+    def test_documento_no_docusign_registra_so_quem_abriu(self):
+        S.objects.filter(pk=self.sol.pk).update(envelope_id_docusign="env-1", pago=True)
+        url, abrir = reverse("intra:reembolso_assinar", args=[self.sol.pk]), "intra.views.pagamento.criar_url_assinatura"
+        with patch(abrir, side_effect=RuntimeError("Você não assina este documento.")):
+            self.entrar(self.colega).get(url)
+        self.assertEqual(self.registros(), [])
+        with patch(abrir, return_value="https://docusign.invalid/x"):
+            self.entrar(self.chefe).get(url)
+        self.assertEqual(self.registros(), [(self.chefe.pk, self.dono.pk, C.PDF, self.sol.pk)])
+
+    def test_formulario_recusado_tambem_mostra_os_dados(self):
+        self.entrar(self.financeiro).post(reverse("intra:reembolso_admin_editar", args=[self.sol.pk]), {})
+        self.assertEqual(self.registros(), [(self.financeiro.pk, self.dono.pk, C.EDICAO, self.sol.pk)])
+
+    def test_painel_registra_a_dona_gravada_e_nao_a_digitada(self):
+        self.entrar(User.objects.create_superuser("raiz", "raiz@example.test", SENHA))
+        self.client.post(
+            reverse("admin:intra_solicitacaoreembolso_change", args=[self.sol.pk]),
+            {"user": self.colega.pk, "pix_chave": ""},
+        )
+        self.assertEqual([r[1] for r in self.registros()], [self.dono.pk])
+
+    def test_sem_permissao_sem_dados_ou_proprio_nao_registra(self):
+        pdf, detalhe = f"/reembolso/{self.sol.pk}/pdf/", reverse(
+            "intra:reembolso_detalhe_gestor_json", args=[self.sol.pk]
+        )
+        for quem, status in ((self.colega, 403), (self.outro_gestor, 403), (self.dono, 200)):
+            self.entrar(quem)
+            for url in (pdf, detalhe):
+                self.assertEqual(self.client.get(url).status_code, status)
+        PerfilSolicitante.objects.filter(user=self.colega).update(chave_pix="", cpf_pix="")
+        self.entrar(self.financeiro).get(reverse("intra:gestao_cadastro_editar", args=[self.colega.pk]))
+        self.assertEqual(self.registros(), [])
+
+    def test_depois_de_dez_minutos_registra_de_novo(self):
+        consultas.registrar(self.chefe, self.dono, C.PDF, 1)
+        consultas.registrar(self.chefe, self.dono, C.PDF, 2)
+        self.assertEqual(C.objects.count(), 2)
+        C.objects.update(criado_em=timezone.now() - timedelta(minutes=11))
+        consultas.registrar(self.chefe, self.dono, C.PDF, 1)
+        self.assertEqual(C.objects.count(), 3)
+
+    def test_sem_registro_os_dados_nao_saem(self):
+        self.client.raise_request_exception = False
+        urls = [
+            f"/reembolso/{self.sol.pk}/pdf/",
+            reverse("intra:reembolso_detalhe_gestor_json", args=[self.sol.pk]),
+            reverse("intra:reembolso_admin_editar", args=[self.sol.pk]),
+            reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]),
+        ]
+        self.entrar(self.financeiro)
+        with patch.object(C.objects, "create", side_effect=RuntimeError("banco fora")):
+            for url in urls:
+                with self.subTest(url):
+                    resposta = self.client.get(url)
+                    self.assertEqual(resposta.status_code, 500)
+                    self.assertNotIn(b"PIX-SECRETA", resposta.content)
+
+    def test_financeiro_ve_quem_consultou(self):
+        consultas.registrar(self.chefe, self.dono, C.PDF, self.sol.pk)
+        excluida = self.pessoa("passageira")
+        consultas.registrar(excluida, self.dono, C.DETALHE, self.sol.pk)
+        excluida.delete()
+        resposta = self.entrar(self.financeiro).get(
+            reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
+        )
+        for texto in ("Quem consultou", "Chefe", "PDF do pedido", "Conta excluída", f"#{self.sol.pk}"):
+            self.assertContains(resposta, texto)
+        self.assertEqual(len(resposta.context["consultas"]), 3)
+
+    def test_painel_nao_muda_nem_apaga_o_registro(self):
+        consultas.registrar(self.chefe, self.dono, C.PDF, 1)
+        self.entrar(User.objects.create_superuser("raiz", "raiz@example.test", SENHA))
+        url = reverse("admin:intra_consultadados_changelist")
+        self.assertContains(self.client.get(url), "PDF do pedido</td>")
+        registro = C.objects.get()
+        self.assertEqual(self.client.get(reverse("admin:intra_consultadados_add")).status_code, 403)
+        for acao in ("change", "delete"):
+            url = reverse(f"admin:intra_consultadados_{acao}", args=[registro.pk])
+            self.assertEqual(self.client.post(url, {"post": "yes"}).status_code, 403)
+        self.assertTrue(C.objects.filter(pk=registro.pk).exists())
+
+    @override_settings(PRAZO_GUARDA_ANOS=5)
+    def test_registro_vencido_sai_na_limpeza(self):
+        consultas.registrar(self.chefe, self.dono, C.PDF, 1)
+        consultas.registrar(self.chefe, self.dono, C.PDF, 2)
+        C.objects.filter(pedido=1).update(criado_em=timezone.now() - timedelta(days=365 * 5 + 10))
+        saida = StringIO()
+        call_command("limpar_dados", stdout=saida)
+        self.assertEqual(C.objects.count(), 2)
+        call_command("limpar_dados", "--confirmar", stdout=saida)
+        self.assertEqual(saida.getvalue().count("1 registro(s) de consulta"), 2)
+        self.assertEqual(list(C.objects.values_list("pedido", flat=True)), [2])
+
+    def test_excluir_a_pessoa_leva_o_registro_junto(self):
+        consultas.registrar(self.financeiro, self.colega, C.CADASTRO)
+        privacidade.excluir(self.colega, self.financeiro)
+        self.assertEqual(self.registros(), [])

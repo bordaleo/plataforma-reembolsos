@@ -39,12 +39,26 @@ if not DEBUG:
 # Demonstração: dados fictícios, sem cadastro e sem envio de e-mail.
 DEMO = os.environ.get("DEMO", "").lower() == "true"
 
-# Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
+# Chaves que cifram CPF, PIX, agência e conta (`intra/protecao.py`), separadas por vírgula.
+# A primeira cifra e todas decifram. "SECRETAS" no nome faz o Django esconder o valor nas telas de erro.
+DADOS_CHAVES_SECRETAS = [c.strip() for c in os.environ.get("DADOS_CHAVE", "").split(",") if c.strip()]
+if any(len(c) < 32 for c in DADOS_CHAVES_SECRETAS):
+    raise ImproperlyConfigured("Cada chave de DADOS_CHAVE precisa ter pelo menos 32 caracteres.")
+if not DADOS_CHAVES_SECRETAS:
+    if not (DEBUG or DEMO):
+        raise ImproperlyConfigured(
+            "Defina DADOS_CHAVE para publicar. Para gerar: "
+            'python -c "import secrets; print(secrets.token_urlsafe(48))". '
+            "Guarde uma cópia fora do servidor: sem ela, CPF, PIX e contas não voltam."
+        )
+    DADOS_CHAVES_SECRETAS = [SECRET_KEY]
+
 # Quem responde por dados pessoais (e-mail ou telefone) e por quantos anos os pedidos pagos
 # ficam guardados. O prazo é decisão da empresa; depois dele, `limpar_dados` pode apagar.
 PRIVACIDADE_CONTATO = os.environ.get("PRIVACIDADE_CONTATO", "").strip()
 PRAZO_GUARDA_ANOS = int(os.environ.get("PRAZO_GUARDA_ANOS") or 5)
 
+# Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"
 
 

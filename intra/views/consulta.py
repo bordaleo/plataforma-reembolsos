@@ -6,17 +6,19 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
-from .. import assinaturas, detalhe
+from .. import assinaturas, consultas, detalhe
 from ..comum import _is_gestor
 from ..docusign_integration import baixar_pdf_assinado
-from ..models import SolicitacaoReembolso
+from ..models import ConsultaDados, SolicitacaoReembolso
 from ..pdf_reembolso import gerar_pdf
 from ..permissao import pode_ver_solicitacao
 
 logger = logging.getLogger(__name__)
 
 
-def _pdf(conteudo, nome):
+def _pdf(request, sol, conteudo, nome):
+    # O documento sempre traz o bloco de pagamento, mesmo que o pedido tenha mudado depois.
+    consultas.registrar(request.user, sol.user, ConsultaDados.PDF, sol.pk)
     response = HttpResponse(conteudo, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="{nome}.pdf"'
     return response
@@ -36,17 +38,19 @@ def reembolso_pdf(request, pk):
     documento = None if sol.envelope_id_docusign else assinaturas.documento_atual(sol)
     if documento:
         try:
-            return _pdf(assinaturas.pdf_final(sol, documento), f"reembolso_{sol.pk}")
+            return _pdf(request, sol, assinaturas.pdf_final(sol, documento), f"reembolso_{sol.pk}")
         except assinaturas.ErroAssinatura as e:
             return HttpResponse(str(e), status=503)
 
     nome = f"reembolso_{sol.pk}_{sol.criado_em:%Y%m%d}"
     if sol.envelope_id_docusign:
         try:
-            return _pdf(baixar_pdf_assinado(sol.envelope_id_docusign), f"{nome}_assinado")
+            assinado = baixar_pdf_assinado(sol.envelope_id_docusign)
         except Exception as e:
             logger.warning("Erro ao baixar PDF assinado do DocuSign: %s. Retornando PDF original.", e)
-    return _pdf(gerar_pdf(sol), nome)
+        else:
+            return _pdf(request, sol, assinado, f"{nome}_assinado")
+    return _pdf(request, sol, gerar_pdf(sol), nome)
 
 
 @login_required
@@ -55,7 +59,9 @@ def reembolso_detalhe_gestor_json(request, pk):
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
     if not pode_ver_solicitacao(request.user, sol):
         return JsonResponse({"error": "Você não tem acesso a esta solicitação."}, status=403)
-    return JsonResponse(detalhe.para_quem_decide(sol, _is_gestor(request.user)))
+    dados = detalhe.para_quem_decide(sol, _is_gestor(request.user))
+    consultas.registrar_pedido(request.user, sol, ConsultaDados.DETALHE)
+    return JsonResponse(dados)
 
 
 @login_required

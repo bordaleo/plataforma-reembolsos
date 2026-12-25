@@ -1,5 +1,6 @@
 """Cifra de novo CPF, PIX, agência e conta com a primeira chave de DADOS_CHAVE."""
 from django.apps import apps
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
 
@@ -10,6 +11,12 @@ class Command(BaseCommand):
     help = __doc__
 
     def handle(self, *args, **options):
+        if not settings.TEM_DADOS_CHAVE:
+            raise CommandError(
+                "DADOS_CHAVE não está definida: quem abre os dados é DJANGO_SECRET_KEY. "
+                "Defina DADOS_CHAVE com a chave nova e, no fim, a atual. Nada foi mudado."
+            )
+
         def trocar(texto):
             return protecao.cifrar(protecao.decifrar(texto))
 

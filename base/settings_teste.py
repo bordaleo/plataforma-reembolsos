@@ -38,6 +38,7 @@ STORAGES = {
 AWS_ACCESS_KEY_ID = AWS_SECRET_ACCESS_KEY = AWS_STORAGE_BUCKET_NAME = ""
 _pasta_arquivos = tempfile.TemporaryDirectory(prefix="reembolsos-teste-")
 MEDIA_ROOT = _pasta_arquivos.name
+TEM_DADOS_CHAVE = True
 DADOS_CHAVES_SECRETAS = ["texto fixo dos testes, sem valor fora daqui"]
 DEMO = False
 PERSONALIZACAO_ATIVA = False

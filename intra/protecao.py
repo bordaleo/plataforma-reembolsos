@@ -4,6 +4,7 @@ As chaves vêm de DADOS_CHAVE: a primeira cifra, todas decifram. Para trocar, po
 na frente, rode `python manage.py trocar_chave` e só depois tire a antiga.
 """
 import base64
+import re
 from functools import lru_cache
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -16,6 +17,7 @@ from django.db.models import Value
 from django.db.models.functions import Cast
 
 PREFIXO = "c1:"
+FORMATO = re.compile(PREFIXO + r"gAAAA[\w-]{93,}={0,2}")  # só o prefixo não basta: alguém pode ter digitado "c1:"
 CONTEXTO = b"reembolsos:dados-pessoais:1"  # não mude: outra derivação não abre o que já foi gravado
 LOTE = 500
 # Os campos cifrados de cada modelo.
@@ -44,7 +46,7 @@ def _cofre_atual():
 
 
 def cifrado(texto):
-    return texto.startswith(PREFIXO)
+    return FORMATO.fullmatch(texto) is not None
 
 
 def cifrar(texto):
@@ -52,11 +54,11 @@ def cifrar(texto):
 
 
 def decifrar(texto):
-    """Texto aberto. Sem o prefixo, é um valor antigo e volta como está."""
+    """Texto aberto. Sem o formato de cifrado, é um valor antigo e volta como está."""
     if not cifrado(texto):
         return texto
     try:
-        return _cofre_atual().decrypt(texto[len(PREFIXO):].encode()).decode()
+        return _cofre_atual().decrypt(texto[len(PREFIXO):].encode()).decode().replace("\x00", "")
     except InvalidToken:
         raise ChaveErrada(
             "Não consegui abrir um dado pessoal gravado. Confira DADOS_CHAVE: "

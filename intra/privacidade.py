@@ -10,6 +10,7 @@ O que se apaga e o que fica:
 """
 import logging
 import os
+import re
 import tempfile
 import zipfile
 from datetime import timedelta
@@ -23,7 +24,6 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from openpyxl import Workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
 
 from . import gestores
@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 User = get_user_model()
 
 SEM_CONTA = "excluido-"
+FORA_DO_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")  # a planilha não aceita
 PAGO = Q(pago=True) | Q(concluido=True)
 ENCERRADO = Q(concluido=True) | Q(status__in=[S.STATUS_RASCUNHO, S.STATUS_REJEITADO], pago=False)
 
@@ -80,7 +81,7 @@ def _aba(livro, titulo, cabecalho, linhas):
         celula.font = Font(bold=True)
     for numero, linha in enumerate(linhas, 2):
         for coluna, valor in enumerate(linha, 1):
-            celula = aba.cell(numero, coluna, ILLEGAL_CHARACTERS_RE.sub("", _texto(valor))[:32000])
+            celula = aba.cell(numero, coluna, FORA_DO_XML.sub("", _texto(valor))[:32000])
             celula.data_type = "s"  # "=..." digitado por alguém é texto, não fórmula
     for coluna in aba.columns:
         maior = max(len(str(c.value or "")) for c in coluna)
@@ -192,13 +193,17 @@ def _em_uso(nome):
 
 
 def _apagar_arquivos(arquivos):
+    """Devolve quantos foram apagados."""
+    apagados = 0
     for armazenamento, nome in arquivos:
         try:
             if not _em_uso(nome):
                 armazenamento.delete(nome)
+                apagados += 1
         except Exception:
             # Fica sem dono, e `limpar_dados` tenta de novo.
             logger.exception("Não consegui apagar um arquivo")
+    return apagados
 
 
 def apagar_pedido(sol):
@@ -406,10 +411,9 @@ def limpar_vencidos():
         with transaction.atomic():
             apagar_pedido(sol)
         pedidos += 1
-    arquivos = arquivos_sem_dono()
-    _apagar_arquivos(arquivos)
+    arquivos = _apagar_arquivos(arquivos_sem_dono())
     contas = contas_sem_registro()
     for conta in contas:
         _, por_tipo = conta.delete()
         consultas += por_tipo.get(ConsultaDados._meta.label, 0)
-    return pedidos, len(arquivos), len(contas), consultas
+    return pedidos, arquivos, len(contas), consultas

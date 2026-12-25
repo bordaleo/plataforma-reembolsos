@@ -73,6 +73,15 @@ class CampoTest(BaseReembolso):
             with self.assertRaisesMessage(ValueError, "caractere nulo"):
                 gravar()
 
+    def test_dado_antigo_com_caractere_nulo_abre_sem_ele(self):
+        """O SQLite aceitava o nulo em texto aberto: o pedido precisa seguir."""
+        sol = self.solicitacao()
+        with connection.cursor() as cursor:
+            cursor.execute(f"UPDATE {S._meta.db_table} SET pix_chave = %s WHERE id = %s", [protecao.cifrar("a\x00b"), sol.pk])
+        sol = S.objects.get(pk=sol.pk)
+        sol.save()
+        self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "ab")
+
     def test_busca_pelo_campo_da_erro(self):
         self.assertEqual(S.objects.filter(pix_chave__isnull=True).count(), 0)
         for busca in ({"pix_chave": "x"}, {"pix_chave__icontains": "x"}, {"pix_chave__in": ["x"]},
@@ -151,12 +160,19 @@ class TrocarChaveTest(BaseReembolso):
     def test_cifra_o_que_a_versao_anterior_gravou_aberto(self):
         """Ela ainda atende enquanto a migração roda."""
         sol = self.solicitacao()
-        with connection.cursor() as cursor:
-            cursor.execute(f"UPDATE {S._meta.db_table} SET pix_chave = 'aberta' WHERE id = %s", [sol.pk])
-        self.trocar(ANTIGA)
-        self.assertTrue(gravado(S, "pix_chave", sol.pk).startswith("c1:"))
-        sol.refresh_from_db()
-        self.assertEqual(sol.pix_chave, "aberta")
+        for texto in ("aberta", "c1:loja"):
+            with self.subTest(texto):
+                with connection.cursor() as cursor:
+                    cursor.execute(f"UPDATE {S._meta.db_table} SET pix_chave = %s WHERE id = %s", [texto, sol.pk])
+                self.trocar(ANTIGA)
+                self.assertTrue(gravado(S, "pix_chave", sol.pk).startswith("c1:gAAAA"))
+                sol.refresh_from_db()
+                self.assertEqual(sol.pix_chave, texto)
+
+    @override_settings(TEM_DADOS_CHAVE=False)
+    def test_sem_dados_chave_nao_ha_o_que_trocar(self):
+        with self.assertRaisesMessage(CommandError, "quem abre os dados é DJANGO_SECRET_KEY"):
+            self.trocar(ANTIGA)
 
 
 class MigracaoTest(TransactionTestCase):
@@ -270,6 +286,7 @@ class ChaveNoAmbienteTest(SimpleTestCase):
         self.assertIn("Defina DADOS_CHAVE", self.ler(**real, DADOS_CHAVE=publica).stderr)
         # No fim da lista ela só abre o que foi gravado antes, para a troca. No computador, vale a lista toda.
         self.assertEqual(self.ler(**real, DADOS_CHAVE=f"{'a' * 40},{publica}").stdout.strip(), "2")
+        self.assertEqual(self.ler(**real, DADOS_CHAVE=f"{'a' * 40},curta e antiga").stdout.strip(), "2")
         local = {"DJANGO_DEBUG": "True", "DADOS_CHAVE": f"{publica},{'a' * 40}"}
         self.assertEqual(self.ler(**local).stdout.strip(), "2")
 
@@ -283,13 +300,15 @@ class ChaveNoAmbienteTest(SimpleTestCase):
             {"DJANGO_SECRET_KEY": "x" * 40, "DEMO": "True", "DATABASE_URL": longe},
             {"DJANGO_DEBUG": "True", "DATABASE_URL": "postgres:///r?host=/nuvem/banco"},
             {"DJANGO_DEBUG": "True", "DATABASE_URL": f"{perto}?hostaddr=203.0.113.9"},
+            {"DJANGO_DEBUG": "True", "DATABASE_URL": f"{perto}?%68ostaddr=203.0.113.9"},
         )
         for ambiente in recusa:
             with self.subTest(ambiente):
                 resposta = self.ler(**ambiente)
                 self.assertNotEqual(resposta.returncode, 0)
                 self.assertIn("ImproperlyConfigured", resposta.stderr)
-        for ambiente in ({}, {"DATABASE_URL": perto}, {"DATABASE_URL": "sqlite:///x.sqlite3"}):
+        for ambiente in ({}, {"DATABASE_URL": perto}, {"DATABASE_URL": f"{perto}?application_name=hosting"},
+                         {"DATABASE_URL": "sqlite:///x.sqlite3"}):
             with self.subTest(ambiente):
                 self.assertEqual(self.ler(DJANGO_DEBUG="True", **ambiente).stdout.strip(), "1")
 

@@ -11,7 +11,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import os
 
 import dj_database_url
@@ -47,14 +47,16 @@ DEMO = os.environ.get("DEMO", "").lower() == "true"
 # Chaves que cifram CPF, PIX, agência e conta (`intra/protecao.py`), separadas por vírgula.
 # A primeira cifra e todas decifram. "SECRETAS" no nome faz o Django esconder o valor nas telas de erro.
 DADOS_CHAVES_SECRETAS = [c.strip() for c in os.environ.get("DADOS_CHAVE", "").split(",") if c.strip()]
-if any(len(c) < 32 for c in DADOS_CHAVES_SECRETAS):
-    raise ImproperlyConfigured("Cada chave de DADOS_CHAVE precisa ter pelo menos 32 caracteres.")
+TEM_DADOS_CHAVE = bool(DADOS_CHAVES_SECRETAS)
+if TEM_DADOS_CHAVE and len(DADOS_CHAVES_SECRETAS[0]) < 32:
+    raise ImproperlyConfigured("A primeira chave de DADOS_CHAVE precisa ter pelo menos 32 caracteres.")
 if not DADOS_CHAVES_SECRETAS or DADOS_CHAVES_SECRETAS[0] == SECRET_KEY_DE_TESTE:
     # A chave padrão está no código. Só serve para dados de teste, num banco desta máquina.
-    # "host" depois do "?" (host ou hostaddr) vale mais que o endereço: pode ser outra máquina.
+    # "?hostaddr=" vale mais que o endereço: pode ser outra máquina.
     endereco = urlsplit(DATABASE_URL)
     banco_local = not DATABASE_URL or DATABASE_URL.startswith("sqlite") or (
-        endereco.hostname in ("localhost", "127.0.0.1", "::1") and "host" not in endereco.query.lower()
+        endereco.hostname in ("localhost", "127.0.0.1", "::1")
+        and set(parse_qs(endereco.query).get("hostaddr", [])) <= {"127.0.0.1", "::1"}
     )
     if not ((DEBUG or DEMO) and banco_local):
         raise ImproperlyConfigured(

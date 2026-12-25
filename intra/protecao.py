@@ -18,6 +18,7 @@ from django.db.models.functions import Cast
 
 PREFIXO = "c1:"
 FORMATO = re.compile(PREFIXO + r"gAAAA[\w-]{93,}={0,2}")  # só o prefixo não basta: alguém pode ter digitado "c1:"
+INICIO = PREFIXO + "gAAAA"  # todo texto cifrado começa assim
 CONTEXTO = b"reembolsos:dados-pessoais:1"  # não mude: outra derivação não abre o que já foi gravado
 LOTE = 500
 # Os campos cifrados de cada modelo.
@@ -28,7 +29,7 @@ CAMPOS = {
 
 
 class ChaveErrada(Exception):
-    """Nenhuma chave de DADOS_CHAVE abre o dado gravado."""
+    """O dado gravado não abre: falta a chave dele em DADOS_CHAVE, ou ele foi danificado."""
 
 
 @lru_cache(maxsize=4)
@@ -56,6 +57,9 @@ def cifrar(texto):
 def decifrar(texto):
     """Texto aberto. Sem o formato de cifrado, é um valor antigo e volta como está."""
     if not cifrado(texto):
+        if texto.startswith(INICIO):
+            # Mostrar ou cifrar de novo esconderia o estrago.
+            raise ChaveErrada("Um dado pessoal gravado está danificado: o texto cifrado foi cortado ou alterado.")
         return texto
     try:
         return _cofre_atual().decrypt(texto[len(PREFIXO):].encode()).decode().replace("\x00", "")

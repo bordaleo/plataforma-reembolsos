@@ -197,7 +197,13 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
 2. Crie `DADOS_CHAVE` e guarde uma cópia fora do servidor.
 3. Publique num horário sem uso. A versão anterior não entende o que foi cifrado: mostraria o texto cifrado nas telas e nos PDFs.
 4. Quando a versão nova estiver no ar, rode `python manage.py trocar_chave`: ele cifra o que a versão anterior tiver gravado durante a troca.
-5. Para voltar atrás, rode antes `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave. Só depois publique a versão anterior.
+5. Para voltar atrás, ninguém pode usar o sistema do primeiro ao último destes passos:
+   1. Tire o sistema do ar. No Render, em plano pago, ligue *Settings > Maintenance Mode*: o site para de responder e o acesso por SSH continua. Espere um minuto, para terminar o que já estava em andamento.
+   2. Rode `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave.
+   3. Publique a versão anterior.
+   4. Só então volte a abrir o sistema. Depois do passo 2, a versão nova também dá erro ao salvar.
+
+   Se o passo 2 parar com `value too long`, alguém salvou um pedido durante o comando, e repetir não resolve. Com o sistema fora do ar, rode `python manage.py migrate intra 0036` e depois, de novo, `python manage.py migrate intra 0034`.
 
 ### Manual e política em PDF
 

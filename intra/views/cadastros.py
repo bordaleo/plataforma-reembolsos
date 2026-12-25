@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import EmptyPage, InvalidPage, Paginator
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -133,6 +133,15 @@ def _travar_conta(user_id):
     return None if privacidade.foi_excluida(pessoa) else pessoa
 
 
+def _ainda_financeiro(request):
+    """Quem pediu a troca pode ter perdido o papel enquanto esperava a trava."""
+    quem = User.objects.filter(pk=request.user.pk, is_active=True).first()
+    if quem and _is_gestor(quem):
+        return True
+    messages.error(request, "Acesso restrito ao gestor administrativo.")
+    return False
+
+
 def _aviso_enviado(enviado):
     if settings.DEMO:
         return " Na demonstração, o aviso por e-mail não é enviado."
@@ -143,6 +152,8 @@ def _trocar_senha(request, user_id):
     """Devolve o formulário se houver erro, ou None quando já respondeu com um aviso."""
     with transaction.atomic():
         pessoa = _travar_conta(user_id)
+        if not _ainda_financeiro(request):
+            return None
         if not pessoa or not pode_mudar_entrada(request.user, pessoa):
             messages.error(request, "A senha desta conta não pode ser trocada por aqui.")
             return None
@@ -164,6 +175,8 @@ def _editar_acesso(request, user_id, perfil):
     """E-mail, tipo, nome e CNPJ. Devolve o mesmo que `_trocar_senha`."""
     with transaction.atomic():
         pessoa = _travar_conta(user_id)
+        if not _ainda_financeiro(request):
+            return None
         if not pessoa:
             messages.error(request, "Os dados desta pessoa foram excluídos.")
             return None
@@ -215,7 +228,11 @@ def gestao_cadastro_editar(request, user_id):
 
     # Editar dados de acesso (e-mail, tipo, nome/CNPJ)
     if request.method == "POST" and "editar_acesso" in request.POST:
-        acesso_form = _editar_acesso(request, usuario.pk, perfil)
+        try:
+            acesso_form = _editar_acesso(request, usuario.pk, perfil)
+        except IntegrityError:  # outra conta recebeu o mesmo e-mail neste instante
+            messages.error(request, "Já existe um usuário com este e-mail.")
+            acesso_form = None
         if acesso_form is None:
             return redirect("intra:gestao_cadastro_editar", user_id=usuario.pk)
         perfil.refresh_from_db()  # fora do formulário, a tela mostra o que está gravado

@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth.views import PasswordResetConfirmView
 from django.core.mail import send_mail
@@ -140,7 +141,18 @@ def esqueceu_acesso_view(request):
     )
 
 
+class DefinirSenhaForm(SetPasswordForm):
+    """Grava só a senha: a conta pode ter sido desativada enquanto a página estava aberta."""
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        if commit:
+            user.save(update_fields=["password"])
+        return user
+
+
 class RedefinirSenhaConfirmView(PasswordResetConfirmView):
+    form_class = DefinirSenhaForm
     template_name = "intra/redefinir_senha_confirm.html"
     success_url = "/login/"
     post_reset_login = False

@@ -1,4 +1,5 @@
 """Cadastros de pessoas, para o financeiro, e busca de gestores."""
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
@@ -133,6 +134,8 @@ def _travar_conta(user_id):
 
 
 def _aviso_enviado(enviado):
+    if settings.DEMO:
+        return " Na demonstração, o aviso por e-mail não é enviado."
     return " A pessoa foi avisada por e-mail." if enviado else " O aviso por e-mail não saiu: conte à pessoa."
 
 
@@ -215,6 +218,7 @@ def gestao_cadastro_editar(request, user_id):
         acesso_form = _editar_acesso(request, usuario.pk, perfil)
         if acesso_form is None:
             return redirect("intra:gestao_cadastro_editar", user_id=usuario.pk)
+        perfil.refresh_from_db()  # fora do formulário, a tela mostra o que está gravado
         for field_errors in acesso_form.errors.values():
             for error in field_errors:
                 messages.error(request, error)
@@ -258,6 +262,11 @@ def gestao_cadastro_editar(request, user_id):
     if consultas.tem_dados(PerfilSolicitante.objects.get(pk=perfil.pk)):
         consultas.registrar(request.user, usuario, ConsultaDados.CADASTRO)
 
+    mudancas = usuario.mudancas_de_acesso.select_related("quem__perfil_solicitante")
+    total_mudancas = mudancas.count()
+    if request.GET.get("trocas") != "todas":
+        mudancas = mudancas[:consultas.ULTIMAS]
+
     return render(request, "intra/gestao_cadastro_editar.html", {
         "usuario": usuario,
         "muda_entrada": muda_entrada,
@@ -269,7 +278,8 @@ def gestao_cadastro_editar(request, user_id):
         "impedimentos": privacidade.impedimentos(usuario, request.user),
         "resumo": privacidade.resumo(usuario),
         "consultas": consultas.de(usuario, todas=request.GET.get("consultas") == "todas"),
-        "mudancas": usuario.mudancas_de_acesso.select_related("quem__perfil_solicitante")[:consultas.ULTIMAS],
+        "mudancas": mudancas,
+        "total_mudancas": total_mudancas,
         "total_consultas": usuario.consultas_recebidas.count(),
         "solicitacoes_em_processo": solicitacoes_em_processo,
         "solicitacoes_rejeitadas": solicitacoes_rejeitadas,

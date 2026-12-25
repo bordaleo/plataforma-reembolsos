@@ -201,7 +201,7 @@ def meu_perfil(request):
     if 'trocar_senha' in request.POST:
         if senha_form.is_valid():
             request.user.set_password(senha_form.cleaned_data['nova_senha'])
-            request.user.save()
+            request.user.save(update_fields=["password"])
             messages.success(request, "Senha alterada com sucesso!")
             return redirect("intra:meu_perfil")
         else:

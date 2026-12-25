@@ -33,7 +33,7 @@
 <section class="card">
     <div class="card-header"><h2>Senha</h2></div>
     {% if muda_entrada %}
-    <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="form-alterar-senha" data-no-loading>
+    <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="form-alterar-senha">
         {% csrf_token %}
         <input type="hidden" name="alterar_senha" value="1">
         {% include "intra/_campo_senha.html" with campo=senha_form.nova_senha %}
@@ -45,9 +45,10 @@
     <p>Conta de administrador ou do financeiro: a senha não pode ser trocada por aqui. A própria pessoa troca em Meu perfil, ou o administrador, no painel de administração.</p>
     {% endif %}
     {% if mudancas %}
-    <div class="detalhe-parte">
+    <div class="detalhe-parte" id="trocas">
         <h3>Trocas feitas pelo financeiro</h3>
         <ul>{% for m in mudancas %}<li>{{ m.criado_em|date:"d/m/Y H:i" }}: {{ m.get_o_que_display }}, por {% if m.quem %}{% firstof m.quem.perfil_solicitante.nome_solicitante m.quem.email %}{% else %}conta excluída{% endif %}</li>{% endfor %}</ul>
+        {% if total_mudancas > mudancas|length %}<p>Estas são as {{ mudancas|length }} mais recentes. <a href="?trocas=todas#trocas">Ver todas ({{ total_mudancas }})</a></p>{% endif %}
     </div>
     {% endif %}
 </section>

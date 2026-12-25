@@ -681,7 +681,8 @@ class EditarDadosAcessoForm(forms.ModelForm):
         else:
             instance.cnpj = ""
         if commit:
-            instance.save()
+            # Só estes campos: o PIX ou a conta podem ter mudado enquanto a tela estava aberta.
+            instance.save(update_fields=self.Meta.fields)
         return instance
 
 
@@ -745,6 +746,7 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
             "placeholder": "seu@email.com",
         }),
         required=True,
+        max_length=254,
     )
 
     def __init__(self, *args, **kwargs):
@@ -783,7 +785,7 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
             if commit:
                 self.usuario.save(update_fields=["email", "username"])
         if commit:
-            instance.save()
+            instance.save(update_fields=self.Meta.fields)
         return instance
 
 

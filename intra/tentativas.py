@@ -5,6 +5,7 @@ considera o endereço IP, porque atrás de um proxy ele pode ser forjado.
 """
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth.signals import user_logged_in, user_login_failed
 from django.db.models import Q
 from django.dispatch import receiver
@@ -78,7 +79,13 @@ def _contas_com_a_senha(marca_senha):
 
 
 def senha_bloqueada(senha):
-    """A mesma senha errada já foi tentada em muitas contas, existentes ou não."""
+    """A mesma senha errada já foi tentada em muitas contas, existentes ou não.
+
+    Na demonstração não vale: todas as contas usam a mesma senha, que os visitantes
+    conhecem, e dez e-mails errados trancariam todo mundo.
+    """
+    if settings.DEMO:
+        return False
     return len(_contas_com_a_senha(_marca("senha", senha))) >= LIMITES[REPETIDA]
 
 

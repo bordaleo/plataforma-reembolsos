@@ -158,6 +158,15 @@ class DemonstracaoTest(TestCase):
                 self.client.post("/logout/")
 
     @override_settings(DEMO=True)
+    def test_visitante_nao_tranca_a_demonstracao(self):
+        """Todas as contas têm a mesma senha: dez e-mails errados não podem bloqueá-la."""
+        self.semear()
+        for n in range(12):
+            self.client.post("/login/", {"email": f"visitante{n}@example.test", "password": SENHA})
+        r = self.client.post("/login/", {"email": "ana@empresa.example", "password": SENHA})
+        self.assertEqual(r.status_code, 302)
+
+    @override_settings(DEMO=True)
     def test_nao_aceita_cadastro(self):
         self.client.post("/esqueceu-acesso/", {"email": "novo@example.test"})
         self.assertEqual(User.objects.count(), 0)

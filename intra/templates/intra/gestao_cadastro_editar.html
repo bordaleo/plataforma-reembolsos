@@ -13,7 +13,7 @@
     <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="edit-mode-acesso" class="edit-mode" data-no-loading>
         {% csrf_token %}
         <input type="hidden" name="editar_acesso" value="1">
-        <div class="form-group"><label for="id_email">{{ acesso_form.email.label }} <span class="required">*</span></label>{{ acesso_form.email }}{{ acesso_form.email.errors }}</div>
+        <div class="form-group"><label for="id_email">{{ acesso_form.email.label }} <span class="required">*</span></label>{{ acesso_form.email }}{{ acesso_form.email.errors }}{% if not muda_entrada %}<p class="form-help">Conta de administrador ou do financeiro: o e-mail só muda no painel de administração.</p>{% endif %}</div>
         {% include "intra/_campos_pessoa.html" with form=acesso_form sufixo="-acesso" %}
         <div class="acoes acoes-fim"><button type="button" id="btn-cancelar-acesso" class="btn">Cancelar</button><button type="submit" class="btn btn-primary">Salvar</button></div>
     </form>
@@ -32,6 +32,7 @@
 
 <section class="card">
     <div class="card-header"><h2>Senha</h2></div>
+    {% if muda_entrada %}
     <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="form-alterar-senha" data-no-loading>
         {% csrf_token %}
         <input type="hidden" name="alterar_senha" value="1">
@@ -40,6 +41,9 @@
         {{ senha_form.non_field_errors }}
         <div class="acoes acoes-fim"><button type="submit" class="btn btn-primary">Trocar senha</button></div>
     </form>
+    {% else %}
+    <p>Conta de administrador ou do financeiro: a senha só muda no painel de administração.</p>
+    {% endif %}
 </section>
 
 <section class="card">

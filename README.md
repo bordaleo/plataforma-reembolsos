@@ -105,6 +105,10 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 * A mesma senha errada em dez contas diferentes, em 24 horas: ninguém mais entra com essa senha até completar o prazo. Solicitantes e gestores criam outra pelo link do e-mail. O financeiro pede ao administrador. Se o próprio administrador ficar de fora, troque a senha dele no servidor: `python manage.py changepassword usuario`.
 * Na demonstração vale só o primeiro limite, porque todas as contas têm a mesma senha.
 
+### Contas de administrador e do financeiro
+
+O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Os de administradores e de outras pessoas do financeiro só mudam no painel (`/admin/`).
+
 ### Dados pessoais (LGPD)
 
 * **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga. Os PDFs gerados e os documentos enviados para assinatura não são cifrados.

@@ -748,11 +748,19 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
 
     def __init__(self, *args, **kwargs):
         self.usuario = kwargs.pop("usuario", None)
+        self.muda_email = kwargs.pop("muda_email", True)
         super().__init__(*args, **kwargs)
-        if self.usuario and not self.is_bound:
+        if self.usuario:
             self.fields["email"].initial = self.usuario.email
+        if not self.muda_email:
+            self.fields["email"].disabled = True
+            self.fields["email"].required = False
 
     def clean_email(self):
+        if not self.muda_email:
+            if self.data.get("email", self.usuario.email).strip().lower() != self.usuario.email.lower():
+                raise forms.ValidationError("O e-mail desta conta só muda no painel de administração.")
+            return self.usuario.email
         email = self.cleaned_data.get("email", "").strip().lower()
         if not email:
             raise forms.ValidationError("Informe o e-mail.")
@@ -765,7 +773,7 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
 
     def save(self, commit=True):
         instance = super().save(commit=False)
-        if self.usuario:
+        if self.usuario and self.muda_email:
             email = self.cleaned_data.get("email", "").strip().lower()
             self.usuario.email = email
             # Mantém username alinhado ao e-mail (padrão do sistema)

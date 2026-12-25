@@ -1,12 +1,19 @@
-"""Regras de quem pode ver uma solicitação.
+"""Regras de quem pode ver uma solicitação e mudar a entrada de uma conta.
 
-Fonte única: PDF, comprovantes e detalhe perguntam aqui.
+Fonte única: PDF, comprovantes, detalhe e cadastros perguntam aqui.
 """
 from .models import RegraUsuario, SolicitacaoReembolso
 
 
 def tem_papel(user, papel):
     return user.is_authenticated and user.regras_usuario.filter(role=papel).exists()
+
+
+def pode_mudar_entrada(user, pessoa):
+    """Trocar senha ou e-mail de outra pessoa. As contas de administrador e do financeiro mudam só no painel."""
+    return pessoa.pk == user.pk or not (
+        pessoa.is_superuser or pessoa.is_staff or tem_papel(pessoa, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+    )
 
 
 def eh_gestor_indicado(user, solicitacao):

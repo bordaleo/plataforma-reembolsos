@@ -12,6 +12,7 @@ from .. import consultas, privacidade
 from ..comum import _is_gestor
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
 from ..models import ConsultaDados, PedidoExclusao, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso
+from ..permissao import pode_mudar_entrada
 from ..situacao import _get_status_descritivo
 
 User = get_user_model()
@@ -134,8 +135,13 @@ def gestao_cadastro_editar(request, user_id):
         perfil.tipo_pessoa = "PF"
         perfil.save(update_fields=["tipo_pessoa"])
 
+    muda_entrada = pode_mudar_entrada(request.user, usuario)
+
     # Alterar senha (admin)
     if request.method == "POST" and "alterar_senha" in request.POST:
+        if not muda_entrada:
+            messages.error(request, "A senha desta conta só muda no painel de administração.")
+            return redirect("intra:gestao_cadastro_editar", user_id=usuario.pk)
         senha_form = AdminAlterarSenhaForm(user=usuario, data=request.POST)
         if senha_form.is_valid():
             usuario.set_password(senha_form.cleaned_data["nova_senha"])
@@ -150,7 +156,7 @@ def gestao_cadastro_editar(request, user_id):
 
     # Editar dados de acesso (e-mail, tipo, nome/CNPJ)
     if request.method == "POST" and "editar_acesso" in request.POST:
-        acesso_form = AdminEditarAcessoForm(request.POST, instance=perfil, usuario=usuario)
+        acesso_form = AdminEditarAcessoForm(request.POST, instance=perfil, usuario=usuario, muda_email=muda_entrada)
         if acesso_form.is_valid():
             acesso_form.save()
             messages.success(request, "Dados de acesso atualizados com sucesso.")
@@ -159,7 +165,7 @@ def gestao_cadastro_editar(request, user_id):
             for error in field_errors:
                 messages.error(request, error)
     else:
-        acesso_form = AdminEditarAcessoForm(instance=perfil, usuario=usuario)
+        acesso_form = AdminEditarAcessoForm(instance=perfil, usuario=usuario, muda_email=muda_entrada)
 
     # Editar pagamento
     if request.method == "POST" and "editar_pagamento" in request.POST:
@@ -200,6 +206,7 @@ def gestao_cadastro_editar(request, user_id):
 
     return render(request, "intra/gestao_cadastro_editar.html", {
         "usuario": usuario,
+        "muda_entrada": muda_entrada,
         "perfil": perfil,
         "acesso_form": acesso_form,
         "form": form,

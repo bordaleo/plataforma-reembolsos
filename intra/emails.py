@@ -14,7 +14,7 @@ from django.utils.timezone import localtime
 
 from . import empresa
 from .enderecos import url_publica
-from .models import RegraUsuario
+from .models import MudancaAcesso, RegraUsuario
 from .pessoas import gestor_indicado, nome_de
 
 logger = logging.getLogger(__name__)
@@ -188,18 +188,21 @@ def _enviar_texto(assunto, texto, para):
     return True
 
 
-def avisar_acesso_trocado(quem, email, novo_email=""):
-    """Conta à dona da conta quem trocou a senha ou o e-mail dela. Vai para o e-mail que ela tinha."""
-    if novo_email:
-        assunto, mudou = "Seu e-mail de acesso mudou", f"trocou o e-mail da sua conta para {novo_email}"
-    else:
-        assunto, mudou = "Sua senha foi trocada", "trocou a senha da sua conta"
-    # O nome é digitado pela própria pessoa: numa linha só e com o e-mail, para não se passar por outra.
+def avisar_troca(quem, email, o_que, novo_email=""):
+    """Conta à dona da conta o que mudou no cadastro dela. Vai para o e-mail que ela tinha."""
+    assunto, mudou = {
+        MudancaAcesso.SENHA: ("Sua senha foi trocada", "trocou a senha da sua conta"),
+        MudancaAcesso.EMAIL: ("Seu e-mail de acesso mudou", f"trocou o e-mail da sua conta para {novo_email}"),
+        MudancaAcesso.PAGAMENTO: (
+            "Seus dados de pagamento mudaram",
+            "trocou o PIX ou a conta do seu cadastro. Confira em Meu perfil antes do próximo pedido",
+        ),
+    }[o_que]
+    # O nome é digitado pela própria pessoa: vai com o e-mail, para não se passar por outra.
     conta = quem.email or quem.get_username()
-    nome = " ".join(nome_de(quem).split()) or conta
     return _enviar_texto(
         assunto,
-        f"Olá,\n\n{nome} ({conta}), do financeiro, {mudou}.\n\n"
+        f"Olá,\n\n{nome_de(quem) or conta} ({conta}), do financeiro, {mudou}.\n\n"
         "Se você não pediu essa troca, avise o administrador da plataforma.",
         [email],
     )

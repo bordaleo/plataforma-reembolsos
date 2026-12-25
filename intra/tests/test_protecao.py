@@ -396,8 +396,6 @@ class TamanhoNoCadastroTest(BaseReembolso):
         self.entrar(self.financeiro)
         r = self.client.post(url, {**dados, "carteira_digital": "x" * 31})
         self.assertContains(r, "Chave da carteira digital: use até 30 caracteres.")
-        r = self.client.post(url, {**dados, "carteira_digital": "a\x00b"})
-        self.assertContains(r, "Chave da carteira digital: há um caractere inválido.")
         r = self.client.post(url, {**dados, "carteira_digital": "x" * 30})
         self.assertEqual(r.status_code, 302, r.context and r.context["form"].errors)
         self.assertEqual(PerfilSolicitante.objects.get(user=self.dono).conta_numero, "x" * 30)

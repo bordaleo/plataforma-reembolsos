@@ -560,12 +560,6 @@
         campo.parentNode.insertBefore(errorList, campo.nextSibling);
     }
 
-    // Função para validar CPF/CNPJ
-    function validarCPFCNPJ(valor) {
-        const numeros = valor.replace(/\D/g, '');
-        return numeros.length === 11 || numeros.length === 14;
-    }
-
     // Função principal de validação
     function validarFormulario() {
         limparErros();
@@ -602,8 +596,8 @@
             if (!cpfPix.value.trim()) {
                 exibirErro(cpfPix, 'Este campo é obrigatório.');
                 temErros = true;
-            } else if (!validarCPFCNPJ(cpfPix.value)) {
-                exibirErro(cpfPix, 'CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+            } else if (!documentoValido(cpfPix.value)) {
+                exibirErro(cpfPix, DOCUMENTO_INVALIDO);
                 temErros = true;
             }
         } else if (formaPagamento === 'TRANSFERENCIA') {
@@ -671,8 +665,8 @@
             if (!cpfTransferencia.value.trim()) {
                 exibirErro(cpfTransferencia, 'Este campo é obrigatório.');
                 temErros = true;
-            } else if (!validarCPFCNPJ(cpfTransferencia.value)) {
-                exibirErro(cpfTransferencia, 'CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+            } else if (!documentoValido(cpfTransferencia.value)) {
+                exibirErro(cpfTransferencia, DOCUMENTO_INVALIDO);
                 temErros = true;
             }
         }

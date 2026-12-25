@@ -1,5 +1,6 @@
 """Limpeza de textos e números que chegam das telas."""
 import re
+import unicodedata
 
 
 def em_uma_linha(texto):
@@ -7,9 +8,11 @@ def em_uma_linha(texto):
     return " ".join(re.sub(r"[\r\n]", "", texto or "").split())
 
 
-def sem_nulo(texto):
-    """O PostgreSQL recusa o caractere nulo, que nenhum teclado digita."""
-    return (texto or "").replace("\x00", "").strip()
+def nome_visivel(texto):
+    """Um nome numa linha só, sem caracteres invisíveis. Vazio se não sobrar letra nem número."""
+    limpo = "".join(c for c in " ".join((texto or "").split()) if unicodedata.category(c) not in ("Cc", "Cf"))
+    # Os quatro contam como letra, mas aparecem em branco.
+    return limpo if any(c.isalnum() and c not in "\u115f\u1160\u3164\uffa0" for c in limpo) else ""
 
 
 def numero(texto):

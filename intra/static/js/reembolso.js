@@ -805,40 +805,6 @@
         });
     }
 
-    // Função para aplicar máscara de CPF ou CNPJ
-    function aplicarMascaraCPFCNPJ(value) {
-        var numeros = value.replace(/\D/g, '');
-
-        // Se tiver 11 dígitos ou menos, aplicar máscara de CPF
-        if (numeros.length <= 11) {
-            if (numeros.length <= 3) {
-                return numeros;
-            } else if (numeros.length <= 6) {
-                return numeros.substring(0, 3) + '.' + numeros.substring(3);
-            } else if (numeros.length <= 9) {
-                return numeros.substring(0, 3) + '.' + numeros.substring(3, 6) + '.' + numeros.substring(6);
-            } else {
-                return numeros.substring(0, 3) + '.' + numeros.substring(3, 6) + '.' + numeros.substring(6, 9) + '-' + numeros.substring(9, 11);
-            }
-        } else {
-            // Se tiver mais de 11 dígitos, aplicar máscara de CNPJ
-            if (numeros.length <= 14) {
-                if (numeros.length <= 2) {
-                    return numeros;
-                } else if (numeros.length <= 5) {
-                    return numeros.substring(0, 2) + '.' + numeros.substring(2);
-                } else if (numeros.length <= 8) {
-                    return numeros.substring(0, 2) + '.' + numeros.substring(2, 5) + '.' + numeros.substring(5);
-                } else if (numeros.length <= 12) {
-                    return numeros.substring(0, 2) + '.' + numeros.substring(2, 5) + '.' + numeros.substring(5, 8) + '/' + numeros.substring(8);
-                } else {
-                    return numeros.substring(0, 2) + '.' + numeros.substring(2, 5) + '.' + numeros.substring(5, 8) + '/' + numeros.substring(8, 12) + '-' + numeros.substring(12, 14);
-                }
-            }
-        }
-        return value;
-    }
-
     // Máscara para CPF/CNPJ no PIX
     var pixCpf = document.getElementById('pix_cpf');
     if (pixCpf) {
@@ -893,10 +859,10 @@
         }
     })();
 
-    // Função para validar CPF/CNPJ
+    // O financeiro pode corrigir um pedido antigo sem trocar o documento que já estava nele.
     function validarCPFCNPJ(valor) {
-        var numeros = valor.replace(/\D/g, '');
-        return numeros.length === 11 || numeros.length === 14;
+        var gravado = (TELA.mantemValor && TELA.solicitacao) || {};
+        return documentoValido(valor) || [gravado.pix_cpf, gravado.transf_cpf].includes(valor);
     }
 
     function atualizarErroCpfCnpj(input, mensagem) {
@@ -931,7 +897,7 @@
 
         if (forma === 'PIX') {
             if (pixCpf && pixCpf.value.trim() && !validarCPFCNPJ(pixCpf.value)) {
-                atualizarErroCpfCnpj(pixCpf, 'CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+                atualizarErroCpfCnpj(pixCpf, DOCUMENTO_INVALIDO);
                 invalido = true;
             } else {
                 atualizarErroCpfCnpj(pixCpf, '');
@@ -939,7 +905,7 @@
             atualizarErroCpfCnpj(transfCpf, '');
         } else if (forma === 'TRANSFERENCIA') {
             if (transfCpf && transfCpf.value.trim() && !validarCPFCNPJ(transfCpf.value)) {
-                atualizarErroCpfCnpj(transfCpf, 'CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+                atualizarErroCpfCnpj(transfCpf, DOCUMENTO_INVALIDO);
                 invalido = true;
             } else {
                 atualizarErroCpfCnpj(transfCpf, '');
@@ -1002,7 +968,7 @@
             }
 
             if (!validarCPFCNPJ(pixCpf.value)) {
-                alert('CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+                alert(DOCUMENTO_INVALIDO);
                 if (pixCpf) pixCpf.focus();
                 return false;
             }
@@ -1082,7 +1048,7 @@
             }
 
             if (!validarCPFCNPJ(transfCpf.value)) {
-                alert('CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+                alert(DOCUMENTO_INVALIDO);
                 if (transfCpf) transfCpf.focus();
                 return false;
             }

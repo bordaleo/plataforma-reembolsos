@@ -71,8 +71,8 @@ class ContasDoPainelTest(BaseReembolso):
                 self.assertEqual(pessoa.perfil_solicitante.nome_solicitante, "Nome Novo")
                 self.assertEqual(self.entrada(pessoa), antes)
 
-    def test_solicitante_gestor_e_a_propria_conta_seguem_na_tela(self):
-        for pessoa in (self.dono, self.chefe, self.financeiro):
+    def test_solicitante_e_gestor_seguem_na_tela(self):
+        for pessoa in (self.dono, self.chefe):
             with self.subTest(pessoa.email):
                 self.entrar(self.financeiro)
                 self.assertEqual(self.dados_de_acesso(pessoa, email=f"novo-{pessoa.pk}@example.test").status_code, 302)
@@ -80,7 +80,31 @@ class ContasDoPainelTest(BaseReembolso):
                 conta = User.objects.get(pk=pessoa.pk)
                 self.assertEqual(conta.email, f"novo-{pessoa.pk}@example.test")
                 self.assertTrue(conta.check_password(NOVA))
-                self.financeiro.refresh_from_db()
+
+    def test_a_propria_conta_pede_a_senha_atual(self):
+        """Quem achar a sessão aberta não leva a conta."""
+        url = reverse("intra:gestao_cadastro_editar", args=[self.financeiro.pk])
+        tela = self.client.get(url)
+        self.assertNotContains(tela, 'name="alterar_senha"')
+        self.assertContains(tela, 'name="senha_atual"')
+        self.assertNotContains(self.client.get(url.replace(str(self.financeiro.pk), str(self.dono.pk))), 'name="senha_atual"')
+        self.trocar_senha(self.financeiro)
+        for senha in ("", "errada"):
+            self.assertContains(self.dados_de_acesso(self.financeiro, email="novo@example.test", senha_atual=senha), "Senha incorreta.")
+        self.assertEqual(self.entrada(self.financeiro), (self.financeiro.username, self.financeiro.email, True))
+        # Nome e tipo não dão acesso a ninguém: seguem sem senha.
+        self.assertEqual(self.dados_de_acesso(self.financeiro, email=self.financeiro.email.upper()).status_code, 302)
+        self.assertEqual(mail.outbox, [])
+        self.assertEqual(self.dados_de_acesso(self.financeiro, email="novo@example.test", senha_atual=SENHA).status_code, 302)
+        self.assertEqual(self.entrada(self.financeiro)[1], "novo@example.test")
+        self.assertEqual((MudancaAcesso.objects.get().o_que, mail.outbox[0].to), (MudancaAcesso.EMAIL, [self.financeiro.email]))
+
+    def test_erros_na_senha_atual_param_no_limite_do_login(self):
+        for _ in range(10):
+            self.dados_de_acesso(self.financeiro, email="novo@example.test", senha_atual="errada")
+        resposta = self.dados_de_acesso(self.financeiro, email="novo@example.test", senha_atual=SENHA)
+        self.assertContains(resposta, "Muitas tentativas")
+        self.assertEqual(self.entrada(self.financeiro)[1], self.financeiro.email)
 
     def test_quem_vira_do_financeiro_passa_a_ser_protegido(self):
         RegraUsuario.objects.create(user=self.chefe, role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
@@ -139,9 +163,9 @@ class ContasDoPainelTest(BaseReembolso):
 
     def test_troca_vale_para_a_conta_como_esta_na_hora_de_gravar(self):
         """O painel pode ter mudado a conta depois que a tela foi lida."""
-        from intra.views import cadastros
+        from intra import cadastro
 
-        travar = cadastros._travar_conta
+        travar = cadastro.travar
         casos = ({"is_staff": True, "is_superuser": True}, {"is_active": False})
         for mudanca in casos:
             with self.subTest(mudanca):
@@ -149,7 +173,7 @@ class ContasDoPainelTest(BaseReembolso):
                     User.objects.filter(pk=pk).update(**mudanca)
                     return travar(pk)
 
-                with patch.object(cadastros, "_travar_conta", no_meio):
+                with patch.object(cadastro, "travar", no_meio):
                     self.trocar_senha(self.dono)
                     self.dados_de_acesso(self.dono, email="novo@example.test")
                 conta = User.objects.get(pk=self.dono.pk)
@@ -275,9 +299,9 @@ class ContasDoPainelTest(BaseReembolso):
 
     def test_quem_deixou_de_ser_do_financeiro_nao_conclui_a_troca(self):
         """O papel sai enquanto o pedido espera a trava da conta."""
-        from intra.views import cadastros
+        from intra import cadastro
 
-        travar = cadastros._travar_conta
+        travar = cadastro.travar
 
         def sem_papel():
             self.financeiro.regras_usuario.all().delete()
@@ -291,7 +315,7 @@ class ContasDoPainelTest(BaseReembolso):
                 return travar(pk)
 
             for trocar in (self.trocar_senha, lambda p: self.dados_de_acesso(p, email="novo@example.test")):
-                with self.subTest(sair.__name__), patch.object(cadastros, "_travar_conta", no_meio):
+                with self.subTest(sair.__name__), patch.object(cadastro, "travar", no_meio):
                     trocar(self.dono)
                     self.assertEqual(self.entrada(self.dono), (self.dono.username, self.dono.email, True))
                     self.assertFalse(MudancaAcesso.objects.exists())

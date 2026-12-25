@@ -22,11 +22,11 @@ class EmailAuthBackend(ModelBackend):
         if request is not None:
             # Só conta se nenhum backend aceitar: veja `_login_errado`.
             request.marca_do_par = tentativas.marca_do_par(password, email)
-        try:
-            user = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
+        # O painel já deixou duas contas com o mesmo e-mail: entra a que tiver esta senha.
+        contas = list(User.objects.filter(email__iexact=email).order_by("-is_active", "pk"))
+        for user in contas:
+            if tentativas.senha_confere(user, password) and self.user_can_authenticate(user):
+                return user
+        if not contas:
             User().set_password(password)  # mesmo tempo de resposta de uma conta real
-            return None
-        if user.check_password(password) and self.user_can_authenticate(user):
-            return user
         return None

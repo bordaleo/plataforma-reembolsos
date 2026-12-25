@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import tentativas
-from intra.models import TentativaAcesso
+from intra.models import PerfilSolicitante, TentativaAcesso
 
 from .base import SENHA, S, BaseReembolso, User
 
@@ -156,6 +156,16 @@ class DemonstracaoTest(TestCase):
                 self.assertEqual(r.status_code, 302)
                 self.assertContains(self.client.get(f"/{tela}/"), "dados fictícios")
                 self.client.post("/logout/")
+
+    @override_settings(DEMO=True)
+    def test_demonstracao_antiga_recebe_cpf_que_o_formulario_aceita(self):
+        self.semear()
+        PerfilSolicitante.objects.update(cpf_pix="000.000.000-00")
+        S.objects.update(pix_cpf="000.000.000-00")
+        self.semear()
+        self.assertEqual({p.cpf_pix for p in PerfilSolicitante.objects.all()}, {"123.456.789-09"})
+        self.assertEqual({p.pix_cpf for p in S.objects.filter(pago=False)}, {"123.456.789-09"})
+        self.assertEqual({p.pix_cpf for p in S.objects.filter(pago=True)}, {"000.000.000-00"})
 
     @override_settings(DEMO=True)
     def test_visitante_nao_tranca_a_demonstracao(self):

@@ -42,7 +42,7 @@ from .models import (
     SolicitacaoReembolso as S,
     TentativaAcesso,
 )
-from .pessoas import SEM_CONTA, foi_excluida, nome_de
+from .pessoas import EXCLUIDA, SEM_CONTA, foi_excluida, nome_de
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -397,7 +397,7 @@ def pedidos_vencidos():
     )
 
 
-# Quem viu os dados e quem trocou a senha ou o e-mail de cada pessoa.
+# Quem viu os dados e quem trocou a senha, o e-mail ou os dados de pagamento de cada pessoa.
 REGISTROS = (ConsultaDados, MudancaAcesso)
 
 
@@ -433,7 +433,7 @@ def contas_sem_registro(fora=()):
 
     `fora`: pedidos que ainda existem, mas serão apagados na mesma limpeza.
     """
-    fechadas = User.objects.filter(is_active=False, username__startswith=SEM_CONTA)
+    fechadas = User.objects.filter(EXCLUIDA)
     return [u for u in fechadas if not _tem_registro(u, fora)]
 
 

@@ -109,7 +109,6 @@ urlpatterns = [
         name="gestao_programa_editar",
     ),
     path("completar-cadastro/", acesso.completar_cadastro_view, name="completar_cadastro"),
-    path("buscar-gestores/", cadastros.buscar_gestores_json, name="buscar_gestores"),
     path("manual/", TemplateView.as_view(template_name="intra/manual.html"), name="manual"),
     path("privacidade/", privacidade.aviso, name="privacidade"),
     path("privacidade/meus-dados/", privacidade.meus_dados, name="meus_dados"),

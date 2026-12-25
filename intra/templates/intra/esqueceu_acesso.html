@@ -6,7 +6,7 @@
 {% endblock %}
 {% block content %}
 {% if enviado %}
-<p class="aviso aviso-verde">Verifique seu e-mail, inclusive a caixa de spam. Enviamos as instruções de acesso. Sua senha atual continua valendo até você criar outra pelo link.</p>
+<p class="aviso aviso-verde">Verifique seu e-mail, inclusive a caixa de spam. Enviamos as instruções de acesso. Sua senha atual continua valendo até você criar outra pelo link. Se nada chegar em uma hora, fale com o financeiro.</p>
 {% else %}
 <form method="post" action="{% url 'intra:esqueceu_acesso' %}">
     {% csrf_token %}

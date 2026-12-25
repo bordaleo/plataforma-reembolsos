@@ -12,7 +12,7 @@ from ..catalogo import _programas_centro_custo, _renomear_programa, _slug_codigo
 from ..comum import _is_gestor
 from ..formulario import MAIOR_CENTRO_DE_CUSTO, MAIOR_TEXTO
 from ..models import CentroCusto, ItemReembolso, Programa, SolicitacaoReembolso, TipoDespesa
-from ..textos import numero, sem_nulo
+from ..textos import numero
 
 MAIOR_CODIGO = MAIOR_TEXTO["cod_despesa"]
 MAIOR_ORDEM = 32767  # o que cabe na coluna
@@ -50,8 +50,8 @@ def _ordem(request):
 
 
 def _dados_tipo_despesa_post(request):
-    nome = sem_nulo(request.POST.get("nome"))
-    rotulo_pdf = sem_nulo(request.POST.get("rotulo_pdf"))
+    nome = request.POST.get("nome", "").strip()
+    rotulo_pdf = request.POST.get("rotulo_pdf", "").strip()
     return {
         "nome": nome[:80] if nome else "",
         "rotulo_pdf": (rotulo_pdf or nome)[:80],
@@ -63,9 +63,9 @@ def _dados_tipo_despesa_post(request):
 
 
 def _dados_codigo_orcamento_post(request):
-    programa = sem_nulo(request.POST.get("programa"))
-    codigo = sem_nulo(request.POST.get("codigo"))
-    descricao = sem_nulo(request.POST.get("descricao"))
+    programa = request.POST.get("programa", "").strip()
+    codigo = request.POST.get("codigo", "").strip()
+    descricao = request.POST.get("descricao", "").strip()
     return programa, codigo, descricao
 
 
@@ -158,10 +158,10 @@ def gestao_despesas(request):
     if request.method == "POST":
         return _mudar_catalogo(request)
 
-    q_tipo = sem_nulo(request.GET.get("q_tipo") or "")
-    q_codigo = sem_nulo(request.GET.get("q_codigo") or request.GET.get("q") or "")
-    q_programa = sem_nulo(request.GET.get("q_programa") or "")
-    programa_filtro = sem_nulo(request.GET.get("programa") or "")
+    q_tipo = (request.GET.get("q_tipo") or "").strip()
+    q_codigo = (request.GET.get("q_codigo") or request.GET.get("q") or "").strip()
+    q_programa = (request.GET.get("q_programa") or "").strip()
+    programa_filtro = (request.GET.get("programa") or "").strip()
 
     tipos_qs = TipoDespesa.objects.all().order_by("ordem", "nome")
     if q_tipo:
@@ -318,7 +318,7 @@ def gestao_programa_form(request, programa_id=None):
     eh_novo = programa is None
 
     if request.method == "POST":
-        nome = sem_nulo(request.POST.get("nome"))
+        nome = request.POST.get("nome", "").strip()
         ordem = _ordem(request)
         ativo = request.POST.get("ativo") == "on"
         mudou = programa is None or nome != programa.nome

@@ -745,11 +745,12 @@ class ConsultaDados(models.Model):
 
 
 class MudancaAcesso(models.Model):
-    """Senha ou e-mail de uma conta trocados por outra pessoa, na Gestão de cadastros."""
+    """Senha, e-mail ou dados de pagamento trocados na Gestão de cadastros. Os valores não ficam aqui."""
 
     SENHA = "SENHA"
     EMAIL = "EMAIL"
-    O_QUE_CHOICES = [(SENHA, "Senha"), (EMAIL, "E-mail")]
+    PAGAMENTO = "PAGAMENTO"
+    O_QUE_CHOICES = [(SENHA, "Senha"), (EMAIL, "E-mail"), (PAGAMENTO, "Dados de pagamento")]
 
     pessoa = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -768,8 +769,8 @@ class MudancaAcesso(models.Model):
     criado_em = models.DateTimeField("Data", auto_now_add=True)
 
     class Meta:
-        verbose_name = "Troca de senha ou e-mail"
-        verbose_name_plural = "Trocas de senha ou e-mail"
+        verbose_name = "Troca no cadastro"
+        verbose_name_plural = "Trocas no cadastro"
         ordering = ["-criado_em", "-pk"]
 
     def __str__(self):

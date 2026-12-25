@@ -76,6 +76,13 @@ if not re.fullmatch(r"[0-9]{1,3}", PRAZO_GUARDA_ANOS) or int(PRAZO_GUARDA_ANOS) 
     raise ImproperlyConfigured("PRAZO_GUARDA_ANOS precisa ser um número inteiro de anos, de 1 a 999.")
 PRAZO_GUARDA_ANOS = int(PRAZO_GUARDA_ANOS)
 
+# Contas novas por hora que ainda não criaram a senha. Segura quem usa o primeiro acesso para mandar
+# e-mail a estranhos; quem já tem conta não entra nesta conta.
+CADASTROS_POR_HORA = os.environ.get("CADASTROS_POR_HORA", "").strip() or "100"
+if not re.fullmatch(r"[0-9]{1,5}", CADASTROS_POR_HORA) or int(CADASTROS_POR_HORA) < 1:
+    raise ImproperlyConfigured("CADASTROS_POR_HORA precisa ser um número inteiro, de 1 a 99999.")
+CADASTROS_POR_HORA = int(CADASTROS_POR_HORA)
+
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"
 
@@ -124,10 +131,12 @@ MIDDLEWARE = [
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
+    "intra.middleware.SemNuloMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "intra.middleware.SessaoTerminadaMiddleware",
     "intra.middleware.ExigeCadastroCompletoMiddleware",
 ]
 

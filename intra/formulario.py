@@ -9,7 +9,7 @@ from django.core.validators import validate_email
 from django.urls import reverse
 from django.utils import timezone
 
-from . import comprovantes, gestores
+from . import comprovantes, documentos, gestores
 from .catalogo import (
     _contexto_tipos_despesa,
     _programas_formulario,
@@ -20,7 +20,6 @@ from .catalogo import (
 )
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso
 from .situacao import _get_status_descritivo, STATUS_ADMIN_CHOICES
-from .textos import sem_nulo
 
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
@@ -88,13 +87,13 @@ def _ler_valor_e_km(request, idx, tipo, rascunho):
 def _parse_item_reembolso_post(request, idx, numero, rascunho=False):
     """O item como foi enviado, com o `erro` de tipo, valor ou km. None se a linha está vazia."""
     campos = ("tipo_despesa", "cod_despesa", "descricao", "data_despesa", "valor", "km")
-    textos = {campo: sem_nulo(request.POST.get(f"{campo}_{idx}")) for campo in campos}
+    textos = {campo: request.POST.get(f"{campo}_{idx}", "").strip() for campo in campos}
     if not any(textos.values()) and f"anexo_{idx}" not in request.FILES:
         return None
 
     tipo, cod_despesa = textos["tipo_despesa"], textos["cod_despesa"]
     if cod_despesa == "Outro":
-        cod_despesa = sem_nulo(request.POST.get(f"cod_despesa_outro_{idx}")) or cod_despesa
+        cod_despesa = request.POST.get(f"cod_despesa_outro_{idx}", "").strip() or cod_despesa
     try:
         data_despesa = datetime.strptime(textos["data_despesa"], "%Y-%m-%d").date()
     except ValueError:
@@ -252,13 +251,11 @@ def _capturar_dados_pagamento_post(request):
 
 
 def _dados_recusados(dados_pagamento):
-    """Campos longos demais ou com caractere nulo. O banco não confere os cifrados."""
+    """Campos longos demais. O banco não confere os cifrados."""
     recusados = {}
     for nome, texto in dados_pagamento.items():
         campo = SolicitacaoReembolso._meta.get_field(nome)
-        if "\x00" in texto:
-            recusados[nome] = f"{campo.verbose_name}: há um caractere inválido. Digite de novo."
-        elif campo.max_length and len(texto) > campo.max_length:
+        if campo.max_length and len(texto) > campo.max_length:
             recusados[nome] = f"{campo.verbose_name}: use até {campo.max_length} caracteres."
     return recusados
 
@@ -292,10 +289,6 @@ def _anexos_atuais(sol, request):
         idx: item.anexo for idx, item in enumerate(sol.itens.all())
         if item.anexo and f"remover_anexo_{idx}" not in request.POST
     }
-
-
-def _cpf_cnpj_valido(valor):
-    return len(re.sub(r"\D", "", valor)) in (11, 14)
 
 
 def _erro_do_gestor(email, dono):
@@ -332,8 +325,10 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
 
     campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(dados_pagamento["forma_pagamento"])
     cpf = dados_pagamento[campo_cpf] if campo_cpf else ""
-    if cpf and not _cpf_cnpj_valido(cpf):
-        erros.append("CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.")
+    # O financeiro pode corrigir um pedido antigo sem trocar o documento que já estava nele.
+    do_pedido = campo_cpf and sol and sol.user_id != request.user.pk and cpf == getattr(sol, campo_cpf)
+    if cpf and not do_pedido and not documentos.valido(cpf):
+        erros.append(documentos.ERRO)
 
     if any(not item["descricao"] for item in itens):
         erros.append("O campo 'Descrição' é obrigatório para todos os itens de despesa.")

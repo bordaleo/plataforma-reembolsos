@@ -106,11 +106,17 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 * A mesma senha errada em dez contas diferentes, em 24 horas: ninguém mais entra com essa senha até completar o prazo. Solicitantes e gestores criam outra pelo link do e-mail. O financeiro pede ao administrador. Se o próprio administrador ficar de fora, troque a senha dele no servidor: `python manage.py changepassword usuario`.
 * Na demonstração vale só o primeiro limite, porque todas as contas têm a mesma senha.
 
+### Primeiro acesso
+
+Qualquer e-mail pode criar conta, e ela começa como solicitante. Para ninguém usar a tela para mandar e-mail a estranhos, há um teto de contas novas sem senha por hora (`CADASTROS_POR_HORA`, padrão 100). Acima dele, a resposta na tela é a mesma, nada é enviado e o log registra. Recuperar a senha de quem já tem conta não entra no teto. Antes de convidar mais de 100 pessoas de uma vez, aumente o número.
+
 ### Contas de administrador e do financeiro
 
-O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Nas contas de administradores e de outras pessoas do financeiro, não: a própria pessoa troca a senha em Meu perfil, e o administrador troca a senha ou o e-mail no painel (`/admin/`).
+O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Nas contas de administradores e de outras pessoas do financeiro, não: a própria pessoa troca a senha em Meu perfil, e o administrador troca a senha ou o e-mail no painel (`/admin/`). Para trocar o próprio e-mail, a pessoa do financeiro confirma com a senha atual. Quem é administrador e não é do financeiro também pode criar senha nova pelo link do e-mail; quem é do financeiro, não.
 
-Cada troca feita pelo financeiro na conta de outra pessoa fica registrada (quem, de quem e quando, sem a senha), e a plataforma avisa a dona da conta por e-mail. Se o e-mail não sair, a tela diz ao financeiro para contar à pessoa. Na demonstração, o aviso não é enviado. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
+O papel de gestor é tirado na tela Gestores, que também cancela a autorização do e-mail e devolve os pedidos. O painel não o tira.
+
+Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta de outra pessoa, e a do próprio e-mail, fica registrada (quem, de quem e quando, sem os valores), e a plataforma avisa a dona da conta por e-mail. Se o e-mail não sair, a tela diz ao financeiro para contar à pessoa. Na demonstração, o aviso não é enviado. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
 
 ### Dados pessoais (LGPD)
 

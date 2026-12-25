@@ -6,7 +6,7 @@
 {% if DEMO %}<p class="aviso aviso-ambar">Demonstração com dados fictícios. Use a conta e a senha que você recebeu.</p>{% endif %}
 {% endblock %}
 {% block content %}
-<form method="post" action="{% url 'intra:login' %}">
+<form method="post" action="{% url 'intra:login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">
     {% csrf_token %}
     {{ form.non_field_errors }}
     <div class="form-group"><label for="id_email">E-mail</label>{{ form.email }}{{ form.email.errors }}</div>

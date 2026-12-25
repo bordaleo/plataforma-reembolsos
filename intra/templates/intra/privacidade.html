@@ -27,7 +27,7 @@
                 <tr><td>Nome, e-mail e senha</td><td>Entrar na plataforma e receber avisos dos pedidos. A senha é guardada de um jeito que ninguém consegue ler.</td></tr>
                 <tr><td>CPF ou CNPJ, PIX ou conta bancária</td><td>Pagar o reembolso a você. CPF, chave PIX, agência e conta ficam cifrados no banco de dados.</td></tr>
                 <tr><td>Quem abriu seu CPF, PIX ou conta, onde e quando</td><td>Saber quem viu esses dados na plataforma. Você pode pedir essa informação ao financeiro.</td></tr>
-                <tr><td>Quem do financeiro trocou sua senha ou seu e-mail, e quando</td><td>Saber quem mexeu no seu acesso. A senha não fica nesse registro. A plataforma tenta avisar você por e-mail; se o aviso não sair, o financeiro é orientado a contar a você. Você pode pedir esse registro ao financeiro.</td></tr>
+                <tr><td>Quem do financeiro trocou sua senha, seu e-mail ou seus dados de pagamento, e quando</td><td>Saber quem mexeu no seu cadastro. A senha, o PIX e a conta não ficam nesse registro. A plataforma tenta avisar você por e-mail; se o aviso não sair, o financeiro é orientado a contar a você. Você pode pedir esse registro ao financeiro.</td></tr>
                 <tr><td>Despesas e comprovantes</td><td>Conferir, aprovar e pagar o pedido, e comprovar o gasto depois.</td></tr>
                 <tr><td>Decisões, com nome, data e hora</td><td>Mostrar quem aprovou, rejeitou ou mudou cada pedido.</td></tr>
                 <tr><td>Endereço IP e navegador, ao assinar</td><td>Comprovar a assinatura eletrônica.</td></tr>
@@ -53,7 +53,7 @@
             <li>O cadastro fica enquanto a conta existir.</li>
             <li>Rascunhos e pedidos que não foram pagos são apagados quando a conta é excluída.</li>
             <li>Pedidos pagos ficam guardados por {{ anos }} anos depois da conclusão, mesmo que a conta seja excluída. Se o pagamento foi desfeito e o pedido terminou rejeitado, o prazo conta do último registro no histórico. A empresa precisa deles para comprovar o pagamento. Depois do prazo, podem ser apagados.</li>
-            <li>Os registros de quem abriu CPF, PIX ou conta e de quem trocou senha ou e-mail também ficam por {{ anos }} anos e depois podem ser apagados. Eles saem antes, junto com a conta excluída, se não restar nenhum pedido pago da pessoa nem pedido de colega em que ela tenha participado (por exemplo, ao decidir, alterar ou assinar).</li>
+            <li>Os registros de quem abriu CPF, PIX ou conta e de quem trocou senha, e-mail ou dados de pagamento também ficam por {{ anos }} anos e depois podem ser apagados. Eles saem antes, junto com a conta excluída, se não restar nenhum pedido pago da pessoa nem pedido de colega em que ela tenha participado (por exemplo, ao decidir, alterar ou assinar).</li>
             <li>Quem aprovou ou assinou pedidos de colegas continua identificado neles enquanto esses pedidos existirem.</li>
         </ul>
     </section>

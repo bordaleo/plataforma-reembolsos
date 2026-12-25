@@ -25,6 +25,8 @@ from intra.models import (
     SolicitacaoReembolso as S,
 )
 
+CPF = "123.456.789-09"  # fictício, com dígitos que conferem
+CPF_ANTIGO = "000.000.000-00"  # o formulário não aceita mais
 PROGRAMAS = ["Comercial", "Operações", "Recursos Humanos"]
 CODIGOS = [
     ("2.1.01", "Alimentação"),
@@ -68,11 +70,21 @@ class Command(BaseCommand):
         if len(senha) < 12:
             raise CommandError("Defina DEMO_SENHA com pelo menos 12 caracteres.")
         if get_user_model().objects.exists():
+            self._trocar_cpf_antigo()
             self.stdout.write("O banco já tem usuários. Nada foi criado.")
             return
         with transaction.atomic():
             self._criar(senha)
         self.stdout.write("Demonstração pronta.")
+
+    def _trocar_cpf_antigo(self):
+        """Numa demonstração criada antes da conferência dos dígitos, ninguém conseguiria enviar pedido."""
+        # Pedido pago fica como está: o documento dele já foi gerado.
+        lugares = ((PerfilSolicitante.objects.all(), "cpf_pix"), (S.objects.filter(pago=False), "pix_cpf"))
+        for registros, campo in lugares:
+            for registro in registros:  # cifrado no banco: não dá para buscar pelo valor
+                if getattr(registro, campo) == CPF_ANTIGO:
+                    type(registro).objects.filter(pk=registro.pk).update(**{campo: CPF})
 
     def _pessoa(self, login, nome, senha, papel=None):
         email = f"{login}@empresa.example"
@@ -84,7 +96,7 @@ class Command(BaseCommand):
             forma_pagamento="PIX",
             chave_pix=email,
             banco_pix="Banco Exemplo",
-            cpf_pix="000.000.000-00",
+            cpf_pix=CPF,
         )
         if papel:
             RegraUsuario.objects.create(user=user, role=papel)
@@ -141,7 +153,7 @@ class Command(BaseCommand):
             forma_pagamento="PIX",
             pix_chave=dono.email,
             pix_banco="Banco Exemplo",
-            pix_cpf="000.000.000-00",
+            pix_cpf=CPF,
             nome_gestor=gestor.email,
             **campos,
         )

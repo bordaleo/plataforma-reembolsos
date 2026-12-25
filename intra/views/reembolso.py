@@ -43,7 +43,7 @@ from ..formulario import (
 from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _pedir_assinaturas
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
-from ..textos import numero, sem_nulo
+from ..textos import numero
 
 
 SEM_LUGAR_PARA_ARQUIVOS = "Não foi possível guardar os comprovantes agora. Tente de novo em alguns minutos."
@@ -53,7 +53,7 @@ def _ler_formulario(request, rascunho=False):
     """Centro de custo, itens, valor total e dados de pagamento enviados."""
     itens, valor_total = _parse_itens_reembolso_post(request, rascunho=rascunho)
     return (
-        sem_nulo(request.POST.get("centro_custo")),
+        request.POST.get("centro_custo", "").strip(),
         itens,
         valor_total,
         _capturar_dados_pagamento_post(request),

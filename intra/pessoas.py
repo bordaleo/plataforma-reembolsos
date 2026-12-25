@@ -1,18 +1,23 @@
 """Nome de cada pessoa, igual em telas, e-mails e PDF."""
 from django.contrib.auth import get_user_model
+from django.db.models import CharField, Q, Value
+from django.db.models.functions import Cast, Concat
+
+from .textos import nome_visivel
 
 
 SEM_CONTA = "excluido-"
+# O nome de usuário inteiro, com o número da conta: um e-mail também pode começar com "excluido-".
+EXCLUIDA = Q(is_active=False, username=Concat(Value(SEM_CONTA), Cast("pk", CharField())))
 
 
 def foi_excluida(user):
-    return not user.is_active and user.username.startswith(SEM_CONTA)
+    return not user.is_active and user.username == f"{SEM_CONTA}{user.pk}"
 
 
 def nome_de(user):
     perfil = getattr(user, "perfil_solicitante", None)
-    nome = (getattr(perfil, "nome_solicitante", "") or "").strip()
-    return nome or user.get_full_name().strip() or user.email
+    return nome_visivel(getattr(perfil, "nome_solicitante", "")) or nome_visivel(user.get_full_name()) or user.email
 
 
 def conta_do_email(email):

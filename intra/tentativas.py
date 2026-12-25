@@ -93,12 +93,13 @@ def _apagar_velhas():
 
 
 def registrar(tipo, quem, por_nome=False):
+    """Devolve o que foi gravado, para quem chama poder desfazer."""
     # Quem já está bloqueado não soma, para o bloqueio terminar mesmo sob ataque.
     chaves = _alvos(quem, por_nome)
     if not chaves or _algum_cheio(tipo, chaves):
-        return
+        return []
     _apagar_velhas()
-    TentativaAcesso.objects.bulk_create(TentativaAcesso(tipo=tipo, chave=chave) for chave in chaves)
+    return TentativaAcesso.objects.bulk_create(TentativaAcesso(tipo=tipo, chave=chave) for chave in chaves)
 
 
 def _marca(sal, texto):
@@ -108,8 +109,17 @@ def _marca(sal, texto):
     ]
 
 
+def desfazer(gravadas):
+    TentativaAcesso.objects.filter(pk__in=[t.pk for t in gravadas]).delete()
+
+
+def _marca_da_senha(senha):
+    # Com ou sem espaço nas pontas é a mesma senha: veja `senha_confere`.
+    return _marca("senha", senha.strip())
+
+
 def marca_do_par(senha, email):
-    return _marca("senha", senha) + _marca("email", _chave(email))
+    return _marca_da_senha(senha) + _marca("email", _chave(email))
 
 
 def _contas_com_a_senha(marca_senha):
@@ -126,7 +136,7 @@ def senha_bloqueada(senha):
     """
     if settings.DEMO:
         return False
-    return len(_contas_com_a_senha(_marca("senha", senha))) >= LIMITES[REPETIDA]
+    return len(_contas_com_a_senha(_marca_da_senha(senha))) >= LIMITES[REPETIDA]
 
 
 def _registrar_repetida(par):
@@ -140,6 +150,12 @@ def limpar(user):
     TentativaAcesso.objects.filter(tipo=SENHA, chave__in=chaves_da_conta(user)).delete()
 
 
+def senha_confere(user, senha):
+    """A senha nova é guardada sem espaço nas pontas; a criada no painel, ou antiga, pode ter."""
+    senha = senha or ""
+    return user.check_password(senha) or (senha != senha.strip() and user.check_password(senha.strip()))
+
+
 def erro_na_senha(user, senha):
     """Confere a senha de quem já entrou. Devolve a mensagem de erro, ou vazio.
 
@@ -147,7 +163,7 @@ def erro_na_senha(user, senha):
     """
     if bloqueado(SENHA, user):
         return AVISO
-    if not user.check_password(senha or ""):
+    if not senha_confere(user, senha):
         registrar(SENHA, user)
         return "Senha incorreta."
     limpar(user)

@@ -21,7 +21,6 @@ ROTAS = {
     "meus_reembolsos": SO_LOGIN,
     "meu_perfil": SO_LOGIN,
     "completar_cadastro": SO_LOGIN,
-    "buscar_gestores": SO_LOGIN,
     "manual": PUBLICA,
     "privacidade": PUBLICA,
     "meus_dados": SO_LOGIN,

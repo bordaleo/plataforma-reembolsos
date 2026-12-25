@@ -1,14 +1,19 @@
+from django import forms
 from django.contrib import admin
-from django.contrib.admin.forms import AdminAuthenticationForm
+from django.contrib.admin.forms import AdminAuthenticationForm, AdminPasswordChangeForm
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm
+from django.contrib.auth.views import PasswordChangeView
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
+from django.urls import reverse
 
 from . import consultas, privacidade, tentativas
 from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 
 User = get_user_model()
+APAGANDO_A_CONTA = ("auth_user_delete", "auth_user_changelist")
 
 
 class EntradaAdminForm(AdminAuthenticationForm):
@@ -25,18 +30,73 @@ class EntradaAdminForm(AdminAuthenticationForm):
 admin.site.login_form = EntradaAdminForm
 
 
+class TrocarSenhaAdminForm(AdminPasswordChangeForm):
+    """A senha atual errada conta no mesmo limite do login."""
+
+    def clean_old_password(self):
+        senha = self.cleaned_data["old_password"]
+        if erro := tentativas.erro_na_senha(self.user, senha):
+            raise ValidationError(erro)
+        return senha
+
+
+def _trocar_senha_no_painel(request, extra_context=None):
+    request.current_app = admin.site.name
+    return PasswordChangeView.as_view(
+        form_class=TrocarSenhaAdminForm,
+        success_url=reverse("admin:password_change_done"),
+        extra_context={**admin.site.each_context(request), **(extra_context or {})},
+    )(request)
+
+
+admin.site.password_change = _trocar_senha_no_painel
+
+
+class ComEmail:
+    """Sem e-mail, ou com o de outra conta, a pessoa não entra pela tela nem recebe avisos."""
+
+    def clean_email(self):
+        email = (self.cleaned_data.get("email") or "").strip().lower()
+        outras = User.objects.exclude(pk=self.instance.pk)
+        if email and outras.filter(email__iexact=email).exists():
+            raise ValidationError("Já existe um usuário com este e-mail.")
+        return email
+
+    def clean(self):
+        dados = super().clean()
+        if not self.errors.get("email") and not dados.get("email") and not dados.get("is_superuser"):
+            self.add_error("email", "Informe o e-mail: é com ele que a pessoa entra.")
+        return dados
+
+
+class NovaContaForm(ComEmail, AdminUserCreationForm):
+    email = forms.EmailField(label="E-mail", max_length=254, required=False)
+
+
+class ContaForm(ComEmail, UserChangeForm):
+    pass
+
+
 class RegraUsuarioInline(admin.TabularInline):
     model = RegraUsuario
     extra = 0
     verbose_name = "Regra de usuário"
-    verbose_name_plural = "Regras de usuários"
+    verbose_name_plural = "Regras de usuários (o papel de gestor é tirado na plataforma, em Gestores)"
     fields = ("role",)  # user já é o do formulário
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).exclude(role=RegraUsuario.ROLE_GESTOR)
 
 
 # Estende o User admin para incluir a seção "Regras de usuários"
 class UserAdminComRegras(BaseUserAdmin):
     """Trava a conta ao salvar ou apagar, para não desfazer uma troca de senha em andamento."""
 
+    form = ContaForm
+    add_form = NovaContaForm
+    add_fieldsets = (
+        (None, {"classes": ("wide",), "fields": ("username", "email", "usable_password", "password1", "password2")}),
+    )
     inlines = [RegraUsuarioInline]
 
     def get_object(self, request, object_id, from_field=None):
@@ -66,6 +126,21 @@ class RegraUsuarioAdmin(admin.ModelAdmin):
     list_filter = ("role",)
     search_fields = ("user__email",)
     autocomplete_fields = ("user",)
+
+    # Tirado aqui, o papel de gestor voltaria sozinho, e os pedidos ficariam parados. A tela de Gestores
+    # tira também a autorização do e-mail e devolve os pedidos.
+    def has_change_permission(self, request, obj=None):
+        return super().has_change_permission(request, obj) and not (obj and obj.role == RegraUsuario.ROLE_GESTOR)
+
+    def has_delete_permission(self, request, obj=None):
+        com_a_conta = request.resolver_match.url_name in APAGANDO_A_CONTA
+        gestor = obj and obj.role == RegraUsuario.ROLE_GESTOR and not com_a_conta
+        return super().has_delete_permission(request, obj) and not gestor
+
+    def save_model(self, request, obj, form, change):
+        # Espera a troca de senha ou de e-mail que o financeiro estiver fazendo nesta conta.
+        list(User.objects.select_for_update(no_key=True).filter(pk=obj.user_id))
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(AssinaturaReembolso)
@@ -117,7 +192,7 @@ class ConsultaDadosAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         # Só sai junto com a pessoa, quando a conta dela é apagada no painel.
-        return request.resolver_match.url_name in ("auth_user_delete", "auth_user_changelist")
+        return request.resolver_match.url_name in APAGANDO_A_CONTA
 
 
 @admin.register(MudancaAcesso)

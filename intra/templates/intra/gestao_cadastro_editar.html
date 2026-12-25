@@ -6,6 +6,7 @@
 <a class="voltar-link" href="{% url 'intra:gestao_cadastros' %}">← Gestão de cadastros</a>
 <h1 class="page-title">{{ perfil.nome_solicitante|default:usuario.email }}</h1>
 <p class="page-intro">{{ usuario.email }}</p>
+{% if not usuario.is_active %}<p class="aviso aviso-ambar">Conta desativada: a pessoa não entra na plataforma. Só o administrador reativa, no painel de administração.</p>{% endif %}
 
 <section class="card">
     <div class="card-header"><h2>Dados de acesso</h2><button type="button" id="btn-editar-acesso" class="btn btn-small">Editar</button></div>
@@ -14,6 +15,7 @@
         {% csrf_token %}
         <input type="hidden" name="editar_acesso" value="1">
         <div class="form-group"><label for="id_email">{{ acesso_form.email.label }} <span class="required">*</span></label>{{ acesso_form.email }}{{ acesso_form.email.errors }}{% if not muda_entrada %}<p class="form-help">Conta de administrador ou do financeiro: o e-mail só muda no painel de administração.</p>{% endif %}</div>
+        {% if acesso_form.senha_atual %}{% include "intra/_campo_senha.html" with campo=acesso_form.senha_atual opcional=True %}{% endif %}
         {% include "intra/_campos_pessoa.html" with form=acesso_form sufixo="-acesso" %}
         <div class="acoes acoes-fim"><button type="button" id="btn-cancelar-acesso" class="btn">Cancelar</button><button type="submit" class="btn btn-primary">Salvar</button></div>
     </form>
@@ -32,7 +34,9 @@
 
 <section class="card">
     <div class="card-header"><h2>Senha</h2></div>
-    {% if muda_entrada %}
+    {% if propria %}
+    <p>Troque a sua senha em <a href="{% url 'intra:meu_perfil' %}">Meu perfil</a>.</p>
+    {% elif muda_entrada %}
     <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="form-alterar-senha">
         {% csrf_token %}
         <input type="hidden" name="alterar_senha" value="1">
@@ -47,6 +51,7 @@
     {% if mudancas %}
     <div class="detalhe-parte" id="trocas">
         <h3>Trocas feitas pelo financeiro</h3>
+        <p>Senha, e-mail e dados de pagamento. O registro não guarda os valores.</p>
         <ul>{% for m in mudancas %}<li>{{ m.criado_em|date:"d/m/Y H:i" }}: {{ m.get_o_que_display }}, por {% if m.quem %}{% firstof m.quem.perfil_solicitante.nome_solicitante m.quem.email %}{% else %}conta excluída{% endif %}</li>{% endfor %}</ul>
         {% if total_mudancas > mudancas|length %}<p>Estas são as {{ mudancas|length }} mais recentes. <a href="?trocas=todas#trocas">Ver todas ({{ total_mudancas }})</a></p>{% endif %}
     </div>
@@ -122,6 +127,7 @@
 {% endblock %}
 {% block extra_js %}
 <script src="{% static 'js/senha.js' %}"></script>
+<script src="{% static 'js/documentos.js' %}"></script>
 <script src="{% static 'js/gestao_cadastro_editar.js' %}"></script>
 <script src="{% static 'js/detalhe_pedido.js' %}"></script>
 {% endblock %}

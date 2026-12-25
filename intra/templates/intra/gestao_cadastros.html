@@ -28,7 +28,7 @@
             <tbody>
                 {% for u in page_obj %}
                 <tr>
-                    <td><strong>{{ u.perfil_solicitante.nome_solicitante|default:"Sem nome" }}</strong><small>{{ u.email|default:"sem e-mail" }}</small></td>
+                    <td><strong>{{ u.perfil_solicitante.nome_solicitante|default:"Sem nome" }}</strong><small>{{ u.email|default:"sem e-mail" }}</small>{% if not u.is_active %}<span class="etiqueta etiqueta-vermelho">Desativada</span>{% endif %}</td>
                     <td data-label="Tipo">{% if u.perfil_solicitante.tipo_pessoa == 'PJ' %}Pessoa jurídica{% else %}Pessoa física{% endif %}</td>
                     <td data-label="Cadastro">{% if u.perfil_solicitante and u.perfil_solicitante.dados_completos %}<span class="etiqueta etiqueta-verde">Completo</span>{% else %}<span class="etiqueta etiqueta-ambar">Incompleto</span>{% endif %}</td>
                     <td class="col-acoes"><div class="acoes"><a class="btn btn-small" href="{% url 'intra:gestao_cadastro_editar' u.id %}">Abrir</a></div></td>

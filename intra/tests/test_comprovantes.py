@@ -1,17 +1,19 @@
 """Todo comprovante aceito aparece no documento, e o aviso de assinatura diz o que aconteceu."""
+import time
 from io import BytesIO
 from unittest.mock import Mock, patch
 
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import SimpleTestCase, override_settings
+from django.db import connection
+from django.test import SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from PIL import Image
 from pypdf import PdfReader
 
 from intra import assinaturas, comprovantes, docusign_integration, situacao
 from intra.models import RegraUsuario
-from intra.pedido_assinatura import _guardar_status_docusign
+from intra.pedido_assinatura import _get_status_assinatura_docusign_parallel, _guardar_status_docusign
 from intra.pdf_reembolso import gerar_pdf
 
 from .base import PDF, S, BaseReembolso, pdf
@@ -314,3 +316,32 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
                     patch.object(docusign_integration.requests, "put", **resposta) as put:
                 docusign_integration.cancelar_envelope("env-0")
                 self.assertEqual(put.call_args.kwargs["json"]["status"], "voided")
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class ConsultaDeVariosPedidosTest(TransactionTestCase):
+    """A lista consulta o DocuSign de vários pedidos ao mesmo tempo, cada um com a sua conexão ao banco."""
+
+    setUp, pessoa, solicitacao = BaseReembolso.setUp, BaseReembolso.pessoa, BaseReembolso.solicitacao
+
+    def abertas(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()")
+            return cursor.fetchone()[0]
+
+    def test_as_conexoes_da_consulta_sao_fechadas(self):
+        pedidos = [self.solicitacao(envelope_id_docusign=f"env-{n}", status_docusign="sent") for n in range(5)]
+        antes, durante = self.abertas(), []
+
+        def consultar(sol, use_cache=True):
+            S.objects.filter(pk=sol.pk).exists()
+            durante.append(self.abertas())
+
+        with patch("intra.pedido_assinatura._get_status_assinatura_docusign", side_effect=consultar):
+            _get_status_assinatura_docusign_parallel(pedidos)
+        self.assertGreater(max(durante), antes)
+        for _ in range(20):  # o servidor leva um instante para dar a conexão por encerrada
+            if self.abertas() <= antes:
+                break
+            time.sleep(0.05)
+        self.assertLessEqual(self.abertas(), antes)

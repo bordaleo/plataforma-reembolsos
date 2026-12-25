@@ -4,7 +4,7 @@ from concurrent.futures import as_completed, ThreadPoolExecutor
 
 from django.contrib import messages
 from django.core.cache import cache
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from . import assinaturas
@@ -136,6 +136,8 @@ def _get_status_assinatura_docusign_parallel(solicitacoes, use_cache=True):
         except Exception as e:
             logger.warning(f"Erro ao consultar DocuSign para solicitação {solicitacao.pk}: {e}")
             return solicitacao.pk, None
+        finally:
+            connection.close()  # a desta linha de execução: o Django só fecha sozinho a da página
     
     # Executar consultas em paralelo (máximo 10 threads simultâneas)
     with ThreadPoolExecutor(max_workers=10) as executor:

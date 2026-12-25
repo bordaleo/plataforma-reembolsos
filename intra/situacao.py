@@ -144,7 +144,7 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
         return "Este pedido ainda não foi pago. Para registrar o pagamento, escolha Aguarda assinatura."
     if sol.so_gestor_decide and alvo != _get_status_descritivo(sol) and _GRAVADO[alvo][1] != S.STATUS_PENDENTE:
         return (
-            "O valor aumentou, e só o gestor indicado pode aprovar ou rejeitar este pedido. "
+            "O valor deste pedido aumentou, e só o gestor indicado pode aprovar ou rejeitar. "
             "Se ele não puder, indique outro gestor e deixe a situação em Aguarda gestor."
         )
     if (

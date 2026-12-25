@@ -6,7 +6,7 @@
 <h1 class="page-title">{% if eh_edicao_admin %}Modificar o pedido #{{ solicitacao_editar.pk }}{% elif eh_rascunho %}Continuar o rascunho #{{ solicitacao_editar.pk }}{% elif solicitacao_editar %}Corrigir o pedido #{{ solicitacao_editar.pk }}{% else %}Pedir reembolso{% endif %}</h1>
 
 {% if eh_edicao_admin %}
-<p class="page-intro">Você pode mudar qualquer campo. A aprovação atual é mantida e a mudança fica no histórico.</p>
+<p class="page-intro">A mudança fica no histórico. A aprovação atual é mantida, a não ser que o valor aumente.</p>
 {% elif eh_rascunho %}
 <p class="page-intro">Salve de novo para continuar depois, ou envie quando estiver pronto.</p>
 {% elif solicitacao_editar %}

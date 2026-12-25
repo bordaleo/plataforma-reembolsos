@@ -316,7 +316,7 @@ class SolicitacaoReembolso(models.Model):
         related_name="pedidos_indicados",
         verbose_name="Conta do gestor",
     )
-    # O financeiro aumentou o valor: ninguém decide no lugar do gestor até ele aprovar.
+    # O valor aumentou por mão do financeiro ou depois da aprovação do gestor: ninguém decide no lugar do gestor até ele aprovar.
     # db_default: a versão anterior do sistema continua gravando se for preciso voltar.
     so_gestor_decide = models.BooleanField("Só o gestor decide", default=False, db_default=False)
 

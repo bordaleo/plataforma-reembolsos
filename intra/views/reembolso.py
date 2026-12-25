@@ -29,6 +29,7 @@ from ..formulario import (
     _dados_recusados,
     _erros_do_pedido,
     _erros_dos_valores,
+    _manter_centavo_do_km,
     _manter_valor_sem_mudanca,
     _parse_itens_reembolso_post,
     _pode_editar_solicitacao_reembolso,
@@ -191,11 +192,16 @@ def _salvar_edicao(request, pk, next_url):
         atual = _get_status_descritivo(sol)
         alvo = alvo if alvo in STATUS_ADMIN_LABELS else atual
         aumenta = valor_total > sol.valor_total
-        voltou = aumenta and alvo == atual and situacao.passou_do_gestor(atual)
-        if aumenta:
-            sol.so_gestor_decide = True
-        if voltou:
+        passou = situacao.passou_do_gestor(atual)
+        if aumenta and passou and alvo == atual:
             alvo = "aguardando_gestor"
+        voltou = aumenta and alvo == "aguardando_gestor" and sol.status_gestor == sol.STATUS_APROVADO
+        if aumenta or passou:  # já aprovado e ainda marcado: sobra de uma volta de versão
+            sol.so_gestor_decide = aumenta
+        # Só ele pode decidir: sem aviso, o pedido ficaria parado.
+        avisar_gestor = voltou or (sol.so_gestor_decide and alvo == "aguardando_gestor" and (
+            alvo != atual or gestores.normalizar(nome_gestor) != gestores.normalizar(sol.nome_gestor)
+        ))
         muda_data = alvo == "pagamento_agendado" and data and data != sol.data_pagamento_programada
         # Comparado sem espaços e quebras de linha: o navegador os muda ao devolver o texto.
         muda_motivo = (
@@ -218,6 +224,8 @@ def _salvar_edicao(request, pk, next_url):
             erro = situacao.erro_da_mudanca(sol, alvo, request.user, motivo, data) if muda_situacao else ""
         if erro:
             erros.append(erro)
+        if erros and aumenta:
+            messages.warning(request, "Nada foi salvo. Os itens voltaram ao que estava gravado: refaça a mudança.")
         if erros:
             return _mostrar_edicao(request, sol, next_url, versao, erros, centro_custo, dados_pagamento)
 
@@ -257,8 +265,8 @@ def _salvar_edicao(request, pk, next_url):
         if not gestores.pode_aprovar(nome_gestor):
             gestores.pedir_confirmacao(request, sol)
             aviso_gestor = f" Falta confirmar {nome_gestor} em Gestores para o pedido seguir."
-        elif voltou:
-            _enviar_email_nova_solicitacao_gestor(sol, request, nome_gestor, voltou=True)
+        elif avisar_gestor:
+            _enviar_email_nova_solicitacao_gestor(sol, request, nome_gestor, voltou=voltou)
     if voltou:
         messages.warning(request, "O valor aumentou: o pedido voltou ao gestor e só segue quando ele aprovar.")
     messages.success(request, f"Solicitação #{sol.pk} modificada com sucesso.{aviso_gestor}")
@@ -314,6 +322,13 @@ def _reabrir(sol, so_financeiro):
     sol.criado_em = timezone.now()
 
 
+def _gestor_ja_aprovou(sol):
+    """Vale também para o pedido rejeitado que a pessoa guardou como rascunho antes de reenviar."""
+    if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
+        return bool(sol.aprovado_em_gestor) and not sol.motivo_rejeicao_gestor
+    return sol.status_gestor == SolicitacaoReembolso.STATUS_APROVADO
+
+
 def _aprovacao_do_gestor_vale(sol, conteudo, nome_gestor):
     """Pedido rejeitado pelo financeiro que volta igual ao que o gestor aprovou, e com o mesmo gestor."""
     return (
@@ -326,8 +341,11 @@ def _aprovacao_do_gestor_vale(sol, conteudo, nome_gestor):
 
 
 def _motivo_da_rejeicao(sol):
-    quem = "gestor" if sol.status_gestor == sol.STATUS_REJEITADO else "gestor administrativo"
-    motivo = sol.motivo_da_rejeicao.rstrip(".")
+    if sol.status == sol.STATUS_RASCUNHO:  # a situação saiu, os motivos ficaram
+        do_gestor, motivo = bool(sol.motivo_rejeicao_gestor), sol.motivo_rejeicao_gestor or sol.motivo_rejeicao_gestor_admin
+    else:
+        do_gestor, motivo = sol.status_gestor == sol.STATUS_REJEITADO, sol.motivo_da_rejeicao
+    quem, motivo = "gestor" if do_gestor else "gestor administrativo", (motivo or "").rstrip(".")
     return f" Motivo da rejeição pelo {quem}: {motivo}." if motivo else ""
 
 
@@ -369,11 +387,22 @@ def _salvar_rascunho(request, sol):
                 return redirect("intra:meus_reembolsos")
         anexos = _anexos_atuais(sol) if sol else {}
         sol = sol or SolicitacaoReembolso(user=request.user)
+        alteracoes = []
+        if sol.aprovado_em_gestor:  # pedido que já foi decidido: o que muda aqui também fica no histórico
+            valor_total = _manter_centavo_do_km(itens, sol)
+            alteracoes = sum(
+                mudancas.do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request), []
+            )
+            if _gestor_ja_aprovou(sol) and valor_total > sol.valor_total:
+                sol.so_gestor_decide = True
         sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
-        if privacidade.ja_foi_pago(sol):
+        if alteracoes or privacidade.ja_foi_pago(sol):
             # O prazo de guarda conta do último registro: sem este, o rascunho em uso poderia vencer.
-            HistoricoReembolso.objects.create(solicitacao=sol, usuario=request.user, acao="Rascunho salvo")
+            HistoricoReembolso.objects.create(
+                solicitacao=sol, usuario=request.user, acao="Rascunho salvo",
+                descricao="Alterações: " + "; ".join(alteracoes) if alteracoes else "",
+            )
     for erro in erros:
         messages.warning(request, f"{erro} No rascunho ficou zero.")
     for erro in recusados.values():
@@ -394,15 +423,17 @@ def _enviar_pedido(request, editado):
             if not editado:
                 return redirect("intra:meus_reembolsos")
         eh_rascunho = bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO
-        reenvio = bool(editado) and not eh_rascunho
+        reenvio = bool(editado) and (not eh_rascunho or bool(editado.aprovado_em_gestor))
         conteudo, resto = [], []
         if reenvio:
+            valor_total = _manter_centavo_do_km(itens, editado)
             conteudo, resto = mudancas.do_pedido(
                 editado, centro_custo, itens, valor_total, dados_pagamento, request
             )
         volta_ao_financeiro = reenvio and _aprovacao_do_gestor_vale(editado, conteudo, dados_pagamento["nome_gestor"])
         # O gestor já tinha aprovado, e a correção pede que ele veja de novo.
-        voltou = reenvio and not volta_ao_financeiro and editado.status_gestor == SolicitacaoReembolso.STATUS_APROVADO
+        voltou = reenvio and not volta_ao_financeiro and _gestor_ja_aprovou(editado)
+        aumentou = voltou and valor_total > editado.valor_total
         anexos = _anexos_atuais(editado) if editado else {}
 
         erros = _erros_do_pedido(
@@ -419,7 +450,7 @@ def _enviar_pedido(request, editado):
         historico = ""
         if reenvio:
             alteracoes = conteudo + resto
-            if not alteracoes:
+            if not alteracoes and not eh_rascunho:
                 messages.warning(
                     request, "Nenhuma alteração detectada. Faça alguma mudança antes de reenviar a solicitação."
                 )
@@ -427,7 +458,8 @@ def _enviar_pedido(request, editado):
             historico = "Solicitação editada e reenviada após rejeição." + _motivo_da_rejeicao(editado)
             if voltou:
                 historico += " O pedido voltou ao gestor."
-            historico += " Alterações: " + "; ".join(alteracoes)
+            if alteracoes:
+                historico += " Alterações: " + "; ".join(alteracoes)
 
         sol = editado or SolicitacaoReembolso(user=request.user)
         if sol.pago:  # só em rascunho antigo; o financeiro não edita rascunho, então recusar o prenderia
@@ -437,6 +469,7 @@ def _enviar_pedido(request, editado):
             )
         if editado:
             _reabrir(sol, volta_ao_financeiro)
+            sol.so_gestor_decide = sol.so_gestor_decide or aumentou
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
         if historico:
             HistoricoReembolso.objects.create(

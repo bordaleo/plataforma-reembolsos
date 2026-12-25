@@ -460,10 +460,13 @@ class PainelTest(Edicao, BaseReembolso):
         url = reverse("admin:intra_solicitacaoreembolso_change", args=[sol.pk])
         form = self.client.get(url).context["adminform"].form
         dados = {k: v for k, v in form.initial.items() if k in form.fields and v is not None}
-        dados.update(centro_custo="Nova", pago="on", concluido="on", valor_total="999", status=S.STATUS_CONCLUIDO)
+        dados.update(cod_despesa="9", centro_custo="Nova", nome_gestor="novo@example.test", so_gestor_decide="on", pago="on", concluido="on", valor_total="999", status=S.STATUS_CONCLUIDO)
         self.assertEqual(self.client.post(url, dados).status_code, 302)
         sol.refresh_from_db()
-        self.assertEqual((sol.centro_custo, sol.pago, sol.concluido, sol.valor_total), ("Nova", False, False, 10))
+        self.assertEqual((sol.cod_despesa, sol.pago, sol.concluido, sol.valor_total), ("9", False, False, 10))
+        self.assertEqual((sol.centro_custo, sol.nome_gestor), ("", self.chefe.email))
+        self.assertFalse(sol.so_gestor_decide)
+        self.assertEqual(self.client.get(reverse("admin:intra_solicitacaoreembolso_add")).status_code, 403)
         self.assertEqual(sol.status, S.STATUS_AGUARDANDO_PAGAMENTO)
 
 

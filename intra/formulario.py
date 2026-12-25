@@ -136,6 +136,24 @@ def _manter_valor_sem_mudanca(request, itens, sol):
     return sum((item["valor"] for item in itens), ZERO)
 
 
+def _manter_centavo_do_km(itens, sol):
+    """No reenvio, item antigo sem km guardado e com o mesmo km da tela fica com o valor que tinha.
+
+    A tela tira o km do valor, e nem todo valor volta igual da conta: mudaria um centavo sem ninguém mexer.
+    """
+    antigos = list(sol.itens.all())
+    for item in itens:
+        posicao = int(item["idx"])
+        antigo = antigos[posicao] if posicao < len(antigos) else None
+        if (
+            antigo and antigo.km is None and item["km"] is not None
+            and (antigo.tipo_despesa, _km_guardado(antigo)) == (item["tipo_despesa"], item["km"])
+            and item["valor"] != antigo.valor
+        ):
+            item["valor"], item["km"] = antigo.valor, None
+    return sum((item["valor"] for item in itens), ZERO)
+
+
 def _valor_da_tela(request, item):
     """Só para reconhecer o item. O valor gravado sai do banco ou da conta do km."""
     try:

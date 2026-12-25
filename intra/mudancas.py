@@ -1,8 +1,16 @@
 """O que mudou num pedido, em texto para o histórico: o antes e o depois de cada campo."""
+import re
+
 from .formulario import _km_guardado
 
 
-def _linha(tipo, codigo, data, descricao, km, valor):
+def _sem_quebras(texto):
+    """O campo de uma linha do navegador tira as quebras; sem isto, um texto antigo pareceria mudado."""
+    return " ".join(re.sub(r"[\r\n]", "", texto or "").split())
+
+
+def _linha(campos):
+    tipo, codigo, data, descricao, km, valor = campos
     partes = [
         descricao, tipo, codigo and f"código {codigo}", data and f"{data:%d/%m/%Y}",
         km is not None and f"{km:.2f} km", f"R$ {valor:.2f}",
@@ -12,15 +20,17 @@ def _linha(tipo, codigo, data, descricao, km, valor):
 
 def _antes(item, com_km):
     # Pedido antigo não guardava o km: sem esta conta, ele pareceria mudado só de abrir e enviar.
-    km = _km_guardado(item) if com_km else item.km
-    descricao = " ".join((item.descricao or "").split())
-    return _linha(item.tipo_despesa, item.cod_despesa, item.data_despesa, descricao, km, item.valor)
+    km = _km_guardado(item) if com_km else None
+    return (
+        (item.tipo_despesa or "").strip(), (item.cod_despesa or "").strip(), item.data_despesa,
+        _sem_quebras(item.descricao), km, item.valor,
+    )
 
 
 def _depois(item):
-    descricao = " ".join(item["descricao"].split())
-    return _linha(
-        item["tipo_despesa"], item["cod_despesa"], item["data_despesa"], descricao, item["km"], item["valor"]
+    return (
+        item["tipo_despesa"], item["cod_despesa"], item["data_despesa"], _sem_quebras(item["descricao"]),
+        item["km"], item["valor"],
     )
 
 
@@ -32,15 +42,15 @@ def dos_itens(sol, itens, request):
         numero = int(item["idx"]) + 1
         antigo = antigos.pop(str(int(item["idx"])), None)
         depois = _depois(item)
-        antes = _antes(antigo, item["km"] is not None) if antigo else ""
+        antes = _antes(antigo, item["km"] is not None) if antigo else None
         if not antigo:
-            mudancas.append(f"Item {numero} incluído: '{depois}'")
+            mudancas.append(f"Item {numero} incluído: '{_linha(depois)}'")
         elif antes != depois:
-            mudancas.append(f"Item {numero}: '{antes}' → '{depois}'")
+            mudancas.append(f"Item {numero}: '{_linha(antes)}' → '{_linha(depois)}'")
         if antigo and f"anexo_{item['idx']}" in request.FILES:
-            mudancas.append(f"Comprovante do item {numero} trocado")
+            mudancas.append(f"Comprovante do item {numero} {'trocado' if antigo.anexo else 'incluído'}")
     for posicao, antigo in antigos.items():
-        mudancas.append(f"Item {int(posicao) + 1} retirado: '{_antes(antigo, False)}'")
+        mudancas.append(f"Item {int(posicao) + 1} retirado: '{_linha(_antes(antigo, antigo.km is not None))}'")
     return mudancas
 
 
@@ -50,7 +60,7 @@ def do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request):
         return f"{nome}: '{antes or '—'}' → '{depois or '—'}'"
 
     conteudo, resto = [], []
-    if sol.centro_custo != centro_custo:
+    if (sol.centro_custo or "").strip() != centro_custo:
         conteudo.append(de_para("Centro de custo", sol.centro_custo, centro_custo))
     if sol.valor_total != valor_total:
         conteudo.append(f"Valor total: R$ {sol.valor_total:.2f} → R$ {valor_total:.2f}")

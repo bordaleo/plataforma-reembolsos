@@ -59,8 +59,9 @@
         if (d.is_gestor_admin) {
             botoes.push(`<a class="btn btn-small" href="/reembolso/${pk}/editar-admin/?next=${voltar}">Modificar</a>`);
         }
-        // O gestor não vê o histórico: ele traz o que o financeiro mudou depois.
-        const historico = d.solicitante && !d.is_gestor_admin ? [] : d.historico;
+        // O gestor vê o histórico enquanto decide: o pedido pode ter mudado e voltado para ele. Depois, não.
+        const decidiu = d.solicitante && !d.is_gestor_admin && d.status_gestor !== 'PENDENTE';
+        const historico = decidiu ? [] : d.historico;
         const faltam = (d.status_docusign?.aguardando_assinatura || []).map(p => p.nome).join(', ');
         return `
             <div class="card-header">${etiqueta(d.situacao)}<div class="acoes">${botoes.join('')}</div></div>

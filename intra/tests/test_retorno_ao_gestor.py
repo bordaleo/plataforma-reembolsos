@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import decisoes, privacidade, situacao
-from intra.formulario import FATOR_REEMBOLSO_KM
+from intra.formulario import _duas_casas, _km_guardado, FATOR_REEMBOLSO_KM
 from intra.models import GestorAutorizado, RegraUsuario
 
 from .base import S, BaseReembolso, User
@@ -49,7 +49,7 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
             "data": ({"data_despesa_0": "2026-01-11"}, "11/01/2026"),
             "centro de custo": ({"centro_custo": "Outra"}, "Centro de custo: 'Área' → 'Outra'"),
             "comprovante": (
-                {"anexo_0": SimpleUploadedFile("novo.pdf", b"%PDF-1.4")}, "Comprovante do item 1 trocado"
+                {"anexo_0": SimpleUploadedFile("novo.pdf", b"%PDF-1.4")}, "Comprovante do item 1 incluído"
             ),
         }
         for nome, (campos, texto) in casos.items():
@@ -60,6 +60,7 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
                 self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
                 self.assertEqual((sol.aprovado_por_gestor, sol.aprovado_em_gestor), (None, None))
                 self.assertEqual([m.to for m in mail.outbox], [[self.chefe.email]])
+                self.assertIn("já tinha sido aprovado e mudou", mail.outbox[0].body)
                 self.assertIn(texto, sol.historico.get().descricao)
                 self.assertIn("O pedido voltou ao gestor.", sol.historico.get().descricao)
 
@@ -118,6 +119,59 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
         self.assertIn("Nenhuma alteração", self.reenviar(sol, tipo_despesa_0="DESLOCAMENTO", km_0=km))
 
 
+    def test_valor_antigo_que_nenhum_km_alcanca_nao_muda(self):
+        sol = self.rejeitada(valor_total="10.06")
+        sol.itens.update(tipo_despesa="DESLOCAMENTO", valor="10.06", anexo="recibo.pdf")
+        sol.refresh_from_db()
+        km = _km_guardado(sol.itens.get())
+        self.assertNotEqual(_duas_casas(km * FATOR_REEMBOLSO_KM), sol.valor_total)
+        self.assertIn("Nenhuma alteração", self.reenviar(sol, tipo_despesa_0="DESLOCAMENTO", km_0=str(km)))
+        self.reenviar(sol, tipo_despesa_0="DESLOCAMENTO", km_0=str(km + 1))
+        self.assertEqual((self.situacao_de(sol), sol.valor_total > 10), ("aguardando_gestor", True))
+
+    def test_espaco_e_quebra_guardados_nao_contam_como_mudanca(self):
+        sol = self.rejeitada(centro_custo="Área ")
+        sol.itens.update(descricao="táxi  até\r\naqui ", cod_despesa="1 ", km="9.09")
+        self.assertIn("Nenhuma alteração", self.reenviar(sol, descricao_0="táxi atéaqui"))
+
+    def test_campos_que_juntos_dao_o_mesmo_texto_contam_como_mudanca(self):
+        sol = self.rejeitada()
+        sol.itens.update(anexo="recibo.pdf")
+        self.reenviar(sol, tipo_despesa_0="PASSAGENS, código 1", cod_despesa_0="", forma_pagamento="")
+        self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
+
+    def test_valor_maior_no_reenvio_tambem_e_so_do_gestor(self):
+        for por_rascunho in (False, True):
+            with self.subTest(por_rascunho):
+                sol = self.rejeitada()
+                if por_rascunho:
+                    self.entrar(self.dono).post(reverse("intra:reembolso"), self.tela(
+                        sol, editar_id=sol.pk, acao="rascunho", valor_0="50,00", nome_gestor=""
+                    ))
+                    self.assertIn("Valor total: R$ 10.00 → R$ 50.00", sol.historico.get().descricao)
+                    self.assertIn("Informe o e-mail do gestor", self.reenviar(sol, valor_0="50,00", nome_gestor=""))
+                self.assertIn("volta ao gestor", self.reenviar(sol, valor_0="50,00"))
+                self.assertIn(
+                    "pelo gestor administrativo: confira.", sol.historico.order_by("-pk").first().descricao
+                )
+                self.entrar(self.financeiro).post(
+                    self.url(sol), self.tela(sol, valor_0="50,00", status_admin="pago_aguardando_assinaturas")
+                )
+                self.assertEqual((self.situacao_de(sol), sol.pago), ("aguardando_gestor", False))
+
+    def test_rascunho_de_pedido_que_o_gestor_rejeitou_nao_prende(self):
+        sol = self.solicitacao(
+            status=REJEITADO, status_gestor=REJEITADO, motivo_rejeicao_gestor="caro", aprovado_por_gestor=self.chefe,
+            aprovado_em_gestor=timezone.now(),
+        )
+        self.entrar(self.dono).post(
+            reverse("intra:reembolso"), self.tela(sol, editar_id=sol.pk, acao="rascunho", valor_0="50,00")
+        )
+        self.assertNotIn("volta ao gestor", self.reenviar(sol, valor_0="50,00"))
+        self.assertFalse(sol.so_gestor_decide)
+        self.assertIn("pelo gestor: caro.", sol.historico.order_by("-pk").first().descricao)
+
+
 class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
     APROVADAS = {
         "aguardando_gestor_admin": {"status": PENDENTE, "status_gestor_admin": PENDENTE},
@@ -142,10 +196,30 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
                 self.assertEqual((self.situacao_de(sol), sol.status_gestor_admin), ("aguardando_gestor", PENDENTE))
                 self.assertEqual((sol.aprovado_por_gestor, sol.data_pagamento_programada), (None, None))
                 self.assertEqual([m.to for m in mail.outbox], [[self.chefe.email]])
-                self.assertIn("já tinha sido aprovado e mudou", mail.outbox[0].alternatives[0][0])
+                self.assertIn("já tinha sido aprovado e mudou", mail.outbox[0].body)
                 descricao = sol.historico.get().descricao
                 self.assertIn("Valor total: R$ 10.00 → R$ 10.01", descricao)
                 self.assertIn("→ 'Aguarda gestor'", descricao)
+                self.assertIn("O valor aumentou, e o pedido voltou ao gestor.", descricao)
+
+    def test_escolher_aguarda_gestor_ao_aumentar_tambem_avisa(self):
+        rejeitado = {"status": REJEITADO, "status_gestor_admin": REJEITADO, "motivo_rejeicao_gestor_admin": "x"}
+        for campos in ({}, rejeitado):
+            with self.subTest(campos):
+                mail.outbox.clear()
+                sol = self.aprovada(**campos)
+                self.assertIn("voltou ao gestor", self.salvar(sol, valor_0="50,00", status_admin="aguardando_gestor"))
+                self.assertEqual([m.to for m in mail.outbox], [[self.chefe.email]])
+                self.assertIn("e o pedido voltou ao gestor.", sol.historico.get().descricao)
+
+    def test_erro_ao_aumentar_diz_que_nada_foi_salvo(self):
+        self.assertIn("refaça a mudança", self.salvar(self.aprovada(), valor_0="50,00", nome_gestor=""))
+
+    def test_marca_que_sobrou_nao_trava_pedido_ja_aprovado(self):
+        """A versão anterior aprova sem baixar a marca."""
+        sol = self.aprovada(so_gestor_decide=True)
+        self.salvar(sol, status_admin="aguardando_gestor_admin")
+        self.assertEqual((self.situacao_de(sol), sol.so_gestor_decide), ("aguardando_gestor_admin", False))
 
     def test_valor_menor_ou_texto_nao_volta_mas_fica_no_historico(self):
         casos = {"menor": ({"valor_0": "9,00"}, "R$ 10.00 → R$ 9.00"), "texto": ({"descricao_0": "táxi"}, "'táxi, ")}
@@ -248,7 +322,9 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
     def test_trocar_o_gestor_e_a_saida_quando_ele_nao_pode(self):
         sol = self.aprovada()
         self.salvar(sol, valor_0="50,00")
+        mail.outbox.clear()
         self.salvar(sol, valor_0="50,00", nome_gestor=self.outro_gestor.email)
+        self.assertEqual([m.to for m in mail.outbox], [[self.outro_gestor.email]])
         self.assertEqual((sol.gestor, self.situacao_de(sol)), (self.outro_gestor, "aguardando_gestor"))
 
     def test_sem_gestor_o_aumento_pede_um(self):
@@ -282,7 +358,9 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
                     self.assertEqual((sol.valor_total, sol.pago, self.acoes(sol)), (10, True, acoes))
 
     def test_pedido_que_voltou_impede_excluir_o_gestor(self):
-        self.salvar(self.aprovada(), valor_0="50,00")
+        sol = self.aprovada()
+        self.salvar(sol, valor_0="50,00")
+        self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
         with self.assertRaises(privacidade.NaoPodeExcluir):
             privacidade.excluir(self.chefe, self.financeiro)
 
@@ -290,5 +368,6 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
         self.financeiro.regras_usuario.create(role=RegraUsuario.ROLE_GESTOR)
         sol = self.aprovada()
         self.salvar(sol, valor_0="50,00")
+        self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
         with self.assertRaises(decisoes.NaoPermitido):
             decisoes.decidir_como_gestor(sol.pk, self.financeiro, True, None)

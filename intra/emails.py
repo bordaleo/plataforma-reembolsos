@@ -130,7 +130,7 @@ def _pedir_decisao(sol, request, para, assunto, titulo, situacao, aviso):
         ("Data da solicitação", _quando(sol.criado_em)),
         ("Status", situacao),
     ]
-    texto = _texto("Olá", titulo, linhas, f"Para visualizar e processar a solicitação, acesse:\n{url}")
+    texto = _texto("Olá", titulo, linhas, f"{aviso}\n\nPara visualizar e processar a solicitação, acesse:\n{url}")
     _enviar(sol, assunto, para, texto, "pedir_decisao", {
         "titulo": titulo,
         "aviso": aviso,

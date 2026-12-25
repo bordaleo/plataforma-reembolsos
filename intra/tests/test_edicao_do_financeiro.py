@@ -212,9 +212,10 @@ class SituacaoEscolhidaTest(ComFinanceiro):
         casos = {"rejeitado_gestor": "motivo_rejeicao_gestor", "rejeitado_gestor_admin": "motivo_rejeicao_gestor_admin"}
         for alvo, campo in casos.items():
             with self.subTest(alvo):
-                sol = self.solicitacao()
+                sol = self.solicitacao(status_gestor=PENDENTE if alvo == "rejeitado_gestor" else APROVADO)
+                antes = self.situacao_de(sol)
                 self.assertIn("motivo da rejeição", self.salvar(sol, status_admin=alvo, motivo_rejeicao="  "))
-                self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
+                self.assertEqual(self.situacao_de(sol), antes)
                 mail.outbox.clear()
                 self.salvar(sol, status_admin=alvo, motivo_rejeicao="nota ilegível")
                 self.assertEqual((self.situacao_de(sol), getattr(sol, campo)), (alvo, "nota ilegível"))
@@ -226,20 +227,18 @@ class SituacaoEscolhidaTest(ComFinanceiro):
         for quem, campos in (
             ("gestor", {"status_gestor": REJEITADO}),
             ("gestor_admin", {"status_gestor": APROVADO, "status_gestor_admin": REJEITADO, "motivo_rejeicao_gestor": "de antes"}),
-            ("gestor_admin", {"status_gestor": REJEITADO, "status_gestor_admin": REJEITADO}),
+            ("gestor", {"status_gestor": REJEITADO, "status_gestor_admin": REJEITADO}),
         ):
             with self.subTest(campos):
                 campo = f"motivo_rejeicao_{quem}"
                 sol = self.solicitacao(**{
                     "status": REJEITADO, "aprovado_por_gestor": self.chefe, campo: "linha um\nlinha dois", **campos,
                 })
-                alvo = {} if situacao._get_status_descritivo(sol).endswith(quem) else {"status_admin": f"rejeitado_{quem}"}
                 mail.outbox.clear()
-                if not alvo:
-                    self.salvar(sol, motivo_rejeicao="linha um\r\nlinha dois")  # nada mudou
-                    self.assertEqual(mail.outbox, [])
-                self.assertIn("com sucesso", self.salvar(sol, motivo_rejeicao="corrigido", **alvo))
-                self.assertEqual((getattr(sol, campo), sol.aprovado_por_gestor), ("corrigido", self.financeiro if alvo else self.chefe))
+                self.salvar(sol, motivo_rejeicao="linha um\r\nlinha dois")  # nada mudou
+                self.assertEqual(mail.outbox, [])
+                self.assertIn("com sucesso", self.salvar(sol, motivo_rejeicao="corrigido"))
+                self.assertEqual((getattr(sol, campo), sol.aprovado_por_gestor), ("corrigido", self.chefe))
                 self.assertIn("Motivo da rejeição: corrigido", sol.historico.latest("pk").descricao)
                 self.assertIn("corrigido", mail.outbox[0].body)
 

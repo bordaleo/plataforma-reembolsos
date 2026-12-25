@@ -3,11 +3,7 @@ import re
 
 from .formulario import _km_guardado
 from .models import campos_do_deposito
-
-
-def _sem_quebras(texto):
-    """O campo de uma linha do navegador tira as quebras; sem isto, um texto antigo pareceria mudado."""
-    return " ".join(re.sub(r"[\r\n]", "", texto or "").split())
+from .textos import em_uma_linha
 
 
 def _linha(campos):
@@ -24,13 +20,13 @@ def _antes(item, com_km):
     km = _km_guardado(item) if com_km else None
     return (
         (item.tipo_despesa or "").strip(), (item.cod_despesa or "").strip(), item.data_despesa,
-        _sem_quebras(item.descricao), km, item.valor,
+        em_uma_linha(item.descricao), km, item.valor,
     )
 
 
 def _depois(item):
     return (
-        item["tipo_despesa"], item["cod_despesa"], item["data_despesa"], _sem_quebras(item["descricao"]),
+        item["tipo_despesa"], item["cod_despesa"], item["data_despesa"], em_uma_linha(item["descricao"]),
         item["km"], item["valor"],
     )
 
@@ -70,7 +66,7 @@ def _do_deposito(sol, dados):
 
     def valor(campo, texto):
         # A tela põe pontos e traço no CPF ao abrir: contam só os números.
-        return re.sub(r"\D", "", texto or "") if campo.endswith("_cpf") else _sem_quebras(texto)
+        return re.sub(r"\D", "", texto or "") if campo.endswith("_cpf") else em_uma_linha(texto)
 
     nomes = [
         NOMES_DO_DEPOSITO[campo] for campo in campos_do_deposito(forma, dados["transf_banco"])

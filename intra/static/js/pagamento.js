@@ -9,6 +9,9 @@ function abrirPagamento({ titulo, acao, ids = [], versoes = '', data = '' }) {
     formPagamento.versoes.value = versoes;
     formPagamento.data_pagamento.value = data;
     formPagamento.data_pagamento.disabled = false;
+    const hoje = new Date();
+    hoje.setMinutes(hoje.getMinutes() - hoje.getTimezoneOffset());
+    formPagamento.data_pagamento.min = hoje.toISOString().slice(0, 10);
     abrirJanela('janela-pagamento');
 }
 

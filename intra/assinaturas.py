@@ -39,6 +39,7 @@ from .models import (
 )
 from .pdf_reembolso import ComprovanteIndisponivel, gerar_pdf
 from .pessoas import conta_que_assina_como_gestor, nome_de
+from .textos import em_uma_linha
 
 logger = logging.getLogger(__name__)
 A = AssinaturaReembolso
@@ -255,7 +256,10 @@ def retrato(sol):
     itens = sol.itens.order_by("pk").values_list(
         "tipo_despesa", "cod_despesa", "data_despesa", "descricao", "valor", "km", "anexo"
     )
-    return [getattr(sol, c) or "" for c in campos], [[v or "" for v in i] for i in itens]
+    # A descrição vai numa linha só: abrir e salvar um texto antigo com quebra não é uma mudança.
+    return [getattr(sol, c) or "" for c in campos], [
+        [em_uma_linha(v) if n == 3 else v or "" for n, v in enumerate(item)] for item in itens
+    ]
 
 
 def descartar(sol, user):

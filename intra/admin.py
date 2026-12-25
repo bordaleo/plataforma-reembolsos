@@ -5,8 +5,8 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
-from . import consultas, tentativas
-from .models import AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from . import consultas, privacidade, tentativas
+from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 
 User = get_user_model()
 
@@ -156,12 +156,17 @@ class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
         "aprovado_por_gestor", "aprovado_em_gestor", "aprovado_por_gestor_admin", "aprovado_em_gestor_admin",
         "motivo_rejeicao_gestor", "motivo_rejeicao_gestor_admin",
         "pago", "pago_em", "data_pagamento_programada", "concluido", "concluido_em", "so_gestor_decide",
+        "user", "forma_pagamento", *CAMPOS_DO_PIX, *CAMPOS_DA_TRANSFERENCIA, "envelope_id_docusign", "status_docusign",
     )
 
     readonly_fields = so_leitura
 
     def has_add_permission(self, request):
         return False
+
+    def has_delete_permission(self, request, obj=None):
+        # O Django pergunta isto de cada pedido, também na ação em lote e ao apagar a conta da pessoa.
+        return super().has_delete_permission(request, obj) and not (obj and privacidade.ja_foi_pago(obj))
 
     def get_object(self, request, object_id, from_field=None):
         obj = super().get_object(request, object_id, from_field)

@@ -53,7 +53,7 @@ def _enviar(sol, assunto, para, texto, modelo, contexto):
             logo.add_header("Content-Disposition", "inline", filename="logo.png")
             email.mixed_subtype = "related"
             email.attach(logo)
-        email.send(fail_silently=True)
+        email.send()
     except Exception:
         logger.exception("Erro ao enviar e-mail da solicitação #%s: %s", sol.pk, assunto)
 

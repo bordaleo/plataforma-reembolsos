@@ -6,6 +6,7 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from .models import RegraUsuario
+from .textos import numero
 
 
 def medir_tempo(view_func):
@@ -30,7 +31,7 @@ def medir_tempo(view_func):
 def _versoes_da_tela(request):
     """{pedido: versão} que a lista mostrava. O que falta ou veio errado fica de fora, e a decisão é recusada."""
     pares = (par.partition(":") for par in request.POST.get("versoes", "").split(","))
-    return {int(pk): versao for pk, _, versao in pares if pk.isascii() and pk.isdecimal()}
+    return {numero(pk): versao for pk, _, versao in pares if numero(pk) is not None}
 
 
 def _is_gestor(user):

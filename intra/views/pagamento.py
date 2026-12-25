@@ -173,7 +173,7 @@ def reembolso_programar_pagamento(request, pk):
         messages.success(request, f"Data de pagamento programada para {data:%d/%m/%Y}.")
     else:
         inicio = (
-            "Como a data de pagamento é hoje ou já passou, não foi preciso agendar. " if data else ""
+            "Como a data de pagamento é hoje, não foi preciso agendar. " if data else ""
         )
         _avisar_pagamento(request, assinatura, inicio)
     return _voltar_para_a_lista(request)

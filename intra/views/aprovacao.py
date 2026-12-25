@@ -9,11 +9,13 @@ from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 
 from .. import assinaturas, decisoes, empresa, situacao
 from ..comum import _is_gestor, _is_gestor_simples, _versoes_da_tela
 from ..models import SolicitacaoReembolso
 from ..pedido_assinatura import _consulta_docusign_sem_cache, _get_status_assinatura_docusign_parallel
+from ..textos import numero
 from .listas import _preparar
 
 logger = logging.getLogger(__name__)
@@ -23,7 +25,8 @@ S = SolicitacaoReembolso
 def _buscar(pedidos, busca):
     """Número procura pelo pedido; texto procura por pessoa, área ou código."""
     if busca.isdecimal():
-        return pedidos.filter(pk=int(busca))
+        pk = numero(busca)
+        return pedidos.none() if pk is None else pedidos.filter(pk=pk)
     if not busca:
         return pedidos
     return pedidos.filter(
@@ -145,11 +148,11 @@ def _ids_do_lote(request, aprovar, fila):
     """Pedidos escolhidos que ainda estão na fila desta pessoa."""
     escolhidos = request.POST.getlist("ids") or request.POST.get("ids_csv", "").split(",")
     escolhidos = [i.strip() for i in escolhidos if i.strip()]
-    if not all(i.isdecimal() for i in escolhidos):
+    if None in [numero(i) for i in escolhidos]:
         raise _PedidoInvalido("Seleção inválida.")
     if not escolhidos:
         raise _PedidoInvalido("Selecione ao menos uma solicitação para " + ("aprovar." if aprovar else "rejeitar."))
-    ids = list(fila.filter(pk__in=[int(i) for i in escolhidos]).values_list("pk", flat=True))
+    ids = list(fila.filter(pk__in=[numero(i) for i in escolhidos]).values_list("pk", flat=True))
     if not ids:
         raise _PedidoInvalido("Nenhuma solicitação pendente encontrada.")
     return ids
@@ -173,9 +176,12 @@ def _data_do_lote(request):
     if not texto:
         raise _PedidoInvalido("Informe uma data de pagamento ou marque como pago imediatamente.")
     try:
-        return datetime.strptime(texto, "%Y-%m-%d").date()
+        data = datetime.strptime(texto, "%Y-%m-%d").date()
     except ValueError:
         raise _PedidoInvalido("Data de pagamento inválida.") from None
+    if data < timezone.localdate():
+        raise _PedidoInvalido(decisoes.DATA_PASSADA)
+    return data
 
 
 def _executar(ids, decidir):
@@ -210,7 +216,7 @@ def reembolso_decidir_lote(request):
 
     user, aprovar = request.user, acao == "aprovar"
     fila = decisoes.fila_do_gestor(user) if como_gestor else decisoes.fila_do_financeiro(user)
-    final = ""
+    final, sem_assinatura = "", {}
     try:
         ids = _ids_do_lote(request, aprovar, fila)
         motivos = {} if aprovar else _motivos_do_lote(request, ids)
@@ -222,9 +228,11 @@ def reembolso_decidir_lote(request):
             final = " pelo gestor. Aguardando aprovação do gestor administrativo" if aprovar else ""
         elif aprovar:
             data = _data_do_lote(request)
-            feitas, falhas, mudaram = _executar(ids, lambda pk: decisoes.pagar_ou_agendar(
-                pk, user, request, data, em_lote=True, versao=versoes.get(pk, "")
+            assinatura = {}
+            feitas, falhas, mudaram = _executar(ids, lambda pk: assinatura.setdefault(
+                pk, decisoes.pagar_ou_agendar(pk, user, request, data, em_lote=True, versao=versoes.get(pk, ""))
             ))
+            sem_assinatura = {pk: r for pk, (_, r) in assinatura.items() if r and r[0] in ("error", "sem_aviso")}
             if any(agendou for agendou, _ in feitas):
                 final = f" com pagamento programado para {data:%d/%m/%Y}"
             else:
@@ -241,6 +249,8 @@ def reembolso_decidir_lote(request):
         verbo = "aprovada" if aprovar else "rejeitada"
         nome = f"solicitação {verbo}" if len(feitas) == 1 else f"solicitações {verbo}s"
         messages.success(request, f"{len(feitas)} {nome}{final}.")
+    for pk, (_, motivo) in sem_assinatura.items():
+        messages.warning(request, f"#{pk}: {motivo}. Use Pedir assinatura em Últimos reembolsos.")
     if mudaram:
         quais = ", ".join(f"#{pk}" for pk in mudaram)
         messages.error(

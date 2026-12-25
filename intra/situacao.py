@@ -45,9 +45,7 @@ def _get_status_descritivo(solicitacao):
         return 'rejeitado_gestor_admin'
     
     # Se foi pago e está aguardando assinaturas
-    if solicitacao.pago and (
-        solicitacao.envelope_id_docusign or assinaturas.interna(solicitacao)
-    ):
+    if solicitacao.pago:
         # Verificar status do DocuSign
         status_docusign = solicitacao.status_docusign or ''
         if status_docusign.lower() in ['completed', 'signed']:
@@ -158,6 +156,9 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
             "O valor deste pedido aumentou, e só o gestor indicado pode aprovar ou rejeitar. "
             "Se ele não puder, indique outro gestor e deixe a situação em Aguarda gestor."
         )
+    if alvo == "rejeitado_gestor_admin" and alvo != _get_status_descritivo(sol) and sol.status_gestor != S.STATUS_APROVADO:
+        # Esta situação diz que o gestor aprovou. Sem isso, o pedido corrigido voltaria sem passar por ele.
+        return "O gestor ainda não aprovou este pedido. Para rejeitar agora, escolha Rejeitado pelo gestor."
     if (
         sol.user_id == usuario.pk
         and _GRAVADO[alvo][1] == S.STATUS_APROVADO

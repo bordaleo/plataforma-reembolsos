@@ -41,6 +41,7 @@ from ..formulario import (
 from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _pedir_assinaturas
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
+from ..textos import numero
 
 
 def _ler_formulario(request, rascunho=False):
@@ -231,6 +232,7 @@ def _salvar_edicao(request, pk, next_url):
             return _mostrar_edicao(request, sol, next_url, versao, erros, centro_custo, itens, dados_pagamento)
 
         retrato_antes = assinaturas.retrato(sol)
+        gestor_antes, financeiro_antes = sol.status_gestor, sol.status_gestor_admin
         if muda_situacao:
             alteracoes += _mudar_situacao(sol, alvo, request.user, motivo, data)
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
@@ -265,6 +267,10 @@ def _salvar_edicao(request, pk, next_url):
         _enviar_email_aprovacao_gestor(sol, aprovado=False)
     elif muda_situacao and alvo == "rejeitado_gestor_admin":
         _enviar_email_aprovacao_final(sol, aprovado=False)
+    elif sol.status_gestor_admin == sol.STATUS_APROVADO != financeiro_antes:
+        _enviar_email_aprovacao_final(sol, aprovado=True)
+    elif sol.status_gestor == sol.STATUS_APROVADO != gestor_antes:
+        _enviar_email_aprovacao_gestor(sol, aprovado=True)
     aviso_gestor = ""
     if sol.status_gestor == SolicitacaoReembolso.STATUS_PENDENTE and nome_gestor:
         if not gestores.pode_aprovar(nome_gestor):
@@ -338,6 +344,7 @@ def _aprovacao_do_gestor_vale(sol, conteudo, nome_gestor):
     """Pedido rejeitado pelo financeiro que volta igual ao que o gestor aprovou, e com o mesmo gestor."""
     return (
         sol.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO
+        and _gestor_ja_aprovou(sol)
         and not conteudo
         and not sol.so_gestor_decide
         and gestores.normalizar(nome_gestor) == gestores.normalizar(sol.nome_gestor)
@@ -503,7 +510,7 @@ def reembolso(request):
     editar_id = request.GET.get("editar", "").strip() or request.POST.get("editar_id", "").strip()
     if editar_id:
         editado = SolicitacaoReembolso.objects.filter(
-            pk=int(editar_id) if editar_id.isdecimal() else None, user=request.user
+            pk=numero(editar_id), user=request.user
         ).first()
         erro = ""
         if not editado:

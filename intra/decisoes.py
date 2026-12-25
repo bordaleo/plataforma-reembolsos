@@ -24,6 +24,7 @@ from .permissao import pode_decidir_como_gestor
 from .situacao import versao as versao_atual
 
 logger = logging.getLogger(__name__)
+DATA_PASSADA = "A data do pagamento já passou. Se o dinheiro já saiu, marque como pago."
 FALTA_MOTIVO = "É obrigatório informar o motivo da rejeição."
 
 
@@ -216,10 +217,12 @@ def marcar_paga(pk, user, request, versao=None):
 
 
 def pagar_ou_agendar(pk, user, request, data=None, em_lote=False, versao=None):
-    """Aprova no financeiro, se faltar, e paga ou agenda. Data de hoje ou passada paga já.
+    """Aprova no financeiro, se faltar, e paga ou agenda. Data de hoje paga já.
 
     Devolve (agendou, resultado do pedido de assinatura).
     """
+    if data and data < timezone.localdate():
+        raise NaoPermitido(DATA_PASSADA)
     agendou = bool(data) and data > timezone.localdate()
     with transaction.atomic():
         sol = travar(pk)

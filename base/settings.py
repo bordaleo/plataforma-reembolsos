@@ -291,9 +291,9 @@ AUTHENTICATION_BACKENDS = [
 EMAIL_BACKEND = (
     "django.core.mail.backends.dummy.EmailBackend"
     if DEMO
-    else "django.core.mail.backends.smtp.EmailBackend"
+    else "intra.correio.Correio"
 )
-EMAIL_TIMEOUT = 15
+EMAIL_TIMEOUT = 8
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() == "true"

@@ -7,6 +7,7 @@ from django.db.models import Q
 from .catalogo import _tipos_despesa_labels, CENTROS_CUSTO
 from .models import ItemReembolso, SolicitacaoReembolso as S
 from .situacao import nome_da_situacao
+from .textos import numero
 
 NENHUM = Q(pk__in=[])
 # Situações que só existem dentro de "Em processo".
@@ -26,13 +27,6 @@ NOMES_DOS_STATUS = {
 def _data(texto):
     try:
         return datetime.strptime(texto, "%Y-%m-%d").date()
-    except ValueError:
-        return None
-
-
-def _numero(texto):
-    try:
-        return int(texto)
     except ValueError:
         return None
 
@@ -60,8 +54,8 @@ class Filtros:
     def q(self, prefixo="", campo_data="criado_em"):
         """Número, período e centro de custo. O prefixo serve para partir dos itens."""
         q = Q()
-        if _numero(self.id) is not None:
-            q &= Q(**{f"{prefixo}pk": _numero(self.id)})
+        if numero(self.id) is not None:
+            q &= Q(**{f"{prefixo}pk": numero(self.id)})
         if _data(self.data_inicio):
             q &= Q(**{f"{prefixo}{campo_data}__date__gte": _data(self.data_inicio)})
         if _data(self.data_fim):

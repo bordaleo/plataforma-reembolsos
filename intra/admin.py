@@ -3,6 +3,7 @@ from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.core.exceptions import ValidationError
+from django.db import connection, transaction
 
 from . import consultas, tentativas
 from .models import AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
@@ -34,7 +35,21 @@ class RegraUsuarioInline(admin.TabularInline):
 
 # Estende o User admin para incluir a seção "Regras de usuários"
 class UserAdminComRegras(BaseUserAdmin):
+    """Trava a conta ao salvar ou apagar, para não desfazer uma troca de senha em andamento."""
+
     inlines = [RegraUsuarioInline]
+
+    def get_object(self, request, object_id, from_field=None):
+        obj = super().get_object(request, object_id, from_field)
+        if obj and request.method == "POST" and connection.in_atomic_block:
+            obj = User.objects.select_for_update().filter(pk=obj.pk).first()
+        return obj
+
+    def delete_queryset(self, request, queryset):
+        with transaction.atomic():
+            contas = User.objects.filter(pk__in=list(queryset.values_list("pk", flat=True)))
+            list(contas.select_for_update().order_by("pk"))
+            contas.delete()
 
 
 # Só registra se o User ainda estiver com o admin padrão (evita duplicar)

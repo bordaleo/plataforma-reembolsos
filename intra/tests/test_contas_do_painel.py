@@ -1,4 +1,5 @@
 """Quem troca senha e e-mail de quem, o registro da troca e o aviso à dona da conta."""
+import threading
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
@@ -6,8 +7,8 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import call_command
-from django.db import connection
-from django.test import Client, override_settings
+from django.db import IntegrityError, connection, connections
+from django.test import Client, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -266,3 +267,102 @@ class ContasDoPainelTest(BaseReembolso):
         todas = self.client.get(url + "?trocas=todas")
         self.assertNotContains(todas, "Ver todas (23)")
         self.assertContains(todas, ": Senha, por", count=23)
+
+    def test_quem_deixou_de_ser_do_financeiro_nao_conclui_a_troca(self):
+        """O papel sai enquanto o pedido espera a trava da conta."""
+        from intra.views import cadastros
+
+        travar = cadastros._travar_conta
+
+        def no_meio(pk):
+            self.financeiro.regras_usuario.all().delete()
+            return travar(pk)
+
+        with patch.object(cadastros, "_travar_conta", no_meio):
+            self.trocar_senha(self.dono)
+            self.financeiro.regras_usuario.create(role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+            self.dados_de_acesso(self.dono, email="novo@example.test")
+        self.assertEqual(self.entrada(self.dono), (self.dono.username, self.dono.email, True))
+        self.assertFalse(MudancaAcesso.objects.exists())
+
+    def test_mesmo_email_para_duas_contas_ao_mesmo_tempo(self):
+        with patch("intra.views.cadastros._editar_acesso", side_effect=IntegrityError):
+            resposta = self.client.post(
+                reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]), {"editar_acesso": "1"}, follow=True
+            )
+        self.assertContains(resposta, "Já existe um usuário com este e-mail.")
+
+    def test_senha_pelo_link_nao_reativa_a_conta(self):
+        from intra.views.acesso import DefinirSenhaForm
+
+        form = DefinirSenhaForm(User.objects.get(pk=self.dono.pk), {"new_password1": NOVA, "new_password2": NOVA})
+        self.assertTrue(form.is_valid())
+        User.objects.filter(pk=self.dono.pk).update(is_active=False)
+        form.save()
+        conta = User.objects.get(pk=self.dono.pk)
+        self.assertEqual((conta.is_active, conta.check_password(NOVA)), (False, True))
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class PainelAoMesmoTempoTest(TransactionTestCase):
+    """Duas conexões: o painel espera a troca do financeiro e não a desfaz."""
+
+    pessoa = BaseReembolso.pessoa
+
+    def setUp(self):
+        self.dono = self.pessoa("dono")
+        self.financeiro = self.pessoa("fin", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        self.raiz = User.objects.create_superuser("raiz", "raiz@example.test", SENHA)
+
+    def durante_a_troca(self, url, dados):
+        """Manda o pedido ao painel com a conta travada pela troca, e só depois a conclui."""
+        from intra.views import cadastros
+
+        ainda, respostas = cadastros._ainda_financeiro, []
+        painel = Client()
+        painel.force_login(self.raiz)
+
+        def mandar():
+            try:
+                respostas.append(painel.post(url, dados).status_code)
+            finally:
+                connections.close_all()
+
+        linha = threading.Thread(target=mandar)
+
+        def no_meio(request):
+            linha.start()
+            linha.join(1)
+            self.assertTrue(linha.is_alive(), "O painel não esperou.")
+            return ainda(request)
+
+        financeiro = Client()
+        financeiro.force_login(self.financeiro)
+        with patch.object(cadastros, "_ainda_financeiro", no_meio):
+            financeiro.post(
+                reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]),
+                {"alterar_senha": "1", "nova_senha": NOVA, "confirmar_senha": NOVA},
+            )
+        linha.join(20)
+        self.assertEqual(respostas, [302])
+
+    def test_salvar_no_painel_mantem_a_senha_nova(self):
+        self.durante_a_troca(reverse("admin:auth_user_change", args=[self.dono.pk]), {
+            "username": self.dono.username, "email": self.dono.email, "is_active": "on", "is_staff": "on",
+            "date_joined_0": "2026-01-01", "date_joined_1": "10:00:00",
+            "regras_usuario-TOTAL_FORMS": "0", "regras_usuario-INITIAL_FORMS": "0",
+        })
+        conta = User.objects.get(pk=self.dono.pk)
+        self.assertEqual((conta.is_staff, conta.check_password(NOVA)), (True, True))
+
+    def test_apagar_no_painel_leva_o_registro_junto(self):
+        self.durante_a_troca(reverse("admin:auth_user_delete", args=[self.dono.pk]), {"post": "yes"})
+        self.assertFalse(User.objects.filter(pk=self.dono.pk).exists())
+        self.assertFalse(MudancaAcesso.objects.exists())
+
+    def test_apagar_em_lote_no_painel_tambem(self):
+        self.durante_a_troca(reverse("admin:auth_user_changelist"), {
+            "action": "delete_selected", "_selected_action": [self.dono.pk], "post": "yes",
+        })
+        self.assertFalse(User.objects.filter(pk=self.dono.pk).exists())
+        self.assertFalse(MudancaAcesso.objects.exists())

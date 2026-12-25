@@ -116,7 +116,7 @@ def reembolso_admin_editar(request, pk):
         return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(request, **contexto))
 
     centro_custo, itens, _, dados_pagamento = _ler_formulario(request)
-    valor_total = _manter_valor_sem_mudanca(itens, sol)
+    valor_total = _manter_valor_sem_mudanca(request, itens, sol)
     nome_gestor = dados_pagamento["nome_gestor"]
     anexos = _anexos_atuais(sol)
     erros = _erros_do_pedido(

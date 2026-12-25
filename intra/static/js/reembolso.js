@@ -15,7 +15,8 @@
     function centesimos(texto) {
         texto = String(texto).trim();
         if (texto.indexOf(',') !== -1) texto = texto.replace(/\./g, '').replace(',', '.');
-        return Math.round(parseFloat(texto) * 100);
+        // toFixed tira o erro binário: sem ele, 1.005 viraria 1,00 aqui e 1,01 no servidor.
+        return Math.round((parseFloat(texto) * 100).toFixed(6));
     }
     function centavosDoKm(kmCentesimos) {
         return Math.round(kmCentesimos * CENTAVOS_POR_KM / 100);

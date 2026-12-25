@@ -283,7 +283,16 @@ def _participou(user):
 
 def _indicado(user):
     """Pedido de colega que traz o e-mail desta pessoa como gestor, mesmo sem ligação com a conta."""
-    return Q(gestor=user) | Q(nome_gestor__iexact=user.email) if user.email else Q(gestor=user)
+    return Q(gestor=user) | Q(gestor=None, nome_gestor__iexact=user.email) if user.email else Q(gestor=user)
+
+
+def _emails_que_usou(user):
+    """O de agora e os antigos que ficaram nos pedidos ligados à conta, menos os que hoje são de outra pessoa."""
+    antigos = S.objects.filter(gestor=user).exclude(nome_gestor=None).values_list("nome_gestor", flat=True)
+    emails = {gestores.normalizar(e) for e in (user.email, *antigos) if e and "@" in e}
+    return sorted(
+        e for e in emails if not User.objects.filter(email__iexact=e).exclude(pk=user.pk).exists()
+    )
 
 
 def _tirar_do_historico(email):
@@ -292,8 +301,10 @@ def _tirar_do_historico(email):
         return
     inteiro = re.compile(rf"(?<![\w.+-]){re.escape(email)}(?![\w-]|\.\w)", re.IGNORECASE)
     for registro in HistoricoReembolso.objects.filter(descricao__icontains=email):
-        registro.descricao = inteiro.sub("pessoa excluída", registro.descricao)
-        registro.save(update_fields=["descricao"])
+        # Um registro pode sair junto com o pedido dele enquanto isto roda: update não reclama.
+        HistoricoReembolso.objects.filter(pk=registro.pk).update(
+            descricao=inteiro.sub("pessoa excluída", registro.descricao)
+        )
 
 
 def _tem_registro(user, fora=()):
@@ -347,9 +358,11 @@ def excluir(user, por):
                 apagar_pedido(sol)
         # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor. No concluído sai o
         # e-mail, e quem aprovou ou assinou continua ligado pela conta, que só guarda o nome.
+        emails = _emails_que_usou(user)
         S.objects.filter(_indicado(user), ENCERRADO, concluido=False).update(gestor=None, nome_gestor=None)
         S.objects.filter(_indicado(user)).update(nome_gestor=None)
-        _tirar_do_historico(user.email)
+        for usado in emails:
+            _tirar_do_historico(usado)
 
         PedidoExclusao.objects.filter(user=user, situacao=PedidoExclusao.ABERTO).update(
             situacao=PedidoExclusao.ATENDIDO, decidido_por=por, decidido_em=timezone.now()

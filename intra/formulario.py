@@ -548,6 +548,8 @@ def _build_contexto_formulario_reembolso(
         "solicitacao_editar": solicitacao_editar,
         "eh_rascunho": eh_rascunho,
         "eh_edicao_admin": eh_edicao_admin,
+        # O e-mail do gestor sai do pedido quando a conta dele é excluída. Exigir outro derrubaria as assinaturas.
+        "gestor_obrigatorio": not (eh_edicao_admin and not solicitacao_editar.nome_gestor),
         "next_url": next_url or "",
         "bancos_choices": BANCOS_CHOICES_REEMBOLSO,
         "status_admin_choices": STATUS_ADMIN_CHOICES,

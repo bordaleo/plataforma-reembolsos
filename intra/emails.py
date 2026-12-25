@@ -242,7 +242,12 @@ def avisar_exclusao_respondida(request, email, motivo="", guardados=0, decididos
         if decididos:
             texto += (
                 f"\n\nSeu nome continua em {decididos} pedido(s) de colegas que você decidiu ou assinou, enquanto "
-                "esses pedidos existirem. Nos que você assinou, fica também o e-mail."
+                "esses pedidos existirem. Nos que você assinou, ficam também o e-mail, o endereço IP e o navegador "
+                "usados na assinatura."
             )
+        texto += (
+            "\n\nSe você já usou outro e-mail na plataforma, ele pode continuar escrito no histórico de pedidos "
+            "de colegas. Para tirá-lo, diga ao financeiro qual era."
+        )
     if not _enviar_texto("Exclusão de dados", f"Olá,\n\n{texto}\n\nAviso de privacidade:\n{aviso}", [email]):
         correio.nao_saiu()

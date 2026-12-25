@@ -260,6 +260,8 @@ def _salvar_edicao(request, pk, next_url):
             gestor_ja_aceito=nome_gestor == (sol.nome_gestor or "") and not aumenta
             and (alvo == atual or alvo != "aguardando_gestor"),
         )
+        if alvo == "aguardando_gestor" and not nome_gestor and not aumenta:
+            erros.append("Indique o gestor que vai aprovar.")
         if aumenta:
             erros += _erro_do_limite(valor_total)
             if not nome_gestor:

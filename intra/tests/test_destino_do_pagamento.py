@@ -1,16 +1,19 @@
 """Para onde vai o dinheiro: o que conta como mudança, o que fica no histórico e o que sai no documento."""
 from datetime import datetime, timezone as fuso
 from io import BytesIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from pypdf import PdfReader
 
-from intra import assinaturas, situacao
+from intra import assinaturas, privacidade, situacao
 from intra.models import HistoricoReembolso, ItemReembolso, PerfilSolicitante
 from intra.pdf_folha import gerar_folha
+from intra.pedido_assinatura import _enviar_docusign_para_solicitacao
 
 from .base import S, BaseReembolso
 from .test_edicao_do_financeiro import APROVADO, REJEITADO, ComFinanceiro
@@ -157,6 +160,32 @@ class FolhaTest(BaseReembolso):
         self.assertNotIn("Assinatura — Chefe", texto)
 
 
+    def test_quem_fez_o_pedido_nunca_assina_como_gestor(self):
+        sol = self.aprovada(pago=True, aprovado_por_gestor=self.dono)
+        S.objects.filter(pk=sol.pk).update(gestor=self.chefe)
+        sol.refresh_from_db()
+        self.assertEqual(assinaturas.signatarios(sol)[1]["user_id"], self.chefe.pk)
+        S.objects.filter(pk=sol.pk).update(gestor=self.dono)
+        sol.refresh_from_db()
+        self.assertIsNone(assinaturas.signatarios(sol)[1]["user_id"])
+
+    @override_settings(ASSINATURA_PROVEDOR="docusign")
+    def test_docusign_vai_para_quem_aprovou(self):
+        sol = self.aprovada(pago=True, aprovado_por_gestor=self.financeiro)
+        with patch("intra.pedido_assinatura.enviar_documento_para_assinatura", return_value={"envelopeId": "e"}) as enviar:
+            self.assertEqual(_enviar_docusign_para_solicitacao(sol), ("ok", None))
+        self.assertEqual(enviar.call_args.kwargs["email_gestor"], self.financeiro.email)
+        self.assertEqual(enviar.call_args.kwargs["nome_gestor"], "Financeiro")
+
+    def test_carteira_digital_mostra_a_chave_e_o_cpf(self):
+        sol = self.solicitacao()
+        S.objects.filter(pk=sol.pk).update(**{**SEM_PIX, **do_banco(CARTEIRA)})
+        sol.refresh_from_db()
+        texto = self.texto(sol)
+        self.assertIn("chave-1", texto)
+        self.assertIn("529.982.247-25", texto)
+
+
 class QuadroDeLeituraTest(BaseReembolso):
     def test_mostra_o_que_esta_gravado_quando_o_formulario_e_recusado(self):
         digitado = {"editar_pagamento": "1", "forma_pagamento": "PIX", "chave_pix": "RECUSADA", "banco_pix_select": "", "cpf_pix": "1"}
@@ -176,6 +205,36 @@ class QuadroDeLeituraTest(BaseReembolso):
             reverse("intra:meu_perfil"), {"editar_acesso": "1", "tipo_pessoa": "PJ", "nome_solicitante": "RECUSADO", "cnpj": "1"}
         )
         self.assertNotContains(resposta, "<dd>RECUSADO</dd>")
+
+
+class SalvarSemOGestorExcluidoTest(Itens, ComFinanceiro):
+    def test_salva_sem_indicar_outro_e_as_assinaturas_continuam(self):
+        sol = self.pronta()
+        S.objects.filter(pk=sol.pk).update(aprovado_por_gestor=self.chefe)
+        sol.refresh_from_db()
+        self.pagar(sol)
+        doc = assinaturas.documento_atual(sol)
+        for quem in (self.dono, self.chefe):
+            assinaturas.assinar(sol, quem, doc.sha256, "", "")
+        self.client.post(
+            reverse("intra:cadastro_dados", args=[self.chefe.pk]), {"acao": "excluir", "senha": "senha-de-teste-9"}
+        )
+        PerfilSolicitante.objects.filter(user=self.dono).update(nome_gestor="do.cadastro@example.test")
+        tela = self.client.get(self.url(sol))
+        self.assertFalse(tela.context["gestor_obrigatorio"])
+        self.assertNotContains(tela, "do.cadastro@example.test\"")
+        self.assertIn("modificada com sucesso", self.salvar(sol, nome_gestor="", pix_banco="Banco"))
+        self.assertEqual((self.situacao_de(sol), assinaturas.documento_atual(sol)), ("concluido", doc))
+        self.assertEqual(sol.gestor_id, self.chefe.pk)
+        self.assertIn("Indique o gestor", self.salvar(sol, nome_gestor="", status_admin="aguardando_gestor"))
+
+    def test_com_gestor_no_pedido_o_campo_e_obrigatorio(self):
+        self.assertTrue(self.client.get(self.url(self.pronta())).context["gestor_obrigatorio"])
+
+    def pronta(self):
+        sol = self.aprovada(pix_banco="Banco", pix_cpf="52998224725", centro_custo="Área")
+        sol.itens.update(tipo_despesa="PASSAGENS", cod_despesa="1", data_despesa="2026-01-10")
+        return sol
 
 
 class GestorExcluidoTest(BaseReembolso):
@@ -205,11 +264,54 @@ class GestorExcluidoTest(BaseReembolso):
             descricao, f"Gestor: '{self.outro_gestor.email}' → 'pessoa excluída'. E {self.parecido}."
         )
 
+    def test_o_email_antigo_sai_e_o_que_agora_e_de_outra_pessoa_fica(self):
+        antigo, de_outra = "antigo@example.test", self.outro_gestor.email
+        S.objects.filter(pk=self.pago.pk).update(nome_gestor=antigo.title())
+        outro = self.solicitacao(gestor=self.chefe, nome_gestor=de_outra, status=S.STATUS_REJEITADO)
+        HistoricoReembolso.objects.create(solicitacao=outro, acao="x", descricao=f"{antigo}, e {de_outra}.")
+        self.excluir()
+        self.assertEqual(outro.historico.get().descricao, f"pessoa excluída, e {de_outra}.")
+        self.assertIsNone(self.pago.nome_gestor)
+
+    def test_pedido_sem_ligacao_sai_e_o_ligado_a_outra_conta_fica(self):
+        solto = self.solicitacao(status=S.STATUS_REJEITADO)
+        S.objects.filter(pk=solto.pk).update(gestor=None, nome_gestor=self.chefe.email.upper())
+        de_outro = self.solicitacao(status=S.STATUS_REJEITADO)
+        S.objects.filter(pk=de_outro.pk).update(gestor=self.outro_gestor, nome_gestor=self.chefe.email)
+        self.excluir()
+        solto.refresh_from_db()
+        de_outro.refresh_from_db()
+        self.assertEqual((solto.nome_gestor, de_outro.nome_gestor), (None, self.chefe.email))
+
+    def test_onde_o_email_termina(self):
+        email, historico = self.chefe.email, self.pago.historico.get()
+        for texto, fica in (
+            (f"{email}.", "pessoa excluída."), (f"({email})", "(pessoa excluída)"), (f"{email}.br", f"{email}.br"),
+            (f"{email}-x", f"{email}-x"), (f"a+{email}", f"a+{email}"), (f"{email}, {email}", "pessoa excluída, pessoa excluída"),
+        ):
+            with self.subTest(texto):
+                HistoricoReembolso.objects.filter(pk=historico.pk).update(descricao=texto)
+                privacidade._tirar_do_historico(email)
+                historico.refresh_from_db()
+                self.assertEqual(historico.descricao, fica)
+
+    def test_conta_sem_email_nao_mexe_no_historico_dos_outros(self):
+        antes = self.pago.historico.get().descricao
+        S.objects.filter(pk=self.pago.pk).update(gestor=None, nome_gestor="")
+        get_user_model().objects.filter(pk=self.chefe.pk).update(email="")
+        self.chefe.refresh_from_db()
+        privacidade.excluir(self.chefe, self.financeiro)
+        self.pago.refresh_from_db()
+        self.assertEqual(self.pago.historico.get().descricao, antes)
+        self.assertEqual(self.pago.nome_gestor, "")
+
     def test_quem_aprovou_continua_pelo_nome_e_fica_sabendo(self):
         S.objects.filter(pk=self.pago.pk).update(aprovado_por_gestor=self.chefe)
         self.assertIn("Seu nome continua em 1 pedido(s) de colegas", self.excluir())
         self.assertIsNone(self.pago.nome_gestor)
         self.assertEqual(self.pago.aprovado_por_gestor_id, self.chefe.pk)
         self.assertEqual(assinaturas.signatarios(self.pago)[1]["nome"], "Chefe")
+        self.assertIn("ficam também o e-mail, o endereço IP e o navegador", mail.outbox[-1].body)
+        self.assertIn("outro e-mail na plataforma", mail.outbox[-1].body)
         # O financeiro ainda consegue abrir e salvar o pedido.
         self.assertEqual(situacao._get_status_descritivo(self.pago), "concluido")

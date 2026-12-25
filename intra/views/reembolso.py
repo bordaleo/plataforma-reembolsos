@@ -306,13 +306,13 @@ def _salvar_edicao(request, pk, next_url):
         elif tag == "sem_aviso":
             messages.warning(request, f"O pedido foi salvo, mas {detalhe}.")
     if muda_situacao and alvo == "rejeitado_gestor":
-        _enviar_email_aprovacao_gestor(sol, aprovado=False)
+        _enviar_email_aprovacao_gestor(sol, aprovado=False, pelo_financeiro=True)
     elif muda_situacao and alvo == "rejeitado_gestor_admin":
         _enviar_email_aprovacao_final(sol, aprovado=False)
     elif sol.status_gestor_admin == sol.STATUS_APROVADO != financeiro_antes:
         _enviar_email_aprovacao_final(sol, aprovado=True)
     elif sol.status_gestor == sol.STATUS_APROVADO != gestor_antes:
-        _enviar_email_aprovacao_gestor(sol, aprovado=True)
+        _enviar_email_aprovacao_gestor(sol, aprovado=True, pelo_financeiro=True)
     aviso_gestor = ""
     if sol.status_gestor == SolicitacaoReembolso.STATUS_PENDENTE and nome_gestor:
         if not gestores.pode_aprovar(nome_gestor):

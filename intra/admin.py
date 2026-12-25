@@ -1,7 +1,7 @@
 from functools import partial
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.forms import AdminAuthenticationForm, AdminPasswordChangeForm
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
@@ -257,6 +257,19 @@ class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         # O Django pergunta isto de cada pedido, também na ação em lote e ao apagar a conta da pessoa.
         return super().has_delete_permission(request, obj) and not (obj and privacidade.ja_foi_pago(obj))
+
+    def delete_queryset(self, request, queryset):
+        """Em lote, o Django apaga sem travar: um pedido pago nesse meio-tempo sairia, ou a tela daria erro."""
+        with transaction.atomic():
+            escolhidos = SolicitacaoReembolso.objects.filter(pk__in=list(queryset.values_list("pk", flat=True)))
+            pagos = []
+            for sol in escolhidos.select_for_update().order_by("pk"):
+                if privacidade.ja_foi_pago(sol):
+                    pagos.append(f"#{sol.pk}")
+                else:
+                    privacidade.apagar_pedido(sol)
+        if pagos:
+            messages.warning(request, f"Pagos agora há pouco, continuam guardados: {', '.join(pagos)}.")
 
     def get_object(self, request, object_id, from_field=None):
         obj = super().get_object(request, object_id, from_field)

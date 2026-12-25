@@ -83,20 +83,22 @@ def _avisar_decisao(sol, para, assunto, titulo, aprovado, rotulo_data, data, mot
     })
 
 
-def _enviar_email_aprovacao_gestor(solicitacao, aprovado=True):
-    """Avisa quem pediu que o gestor aprovou ou rejeitou."""
+def _enviar_email_aprovacao_gestor(solicitacao, aprovado=True, pelo_financeiro=False):
+    """Avisa quem pediu da primeira decisão. `pelo_financeiro`: ela foi tomada em Modificar, no lugar do gestor."""
     if not solicitacao.user.email:
         return
+    no_lugar = ", no lugar do gestor" if pelo_financeiro else ""
     _avisar_decisao(
         solicitacao,
         [solicitacao.user.email],
-        f"Solicitação de Reembolso {'Aprovada' if aprovado else 'Rejeitada'} pelo Gestor",
-        f"Seu pedido foi {'aprovado' if aprovado else 'rejeitado'} pelo gestor",
+        f"Solicitação de Reembolso {'Aprovada' if aprovado else 'Rejeitada'} pelo {'Financeiro' if no_lugar else 'Gestor'}",
+        f"Seu pedido foi {'aprovado' if aprovado else 'rejeitado'} pelo {'financeiro' if no_lugar else 'gestor'}{no_lugar}",
         aprovado,
-        "Data da aprovação pelo gestor" if aprovado else "Data da rejeição",
+        ("Data da aprovação" if no_lugar else "Data da aprovação pelo gestor") if aprovado else "Data da rejeição",
         solicitacao.aprovado_em_gestor,
         solicitacao.motivo_rejeicao_gestor,
-        "A solicitação agora aguarda aprovação do gestor administrativo." if aprovado else "gestor",
+        "A solicitação agora aguarda aprovação do gestor administrativo." if aprovado
+        else "financeiro" if no_lugar else "gestor",
     )
 
 

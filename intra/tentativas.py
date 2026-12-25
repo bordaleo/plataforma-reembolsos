@@ -60,14 +60,13 @@ def _alvos(quem, por_nome):
     """A chave do texto e a de cada conta que ele alcança. `por_nome`: o painel aceita o nome de usuário."""
     if not isinstance(quem, str):
         return [_chave_da_conta(quem)] if quem else []
-    texto = quem.strip()
-    if not texto:
+    if not _chave(quem):
         return []
-    busca = Q(email__iexact=texto) | Q(email__iexact=_igualar(texto))
+    busca = Q(email__iexact=quem)  # a mesma busca da entrada
     if por_nome:
-        busca |= Q(username=texto)
+        busca |= Q(username=quem)
     contas = get_user_model().objects.filter(busca).only("pk")
-    return [_chave(texto), *map(_chave_da_conta, contas)]
+    return [_chave(quem), *map(_chave_da_conta, contas)]
 
 
 def _recentes(tipo):

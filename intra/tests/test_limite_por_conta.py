@@ -3,6 +3,7 @@ import re
 from itertools import product
 from unittest import mock
 
+from django.contrib.auth import authenticate
 from django.core import mail
 
 from intra import privacidade, tentativas
@@ -105,6 +106,12 @@ class LimitePorContaTest(BaseReembolso):
     def test_nome_de_usuario_igual_ao_email_de_outra_conta(self):
         """No painel o texto alcança as duas contas. No login, só a do e-mail."""
         User.objects.filter(pk=self.raiz.pk).update(username=self.dono.email)
+        for _ in range(10):
+            self.login(self.dono.email)
+        self.assertContains(self.login(self.dono.email, SENHA), "Muitas tentativas")
+        self.assertEqual(self.login(EMAIL, SENHA).status_code, 302)
+        self.client.logout()
+        TentativaAcesso.objects.all().delete()
         for n in range(12):
             self.login(EMAIL)
             self.login(self.dono.email)
@@ -115,6 +122,34 @@ class LimitePorContaTest(BaseReembolso):
             self.painel(self.dono.email)
         self.assertContains(self.login(EMAIL, SENHA), "Muitas tentativas")
         self.assertContains(self.login(self.dono.email, SENHA), "Muitas tentativas")
+
+    def test_email_com_eszett_soma_com_o_nome_de_usuario(self):
+        User.objects.filter(pk=self.raiz.pk).update(email="ana@straße.test")
+        for n in range(5):
+            self.login("ana@straße.test", f"errada-{n}")
+            self.painel("raizadm", f"outra-{n}")
+        self.assertContains(self.painel("raizadm", SENHA), "Muitas tentativas")
+
+    def test_email_maior_que_a_coluna(self):
+        """Com 269 letras: o PostgreSQL recusaria a gravação inteira."""
+        longo = "a" * 60 + "@" + ".".join(["b" * 50] * 4) + ".test"
+        longo = longo.replace("@", "a" * (269 - len(longo)) + "@")
+        for tentar in (self.login, self.painel):
+            self.assertEqual(tentar(longo).status_code, 200)
+        tentativas.registrar(tentativas.SENHA, longo)
+        self.assertEqual({len(c) for c in TentativaAcesso.objects.filter(
+            tipo=tentativas.SENHA).values_list("chave", flat=True)}, {254})
+
+    def test_acerto_dentro_da_plataforma_zera(self):
+        for _ in range(2):
+            for _ in range(9):
+                self.assertEqual(tentativas.erro_na_senha(self.raiz, "errada"), "Senha incorreta.")
+            self.assertEqual(tentativas.erro_na_senha(self.raiz, SENHA), "")
+
+    def test_entrada_recusada_sem_dizer_a_conta(self):
+        """Outro jeito de entrar pode falhar sem e-mail nem nome de usuário."""
+        self.assertIsNone(authenticate(None, password="errada"))
+        self.assertFalse(TentativaAcesso.objects.exists())
 
     def test_conta_sem_email_tambem_tem_limite(self):
         User.objects.filter(pk=self.raiz.pk).update(email="")

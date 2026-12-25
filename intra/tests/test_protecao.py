@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import threading
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
@@ -10,9 +11,9 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import FieldError, ValidationError
 from django.core.management import CommandError, call_command
-from django.db import OperationalError, connection
+from django.db import DataError, OperationalError, connection, connections
 from django.db.migrations.executor import MigrationExecutor
-from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from django.test import SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
@@ -170,10 +171,56 @@ class TrocarChaveTest(BaseReembolso):
                 sol.refresh_from_db()
                 self.assertEqual(sol.pix_chave, texto)
 
+    def test_dado_danificado_avisa_e_nao_e_cifrado_de_novo(self):
+        sol = self.solicitacao()
+        inteiro = gravado(S, "pix_chave", sol.pk)
+        for estragado in (inteiro[:60], inteiro[:50] + " " + inteiro[50:], inteiro + "\n"):
+            with self.subTest(estragado):
+                with connection.cursor() as cursor:
+                    cursor.execute(f"UPDATE {S._meta.db_table} SET pix_chave = %s WHERE id = %s", [estragado, sol.pk])
+                with self.assertRaisesMessage(protecao.ChaveErrada, "danificado"):
+                    S.objects.get(pk=sol.pk)
+                with self.assertRaisesMessage(CommandError, f"nº {sol.pk}, campo pix_chave") as erro:
+                    self.trocar(NOVA, ANTIGA)
+                self.assertIn("Nada foi mudado", str(erro.exception))
+                self.assertEqual(gravado(S, "pix_chave", sol.pk), estragado)
+
     @override_settings(TEM_DADOS_CHAVE=False)
     def test_sem_dados_chave_nao_ha_o_que_trocar(self):
         with self.assertRaisesMessage(CommandError, "quem abre os dados é DJANGO_SECRET_KEY"):
             self.trocar(ANTIGA)
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class TrocaAoMesmoTempoTest(TransactionTestCase):
+    """Duas conexões de verdade."""
+
+    pessoa, solicitacao = BaseReembolso.pessoa, BaseReembolso.solicitacao
+
+    def test_o_que_a_pessoa_salva_durante_a_troca_fica(self):
+        self.dono, self.chefe = self.pessoa("dono"), self.pessoa("chefe")
+        sol = self.solicitacao()
+        cifrar, principal = protecao.cifrar, threading.current_thread()
+
+        def salvar():
+            try:
+                S.objects.filter(pk=sol.pk).update(pix_chave="nova")
+            finally:
+                connections.close_all()
+
+        linha = threading.Thread(target=salvar)
+
+        def no_meio(texto):
+            # A troca já leu o pedido e ainda não gravou.
+            if threading.current_thread() is principal and protecao.decifrar(cifrar(texto)) == "PIX-SECRETA":
+                linha.start()
+                linha.join(1)
+            return cifrar(texto)
+
+        with patch.object(protecao, "cifrar", no_meio), override_settings(TEM_DADOS_CHAVE=True):
+            call_command("trocar_chave", stdout=StringIO())
+        linha.join(20)
+        self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "nova")
 
 
 class MigracaoTest(TransactionTestCase):
@@ -252,6 +299,20 @@ class MigracaoTest(TransactionTestCase):
         self.assertEqual([gravado(S, "pix_chave", pk) for pk in pks], ["a", "b", "c"])
         self.migrar(("intra", "0036_cifrar_dados_antigos"))
         self.assertEqual(self.lidas(pks), ["a", "b", "c"])
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_volta_interrompida_por_uma_gravacao_termina_como_o_manual_ensina(self):
+        pks = self.pedidos_antigos("a", "b")
+        self.migrar(("intra", "0036_cifrar_dados_antigos"))
+        self.migrar(("intra", "0035_protecao_dados"))
+        S.objects.filter(pk=pks[0]).update(pix_cpf="52998224725")  # alguém salvou no meio da volta
+        for _ in range(2):  # repetir não resolve
+            with self.assertRaisesMessage(DataError, "18"):
+                self.migrar(("intra", "0034_pedido_exclusao"))
+        self.migrar(("intra", "0036_cifrar_dados_antigos"))
+        self.migrar(("intra", "0034_pedido_exclusao"))
+        self.assertEqual([gravado(S, "pix_chave", pk) for pk in pks], ["a", "b"])
+        self.assertEqual(gravado(S, "pix_cpf", pks[0]), "52998224725")
 
     def test_volta_com_a_chave_errada_nao_muda_nada(self):
         pks = self.pedidos_antigos("a", "b")

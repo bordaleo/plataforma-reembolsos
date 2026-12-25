@@ -79,6 +79,7 @@ class LimitePorContaTest(BaseReembolso):
             (self.login, (EMAIL, "sıs@example.test"), ("sip@example.test", "sıp@example.test")),
             (self.login, ("ana@straße.test", "ana@strasse.test"), ("bia@straße.test", "bia@strasse.test")),
             (self.painel, ("raizadm", "RAIZADM"), ("raizabc", "RAIZABC")),
+            (self.painel, ("ana@straẞe.test", "ana@straße.test"), ("bia@straẞe.test", "bia@straße.test")),
         )
         for tentar, existe, inexistente in pares:
             for vezes in ((10, 2), (5, 7)):

@@ -39,7 +39,7 @@ TAMANHO_MARCA = 32
 
 def _igualar(texto):
     # Passa por maiúsculas como a busca por e-mail no banco: "ı" vira "i" e "ſ" vira "s".
-    return (texto or "").strip().upper().lower()
+    return (texto or "").strip().lower().upper().lower()
 
 
 def _chave(texto):

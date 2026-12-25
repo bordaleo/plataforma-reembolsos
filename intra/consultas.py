@@ -34,8 +34,14 @@ def registrar_pedido(quem, sol, onde):
         registrar(quem, sol.user, onde, sol.pk)
 
 
-def ultimas(pessoa, quantas=20):
-    consultas = pessoa.consultas_recebidas.select_related("quem__perfil_solicitante")[:quantas]
+ULTIMAS = 20
+
+
+def de(pessoa, todas=False):
+    """Quem consultou os dados desta pessoa: as últimas vezes ou todas."""
+    consultas = pessoa.consultas_recebidas.select_related("quem__perfil_solicitante")
+    if not todas:
+        consultas = consultas[:ULTIMAS]
     return [
         {
             "nome": nome_de(c.quem) if c.quem else "Conta excluída",

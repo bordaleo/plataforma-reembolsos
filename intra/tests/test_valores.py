@@ -209,6 +209,12 @@ class ValoresTest(BaseReembolso):
         self.editar_admin(sol, self.carro(km="9.15", valor="500,00", anexo=None))
         self.assertEqual(self.itens_de(sol), [("item 0", "10.07", "9.15")])
 
+    def test_trocar_para_um_tipo_com_km_refaz_a_conta(self):
+        sol = self.pedido_com_km(("item 0", "10.06", None))
+        sol.itens.update(tipo_despesa="REFEICAO")
+        self.editar_admin(sol, self.carro(km="9.15", valor="10,06", anexo=None))
+        self.assertEqual(self.itens_de(sol), [("item 0", "10.07", "9.15")])
+
     def test_valor_guardado_segue_o_item_e_nao_a_posicao(self):
         """Dois itens com o mesmo km e valores antigos diferentes."""
         dois = ("item 0", "10.05", "9.15"), ("item 1", "10.06", "9.15")

@@ -99,10 +99,16 @@ Para usar o DocuSign, defina `ASSINATURA_PROVEDOR=docusign`. Essa integração u
 
 As credenciais e a chave privada são mantidas em variáveis de ambiente, evitando o armazenamento de informações sensíveis no código.
 
+### Bloqueio de senhas
+
+* Dez senhas erradas na mesma conta: 15 minutos de espera.
+* A mesma senha errada em dez contas diferentes, em 24 horas: ninguém mais entra com essa senha até completar o prazo. Solicitantes e gestores criam outra pelo link do e-mail. O financeiro pede ao administrador. Se o próprio administrador ficar de fora, troque a senha dele no servidor: `python manage.py changepassword usuario`.
+* Na demonstração vale só o primeiro limite, porque todas as contas têm a mesma senha.
+
 ### Dados pessoais (LGPD)
 
 * **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga. Os PDFs gerados e os documentos enviados para assinatura não são cifrados.
-* **Registro de consultas**: quando alguém abre esses dados de outra pessoa, o sistema guarda quem, onde e quando. O financeiro vê o registro no cadastro da pessoa.
+* **Registro de consultas**: quando alguém abre esses dados de outra pessoa dentro da plataforma, ela guarda quem, onde e quando. O financeiro vê o registro no cadastro da pessoa. Quem abre o documento pelo e-mail do DocuSign aparece só no histórico do DocuSign, e comprovantes enviados não entram no registro.
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
 * **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos ficam até o fim do prazo de guarda.

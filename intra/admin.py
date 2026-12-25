@@ -1,11 +1,27 @@
 from django.contrib import admin
+from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.core.exceptions import ValidationError
 
-from . import consultas
+from . import consultas, tentativas
 from .models import AssinaturaReembolso, ConsultaDados, GestorAutorizado, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 
 User = get_user_model()
+
+
+class EntradaAdminForm(AdminAuthenticationForm):
+    """Diz quando a recusa é bloqueio, com os mesmos avisos do login."""
+
+    def get_invalid_login_error(self):
+        if tentativas.bloqueado(tentativas.SENHA, self.cleaned_data.get("username")):
+            return ValidationError(tentativas.AVISO)
+        if tentativas.senha_bloqueada(self.cleaned_data.get("password")):
+            return ValidationError(tentativas.AVISO_REPETIDA)
+        return super().get_invalid_login_error()
+
+
+admin.site.login_form = EntradaAdminForm
 
 
 class RegraUsuarioInline(admin.TabularInline):
@@ -83,7 +99,8 @@ class ConsultaDadosAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        # Só sai junto com a pessoa, quando a conta dela é apagada no painel.
+        return request.resolver_match.url_name in ("auth_user_delete", "auth_user_changelist")
 
 
 class RegistraConsulta:

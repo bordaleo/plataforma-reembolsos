@@ -1,11 +1,13 @@
 """A mesma senha testada em muitas contas para de entrar em qualquer uma."""
 import re
 from datetime import timedelta
+from io import StringIO
 from unittest import mock
 
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -51,7 +53,14 @@ class SenhaRepetidaTest(BaseReembolso):
     def test_mesma_conta_soma_uma_vez(self):
         for email in ("a@example.test", "A@Example.test") * 4:
             self.login(SENHA, email)
+            self.client.post("/admin/login/", {"username": email, "password": SENHA})
         self.assertEqual(self.repetidas().count(), 1)
+
+    def test_pedidos_ao_mesmo_tempo_nao_passam_do_limite(self):
+        # Quem passou pela conferência antes do bloqueio chega aqui com a senha já bloqueada.
+        for n in range(11):
+            tentativas._registrar_repetida(tentativas.marca_do_par(SENHA, f"alvo{n}@example.test"))
+        self.assertEqual(self.repetidas().count(), 10)
 
     def test_linhas_iguais_gravadas_juntas_contam_uma_conta(self):
         par = tentativas.marca_do_par(SENHA, "a@example.test")
@@ -83,8 +92,22 @@ class SenhaRepetidaTest(BaseReembolso):
             self.client.post("/admin/login/", {"username": f"alvo{n}", "password": SENHA})
         for nome in (self.dono.email, self.dono.username):
             r = self.client.post("/admin/login/", {"username": nome, "password": SENHA})
-            self.assertEqual(r.status_code, 200)
+            self.assertContains(r, BLOQUEADA)
         self.assertContains(self.login(SENHA, self.colega.email), BLOQUEADA)
+
+    def test_admin_avisa_da_espera_e_do_erro_comum(self):
+        for n in range(11):
+            r = self.client.post("/admin/login/", {"username": "alvo", "password": f"errada-{n}"})
+            self.assertEqual(tentativas.AVISO in r.content.decode(), n >= 9)
+
+    def test_troca_no_servidor_devolve_o_acesso(self):
+        """A saída descrita no README para o administrador que ficou de fora."""
+        User.objects.filter(pk=self.dono.pk).update(is_staff=True, is_superuser=True)
+        self.espalhar()
+        with mock.patch("getpass.getpass", return_value=NOVA):
+            call_command("changepassword", self.dono.username, stdout=StringIO())
+        r = self.client.post("/admin/login/", {"username": self.dono.username, "password": NOVA})
+        self.assertEqual(r.status_code, 302)
 
     def test_entrar_no_admin_pelo_nome_de_usuario_nao_conta_como_erro(self):
         User.objects.filter(pk=self.dono.pk).update(is_staff=True, is_superuser=True)

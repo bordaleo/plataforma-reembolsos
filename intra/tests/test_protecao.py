@@ -349,3 +349,56 @@ class RegistroTest(BaseReembolso):
         consultas.registrar(self.financeiro, self.colega, C.CADASTRO)
         privacidade.excluir(self.colega, self.financeiro)
         self.assertEqual(self.registros(), [])
+
+    def test_excluir_quem_tem_pedido_pago_mantem_o_registro_ate_o_prazo(self):
+        S.objects.filter(pk=self.sol.pk).update(pago=True, concluido=True, concluido_em=timezone.now())
+        consultas.registrar(self.chefe, self.dono, C.PDF, self.sol.pk)
+        privacidade.excluir(self.dono, self.financeiro)
+        self.assertEqual(self.registros(), [(self.chefe.pk, self.dono.pk, C.PDF, self.sol.pk)])
+
+    def test_painel_apaga_a_pessoa_mas_nunca_so_o_registro(self):
+        self.entrar(User.objects.create_superuser("raiz", "raiz@example.test", SENHA))
+        consultas.registrar(self.financeiro, self.colega, C.CADASTRO)
+        registro = C.objects.get()
+        apagar = reverse("admin:intra_consultadados_delete", args=[registro.pk])
+        self.assertEqual(self.client.post(apagar, {"post": "yes"}).status_code, 403)
+        self.assertTrue(C.objects.exists())
+        self.client.post(reverse("admin:auth_user_delete", args=[self.colega.pk]), {"post": "yes"})
+        self.assertFalse(User.objects.filter(pk=self.colega.pk).exists())
+        self.assertFalse(C.objects.exists())
+
+    def test_financeiro_alcanca_o_registro_inteiro(self):
+        for n in range(25):
+            C.objects.create(quem=self.chefe, pessoa=self.dono, onde=C.PDF, pedido=1000 + n)
+        url = reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
+        poucas, todas = (self.entrar(self.financeiro).get(url + q) for q in ("", "?consultas=todas"))
+        self.assertEqual(len(poucas.context["consultas"]), 20)
+        self.assertContains(poucas, "Ver todas (26)")  # a própria abertura também conta
+        self.assertEqual(len(todas.context["consultas"]), 26)
+        self.assertNotContains(todas, "Ver todas")
+
+    def test_pdf_guardado_e_pdf_do_docusign_registram(self):
+        url = f"/reembolso/{self.sol.pk}/pdf/"
+        self.sol.pago = True
+        self.sol.save()
+        assinaturas.preparar(self.sol)
+        with patch("intra.views.consulta.gerar_pdf", side_effect=AssertionError("não é o guardado")):
+            self.assertEqual(self.entrar(self.chefe).get(url).status_code, 200)
+        self.assertEqual(self.registros(), [(self.chefe.pk, self.dono.pk, C.PDF, self.sol.pk)])
+        C.objects.all().delete()
+        S.objects.filter(pk=self.sol.pk).update(envelope_id_docusign="env-1")
+        with patch("intra.views.consulta.baixar_pdf_assinado", return_value=b"%PDF-1.4"):
+            self.assertEqual(self.client.get(url).content, b"%PDF-1.4")
+        self.assertEqual(self.registros(), [(self.chefe.pk, self.dono.pk, C.PDF, self.sol.pk)])
+
+    def test_dados_que_vem_so_do_cadastro_tambem_registram(self):
+        S.objects.filter(pk=self.sol.pk).update(pix_chave=None)
+        self.entrar(self.chefe).get(reverse("intra:reembolso_detalhe_gestor_json", args=[self.sol.pk]))
+        self.assertEqual(self.registros(), [(self.chefe.pk, self.dono.pk, C.DETALHE, self.sol.pk)])
+
+    def test_cadastro_recusado_registra_o_que_estava_gravado(self):
+        url = reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
+        r = self.entrar(self.financeiro).post(url, {"editar_pagamento": "1", "cpf_pix": "x" * 19})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.context["form"].errors)
+        self.assertEqual(self.registros(), [(self.financeiro.pk, self.dono.pk, C.CADASTRO, None)])

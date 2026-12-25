@@ -59,7 +59,7 @@
     </form>
     <div class="detalhe-parte">
         <h3>Quem consultou</h3>
-        <p>As últimas 20 vezes em que outra pessoa abriu CPF, PIX ou conta deste cadastro.</p>
+        <p>Quando outra pessoa abriu, na plataforma, o CPF, o PIX ou a conta desta pessoa.</p>
         {% if consultas %}
         <div class="tabela-wrapper">
             <table class="tabela tabela-cartoes">
@@ -76,6 +76,7 @@
                 </tbody>
             </table>
         </div>
+        {% if total_consultas > consultas|length %}<p>Estas são as {{ consultas|length }} mais recentes. <a href="?consultas=todas#dados-pessoais">Ver todas ({{ total_consultas }})</a></p>{% endif %}
         {% else %}<p class="texto-suave">Ninguém.</p>{% endif %}
     </div>
     {% if exclusao %}

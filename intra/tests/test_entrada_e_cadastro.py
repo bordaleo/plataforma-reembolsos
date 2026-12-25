@@ -3,13 +3,17 @@ import threading
 from unittest import mock
 
 from django.contrib.admin.sites import site
+from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
-from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
+from django.test import Client, RequestFactory, SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import urlsafe_base64_encode
 
 from intra import cadastro, documentos, pessoas, privacidade
+from intra.middleware import SemNuloMiddleware
 from intra.models import (
     GestorAutorizado, HistoricoReembolso, MudancaAcesso, PedidoExclusao, PerfilSolicitante, RegraUsuario, TentativaAcesso,
 )
@@ -150,6 +154,32 @@ class LoginTest(BaseReembolso):
         })
         sol.refresh_from_db()
         self.assertEqual(sol.motivo_rejeicao_gestor, "falta nota")
+
+    def test_caractere_nulo_na_senha_e_recusado_e_ela_nao_muda(self):
+        nula = "Outra-se\x00nha-77"
+        self.assertEqual(self.client.post("/login/", {
+            "email": self.dono.email, "password": SENHA[:3] + "\x00" + SENHA[3:]}).status_code, 200)
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.entrar(self.financeiro).post(reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]), {
+            "alterar_senha": "1", "nova_senha": nula, "confirmar_senha": nula})
+        self.dono.refresh_from_db()
+        self.assertTrue(self.dono.check_password(SENHA))
+        link = reverse("intra:redefinir_senha", args=[
+            urlsafe_base64_encode(str(self.dono.pk).encode()), default_token_generator.make_token(self.dono)])
+        self.client.logout()
+        resposta = self.client.get(link, follow=True)
+        self.client.post(resposta.request["PATH_INFO"], {"new_password1": nula, "new_password2": nula})
+        self.dono.refresh_from_db()
+        self.assertTrue(self.dono.check_password(SENHA))
+        self.client.post(resposta.request["PATH_INFO"], {"new_password1": NOVA, "new_password2": NOVA})
+        self.dono.refresh_from_db()
+        self.assertTrue(self.dono.check_password(NOVA))
+
+    def test_caractere_nulo_no_arquivo_continua_nele(self):
+        conteudo = b"%PDF-1.4\x00\x01"
+        pedido = RequestFactory().post("/", {"campo": "a\x00b", "anexo": SimpleUploadedFile("a.pdf", conteudo)})
+        SemNuloMiddleware(lambda request: None)(pedido)
+        self.assertEqual((pedido.POST["campo"], pedido.FILES["anexo"].read()), ("ab", conteudo))
 
 
 class PrimeiroAcessoTest(BaseReembolso):

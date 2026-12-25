@@ -227,3 +227,42 @@ class CatalogoTest(ComFinanceiro):
         self.salvar_em("programa_editar", programa.pk, nome="p" * 80, ordem="2")
         programa.refresh_from_db()
         self.assertEqual((programa.ordem, programa.ativo), (2, False))
+
+
+class DocumentoAntigoTest(ComRascunho):
+    """CPF gravado antes da conferência dos dígitos: a pessoa entende o que corrigir e não perde o resto."""
+
+    def setUp(self):
+        super().setUp()
+        self.antigo = {"forma_pagamento": "PIX", "pix_chave": "chave", "pix_banco": "Banco", "pix_cpf": "12345678900"}
+
+    def conferir(self, **campos):
+        resposta = self.enviar("enviar", descricao_0="digitado agora", **{**self.antigo, **campos})
+        self.assertIn("CPF ou CNPJ inválido. Confira os números.", self.avisos(resposta))
+        tela = resposta.context["tela"]["solicitacao"]
+        self.assertEqual((tela["itens"][0]["descricao"], tela["pix_cpf"], tela["pix_chave"]),
+                         ("digitado agora", "12345678900", "chave"))
+        self.enviar("enviar", descricao_0="digitado agora", **{**self.antigo, "pix_cpf": "52998224725", **campos})
+
+    def test_pedido_novo_com_o_documento_do_cadastro(self):
+        self.dono.perfil_solicitante.cpf_pix = "12345678900"
+        self.dono.perfil_solicitante.save()
+        antes = S.objects.count()
+        novo = {"anexo_0": arquivo(), "anexo_1": arquivo("b.pdf")}
+        resposta = self.enviar("enviar", tirar=["editar_id", "versao"], descricao_0="digitado agora", **self.antigo, **novo)
+        self.assertIn("CPF ou CNPJ inválido", self.avisos(resposta))
+        self.assertEqual(resposta.context["tela"]["solicitacao"]["itens"][0]["descricao"], "digitado agora")
+        self.assertEqual(S.objects.count(), antes)
+
+    def test_rascunho_guarda_e_o_envio_pede_a_correcao(self):
+        self.enviar("rascunho", **self.antigo)
+        self.assertEqual(self.sol.pix_cpf, "12345678900")
+        self.conferir()
+        self.assertEqual((self.sol.status, self.sol.pix_cpf), (S.STATUS_PENDENTE, "52998224725"))
+
+    def test_rejeitado_pede_a_correcao_e_segue(self):
+        self.sol.status = self.sol.status_gestor = S.STATUS_REJEITADO
+        self.sol.pix_cpf = "12345678900"
+        self.sol.save()
+        self.conferir()
+        self.assertEqual((self.sol.status, self.sol.pix_cpf), (S.STATUS_PENDENTE, "52998224725"))

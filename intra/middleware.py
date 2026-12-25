@@ -40,13 +40,20 @@ def _is_gestor(user):
     )
 
 
+_SENHA = re.compile("senha|password")
+
+
 def _sem_nulo(dados):
-    """O PostgreSQL recusa o caractere nulo. Vem colado de alguns PDFs, e ninguém o vê na tela."""
+    """O PostgreSQL recusa o caractere nulo. Vem colado de alguns PDFs, e ninguém o vê na tela.
+
+    A senha fica como veio: mudada aqui, a pessoa criaria uma senha diferente da que digitou. O formulário a recusa.
+    """
     if not any("\x00" in valor for _, valores in dados.lists() for valor in valores):
         return dados
     limpos = dados.copy()
     for chave, valores in dados.lists():
-        limpos.setlist(chave, [valor.replace("\x00", "") for valor in valores])
+        if not _SENHA.search(chave):
+            limpos.setlist(chave, [valor.replace("\x00", "") for valor in valores])
     limpos._mutable = False
     return limpos
 

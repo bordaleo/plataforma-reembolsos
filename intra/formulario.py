@@ -16,7 +16,7 @@ from .catalogo import (
     BANCOS_CHOICES_REEMBOLSO,
     FATOR_REEMBOLSO_KM,
 )
-from .models import CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso
+from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso
 from .situacao import _get_status_descritivo, STATUS_ADMIN_CHOICES
 
 ZERO = Decimal("0.00")
@@ -222,15 +222,11 @@ def _dados_recusados(dados_pagamento):
 
 
 def _aplicar_dados_pagamento_solicitacao(sol, dados_pagamento):
-    sol.forma_pagamento = dados_pagamento["forma_pagamento"] or None
-    sol.pix_chave = dados_pagamento["pix_chave"] or None
-    sol.pix_banco = dados_pagamento["pix_banco"] or None
-    sol.pix_cpf = dados_pagamento["pix_cpf"] or None
-    sol.transf_banco = dados_pagamento["transf_banco"] or None
-    sol.transf_agencia = dados_pagamento["transf_agencia"] or None
-    sol.transf_conta_tipo = dados_pagamento["transf_conta_tipo"] or None
-    sol.transf_conta_numero = dados_pagamento["transf_conta_numero"] or None
-    sol.transf_cpf = dados_pagamento["transf_cpf"] or None
+    """Guarda só o que vale para a forma escolhida: o resto a pessoa não vê na tela."""
+    forma = dados_pagamento["forma_pagamento"]
+    valem = ("forma_pagamento", *campos_do_deposito(forma, dados_pagamento["transf_banco"]))
+    for campo in CAMPOS_DE_PAGAMENTO:
+        setattr(sol, campo, dados_pagamento[campo] or None if campo in valem else None)
     sol.indicar_gestor(dados_pagamento["nome_gestor"])
 
 

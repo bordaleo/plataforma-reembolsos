@@ -249,6 +249,7 @@ def gestao_cadastro_editar(request, user_id):
             form.save()
             messages.success(request, "Dados de pagamento atualizados com sucesso.")
             return redirect("intra:gestao_cadastro_editar", user_id=usuario.pk)
+        perfil.refresh_from_db()
         for field_errors in form.errors.values():
             for error in field_errors:
                 messages.error(request, error)

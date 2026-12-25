@@ -10,7 +10,7 @@ from . import assinaturas
 from .docusign_integration import consultar_status_envelope, enviar_documento_para_assinatura
 from .models import HistoricoReembolso, SolicitacaoReembolso
 from .pdf_reembolso import gerar_pdf
-from .pessoas import gestor_indicado, nome_de
+from .pessoas import gestor_que_assina, nome_de
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +184,7 @@ def _enviar_docusign_para_solicitacao(sol):
         return "error", "E-mail do solicitante não encontrado"
     try:
         pdf_bytes = gerar_pdf(sol)
-        email_gestor, nome_gestor = gestor_indicado(sol)
+        email_gestor, nome_gestor = gestor_que_assina(sol)
         resposta = enviar_documento_para_assinatura(
             pdf_bytes=pdf_bytes,
             email_solicitante=email_solicitante,

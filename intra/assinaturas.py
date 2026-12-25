@@ -31,12 +31,13 @@ from . import empresa
 from .enderecos import url_publica
 from .models import (
     AssinaturaReembolso,
+    campos_do_deposito,
     DocumentoAssinatura,
     HistoricoReembolso,
     SolicitacaoReembolso,
 )
 from .pdf_reembolso import gerar_pdf
-from .pessoas import nome_de
+from .pessoas import conta_que_assina_como_gestor, nome_de
 
 logger = logging.getLogger(__name__)
 A = AssinaturaReembolso
@@ -63,18 +64,10 @@ def documento_atual(sol):
     return sol.documentos_assinatura.filter(substituido_em=None).first()
 
 
-def _gestor(sol):
-    """Quem aprovou; na falta, o indicado. Nunca quem fez o pedido."""
-    for conta in (sol.aprovado_por_gestor, sol.gestor):
-        if conta and conta.pk != sol.user_id:
-            return conta
-    return None
-
-
 def signatarios(sol):
     doc = documento_atual(sol)
     feitas = {a.papel: a for a in doc.assinaturas.all()} if doc else {}
-    gestor = _gestor(sol)
+    gestor = conta_que_assina_como_gestor(sol)
     linhas = [
         (A.SOLICITANTE, sol.user, "", ""),
         (A.GESTOR, gestor, sol.nome_gestor or "Gestor não definido", sol.nome_gestor or ""),
@@ -246,11 +239,11 @@ def assinar(sol, user, sha256, ip, navegador):
 
 def retrato(sol):
     """Conteúdo que aparece no documento; serve para saber se uma edição mudou algo."""
-    campos = (
-        "centro_custo valor_total forma_pagamento pix_chave pix_banco pix_cpf transf_banco "
-        "transf_agencia transf_conta_tipo transf_conta_numero transf_cpf nome_gestor"
-    ).split()
     sol = SolicitacaoReembolso.objects.get(pk=sol.pk)
+    campos = (
+        "centro_custo", "valor_total", "nome_gestor", "forma_pagamento",
+        *campos_do_deposito(sol.forma_pagamento, sol.transf_banco),
+    )
     itens = sol.itens.order_by("pk").values_list(
         "tipo_despesa", "cod_despesa", "data_despesa", "descricao", "valor", "km", "anexo"
     )

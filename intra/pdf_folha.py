@@ -5,6 +5,7 @@ A folha é desenhada de cima para baixo. `self.y` é a altura da próxima linha.
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from io import BytesIO
 
+from django.utils.timezone import localtime
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.colors import HexColor, black
 from reportlab.lib.units import mm
@@ -15,7 +16,7 @@ from . import empresa
 from .catalogo import FATOR_REEMBOLSO_KM
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
 from .models import CentroCusto, TipoDespesa
-from .pessoas import gestor_indicado, nome_de
+from .pessoas import gestor_que_assina, nome_de
 
 LARGURA, ALTURA = A4
 MARGEM = 20 * mm
@@ -53,6 +54,7 @@ COLUNAS = [
 X_PROGRAMA, X_COD, X_DATA, X_CLASSIF, X_DESC, X_KM, X_VALOR = (x for _, x in COLUNAS)
 FONTE_ITEM = ("Helvetica", 5.2)
 ENTRE_LINHAS = 3 * mm
+TOPO_DAS_ORIENTACOES = 60 * mm
 
 
 def _formatar_valor(valor):
@@ -121,6 +123,7 @@ def _nomes_do_catalogo():
 class Folha:
     def __init__(self, sol):
         self.sol = sol
+        self.data = localtime(sol.criado_em)  # o dia de Brasília: às 21h já é amanhã no banco
         self.perfil = getattr(sol.user, "perfil_solicitante", None)
         self.nome = nome_de(sol.user) or "-"
         self.saida = BytesIO()
@@ -159,7 +162,7 @@ class Folha:
         self.linha(marca.nome, 8 * mm, ("Helvetica-Bold", 10))
         c.setFillColor(black)
         c.setFont("Helvetica-Bold", 12)
-        titulo = f"NOTA DE DÉBITO / REEMBOLSO - N° {sol.pk:02d}/{sol.criado_em.year}"
+        titulo = f"NOTA DE DÉBITO / REEMBOLSO - N° {sol.pk:02d}/{self.data.year}"
         c.drawString((LARGURA - c.stringWidth(titulo, "Helvetica-Bold", 12)) / 2, self.y, titulo)
         self.y -= 15 * mm
         self.linha("Reembolso de Despesas", 8 * mm, ("Helvetica-Bold", 11))
@@ -218,7 +221,7 @@ class Folha:
             for x, linhas in colunas:
                 for n, texto in enumerate(linhas):
                     c.drawString(x, self.y - n * ENTRE_LINHAS, texto)
-            c.drawString(X_DATA, self.y, f"{item.data_despesa or self.sol.criado_em:%d/%m/%Y}")
+            c.drawString(X_DATA, self.y, f"{item.data_despesa or self.data:%d/%m/%Y}")
             c.drawString(X_KM, self.y, _formatar_km(_km_do_item(item, exige_km)))
             c.drawString(X_VALOR, self.y, _formatar_valor(item.valor))
             self.y -= altura
@@ -237,7 +240,7 @@ class Folha:
             while programa and c.stringWidth(programa + "...", "Helvetica", 7) > largura:
                 programa = programa[:-1]
             programa += "..."
-        valores = [programa, "-", f"{self.sol.criado_em:%d/%m/%Y}", "-", "-", "-", _formatar_valor(self.sol.valor_total)]
+        valores = [programa, "-", f"{self.data:%d/%m/%Y}", "-", "-", "-", _formatar_valor(self.sol.valor_total)]
         for (_, x), valor in zip(COLUNAS, valores):
             c.drawString(x, self.y, valor)
         self.y -= 4 * mm
@@ -246,38 +249,41 @@ class Folha:
 
     def pagamento(self):
         perfil = self.perfil
+        self.cnpj = (perfil.cnpj or "").strip() if perfil else ""
+        self.empresa = bool(perfil and (perfil.tipo_pessoa or "").strip() == "PJ")
+        dados = self.dados_de_pagamento()
+        # O bloco vai inteiro para outra página se for encostar nas orientações.
+        if self.y - (18 + 5 * self.empresa + 5 * len(dados)) * mm < TOPO_DAS_ORIENTACOES + 5 * mm:
+            self.c.showPage()
+            self.y = ALTURA - 20 * mm
         self.y -= 10 * mm
         self.linha(
             "Solicito providenciar depósito em minha conta corrente, conforme dados abaixo:",
             8 * mm,
             ("Helvetica", 10),
         )
-        self.cnpj = ""
-        self.empresa = bool(perfil and (perfil.tipo_pessoa or "").strip() == "PJ")
         if self.empresa:
-            self.cnpj = (perfil.cnpj or "").strip()
             self.linha(f"Razão Social: {self.nome}", 5 * mm, ("Helvetica", 9))
             self.linha(f"CNPJ: {self.cnpj or '-'}", 5 * mm)
         else:
             self.linha(f"Nome: {self.nome}", 5 * mm, ("Helvetica", 9))
 
-        for n, texto in enumerate(self.dados_de_pagamento()):
+        for n, texto in enumerate(dados):
             if n:
                 self.y -= 5 * mm
             self.linha(texto)
         self.y -= 10 * mm
 
     def dados_de_pagamento(self):
-        sol, perfil, email = self.sol, self.perfil, self.sol.user.email or "-"
+        sol, perfil = self.sol, self.perfil
         if sol.forma_pagamento == "PIX":
             return [
-                f"PIX: {sol.pix_chave or email}",
+                f"PIX: {sol.pix_chave or '-'}",
                 *self.documento(sol.pix_cpf),
                 f"Banco: {sol.pix_banco or '-'}",
             ]
         if sol.forma_pagamento == "TRANSFERENCIA":
             linhas = [
-                f"PIX: {(perfil and perfil.chave_pix) or email}",
                 *self.documento(sol.transf_cpf),
                 f"Banco: {sol.transf_banco or '-'}",
             ]
@@ -297,7 +303,7 @@ class Folha:
         if not perfil:
             return ["PIX: -", f"CPF/CNPJ: {SEM_DOCUMENTO}", "Banco: YYYY", "Agência: XXXX-X", "Conta: XXXXX-X"]
         return [
-            f"PIX: {perfil.chave_pix or email}",
+            f"PIX: {perfil.chave_pix or '-'}",
             *self.documento(perfil.cpf_pix if perfil.forma_pagamento == "PIX" else perfil.cpf_transferencia),
             f"Banco: {perfil.banco or 'YYYY'}",
             f"Agência: {perfil.agencia or 'XXXX-X'}",
@@ -316,7 +322,7 @@ class Folha:
 
     def orientacoes(self):
         c, x_fator = self.c, MARGEM + 110 * mm
-        self.y = max(self.y, 60 * mm)
+        self.y = max(self.y, TOPO_DAS_ORIENTACOES)
         self.linha("ORIENTAÇÕES", 5 * mm, ("Helvetica-Bold", 8))
         self.linha("CLASSIFICAÇÃO:", 4 * mm, ("Helvetica-Bold", 7))
 
@@ -335,14 +341,14 @@ class Folha:
         self.y = max(min(self.y, fim_do_fator) - 40 * mm, 20 * mm)
 
     def assinaturas(self):
-        c, data, x_gestor = self.c, self.sol.criado_em, MARGEM + 70 * mm
+        c, data, x_gestor = self.c, self.data, MARGEM + 70 * mm
         c.setFont("Helvetica", 9)
         c.drawRightString(
             LARGURA - 15 * mm, self.y - 10 * mm,
             f"São Paulo, {data.day} de {MESES[data.month - 1]} de {data.year}",
         )
         self.espaco_para_assinar(MARGEM, DOCUSIGN_ANCHOR_SOLICITANTE, self.nome)
-        _, gestor = gestor_indicado(self.sol)
+        _, gestor = gestor_que_assina(self.sol)
         if gestor:
             self.espaco_para_assinar(x_gestor, DOCUSIGN_ANCHOR_GESTOR, gestor)
             return

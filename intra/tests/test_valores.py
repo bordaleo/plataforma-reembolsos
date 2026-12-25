@@ -313,8 +313,8 @@ class ValoresTest(BaseReembolso):
         self.assertEqual([(i["valor"], i["km"]) for i in tela["solicitacao"]["itens"]], [(50.0, None)])
 
         igual = self.carro(km="45.45", valor="50,00", anexo=None)
-        resposta = self.enviar(igual, editar_id=sol.pk, forma_pagamento="PIX")
+        resposta = self.enviar(igual, editar_id=sol.pk, forma_pagamento="PIX", pix_chave="PIX-SECRETA")
         self.assertEqual(resposta.url, f"{URL}?editar={sol.pk}")  # nenhuma alteração detectada
-        self.enviar(igual, editar_id=sol.pk, forma_pagamento="PIX", centro_custo="Outro")
+        self.enviar(igual, editar_id=sol.pk, forma_pagamento="PIX", pix_chave="PIX-SECRETA", centro_custo="Outro")
         item = sol.itens.get()
         self.assertEqual((item.valor, item.km), (50, Decimal("45.45")))

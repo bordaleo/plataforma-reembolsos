@@ -23,6 +23,20 @@ def conta_do_email(email):
     return get_user_model().objects.filter(email__iexact=email, is_active=True).order_by("pk").first()
 
 
+def conta_que_assina_como_gestor(sol):
+    """Quem aprovou; na falta, o indicado. Nunca quem fez o pedido."""
+    for conta in (sol.aprovado_por_gestor, sol.gestor):
+        if conta and conta.pk != sol.user_id:
+            return conta
+    return None
+
+
+def gestor_que_assina(sol):
+    """E-mail e nome no documento e na assinatura, que precisam ser da mesma pessoa."""
+    conta = conta_que_assina_como_gestor(sol)
+    return (conta.email, nome_de(conta)) if conta else gestor_indicado(sol)
+
+
 def gestor_indicado(sol):
     """E-mail e nome do gestor do pedido, mesmo que ele ainda não tenha conta."""
     conta = sol.gestor or conta_do_email(sol.nome_gestor)

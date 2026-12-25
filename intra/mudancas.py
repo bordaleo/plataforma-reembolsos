@@ -2,6 +2,7 @@
 import re
 
 from .formulario import _km_guardado
+from .models import campos_do_deposito
 
 
 def _sem_quebras(texto):
@@ -54,6 +55,30 @@ def dos_itens(sol, itens, request):
     return mudancas
 
 
+NOMES_DO_DEPOSITO = {
+    "pix_chave": "chave PIX", "pix_banco": "banco", "pix_cpf": "CPF/CNPJ",
+    "transf_banco": "banco", "transf_agencia": "agência", "transf_conta_tipo": "tipo de conta",
+    "transf_conta_numero": "conta", "transf_cpf": "CPF/CNPJ",
+}
+
+
+def _do_deposito(sol, dados):
+    """Quais campos do destino do dinheiro mudaram. Só os nomes: o histórico não guarda chave nem conta."""
+    forma = dados["forma_pagamento"]
+    if (sol.forma_pagamento or "") != forma:
+        return []  # a linha da forma já diz que o destino mudou
+
+    def valor(campo, texto):
+        # A tela põe pontos e traço no CPF ao abrir: contam só os números.
+        return re.sub(r"\D", "", texto or "") if campo.endswith("_cpf") else _sem_quebras(texto)
+
+    nomes = [
+        NOMES_DO_DEPOSITO[campo] for campo in campos_do_deposito(forma, dados["transf_banco"])
+        if valor(campo, getattr(sol, campo)) != valor(campo, dados[campo])
+    ]
+    return [f"Destino do pagamento mudou ({', '.join(nomes)})"] if nomes else []
+
+
 def do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request):
     """Separa o que o gestor aprova (centro de custo, valor, itens e comprovantes) do resto."""
     def de_para(nome, antes, depois):
@@ -69,4 +94,4 @@ def do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request):
         resto.append(de_para("Gestor", sol.nome_gestor, dados_pagamento["nome_gestor"]))
     if (sol.forma_pagamento or "") != dados_pagamento["forma_pagamento"]:
         resto.append(de_para("Forma de pagamento", sol.forma_pagamento, dados_pagamento["forma_pagamento"]))
-    return conteudo, resto
+    return conteudo, resto + _do_deposito(sol, dados_pagamento)

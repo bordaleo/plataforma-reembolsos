@@ -109,7 +109,7 @@ def cadastro_dados(request, user_id):
         messages.error(request, str(e))
         existe = type(pessoa).objects.filter(pk=pessoa.pk).exists()
         return redirect(volta if existe else "intra:gestao_cadastros")
-    avisar_exclusao_respondida(request, email, guardados=feito["guarda"])
+    avisar_exclusao_respondida(request, email, guardados=feito["guarda"], decididos=feito["decidiu"])
     texto = "Dados pessoais excluídos."
     if feito["guarda"]:
         texto += f" {feito['guarda']} pedido(s) que estão ou já estiveram pagos continuam guardados."

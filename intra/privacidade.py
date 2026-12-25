@@ -249,7 +249,7 @@ def impedimentos(user, por=None):
     if proprios:
         motivos.append(f"Há {proprios} pedido(s) em andamento feitos por esta pessoa.")
     dos_outros = (
-        S.objects.filter(Q(gestor=user) | Q(aprovado_por_gestor=user))
+        S.objects.filter(_indicado(user) | Q(aprovado_por_gestor=user))
         .exclude(user=user).exclude(ENCERRADO).count()
     )
     if dos_outros:
@@ -279,6 +279,21 @@ def _participou(user):
         Q(aprovado_por_gestor=user) | Q(aprovado_por_gestor_admin=user) | Q(aprovado_por=user)
         | Q(historico__usuario=user) | Q(documentos_assinatura__assinaturas__usuario=user)
     )
+
+
+def _indicado(user):
+    """Pedido de colega que traz o e-mail desta pessoa como gestor, mesmo sem ligação com a conta."""
+    return Q(gestor=user) | Q(nome_gestor__iexact=user.email) if user.email else Q(gestor=user)
+
+
+def _tirar_do_historico(email):
+    """O histórico dos colegas diz para quem o pedido foi: o e-mail sai, o resto da frase fica."""
+    if not email:
+        return
+    inteiro = re.compile(rf"(?<![\w.+-]){re.escape(email)}(?![\w-]|\.\w)", re.IGNORECASE)
+    for registro in HistoricoReembolso.objects.filter(descricao__icontains=email):
+        registro.descricao = inteiro.sub("pessoa excluída", registro.descricao)
+        registro.save(update_fields=["descricao"])
 
 
 def _tem_registro(user, fora=()):
@@ -311,7 +326,7 @@ def excluir(user, por):
         # inversa, uma espera a outra para sempre. Quem estava aprovando ou enviando termina, e os
         # impedimentos já contam com isso.
         list(GestorAutorizado.objects.select_for_update().filter(email=gestores.normalizar(user.email)))
-        ligados = Q(user=user) | Q(gestor=user) | Q(aprovado_por_gestor=user)
+        ligados = Q(user=user) | _indicado(user) | Q(aprovado_por_gestor=user)
         list(S.objects.select_for_update().filter(ligados).order_by("pk"))
         user = User.objects.select_for_update().filter(pk=user.pk).first()
         if not user or foi_excluida(user):
@@ -328,8 +343,11 @@ def excluir(user, por):
                 _completar_pagamento(sol, perfil)
             else:
                 apagar_pedido(sol)
-        # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor.
-        S.objects.filter(ENCERRADO, concluido=False, gestor=user).update(gestor=None, nome_gestor=None)
+        # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor. No concluído sai o
+        # e-mail, e quem aprovou ou assinou continua ligado pela conta, que só guarda o nome.
+        S.objects.filter(_indicado(user), ENCERRADO, concluido=False).update(gestor=None, nome_gestor=None)
+        S.objects.filter(_indicado(user)).update(nome_gestor=None)
+        _tirar_do_historico(user.email)
 
         PedidoExclusao.objects.filter(user=user, situacao=PedidoExclusao.ABERTO).update(
             situacao=PedidoExclusao.ATENDIDO, decidido_por=por, decidido_em=timezone.now()

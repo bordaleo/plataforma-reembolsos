@@ -218,7 +218,7 @@ def avisar_exclusao_pedida(request, pessoa):
     )
 
 
-def avisar_exclusao_respondida(request, email, motivo="", guardados=0):
+def avisar_exclusao_respondida(request, email, motivo="", guardados=0, decididos=0):
     """Resposta a quem pediu. Vai para o e-mail que a conta tinha."""
     aviso = url_publica(request, reverse("intra:privacidade"))
     if motivo:
@@ -230,5 +230,10 @@ def avisar_exclusao_respondida(request, email, motivo="", guardados=0):
                 f"\n\n{guardados} pedido(s) que estão ou já estiveram pagos continuam guardados, com seu nome e "
                 f"os dados do pagamento, por {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão ou, se terminou "
                 "rejeitado, do último registro no histórico."
+            )
+        if decididos:
+            texto += (
+                f"\n\nSeu nome continua em {decididos} pedido(s) de colegas que você decidiu ou assinou, enquanto "
+                "esses pedidos existirem. Nos que você assinou, fica também o e-mail."
             )
     _enviar_texto("Exclusão de dados", f"Olá,\n\n{texto}\n\nAviso de privacidade:\n{aviso}", [email])

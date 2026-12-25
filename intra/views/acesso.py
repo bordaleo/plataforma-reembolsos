@@ -296,6 +296,7 @@ def meu_perfil(request):
     if 'trocar_senha' not in request.POST:
         senha_form = TrocarSenhaForm(user=request.user)
     
+    perfil.refresh_from_db()  # fora do formulário, a tela mostra o que está gravado
     return render(request, "intra/meu_perfil.html", {
         "perfil": perfil,
         "form": form,

@@ -144,6 +144,22 @@ class PerfilSolicitante(models.Model):
         return self.nome_solicitante or str(self.user)
 
 
+CAMPOS_DO_PIX = ("pix_chave", "pix_banco", "pix_cpf")
+CAMPOS_DA_TRANSFERENCIA = (
+    "transf_banco", "transf_agencia", "transf_conta_tipo", "transf_conta_numero", "transf_cpf",
+)
+CAMPOS_DA_CARTEIRA = ("transf_banco", "transf_conta_numero", "transf_cpf")
+
+
+def campos_do_deposito(forma, banco):
+    """Os campos que valem para a forma escolhida. O formulário manda também os que estavam escondidos."""
+    if forma == "PIX":
+        return CAMPOS_DO_PIX
+    if forma == "TRANSFERENCIA":
+        return CAMPOS_DA_CARTEIRA if banco == "Carteira Digital" else CAMPOS_DA_TRANSFERENCIA
+    return CAMPOS_DO_PIX + CAMPOS_DA_TRANSFERENCIA
+
+
 class SolicitacaoReembolso(models.Model):
     """Solicitação de reembolso enviada pelo usuário."""
 

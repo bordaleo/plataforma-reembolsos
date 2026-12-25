@@ -747,6 +747,7 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
         }),
         required=True,
         max_length=254,
+        error_messages={"max_length": "O e-mail é longo demais."},
     )
 
     def __init__(self, *args, **kwargs):

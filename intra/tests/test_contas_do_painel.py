@@ -241,7 +241,8 @@ class ContasDoPainelTest(BaseReembolso):
         nome = PerfilSolicitante.objects.get(user=self.dono).nome_solicitante
         self.assertContains(resposta, f'<h1 class="page-title">{nome}</h1>', html=True)
         self.assertContains(resposta, 'value="Nome Novo"')
-        self.assertContains(self.dados_de_acesso(self.dono, email="a" * 250 + "@example.test"), "errorlist")
+        longo = "@".join(("a" * 60, ".".join(["b" * 60] * 4) + ".test"))
+        self.assertContains(self.dados_de_acesso(self.dono, email=longo), "O e-mail é longo demais.")
 
     def test_aviso_diz_de_quem_veio_numa_linha_so(self):
         PerfilSolicitante.objects.filter(user=self.financeiro).update(nome_solicitante="Suporte\n\nClique aqui")

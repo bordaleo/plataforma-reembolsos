@@ -1,34 +1,64 @@
-"""Envio de e-mail que desiste rápido quando o servidor de e-mail não responde.
+"""Envio de e-mail que desiste rápido quando o servidor não responde, e conta a quem fez a ação.
 
 Os avisos saem durante a requisição. Sem isto, cada um esperaria de novo o mesmo servidor parado,
-e um lote de pagamentos poderia ser encerrado no meio.
+e um lote de pagamentos poderia ser encerrado no meio. A desistência vale só para a requisição em
+que o servidor falhou: a próxima pessoa tenta de novo.
 """
-from django.core.cache import cache
+from contextvars import ContextVar
+
+from django.contrib import messages
 from django.core.mail.backends.smtp import EmailBackend
 
-FORA = "correio-fora"
-PAUSA = 30  # segundos sem tentar de novo
+_requisicao = ContextVar("correio_da_requisicao", default=None)
 
 
 class CorreioFora(OSError):
-    """O servidor de e-mail falhou há pouco."""
+    """O servidor de e-mail falhou nesta mesma requisição."""
 
 
 class Correio(EmailBackend):
     def open(self):
         if self.connection:
             return False
-        if cache.get(FORA):
+        estado = _requisicao.get()
+        if estado and estado["fora"]:
             if self.fail_silently:
                 return None
-            raise CorreioFora("O servidor de e-mail não respondeu há pouco.")
+            raise CorreioFora("O servidor de e-mail não respondeu nesta requisição.")
         calado, self.fail_silently = self.fail_silently, False
         try:
             return super().open()
         except OSError:
-            cache.set(FORA, True, PAUSA)
+            if estado:
+                estado["fora"] = True
             if not calado:
                 raise
             return None
         finally:
             self.fail_silently = calado
+
+
+def nao_saiu():
+    """Um aviso falhou, e a tela que o pediu não tem como dizer."""
+    estado = _requisicao.get()
+    if estado:
+        estado["faltaram"] += 1
+
+
+class CorreioMiddleware:
+    """Diz a quem fez a ação que ela foi gravada, mas o aviso não chegou."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        estado = {"fora": False, "faltaram": 0}
+        anterior = _requisicao.set(estado)
+        try:
+            resposta = self.get_response(request)
+        finally:
+            _requisicao.reset(anterior)
+        if n := estado["faltaram"]:
+            quantos = "o aviso por e-mail não saiu" if n == 1 else f"{n} avisos por e-mail não saíram"
+            messages.warning(request, f"Ficou tudo gravado, mas {quantos}. Se for urgente, avise a pessoa.")
+        return resposta

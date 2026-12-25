@@ -5,14 +5,13 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.core.cache import cache
-from django.test import SimpleTestCase, override_settings
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from intra import assinaturas, correio
 
-from .base import S, BaseReembolso
+from .base import S, SENHA, BaseReembolso
 from .test_edicao_do_financeiro import APROVADO, PENDENTE, REJEITADO, ComFinanceiro
 from .test_retorno_ao_gestor import Itens
 
@@ -154,28 +153,71 @@ class PainelTest(BaseReembolso):
             (self.pago.user, self.pago.pix_chave, self.pago.envelope_id_docusign or ""), (self.dono, "PIX-SECRETA", ""))
 
 
-class CorreioTest(SimpleTestCase):
+@override_settings(EMAIL_BACKEND="intra.correio.Correio")
+class CorreioForaTest(Itens, BaseReembolso):
+    """O servidor de e-mail não responde: a ação vale, e quem a fez fica sabendo."""
+
     def setUp(self):
-        cache.clear()
-        self.addCleanup(cache.clear)
+        super().setUp()
+        tomada = patch.object(smtplib, "SMTP", side_effect=TimeoutError)
+        self.smtp = tomada.start()
+        self.addCleanup(tomada.stop)
 
-    def test_servidor_parado_e_tentado_uma_vez_so(self):
-        with patch.object(smtplib, "SMTP", side_effect=TimeoutError) as smtp:
-            for calado in (False, True, False):
-                carteiro = correio.Correio(fail_silently=calado)
-                if calado:
-                    self.assertIsNone(carteiro.open())
-                else:
-                    self.assertRaises(OSError, carteiro.open)
-        self.assertEqual(smtp.call_count, 1)
+    def avisos(self, resposta):
+        return " ".join(str(m) for m in resposta.context["messages"])
 
-    def test_falha_calada_tambem_marca(self):
-        with patch.object(smtplib, "SMTP", side_effect=TimeoutError):
-            self.assertIsNone(correio.Correio(fail_silently=True).open())
-        self.assertRaises(correio.CorreioFora, correio.Correio().open)
+    def aprovar(self, *pedidos):
+        return self.avisos(self.entrar(self.chefe).post(reverse("intra:reembolso_decidir_lote"), {
+            "acao": "aprovar", "ids": [p.pk for p in pedidos], "versoes": self.versoes(*pedidos),
+        }, follow=True))
 
-    def test_servidor_que_responde_segue_normal(self):
-        with patch.object(smtplib, "SMTP") as smtp:
-            for _ in range(2):
-                self.assertTrue(correio.Correio().open())
-        self.assertEqual(smtp.call_count, 2)
+    def test_o_lote_tenta_uma_vez_grava_tudo_e_avisa(self):
+        pedidos = [self.solicitacao() for _ in range(3)]
+        aviso = self.aprovar(*pedidos)
+        self.assertEqual(self.smtp.call_count, 1)
+        self.assertEqual(S.objects.filter(status_gestor=APROVADO).count(), 3)
+        self.assertIn("3 solicitações aprovadas", aviso)
+        self.assertIn("6 avisos por e-mail não saíram", aviso)
+
+    def test_a_proxima_acao_tenta_de_novo(self):
+        self.aprovar(self.solicitacao())
+        self.smtp.side_effect = None
+        self.assertNotIn("não saí", self.aprovar(self.solicitacao()))
+        self.assertGreater(self.smtp.call_count, 1)
+
+    def test_pedido_novo_diz_que_o_aviso_nao_saiu(self):
+        dados = self.tela(self.solicitacao())
+        for gestor in (self.chefe.email, "ainda.nao@example.test"):
+            with self.subTest(gestor):
+                aviso = self.avisos(self.entrar(self.dono).post(
+                    reverse("intra:reembolso"), {**dados, "acao": "enviar", "nome_gestor": gestor}, follow=True
+                ))
+                self.assertIn("enviada com sucesso", aviso)
+                self.assertIn("o aviso por e-mail não saiu", aviso)
+                self.assertNotIn("foi avisado", aviso)
+
+    def test_link_de_acesso_e_troca_de_senha_nao_dizem_enviado(self):
+        resposta = self.client.post("/esqueceu-acesso/", {"email": self.dono.email})
+        self.assertFalse(resposta.context["enviado"])
+        self.assertContains(resposta, "Não foi possível enviar o e-mail agora")
+        self.entrar(self.financeiro)
+        resposta = self.client.post(reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]), {
+            "alterar_senha": "1", "nova_senha": "Outra-senha-77", "confirmar_senha": "Outra-senha-77",
+        }, follow=True)
+        self.assertIn("O aviso por e-mail não saiu: conte à pessoa.", self.avisos(resposta))
+
+    def test_pedido_e_recusa_de_exclusao(self):
+        resposta = self.entrar(self.dono).post(reverse("intra:pedir_exclusao"), {"senha": SENHA}, follow=True)
+        self.assertIn("o aviso por e-mail não saiu", self.avisos(resposta))
+        resposta = self.entrar(self.financeiro).post(
+            reverse("intra:cadastro_dados", args=[self.dono.pk]), {"acao": "recusar", "motivo": "pendência"}, follow=True
+        )
+        self.assertIn("o aviso por e-mail não saiu", self.avisos(resposta))
+        self.assertNotIn("Resposta enviada", self.avisos(resposta))
+
+    def test_fora_de_uma_tela_nada_e_guardado(self):
+        for _ in range(2):
+            self.assertRaises(TimeoutError, correio.Correio().open)
+        self.assertIsNone(correio.Correio(fail_silently=True).open())
+        self.assertEqual(self.smtp.call_count, 3)
+        correio.nao_saiu()

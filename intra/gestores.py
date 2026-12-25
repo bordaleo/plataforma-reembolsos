@@ -17,7 +17,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
-from . import empresa
+from . import correio, empresa
 from .enderecos import url_publica
 from .models import (
     GestorAutorizado,
@@ -259,6 +259,7 @@ def _enviar(assunto, texto, para):
     except Exception:
         # O registro já está gravado e aparece na tela de Gestores.
         logger.exception("Falha ao enviar e-mail: %s", assunto)
+        correio.nao_saiu()
 
 
 def pedir_confirmacao(request, solicitacao):

@@ -414,8 +414,8 @@ def _avisar_quem_decide(request, sol, volta_ao_financeiro, voltou=False):
     elif sol.nome_gestor and not gestores.pode_aprovar(sol.nome_gestor):
         gestores.pedir_confirmacao(request, sol)
         return (
-            f" {sol.nome_gestor} ainda não é gestor na plataforma: o financeiro foi "
-            "avisado e o pedido segue assim que ele confirmar."
+            f" {sol.nome_gestor} ainda não é gestor na plataforma: o pedido segue "
+            "assim que o financeiro confirmar."
         )
     elif sol.nome_gestor:
         _enviar_email_nova_solicitacao_gestor(sol, request, sol.nome_gestor, voltou=voltou)

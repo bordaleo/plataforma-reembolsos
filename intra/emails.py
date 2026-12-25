@@ -12,7 +12,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.timezone import localtime
 
-from . import empresa
+from . import correio, empresa
 from .enderecos import url_publica
 from .models import MudancaAcesso, RegraUsuario
 from .pessoas import gestor_indicado, nome_de
@@ -56,6 +56,7 @@ def _enviar(sol, assunto, para, texto, modelo, contexto):
         email.send()
     except Exception:
         logger.exception("Erro ao enviar e-mail da solicitação #%s: %s", sol.pk, assunto)
+        correio.nao_saiu()
 
 
 def _avisar_decisao(sol, para, assunto, titulo, aprovado, rotulo_data, data, motivo, fecho):
@@ -176,7 +177,7 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
 
 
 def _enviar_texto(assunto, texto, para):
-    """Devolve se o e-mail saiu."""
+    """Devolve se o e-mail saiu. Quem chama conta à pessoa quando não saiu."""
     para = [e for e in para if e]
     if not para:
         return False
@@ -211,7 +212,7 @@ def avisar_troca(quem, email, o_que, novo_email=""):
 def avisar_exclusao_pedida(request, pessoa):
     """Avisa o financeiro que alguém pediu a exclusão dos dados."""
     link = url_publica(request, reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]))
-    _enviar_texto(
+    saiu = _enviar_texto(
         "Pedido de exclusão de dados",
         f"Olá,\n\n{nome_de(pessoa)} pediu a exclusão dos dados pessoais.\n\n"
         f"Veja o que será apagado e responda em:\n{link}",
@@ -219,6 +220,8 @@ def avisar_exclusao_pedida(request, pessoa):
             is_active=True, regras_usuario__role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
         ).values_list("email", flat=True),
     )
+    if not saiu:
+        correio.nao_saiu()
 
 
 def avisar_exclusao_respondida(request, email, motivo="", guardados=0, decididos=0):
@@ -239,4 +242,5 @@ def avisar_exclusao_respondida(request, email, motivo="", guardados=0, decididos
                 f"\n\nSeu nome continua em {decididos} pedido(s) de colegas que você decidiu ou assinou, enquanto "
                 "esses pedidos existirem. Nos que você assinou, fica também o e-mail."
             )
-    _enviar_texto("Exclusão de dados", f"Olá,\n\n{texto}\n\nAviso de privacidade:\n{aviso}", [email])
+    if not _enviar_texto("Exclusão de dados", f"Olá,\n\n{texto}\n\nAviso de privacidade:\n{aviso}", [email]):
+        correio.nao_saiu()

@@ -135,6 +135,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "intra.correio.CorreioMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "intra.middleware.SessaoTerminadaMiddleware",
     "intra.middleware.ExigeCadastroCompletoMiddleware",
@@ -302,7 +303,7 @@ EMAIL_BACKEND = (
     if DEMO
     else "intra.correio.Correio"
 )
-EMAIL_TIMEOUT = 8
+EMAIL_TIMEOUT = 5
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() == "true"

@@ -150,7 +150,7 @@ class IndicacaoTest(BaseGestores):
         self.assertEqual(self.destinos(), [self.financeiro.email])
         [mensagem] = resposta.context["messages"]
         self.assertEqual(mensagem.level_tag, "success")  # a janela só mostra sucesso
-        self.assertIn("o financeiro foi avisado", str(mensagem))
+        self.assertIn("assim que o financeiro confirmar", str(mensagem))
         registro = GestorAutorizado.objects.get()
         self.assertEqual(registro.situacao, GestorAutorizado.PENDENTE)
         self.assertEqual(registro.indicado_por, self.dono)

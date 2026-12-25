@@ -91,7 +91,7 @@ def cadastro_dados(request, user_id):
             messages.error(request, "Escreva o motivo, para a pessoa entender a resposta.")
         elif privacidade.recusar_exclusao(pessoa, request.user, motivo):
             avisar_exclusao_respondida(request, pessoa.email, motivo=motivo)
-            messages.success(request, "Resposta enviada. Nada foi apagado.")
+            messages.success(request, "Pedido recusado. Nada foi apagado.")
         else:
             messages.error(request, "Não há pedido de exclusão em aberto.")
         return redirect(volta)

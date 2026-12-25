@@ -70,6 +70,15 @@ class MudancaDoDestinoTest(Itens, ComFinanceiro):
                 self.salvar(sol, **{**atual, **campos})
                 self.conferir_historico(sol.historico.get(), nomes, self.financeiro)
 
+    def test_troca_de_letra_no_cnpj_e_mudanca_de_destino(self):
+        for atual, campo in ((PIX, "pix_cpf"), (CONTA, "transf_cpf")):
+            with self.subTest(campo):
+                sol = self.aprovada(**do_banco({**atual, campo: "12.ABC.345/01DE-35"}))
+                self.salvar(sol, **{**atual, campo: "12abc34501de35"})
+                self.assertNotIn("Destino", sol.historico.first().descricao)
+                self.salvar(sol, **{**atual, campo: "12.ABN.345/01DE-35"})
+                self.assertTrue(sol.historico.filter(descricao__contains="Destino do pagamento mudou (CPF/CNPJ)").exists())
+
     def test_abrir_e_salvar_nao_conta_como_mudanca(self):
         for atual in (PIX, CONTA, CARTEIRA):
             with self.subTest(atual):
@@ -124,6 +133,12 @@ class FolhaTest(BaseReembolso):
         PerfilSolicitante.objects.filter(user=self.dono).update(chave_pix="")
         antigo = self.solicitacao(forma_pagamento=None, pix_chave=None)
         self.assertIn("PIX: -", self.texto(S.objects.get(pk=antigo.pk)))
+
+    def test_cnpj_de_quem_recebe_so_se_omite_se_for_o_mesmo(self):
+        PerfilSolicitante.objects.filter(user=self.dono).update(tipo_pessoa="PJ", cnpj="12.ABC.345/01DE-35")
+        for cnpj, aparece in (("12abc34501de35", False), ("12.ABN.345/01DE-35", True)):
+            sol = self.solicitacao(user=get_user_model().objects.get(pk=self.dono.pk), pix_cpf=cnpj)
+            self.assertEqual("CPF/CNPJ:" in self.texto(sol), aparece, cnpj)
 
     def test_a_data_e_a_de_brasilia(self):
         sol = self.solicitacao()

@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.timezone import localtime
 
-from .. import cadastro, consultas, gestores, privacidade
+from .. import cadastro, consultas, gestores, privacidade, tentativas
 from ..comum import _is_gestor
 from ..emails import _enviar_email_nova_solicitacao_gestor, avisar_troca
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
@@ -78,6 +78,7 @@ def gestao_cadastros(request):
         "q": q,
         "tipo": tipo,
         "total": paginator.count,
+        "teto_em": tentativas.teto_cheio_em(),
         "exclusoes": PedidoExclusao.objects.filter(situacao=PedidoExclusao.ABERTO, user__isnull=False)
         .select_related("user__perfil_solicitante").order_by("criado_em"),
     })

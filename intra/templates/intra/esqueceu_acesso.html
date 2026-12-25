@@ -2,11 +2,11 @@
 {% block title %}Primeiro acesso ou senha nova{% endblock %}
 {% block marca %}
 <h1>Primeiro acesso ou senha nova</h1>
-<p class="subtitle">Informe seu e-mail. Enviamos um link para você criar a senha.</p>
+<p class="subtitle">Informe seu e-mail para receber um link e criar a senha.</p>
 {% endblock %}
 {% block content %}
-{% if enviado %}
-<p class="aviso aviso-verde">Verifique seu e-mail, inclusive a caixa de spam. Enviamos as instruções de acesso. Sua senha atual continua valendo até você criar outra pelo link. Se nada chegar em uma hora, fale com o financeiro.</p>
+{% if pedido %}
+<p class="aviso aviso-verde">Pedido recebido. Se este e-mail puder entrar na plataforma, o link chega em alguns minutos: confira também a caixa de spam. Sua senha atual continua valendo até você criar outra pelo link. Se nada chegar, peça de novo mais tarde ou fale com o financeiro.</p>
 {% else %}
 <form method="post" action="{% url 'intra:esqueceu_acesso' %}">
     {% csrf_token %}

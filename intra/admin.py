@@ -56,10 +56,18 @@ admin.site.password_change = _trocar_senha_no_painel
 
 
 class ComEmail:
-    """Sem e-mail, ou com o de outra conta, a pessoa não entra pela tela nem recebe avisos."""
+    """Sem e-mail, ou com o de outra conta, a pessoa não entra pela tela nem recebe avisos.
+
+    A conta que já estava assim pode ser salva como está: senão, não daria para desativá-la nem tirar um acesso dela.
+    """
+
+    def _como_estava(self, email):
+        return bool(self.instance.pk) and email == (self.initial.get("email") or "").strip().lower()
 
     def clean_email(self):
         email = (self.cleaned_data.get("email") or "").strip().lower()
+        if self._como_estava(email):
+            return self.initial["email"]
         outras = User.objects.exclude(pk=self.instance.pk)
         if email and outras.filter(email__iexact=email).exists():
             raise ValidationError("Já existe um usuário com este e-mail.")
@@ -69,7 +77,8 @@ class ComEmail:
 
     def clean(self):
         dados = super().clean()
-        if not self.errors.get("email") and not dados.get("email") and not dados.get("is_superuser"):
+        email = dados.get("email") or ""
+        if not self.errors.get("email") and not email and not dados.get("is_superuser") and not self._como_estava(""):
             self.add_error("email", "Informe o e-mail: é com ele que a pessoa entra.")
         return dados
 

@@ -9,6 +9,7 @@ import re
 
 from django.conf import settings
 from django.contrib import messages
+from django.http import UnreadablePostError
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
 from .models import PerfilSolicitante, RegraUsuario
@@ -67,7 +68,10 @@ class SemNuloMiddleware:
     def __call__(self, request):
         request.GET = _sem_nulo(request.GET)
         if request.method == "POST":
-            request.POST = _sem_nulo(request.POST)
+            try:
+                request.POST = _sem_nulo(request.POST)
+            except UnreadablePostError:
+                pass  # o envio foi interrompido: a conferência do formulário, logo depois, recusa
         return self.get_response(request)
 
 

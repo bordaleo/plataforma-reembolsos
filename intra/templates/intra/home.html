@@ -9,6 +9,7 @@
 <h1 class="page-title">Olá, {{ user_display_name }}</h1>
 <p class="page-intro">O que você quer fazer?</p>
 
+{% include "intra/_aviso_teto.html" %}
 {% if para_assinar %}
 <p class="aviso aviso-ambar"><strong>Falta sua assinatura:</strong>
     {% for s in para_assinar %}<a href="{% url 'intra:reembolso_assinar' s.pk %}?next=/">pedido #{{ s.pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>

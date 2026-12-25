@@ -264,10 +264,7 @@ class CorreioForaTest(Itens, BaseReembolso):
                 self.assertNotIn("não saiu", indicar())
                 self.assertEqual(len(avisos_ao_financeiro()), 1)
 
-    def test_link_de_acesso_e_troca_de_senha_nao_dizem_enviado(self):
-        resposta = self.client.post("/esqueceu-acesso/", {"email": self.dono.email})
-        self.assertFalse(resposta.context["enviado"])
-        self.assertContains(resposta, "Não foi possível enviar o e-mail agora")
+    def test_troca_de_senha_nao_diz_enviado(self):
         self.entrar(self.financeiro)
         resposta = self.client.post(reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]), {
             "alterar_senha": "1", "nova_senha": "Outra-senha-77", "confirmar_senha": "Outra-senha-77",

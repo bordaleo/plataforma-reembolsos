@@ -24,6 +24,12 @@ def _validar_documento_por_tipo(valor, tipo_pessoa):
     return valor
 
 
+def _validar_se_mudou(valor, tipo_pessoa, gravado):
+    """O documento antigo e inválido que já estava no cadastro não impede de corrigir o resto."""
+    if documentos.comparavel(valor) != documentos.comparavel(gravado):
+        _validar_documento_por_tipo(valor, tipo_pessoa)
+
+
 def _validar_nome(form, falta):
     """O nome sai em e-mails e no documento: uma linha só e com alguma letra ou número."""
     nome = nome_visivel(form.cleaned_data.get("nome_solicitante"))
@@ -487,7 +493,7 @@ class EditarPagamentoForm(forms.ModelForm):
             if not cpf_pix:
                 raise forms.ValidationError("Este campo é obrigatório.")
             # Pagamento aceita CPF ou CNPJ, independente do tipo de pessoa
-            _validar_documento_por_tipo(cpf_pix, "")
+            _validar_se_mudou(cpf_pix, "", self.instance.cpf_pix)
         return cpf_pix
 
     def clean_banco(self):
@@ -525,7 +531,7 @@ class EditarPagamentoForm(forms.ModelForm):
             if not cpf_transferencia:
                 raise forms.ValidationError("Este campo é obrigatório.")
             # Pagamento aceita CPF ou CNPJ, independente do tipo de pessoa
-            _validar_documento_por_tipo(cpf_transferencia, "")
+            _validar_se_mudou(cpf_transferencia, "", self.instance.cpf_transferencia)
         return cpf_transferencia
 
     def clean_banco_pix_select(self):
@@ -662,7 +668,7 @@ class EditarDadosAcessoForm(forms.ModelForm):
         if tipo_pessoa == "PJ":
             if not cnpj:
                 raise forms.ValidationError("Informe o CNPJ da empresa.")
-            _validar_documento_por_tipo(cnpj, "PJ")
+            _validar_se_mudou(cnpj, "PJ", self.instance.cnpj)
         else:
             cnpj = ""
         return cnpj

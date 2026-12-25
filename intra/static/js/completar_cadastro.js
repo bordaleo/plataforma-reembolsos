@@ -196,6 +196,8 @@
 
         const bancoPixOutro = document.getElementById('banco_pix_outro');
         if (bancoPixOutro) {
+            // Depois de uma recusa, o nome digitado volta no campo escondido.
+            if (bancoPixSelect.value === 'Outro' && bancoPixHidden.value !== 'Outro') bancoPixOutro.value = bancoPixHidden.value;
             bancoPixOutro.addEventListener('input', function() {
                 if (bancoPixSelect && bancoPixSelect.value === 'Outro') {
                     bancoPixHidden.value = this.value.trim();
@@ -219,6 +221,7 @@
 
         const bancoTransfOutro = document.getElementById('banco_transf_outro');
         if (bancoTransfOutro) {
+            if (bancoTransfSelect.value === 'Outro' && bancoHidden.value !== 'Outro') bancoTransfOutro.value = bancoHidden.value;
             bancoTransfOutro.addEventListener('input', function() {
                 if (bancoTransfSelect && bancoTransfSelect.value === 'Outro') {
                     bancoHidden.value = this.value.trim();

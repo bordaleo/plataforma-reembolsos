@@ -2,8 +2,20 @@
 // Desde 2026, as doze primeiras posições do CNPJ também aceitam letras.
 
 function limparDocumento(valor) {
-    return valor.toUpperCase().replace(/[^0-9A-Z]/g, '').substring(0, 14);
+    // "CPF 529.982.247-25" e "CNPJ: 11.222..." colados de um documento: a palavra não faz parte do número.
+    return valor.toUpperCase().replace(/^\s*(CPF|CNPJ)[^0-9A-Z]+/, '').replace(/[^0-9A-Z]/g, '').substring(0, 14);
 }
+
+// Ao sair do campo, uma letra esbarrada no meio de um CPF certo sai. Durante a digitação não dá para saber:
+// pode ser um CNPJ com letras ainda pela metade.
+document.addEventListener('blur', function(e) {
+    const campo = e.target;
+    if (campo.tagName !== 'INPUT' || !/cpf/.test(campo.name) || documentoValido(campo.value)) return;
+    const numeros = campo.value.replace(/\D/g, '');
+    if (numeros.length === 11 && numeros !== limparDocumento(campo.value) && documentoValido(numeros)) {
+        campo.value = aplicarMascaraCPFCNPJ(numeros);
+    }
+}, true);
 
 function mascaraSomenteCNPJ(valor) {
     const t = limparDocumento(valor);

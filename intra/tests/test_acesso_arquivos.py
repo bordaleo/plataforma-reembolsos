@@ -125,7 +125,7 @@ class TentativasTest(BaseReembolso):
             self.client.post("/esqueceu-acesso/", {"email": self.dono.email}) for _ in range(7)
         ]
         self.assertEqual(len(mail.outbox), tentativas.LIMITES[tentativas.LINK])
-        self.assertEqual({r.context["enviado"] for r in respostas}, {True})
+        self.assertEqual({r.context["pedido"] for r in respostas}, {True})
 
 
 class DemonstracaoTest(TestCase):

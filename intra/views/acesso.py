@@ -18,7 +18,7 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from .. import assinaturas, cadastro, empresa, gestores, tentativas
+from .. import assinaturas, cadastro, empresa, gestores, segundo_plano, tentativas
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url, medir_tempo
 from ..enderecos import url_publica
 from ..forms import (
@@ -29,7 +29,7 @@ from ..forms import (
     LoginForm,
     TrocarSenhaForm,
 )
-from ..models import PerfilSolicitante, RegraUsuario
+from ..models import GestorAutorizado, PerfilSolicitante, RegraUsuario
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -117,10 +117,15 @@ def _conta_do_primeiro_acesso(email):
         logger.warning("Primeiro acesso recusado: o nome de usuário já é de uma conta sem este e-mail.")
         return None, False
     # Quem criou a senha sai da conta. O teto vale só para contas novas: recuperar a senha nunca para.
+    # Quem o financeiro já autorizou não é um estranho e passa.
+    autorizado = GestorAutorizado.objects.filter(
+        email=gestores.normalizar(email), situacao=GestorAutorizado.AUTORIZADO
+    ).exists()
     sem_senha = User.objects.filter(
         date_joined__gt=timezone.now() - timedelta(hours=1), password__startswith=UNUSABLE_PASSWORD_PREFIX
     )
-    if sem_senha.count() >= settings.CADASTROS_POR_HORA:
+    if not autorizado and sem_senha.count() >= settings.CADASTROS_POR_HORA:
+        tentativas.anotar_teto()
         logger.error("Primeiro acesso recusado: %s contas novas sem senha na última hora.", settings.CADASTROS_POR_HORA)
         return None, False
     try:
@@ -135,38 +140,30 @@ def _conta_do_primeiro_acesso(email):
     return user, True
 
 
+def _mandar_acesso(request, email, gravadas):
+    user, primeiro_acesso = _conta_do_primeiro_acesso(email)
+    if not user or not user.is_active:
+        return
+    try:
+        _enviar_email_acesso(request, user, primeiro_acesso or not user.has_usable_password())
+    except Exception:
+        tentativas.desfazer(gravadas)  # nada saiu: tentar de novo não pode esbarrar no limite
+        logger.exception("Falha ao enviar e-mail de acesso (usuário #%s)", user.pk)
+
+
 def esqueceu_acesso_view(request):
-    """Primeiro acesso ou senha esquecida: manda um link, com a mesma resposta para todos."""
+    """Primeiro acesso ou senha esquecida: manda um link, com a mesma resposta para todos.
+
+    Tudo o que depende da conta roda depois da resposta. O texto não afirma que o e-mail saiu.
+    """
     if settings.DEMO:
         messages.info(request, "Na demonstração, use uma das contas de exemplo.")
         return redirect("intra:login")
     form = EsqueceuAcessoForm(request.POST or None)
-    enviado = False
     email = form.cleaned_data["email"].strip().lower() if form.is_valid() else ""
-    if email and tentativas.bloqueado(tentativas.LINK, email):
-        enviado = True  # mesma resposta, sem mandar outro e-mail
-    elif email:
-        gravadas = tentativas.registrar(tentativas.LINK, email)
-        user, primeiro_acesso = _conta_do_primeiro_acesso(email)
-        try:
-            if user and user.is_active:
-                _enviar_email_acesso(
-                    request, user, primeiro_acesso or not user.has_usable_password()
-                )
-            enviado = True
-        except Exception:
-            tentativas.desfazer(gravadas)  # nada saiu: tentar de novo não pode esbarrar no limite
-            logger.exception("Falha ao enviar e-mail de acesso (usuário #%s)", user.pk)
-            messages.error(
-                request,
-                "Não foi possível enviar o e-mail agora. Tente novamente em alguns minutos.",
-            )
-
-    return render(
-        request,
-        "intra/esqueceu_acesso.html",
-        {"form": form, "enviado": enviado},
-    )
+    if email and not tentativas.bloqueado(tentativas.LINK, email):
+        segundo_plano.depois(_mandar_acesso, request, email, tentativas.registrar(tentativas.LINK, email))
+    return render(request, "intra/esqueceu_acesso.html", {"form": form, "pedido": bool(email)})
 
 
 class DefinirSenhaForm(SetPasswordForm):
@@ -230,6 +227,7 @@ def home(request):
         "intra/home.html",
         {
             "para_assinar": assinaturas.pendentes_de(request.user),
+            "teto_em": tentativas.teto_cheio_em() if papel == "admin" else None,
             "tela": {"chaveDoTour": f"tour_completo_{request.user.pk}_{papel}"},
         },
     )

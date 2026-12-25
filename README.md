@@ -109,7 +109,9 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 
 ### Primeiro acesso
 
-Qualquer e-mail pode criar conta, e ela começa como solicitante. Para ninguém usar a tela para mandar e-mail a estranhos, há um teto de contas novas sem senha por hora (`CADASTROS_POR_HORA`, padrão 100). Acima dele, a resposta na tela é a mesma, nada é enviado e o log registra. Recuperar a senha de quem já tem conta não entra no teto. Antes de convidar mais de 100 pessoas de uma vez, aumente o número.
+Qualquer e-mail pode criar conta, e ela começa como solicitante. Para ninguém usar a tela para mandar e-mail a estranhos, há um teto de contas novas sem senha por hora (`CADASTROS_POR_HORA`, padrão 100). Acima dele, nada é enviado, o log registra e o financeiro vê um aviso no Início e em Gestão de cadastros por um dia. Recuperar a senha de quem já tem conta não entra no teto, nem o primeiro acesso de quem já está autorizado em Gestores. Antes de convidar mais de 100 pessoas de uma vez, aumente o número.
+
+A tela responde na hora e com o mesmo texto para todos, sem dizer se o e-mail saiu: a busca da conta e o envio vêm depois, em segundo plano (`intra/segundo_plano.py`). Se o correio falhar, o erro vai para o log e a tentativa não conta no limite.
 
 ### Contas de administrador e do financeiro
 

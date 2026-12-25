@@ -1,6 +1,5 @@
 """O que mudou num pedido, em texto para o histórico: o antes e o depois de cada campo."""
-import re
-
+from . import documentos
 from .catalogo import _tipos_despesa_labels
 from .emails import _moeda
 from .formulario import _km_guardado
@@ -72,8 +71,8 @@ def _do_deposito(sol, dados):
         return []  # a linha da forma já diz que o destino mudou
 
     def valor(campo, texto):
-        # A tela põe pontos e traço no CPF ao abrir: contam só os números.
-        return re.sub(r"\D", "", texto or "") if campo.endswith("_cpf") else em_uma_linha(texto)
+        # A tela põe pontos e traço no documento ao abrir: contam só as letras e os números.
+        return documentos.comparavel(texto) if campo.endswith("_cpf") else em_uma_linha(texto)
 
     nomes = [
         NOMES_DO_DEPOSITO[campo] for campo in campos_do_deposito(forma, dados["transf_banco"])

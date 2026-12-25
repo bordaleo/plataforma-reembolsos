@@ -341,6 +341,14 @@ class ChaveNoAmbienteTest(SimpleTestCase):
             with self.subTest(prazo):
                 self.assertIn("PRAZO_GUARDA_ANOS precisa ser", self.ler(**local, PRAZO_GUARDA_ANOS=prazo).stderr)
 
+    def test_teto_de_contas_novas_e_de_pelo_menos_uma(self):
+        local = {"DJANGO_DEBUG": "True", "mostrar": "s.CADASTROS_POR_HORA"}
+        for teto, vale in (("", "100"), ("1", "1")):
+            self.assertEqual(self.ler(**local, CADASTROS_POR_HORA=teto).stdout.strip(), vale)
+        for teto in ("0", "-1", "dez", "100000"):
+            with self.subTest(teto):
+                self.assertIn("CADASTROS_POR_HORA precisa ser", self.ler(**local, CADASTROS_POR_HORA=teto).stderr)
+
     def test_producao_exige_chave_longa(self):
         real = {"DJANGO_DEBUG": "False", "DJANGO_SECRET_KEY": "x" * 40}
         for chave in ("", " , ", "curta"):

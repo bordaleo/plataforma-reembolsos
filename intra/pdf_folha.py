@@ -12,7 +12,7 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from . import empresa
+from . import documentos, empresa
 from .catalogo import FATOR_REEMBOLSO_KM
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
 from .models import CentroCusto, TipoDespesa
@@ -319,8 +319,8 @@ class Folha:
     def documento(self, doc):
         """Documento de quem recebe. Não repete o CNPJ que já apareceu acima."""
         doc = (doc or "").strip() or SEM_DOCUMENTO
-        digitos = lambda texto: "".join(ch for ch in texto if ch.isdigit())  # noqa: E731
-        if self.empresa and digitos(self.cnpj) and digitos(doc) == digitos(self.cnpj):
+        da_empresa = documentos.comparavel(self.cnpj)
+        if self.empresa and da_empresa and documentos.comparavel(doc) == da_empresa:
             return []
         return [f"CPF/CNPJ: {doc}"]
 

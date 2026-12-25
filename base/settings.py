@@ -82,6 +82,7 @@ CADASTROS_POR_HORA = os.environ.get("CADASTROS_POR_HORA", "").strip() or "100"
 if not re.fullmatch(r"[0-9]{1,5}", CADASTROS_POR_HORA) or int(CADASTROS_POR_HORA) < 1:
     raise ImproperlyConfigured("CADASTROS_POR_HORA precisa ser um número inteiro, de 1 a 99999.")
 CADASTROS_POR_HORA = int(CADASTROS_POR_HORA)
+TAREFAS_NA_HORA = False  # os testes rodam na hora o que aqui vai para segundo plano: veja intra/segundo_plano.py
 
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"

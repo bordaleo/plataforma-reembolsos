@@ -1,0 +1,3 @@
+{% if teto_em %}
+<p class="aviso aviso-ambar"><strong>Contas novas no limite:</strong> em {{ teto_em|date:"d/m" }}, às {{ teto_em|date:"H:i" }}, o primeiro acesso chegou ao máximo de contas por hora, e alguém ficou sem receber o link. Quem já tem conta e os gestores autorizados continuam recebendo. Se você está chamando gente nova, peça que tentem de novo em uma hora. Se não está, avise o administrador: alguém de fora pode estar abusando da tela.</p>
+{% endif %}

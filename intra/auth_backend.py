@@ -1,10 +1,18 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import ModelBackend
 from django.core.exceptions import PermissionDenied
+from django.db.models import Count
+from django.db.models.functions import Upper
 
 from . import tentativas
 
 User = get_user_model()
+
+
+def _contas_por_email():
+    """Quantas contas tem o e-mail mais repetido da plataforma. Quase sempre uma."""
+    repetidos = User.objects.exclude(email="").order_by().values(igual=Upper("email")).annotate(contas=Count("pk"))
+    return repetidos.filter(contas__gt=1).order_by("-contas").values_list("contas", flat=True).first() or 1
 
 
 class EmailAuthBackend(ModelBackend):
@@ -27,6 +35,8 @@ class EmailAuthBackend(ModelBackend):
         for user in contas:
             if tentativas.senha_confere(user, password) and self.user_can_authenticate(user):
                 return user
-        if not contas:
-            User().set_password(password)  # mesmo tempo de resposta de uma conta real
+        # As senhas conferidas são sempre as mesmas em número: com conta, sem conta e com o e-mail repetido.
+        # Senão, a demora diria quem tem conta.
+        for _ in range(_contas_por_email() - len(contas)):
+            tentativas.senha_confere(User(), password)
         return None

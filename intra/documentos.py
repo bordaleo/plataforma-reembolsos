@@ -6,6 +6,11 @@ CPF = re.compile(r"[0-9]{11}")
 CNPJ = re.compile(r"[0-9A-Z]{12}[0-9]{2}")  # desde 2026, as doze primeiras posições também aceitam letras
 
 
+def comparavel(valor):
+    """Só as letras e os números, para saber se dois textos são o mesmo documento."""
+    return re.sub(r"[^0-9A-Z]", "", (valor or "").upper())
+
+
 def _limpo(valor):
     return re.sub(r"[\s./-]", "", valor or "").upper()
 

@@ -77,11 +77,13 @@ class RecuperarSenhaTest(BaseReembolso):
             telas.add(re.sub(r"csrfmiddlewaretoken.*?>", "", corpo))
         self.assertEqual(len(telas), 1)
 
-    def test_falha_no_email_avisa_sem_quebrar(self):
+    def test_correio_parado_responde_o_mesmo_a_todos(self):
+        sem_campo = lambda r: re.sub(r"csrfmiddlewaretoken.*?>", "", r.content.decode())  # noqa: E731
+        normal = sem_campo(self.client.post(self.url, {"email": "ninguem@example.test"}))
         with mock.patch("intra.views.acesso.send_mail", side_effect=OSError("fora do ar")):
-            resposta = self.client.post(self.url, {"email": self.dono.email})
-        self.assertEqual(resposta.status_code, 200)
-        self.assertFalse(resposta.context["enviado"])
+            for email in (self.dono.email, "outra@example.test"):
+                self.assertEqual(sem_campo(self.client.post(self.url, {"email": email})), normal)
+        self.assertNotIn("Enviamos", normal)
 
     @override_settings(ALLOWED_HOSTS=["reembolsos.example.test"])
     def test_link_nao_usa_endereco_desconhecido(self):

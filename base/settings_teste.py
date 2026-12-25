@@ -41,6 +41,7 @@ MEDIA_ROOT = _pasta_arquivos.name
 TEM_DADOS_CHAVE = True
 DADOS_CHAVES_SECRETAS = ["texto fixo dos testes, sem valor fora daqui"]
 DEMO = False
+TAREFAS_NA_HORA = True
 PERSONALIZACAO_ATIVA = False
 ASSINATURA_PROVEDOR = "interno"
 DOCUSIGN_INTEGRATION_KEY = ""

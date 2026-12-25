@@ -1,18 +1,21 @@
 """Entrar, criar conta, gravar o cadastro e o que o painel permite."""
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from django.contrib.admin.sites import site
 from django.contrib.auth.tokens import default_token_generator
+from django.contrib.auth.hashers import MD5PasswordHasher
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
+from django.http import UnreadablePostError
 from django.test import Client, RequestFactory, SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
 
-from intra import cadastro, documentos, pessoas, privacidade
+from intra import cadastro, documentos, pessoas, privacidade, segundo_plano, tentativas
 from intra.middleware import SemNuloMiddleware
 from intra.models import (
     GestorAutorizado, HistoricoReembolso, MudancaAcesso, PedidoExclusao, PerfilSolicitante, RegraUsuario, TentativaAcesso,
@@ -116,7 +119,59 @@ class SenhaComEspacoTest(BaseReembolso):
         self.assertFalse(self.client.post("/login/", {"email": self.dono.email, "password": f" {SENHA}"}).status_code == 302)
 
 
+class ContasDaSenhaTest(BaseReembolso):
+    """Quantas senhas são conferidas não pode dizer se o e-mail tem conta."""
+
+    def conferidas(self, email, senha, url="/login/", campo="email"):
+        TentativaAcesso.objects.all().delete()
+        with mock.patch.object(MD5PasswordHasher, "encode", autospec=True, side_effect=MD5PasswordHasher.encode) as conta:
+            self.client.post(url, {campo: email, "password": senha})
+        self.assertNotIn("_auth_user_id", self.client.session)
+        return conta.call_count
+
+    def iguais(self, **tela):
+        User.objects.create_user("sem-senha", "sem-senha@example.test")
+        for senha, esperado in (("errada", 1), ("errada ", 2), ("   ", 2)):
+            if senha.isspace() and tela:
+                continue
+            with self.subTest(senha):
+                quantas = {self.conferidas(e, senha, **tela) for e in (
+                    self.dono.email, self.dono.email.upper(), "ninguem@example.test", "sem-senha@example.test",
+                )}
+                self.assertEqual(len(quantas), 1, quantas)
+                if not tela:
+                    self.assertEqual(quantas, {esperado})
+
+    def test_com_conta_e_sem_conta(self):
+        self.iguais()
+
+    def test_no_painel_tambem(self):
+        self.iguais(url="/admin/login/", campo="username")
+
+    def test_com_o_email_repetido_todos_conferem_o_mesmo(self):
+        User.objects.create_user("copia", self.dono.email.upper(), NOVA)
+        for senha, esperado in (("errada", 2), ("errada ", 4)):
+            for email in (self.dono.email, self.colega.email, "ninguem@example.test"):
+                with self.subTest(email, senha=senha):
+                    self.assertEqual(self.conferidas(email, senha), esperado)
+
+    def test_senha_certa_de_conta_desativada_confere_o_mesmo(self):
+        self.dono.set_password(f"{SENHA} ")
+        self.dono.is_active = False
+        self.dono.save()
+        self.assertEqual(self.conferidas(self.dono.email, f"{SENHA} "), 2)
+
+
 class LoginTest(BaseReembolso):
+    def test_quem_ja_entrou_nao_sai_do_site(self):
+        self.entrar(self.dono)
+        for fora in ("https://site-falso.example/", "//site-falso.example/"):
+            self.assertEqual(self.client.get("/login/", {"next": fora})["Location"], "/")
+
+    def test_so_o_envio_perdido_diz_que_a_sessao_terminou(self):
+        """Sair duas vezes também manda ao login, e nada se perdeu."""
+        self.assertNotContains(self.client.post("/logout/", follow=True), "Sua sessão terminou")
+
     def test_formulario_leva_a_pagina_pedida(self):
         tela = self.client.get("/login/?next=/meus-reembolsos/%3Fpage%3D2%26q%3Da")
         acao = tela.content.decode().split('<form method="post" action="')[1].split('"')[0]
@@ -179,7 +234,15 @@ class LoginTest(BaseReembolso):
         conteudo = b"%PDF-1.4\x00\x01"
         pedido = RequestFactory().post("/", {"campo": "a\x00b", "anexo": SimpleUploadedFile("a.pdf", conteudo)})
         SemNuloMiddleware(lambda request: None)(pedido)
+        with self.assertRaises(AttributeError):  # o que chegou continua sem poder ser mudado por engano
+            pedido.POST["campo"] = "x"
         self.assertEqual((pedido.POST["campo"], pedido.FILES["anexo"].read()), ("ab", conteudo))
+
+
+    def test_envio_interrompido_e_recusado_sem_erro(self):
+        cliente = Client(enforce_csrf_checks=True)
+        with mock.patch("django.core.handlers.wsgi.WSGIRequest._load_post_and_files", side_effect=UnreadablePostError):
+            self.assertEqual(cliente.post("/login/", {"email": "a@example.test"}).status_code, 403)
 
 
 class PrimeiroAcessoTest(BaseReembolso):
@@ -195,7 +258,7 @@ class PrimeiroAcessoTest(BaseReembolso):
         self.assertEqual(len(mail.outbox), 3)
         with self.assertLogs("intra.views.acesso", "ERROR"):
             resposta = self.pedir("nova3@example.test")
-        self.assertTrue(resposta.context["enviado"])
+        self.assertTrue(resposta.context["pedido"])
         self.assertFalse(User.objects.filter(email="nova3@example.test").exists())
         for email in (self.dono.email, "nova0@example.test"):
             self.pedir(email)
@@ -210,10 +273,56 @@ class PrimeiroAcessoTest(BaseReembolso):
         self.pedir("nova4@example.test")
         self.assertEqual(len(mail.outbox), 7)
 
+    @override_settings(CADASTROS_POR_HORA=1)
+    def test_gestor_autorizado_nao_espera_o_teto(self):
+        GestorAutorizado.objects.create(email="gestora@example.test", situacao=GestorAutorizado.AUTORIZADO)
+        GestorAutorizado.objects.create(email="pendente@example.test")
+        self.pedir("nova@example.test")
+        for email in ("pendente@example.test", "Gestora@example.test"):
+            self.pedir(email)
+        self.assertEqual([m.to for m in mail.outbox], [["nova@example.test"], ["gestora@example.test"]])
+
+    def test_a_resposta_sai_antes_de_procurar_a_conta(self):
+        """Nada do que depende da conta pode mudar a demora."""
+        respostas = set()
+        with mock.patch.object(segundo_plano, "depois") as fila:
+            for email in (self.dono.email, "nova@example.test"):
+                with self.subTest(email):
+                    respostas.add(self.pedir(email).content.split(b"<main")[-1])
+                    self.assertEqual(fila.call_args.args[2], email)
+        self.assertEqual((len(respostas), mail.outbox), (1, []))
+        self.assertFalse(User.objects.filter(email="nova@example.test").exists())
+
+    @override_settings(CADASTROS_POR_HORA=1)
+    def test_so_o_financeiro_ve_que_o_teto_encheu(self):
+        aviso = "Contas novas no limite"
+        ver = lambda quem, url="/": self.entrar(quem).get(url)  # noqa: E731
+        self.pedir("nova@example.test")
+        self.assertNotContains(ver(self.financeiro), aviso)
+        self.client.logout()
+        for n in range(2):
+            self.pedir(f"barrada{n}@example.test")
+        self.assertEqual(TentativaAcesso.objects.filter(tipo=tentativas.TETO).count(), 1)
+        for url in ("/", "/gestao-cadastros/"):
+            self.assertContains(ver(self.financeiro, url), aviso)
+        for quem in (self.dono, self.chefe):
+            self.assertNotContains(ver(quem), aviso)
+        TentativaAcesso.objects.filter(tipo=tentativas.TETO).update(criada_em=timezone.now() - timezone.timedelta(hours=25))
+        self.assertNotContains(ver(self.financeiro), aviso)
+
+    def test_entre_contas_iguais_vale_a_ativa_e_depois_a_mais_antiga(self):
+        User.objects.filter(pk=self.dono.pk).update(is_active=False)
+        ativa = User.objects.create_user("copia", self.dono.email, SENHA)
+        User.objects.create_user("copia2", self.dono.email, SENHA)
+        self.pedir(self.dono.email)
+        self.assertIn(urlsafe_base64_encode(str(ativa.pk).encode()), mail.outbox[0].body)
+        self.client.post("/login/", {"email": self.dono.email, "password": SENHA})
+        self.assertEqual(self.client.session["_auth_user_id"], str(ativa.pk))
+
     def test_falha_do_correio_nao_gasta_as_tentativas(self):
         with mock.patch("intra.views.acesso.send_mail", side_effect=OSError("fora")), self.assertLogs("intra.views.acesso"):
             for _ in range(7):
-                self.assertFalse(self.pedir(self.dono.email).context["enviado"])
+                self.pedir(self.dono.email)
         self.pedir(self.dono.email)
         self.assertEqual(len(mail.outbox), 1)
         for _ in range(6):
@@ -223,7 +332,7 @@ class PrimeiroAcessoTest(BaseReembolso):
     def test_email_igual_ao_nome_de_usuario_de_outra_conta(self):
         User.objects.create_user("Raiz@example.test", "", SENHA)
         with self.assertLogs("intra.views.acesso", "WARNING"):
-            self.assertTrue(self.pedir("raiz@example.test").context["enviado"])
+            self.assertTrue(self.pedir("raiz@example.test").context["pedido"])
         self.assertEqual((mail.outbox, User.objects.filter(email="raiz@example.test").count()), ([], 0))
 
     def test_email_maior_que_a_coluna(self):
@@ -257,6 +366,48 @@ class PagamentoDoCadastroTest(BaseReembolso):
         self.mandar(self.financeiro)
         self.mandar(self.dono, cpf_pix="000.000.000-00")
         self.assertEqual((MudancaAcesso.objects.count(), mail.outbox), (1, []))
+
+    def test_documento_antigo_invalido_nao_impede_de_corrigir_o_resto(self):
+        """O cadastro do teste tem o CPF "000", de antes da conferência."""
+        self.mandar(self.dono, cpf_pix="0-0-0")
+        perfil = self.dono.perfil_solicitante
+        perfil.refresh_from_db()
+        self.assertEqual(perfil.chave_pix, "nova-chave")
+        self.assertContains(self.mandar(self.dono, cpf_pix="111", chave_pix="z"), documentos.ERRO)
+        PerfilSolicitante.objects.filter(pk=perfil.pk).update(tipo_pessoa="PJ", cnpj="12", nome_solicitante="Velha")
+        self.entrar(self.financeiro)
+        url = reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
+        acesso = {**ACESSO, "tipo_pessoa": "PJ", "email": "novo@example.test"}
+        self.assertContains(self.client.post(url, {**acesso, "cnpj": "13"}), "CNPJ inválido.")
+        self.client.post(url, {**acesso, "cnpj": "12"})
+        self.dono.refresh_from_db()
+        self.assertEqual(self.dono.email, "novo@example.test")
+        # No primeiro cadastro, o documento é sempre conferido.
+        self.assertContains(self.entrar(self.dono).post("/completar-cadastro/", {**COMPLETAR, "cpf_pix": "000"}), documentos.ERRO)
+
+    def test_quem_perdeu_o_papel_esperando_nao_grava(self):
+        travar = cadastro.travar
+
+        def no_meio(pk):
+            RegraUsuario.objects.filter(user=self.financeiro).delete()
+            return travar(pk)
+
+        with mock.patch.object(cadastro, "travar", no_meio):
+            self.mandar(self.dono)
+        self.dono.perfil_solicitante.refresh_from_db()
+        self.assertEqual(self.dono.perfil_solicitante.chave_pix, "chave")
+
+    def test_senha_atual_com_espaco_confirma_a_troca_do_proprio_email(self):
+        self.financeiro.set_password(f" {SENHA}")
+        self.financeiro.save()
+        self.entrar(self.financeiro).post(reverse("intra:gestao_cadastro_editar", args=[self.financeiro.pk]), {
+            **ACESSO, "email": "fin2@example.test", "senha_atual": f" {SENHA}"})
+        self.financeiro.refresh_from_db()
+        self.assertEqual(self.financeiro.email, "fin2@example.test")
+        self.entrar(self.financeiro).post("/meu-perfil/", {
+            "trocar_senha": "1", "senha_atual": f" {SENHA}", "nova_senha": NOVA, "confirmar_senha": NOVA})
+        self.financeiro.refresh_from_db()
+        self.assertTrue(self.financeiro.check_password(NOVA))
 
     def test_so_o_financeiro_muda_o_de_outra_pessoa(self):
         for quem in (self.colega, self.chefe):
@@ -413,9 +564,22 @@ class PainelTest(BaseReembolso):
     def test_conta_que_ja_existe(self):
         self.assertContains(self.salvar_conta(self.dono, email=self.colega.email), "Já existe um usuário com este e-mail.")
         self.assertContains(self.salvar_conta(self.dono, email=""), "Informe o e-mail")
+        User.objects.filter(pk=self.colega.pk).update(email="COLEGA@example.test")
+        self.assertContains(self.salvar_conta(self.dono, email="colega@example.test"), "Já existe um usuário")
         self.assertEqual(self.salvar_conta(self.dono, first_name="Novo").status_code, 302)
         # O administrador entra pelo painel, com o nome de usuário.
         self.assertEqual(self.salvar_conta(self.raiz, email="", is_staff="on", is_superuser="on").status_code, 302)
+
+    def test_acesso_se_corta_mesmo_com_o_email_errado(self):
+        User.objects.filter(pk=self.dono.pk).update(email="")
+        User.objects.filter(pk=self.colega.pk).update(email="CHEFE@example.test", is_staff=True, is_superuser=True)
+        for conta in (self.dono, self.colega):
+            conta.refresh_from_db()
+            self.assertEqual(self.salvar_conta(conta, is_active="").status_code, 302)
+            antes = conta.email
+            conta.refresh_from_db()
+            self.assertEqual((conta.is_active, conta.is_superuser, conta.email), (False, False, antes))
+        self.assertContains(self.salvar_conta(self.dono, email=self.chefe.email.upper()), "Já existe um usuário")
 
     def test_senha_atual_errada_no_painel_tem_limite(self):
         url = reverse("admin:password_change")
@@ -471,6 +635,30 @@ class AoMesmoTempoTest(TransactionTestCase):
             ] * 2)
         self.assertEqual(respostas, [200, 200])
         self.assertEqual((User.objects.filter(email="dupla@example.test").count(), len(mail.outbox)), (1, 2))
+
+    def test_duas_pessoas_do_financeiro_mudam_o_cadastro_uma_da_outra(self):
+        duas = [self.pessoa(nome, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO) for nome in ("fin", "fin2")]
+        porta, salvar = threading.Barrier(2, timeout=10), cadastro.salvar_pagamento
+
+        def as_duas_com_a_conta_travada(*args):
+            porta.wait()
+            return salvar(*args)
+
+        def mudar(quem, pessoa):
+            cliente = Client(raise_request_exception=False)
+            cliente.force_login(quem)
+            return lambda: cliente.post(reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]), PIX)
+
+        with mock.patch.object(cadastro, "salvar_pagamento", as_duas_com_a_conta_travada):
+            respostas = self.juntos(mudar(*duas), mudar(*duas[::-1]))
+        self.assertEqual((respostas, MudancaAcesso.objects.count()), ([302, 302], 2))
+
+    @override_settings(TAREFAS_NA_HORA=False)
+    def test_o_link_sai_em_segundo_plano(self):
+        with mock.patch.object(segundo_plano, "_fila", ThreadPoolExecutor(1)) as fila:
+            self.assertEqual(Client().post("/esqueceu-acesso/", {"email": "nova@example.test"}).status_code, 200)
+            fila.shutdown(wait=True)
+        self.assertEqual([m.to for m in mail.outbox], [["nova@example.test"]])
 
     def test_papel_novo_espera_a_troca_de_senha(self):
         """O financeiro troca a senha da pessoa enquanto o administrador a promove."""

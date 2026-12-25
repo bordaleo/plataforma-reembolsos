@@ -22,10 +22,12 @@ from .models import TentativaAcesso
 SENHA = "senha"
 LINK = "link"
 REPETIDA = "repetida"  # a mesma senha errada em contas diferentes
+TETO = "teto"  # a última vez que o primeiro acesso parou no limite de contas novas
 JANELAS = {
     SENHA: timedelta(minutes=15),
     LINK: timedelta(minutes=15),
     REPETIDA: timedelta(hours=24),
+    TETO: timedelta(hours=24),
 }
 LIMITES = {SENHA: 10, LINK: 5, REPETIDA: 10}
 AVISO = "Muitas tentativas. Espere 15 minutos e tente de novo."
@@ -109,6 +111,18 @@ def _marca(sal, texto):
     ]
 
 
+def anotar_teto():
+    agora = timezone.now()
+    if not TentativaAcesso.objects.filter(tipo=TETO).update(criada_em=agora):
+        TentativaAcesso.objects.create(tipo=TETO, chave=TETO, criada_em=agora)
+
+
+def teto_cheio_em():
+    """Quando o primeiro acesso parou no limite pela última vez, ou None se faz mais de um dia."""
+    ultima = _recentes(TETO).order_by("-criada_em").first()
+    return ultima and ultima.criada_em
+
+
 def desfazer(gravadas):
     TentativaAcesso.objects.filter(pk__in=[t.pk for t in gravadas]).delete()
 
@@ -150,10 +164,15 @@ def limpar(user):
     TentativaAcesso.objects.filter(tipo=SENHA, chave__in=chaves_da_conta(user)).delete()
 
 
-def senha_confere(user, senha):
+def formas_da_senha(senha):
     """A senha nova é guardada sem espaço nas pontas; a criada no painel, ou antiga, pode ter."""
     senha = senha or ""
-    return user.check_password(senha) or (senha != senha.strip() and user.check_password(senha.strip()))
+    return [senha] if senha == senha.strip() else [senha, senha.strip()]
+
+
+def senha_confere(user, senha):
+    # Confere todas as formas, mesmo depois de acertar: o tempo de resposta não pode variar.
+    return any([user.check_password(forma) for forma in formas_da_senha(senha)])
 
 
 def erro_na_senha(user, senha):

@@ -101,7 +101,7 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 
 ### Bloqueio de senhas
 
-* Dez senhas erradas na mesma conta: 15 minutos de espera.
+* Dez senhas erradas na mesma conta, pelo e-mail ou pelo nome de usuário: 15 minutos de espera.
 * A mesma senha errada em dez contas diferentes, em 24 horas: ninguém mais entra com essa senha até completar o prazo. Solicitantes e gestores criam outra pelo link do e-mail. O financeiro pede ao administrador. Se o próprio administrador ficar de fora, troque a senha dele no servidor: `python manage.py changepassword usuario`.
 * Na demonstração vale só o primeiro limite, porque todas as contas têm a mesma senha.
 

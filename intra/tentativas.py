@@ -1,4 +1,8 @@
-"""Limite de tentativas de senha e de pedidos de link, por e-mail, e da mesma senha em muitas contas.
+"""Limite de tentativas de senha e de pedidos de link, por conta, e da mesma senha em muitas contas.
+
+São dois contadores: o do texto digitado e o da conta que ele alcança. O da conta soma o e-mail
+e, no painel, o nome de usuário. O do texto faz a resposta ser a mesma com e sem conta. Quem já
+conhece o e-mail e o nome de usuário de alguém ainda pode descobrir que são da mesma conta.
 
 Fica no banco para valer em todos os processos e depois de reiniciar. O limite não
 considera o endereço IP, porque atrás de um proxy ele pode ser forjado.
@@ -6,8 +10,9 @@ considera o endereço IP, porque atrás de um proxy ele pode ser forjado.
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.signals import user_logged_in, user_login_failed
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.dispatch import receiver
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -32,8 +37,36 @@ AVISO_REPETIDA = (
 TAMANHO_MARCA = 32
 
 
+def _igualar(texto):
+    # Passa por maiúsculas como a busca por e-mail no banco: "ı" vira "i" e "ſ" vira "s".
+    return (texto or "").strip().lower().upper().lower()
+
+
 def _chave(texto):
-    return (texto or "").strip().lower()[:254]
+    return _igualar(texto)[:254]
+
+
+def _chave_da_conta(user):
+    # Em maiúsculas, para nenhum texto digitado virar a chave de uma conta.
+    return f"CONTA:{user.pk}"
+
+
+def chaves_da_conta(user):
+    """Tudo o que fica guardado sobre as tentativas desta pessoa."""
+    return [c for c in (_chave_da_conta(user), _chave(user.email), _chave(user.get_username())) if c]
+
+
+def _alvos(quem, por_nome):
+    """A chave do texto e a de cada conta que ele alcança. `por_nome`: o painel aceita o nome de usuário."""
+    if not isinstance(quem, str):
+        return [_chave_da_conta(quem)] if quem else []
+    if not _chave(quem):
+        return []
+    busca = Q(email__iexact=quem)  # a mesma busca da entrada
+    if por_nome:
+        busca |= Q(username=quem)
+    contas = get_user_model().objects.filter(busca).only("pk")
+    return [_chave(quem), *map(_chave_da_conta, contas)]
 
 
 def _recentes(tipo):
@@ -42,8 +75,14 @@ def _recentes(tipo):
     )
 
 
-def bloqueado(tipo, email):
-    return _recentes(tipo).filter(chave=_chave(email)).count() >= LIMITES[tipo]
+def _algum_cheio(tipo, chaves):
+    contagem = _recentes(tipo).filter(chave__in=chaves).order_by().values("chave").annotate(vezes=Count("pk"))
+    return contagem.filter(vezes__gte=LIMITES[tipo]).exists()
+
+
+def bloqueado(tipo, quem, por_nome=False):
+    """`quem` é a conta ou o que foi digitado para entrar."""
+    return _algum_cheio(tipo, _alvos(quem, por_nome))
 
 
 def _apagar_velhas():
@@ -53,12 +92,13 @@ def _apagar_velhas():
     TentativaAcesso.objects.filter(velhas).delete()
 
 
-def registrar(tipo, email):
+def registrar(tipo, quem, por_nome=False):
     # Quem já está bloqueado não soma, para o bloqueio terminar mesmo sob ataque.
-    if not _chave(email) or bloqueado(tipo, email):
+    chaves = _alvos(quem, por_nome)
+    if not chaves or _algum_cheio(tipo, chaves):
         return
     _apagar_velhas()
-    TentativaAcesso.objects.create(tipo=tipo, chave=_chave(email))
+    TentativaAcesso.objects.bulk_create(TentativaAcesso(tipo=tipo, chave=chave) for chave in chaves)
 
 
 def _marca(sal, texto):
@@ -97,9 +137,7 @@ def _registrar_repetida(par):
 
 
 def limpar(user):
-    TentativaAcesso.objects.filter(
-        tipo=SENHA, chave__in=[_chave(user.email), _chave(user.get_username())]
-    ).delete()
+    TentativaAcesso.objects.filter(tipo=SENHA, chave__in=chaves_da_conta(user)).delete()
 
 
 def erro_na_senha(user, senha):
@@ -107,10 +145,10 @@ def erro_na_senha(user, senha):
 
     A senha bloqueada por repetição vale aqui, para a pessoa conseguir trocá-la.
     """
-    if bloqueado(SENHA, user.email):
+    if bloqueado(SENHA, user):
         return AVISO
     if not user.check_password(senha or ""):
-        registrar(SENHA, user.email)
+        registrar(SENHA, user)
         return "Senha incorreta."
     limpar(user)
     return ""
@@ -118,7 +156,8 @@ def erro_na_senha(user, senha):
 
 @receiver(user_login_failed)
 def _login_errado(sender, credentials, request=None, **kwargs):
-    registrar(SENHA, credentials.get("email") or credentials.get("username"))
+    email = credentials.get("email")
+    registrar(SENHA, email or credentials.get("username"), por_nome=not email)
     # O Django esconde a senha neste aviso; a marca vem de `auth_backend.py`.
     par = getattr(request, "marca_do_par", None)
     if par:

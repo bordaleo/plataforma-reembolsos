@@ -15,7 +15,7 @@ class EntradaAdminForm(AdminAuthenticationForm):
     """Diz quando a recusa é bloqueio, com os mesmos avisos do login."""
 
     def get_invalid_login_error(self):
-        if tentativas.bloqueado(tentativas.SENHA, self.cleaned_data.get("username")):
+        if tentativas.bloqueado(tentativas.SENHA, self.cleaned_data.get("username"), por_nome=True):
             return ValidationError(tentativas.AVISO)
         if tentativas.senha_bloqueada(self.cleaned_data.get("password")):
             return ValidationError(tentativas.AVISO_REPETIDA)

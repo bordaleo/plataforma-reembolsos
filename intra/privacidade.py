@@ -26,7 +26,7 @@ from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font
 
-from . import gestores
+from . import gestores, tentativas
 from .models import (
     AssinaturaReembolso,
     ConsultaDados,
@@ -304,7 +304,7 @@ def excluir(user, por):
         if motivos:
             raise NaoPodeExcluir(" ".join(motivos))
         feito = resumo(user)
-        nome, email, usuario = nome_de(user), gestores.normalizar(user.email), user.username
+        nome, email = nome_de(user), gestores.normalizar(user.email)
         perfil = PerfilSolicitante.objects.filter(user=user).first()
 
         for sol in S.objects.filter(user=user).exclude(PAGO):
@@ -319,7 +319,7 @@ def excluir(user, por):
         )
         if email:
             GestorAutorizado.objects.filter(email=email).delete()
-        TentativaAcesso.objects.filter(chave__in=[c for c in (email, usuario.lower()) if c]).delete()
+        TentativaAcesso.objects.filter(chave__in=tentativas.chaves_da_conta(user)).delete()
         LogEntry.objects.filter(
             content_type=ContentType.objects.get_for_model(User), object_id=str(user.pk)
         ).update(object_repr="Pessoa excluída")

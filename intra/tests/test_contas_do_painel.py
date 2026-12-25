@@ -1,4 +1,5 @@
 """Quem troca senha e e-mail de quem, o registro da troca e o aviso à dona da conta."""
+import re
 import threading
 from datetime import timedelta
 from io import StringIO
@@ -13,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from intra import privacidade
 from intra.models import MudancaAcesso, PerfilSolicitante, RegraUsuario
 
 from .base import SENHA, BaseReembolso
@@ -277,16 +279,45 @@ class ContasDoPainelTest(BaseReembolso):
 
         travar = cadastros._travar_conta
 
-        def no_meio(pk):
+        def sem_papel():
             self.financeiro.regras_usuario.all().delete()
-            return travar(pk)
 
-        with patch.object(cadastros, "_travar_conta", no_meio):
-            self.trocar_senha(self.dono)
-            self.financeiro.regras_usuario.create(role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
-            self.dados_de_acesso(self.dono, email="novo@example.test")
-        self.assertEqual(self.entrada(self.dono), (self.dono.username, self.dono.email, True))
-        self.assertFalse(MudancaAcesso.objects.exists())
+        def desativado():
+            User.objects.filter(pk=self.financeiro.pk).update(is_active=False)
+
+        for sair in (sem_papel, desativado):
+            def no_meio(pk, sair=sair):
+                sair()
+                return travar(pk)
+
+            for trocar in (self.trocar_senha, lambda p: self.dados_de_acesso(p, email="novo@example.test")):
+                with self.subTest(sair.__name__), patch.object(cadastros, "_travar_conta", no_meio):
+                    trocar(self.dono)
+                    self.assertEqual(self.entrada(self.dono), (self.dono.username, self.dono.email, True))
+                    self.assertFalse(MudancaAcesso.objects.exists())
+                User.objects.filter(pk=self.financeiro.pk).update(is_active=True)
+                self.financeiro.regras_usuario.get_or_create(role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+                self.entrar(self.financeiro)
+
+    def test_pessoa_excluida_durante_a_troca_vira_aviso(self):
+        from intra.views import cadastros
+
+        for n, trocar in enumerate((self.trocar_senha, lambda p: self.dados_de_acesso(p, email="novo@example.test"))):
+            with self.subTest(n):
+                pessoa = self.pessoa(f"some{n}")
+                self.solicitacao(user=pessoa, pago=True, concluido=True, status="CONCLUIDO")  # a conta fica, sem os dados
+                conferir, feitas = cadastros.pode_mudar_entrada, []
+
+                def no_meio(quem, conta):
+                    if not feitas:  # noqa: B023
+                        feitas.append(privacidade.excluir(pessoa, self.outra))  # noqa: B023
+                    return conferir(quem, conta)  # noqa: B023
+
+                with patch.object(cadastros, "pode_mudar_entrada", no_meio):
+                    self.assertEqual(trocar(pessoa).status_code, 302)
+                conta = User.objects.get(pk=pessoa.pk)
+                self.assertEqual((conta.email, conta.has_usable_password()), ("", False))
+                self.assertFalse(MudancaAcesso.objects.filter(pessoa=pessoa).exists())
 
     def test_mesmo_email_para_duas_contas_ao_mesmo_tempo(self):
         with patch("intra.views.cadastros._editar_acesso", side_effect=IntegrityError):
@@ -296,12 +327,21 @@ class ContasDoPainelTest(BaseReembolso):
         self.assertContains(resposta, "Já existe um usuário com este e-mail.")
 
     def test_senha_pelo_link_nao_reativa_a_conta(self):
-        from intra.views.acesso import DefinirSenhaForm
+        from intra.views.acesso import RedefinirSenhaConfirmView
 
-        form = DefinirSenhaForm(User.objects.get(pk=self.dono.pk), {"new_password1": NOVA, "new_password2": NOVA})
-        self.assertTrue(form.is_valid())
-        User.objects.filter(pk=self.dono.pk).update(is_active=False)
-        form.save()
+        self.client.logout()
+        self.client.post(reverse("intra:esqueceu_acesso"), {"email": self.dono.email})
+        link = re.search(r"https?://[^/]+(/\S+)", mail.outbox[0].body)[1]
+        formulario = self.client.get(link, follow=True).request["PATH_INFO"]
+        ler = RedefinirSenhaConfirmView.get_user
+
+        def desativada_em_seguida(tela, uid):
+            pessoa = ler(tela, uid)
+            User.objects.filter(pk=self.dono.pk).update(is_active=False)
+            return pessoa
+
+        with patch.object(RedefinirSenhaConfirmView, "get_user", desativada_em_seguida):
+            self.client.post(formulario, {"new_password1": NOVA, "new_password2": NOVA})
         conta = User.objects.get(pk=self.dono.pk)
         self.assertEqual((conta.is_active, conta.check_password(NOVA)), (False, True))
 
@@ -348,6 +388,38 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
             )
         linha.join(20)
         self.assertEqual(respostas, [302])
+
+    def test_dois_administradores_salvam_a_conta_um_do_outro(self):
+        from intra.admin import UserAdminComRegras
+
+        outra = User.objects.create_superuser("raiz2", "raiz2@example.test", SENHA)
+        ler, juntos, respostas = UserAdminComRegras.get_object, threading.Barrier(2, timeout=10), []
+
+        def as_duas_travadas(*args, **kwargs):
+            conta = ler(*args, **kwargs)
+            juntos.wait()
+            return conta
+
+        def salvar(quem, conta):
+            try:
+                cliente = Client(raise_request_exception=False)
+                cliente.force_login(quem)
+                respostas.append(cliente.post(reverse("admin:auth_user_change", args=[conta.pk]), {
+                    "username": conta.username, "email": conta.email, "first_name": "Salva", "is_active": "on",
+                    "is_staff": "on", "is_superuser": "on", "date_joined_0": "2026-01-01", "date_joined_1": "10:00:00",
+                    "regras_usuario-TOTAL_FORMS": "0", "regras_usuario-INITIAL_FORMS": "0",
+                }).status_code)
+            finally:
+                connections.close_all()
+
+        with patch.object(UserAdminComRegras, "get_object", as_duas_travadas):
+            linhas = [threading.Thread(target=salvar, args=par) for par in ((self.raiz, outra), (outra, self.raiz))]
+            for linha in linhas:
+                linha.start()
+            for linha in linhas:
+                linha.join(20)
+        self.assertEqual(respostas, [302, 302])
+        self.assertEqual(User.objects.filter(first_name="Salva").count(), 2)
 
     def test_salvar_no_painel_mantem_a_senha_nova(self):
         self.durante_a_troca(reverse("admin:auth_user_change", args=[self.dono.pk]), {

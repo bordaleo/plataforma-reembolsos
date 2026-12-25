@@ -10,7 +10,7 @@
 <section class="card">
     <div class="card-header"><h2>Dados de acesso</h2><button type="button" id="btn-editar-acesso" class="btn btn-small">Editar</button></div>
     <div id="view-mode-acesso" class="view-mode">{% include "intra/_ver_pessoa.html" with usuario=usuario %}</div>
-    <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="edit-mode-acesso" class="edit-mode" data-no-loading>
+    <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="edit-mode-acesso" class="edit-mode">
         {% csrf_token %}
         <input type="hidden" name="editar_acesso" value="1">
         <div class="form-group"><label for="id_email">{{ acesso_form.email.label }} <span class="required">*</span></label>{{ acesso_form.email }}{{ acesso_form.email.errors }}{% if not muda_entrada %}<p class="form-help">Conta de administrador ou do financeiro: o e-mail só muda no painel de administração.</p>{% endif %}</div>

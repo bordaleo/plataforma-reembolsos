@@ -249,6 +249,9 @@ class ContasDoPainelTest(BaseReembolso):
         PerfilSolicitante.objects.filter(user=self.financeiro).update(nome_solicitante="Suporte\n\nClique aqui")
         self.trocar_senha(self.dono)
         self.assertIn(f"Suporte Clique aqui ({self.financeiro.email}), do financeiro", mail.outbox[0].body)
+        User.objects.filter(pk=self.financeiro.pk).update(email="")
+        self.trocar_senha(self.chefe)
+        self.assertIn(f"({self.financeiro.username}), do financeiro", mail.outbox[1].body)
 
     @override_settings(DEMO=True)
     def test_demonstracao_nao_diz_que_avisou(self):

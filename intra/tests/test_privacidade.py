@@ -80,6 +80,13 @@ class CopiaTest(ComPedidos):
         celula = livro["Despesas"]["E2"]
         self.assertEqual((celula.value, celula.data_type), ("=1+1", "s"))
 
+    def test_caractere_que_o_excel_nao_aceita_nao_impede_a_copia(self):
+        S.objects.filter(pk=self.pago.pk).update(centro_custo="Rio\x01 Sul", pix_chave="a\x1fb")
+        with zipfile.ZipFile(privacidade.copia(self.dono)) as pacote:
+            aba = load_workbook(BytesIO(pacote.read("meus-dados.xlsx")))["Pedidos"]
+        textos = {c.value for linha in aba for c in linha}
+        self.assertLessEqual({"Rio Sul", "ab"}, textos)
+
     def test_comprovante_perdido_nao_impede_a_copia(self):
         os.remove(self.pago.itens.get().anexo.path)
         with self.assertLogs("intra.privacidade", "ERROR"):

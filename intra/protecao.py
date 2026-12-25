@@ -72,6 +72,9 @@ class CampoProtegido(models.CharField):
 
     def get_prep_value(self, value):
         value = super().get_prep_value(value)
+        if value and "\x00" in value:
+            # Cifrado passaria pelo PostgreSQL, que depois não aceitaria o texto aberto na volta da migração.
+            raise ValueError(f"{self.name}: caractere nulo não é aceito.")
         return cifrar(value) if value else value
 
     def from_db_value(self, value, expression, connection):
@@ -103,7 +106,10 @@ def regravar(modelo, campos, mudar, banco="default"):
             novos = {}
             for campo in campos:
                 texto = linha[f"{campo}_gravado"]
-                novo = mudar(texto) if texto else texto
+                try:
+                    novo = mudar(texto) if texto else texto
+                except ChaveErrada as erro:
+                    raise ChaveErrada(f"{modelo.__name__} nº {linha['pk']}, campo {campo}: {erro}") from None
                 if novo != texto:
                     novos[campo] = Value(novo, output_field=models.TextField())
             if novos:

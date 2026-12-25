@@ -1,7 +1,7 @@
 """Cifra de novo CPF, PIX, agência e conta com a primeira chave de DADOS_CHAVE."""
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 
 from intra import protecao
 
@@ -23,6 +23,11 @@ class Command(BaseCommand):
                 ]
         except protecao.ChaveErrada as erro:
             raise CommandError(f"{erro} Nada foi mudado.") from erro
+        except DatabaseError as erro:
+            raise CommandError(f"O banco recusou a troca ({erro}). Nada foi mudado. Tente de novo.") from erro
         for nome, total in totais:
             self.stdout.write(f"{nome}: {total}")
-        self.stdout.write("Pronto. A chave antiga já pode sair de DADOS_CHAVE.")
+        self.stdout.write(
+            "Pronto. Agora só a PRIMEIRA chave de DADOS_CHAVE abre estes dados: não tire nem perca essa. "
+            "As outras da lista já podem sair."
+        )

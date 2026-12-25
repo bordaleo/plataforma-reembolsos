@@ -26,7 +26,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "django-insecure-local-development-key")
+SECRET_KEY_DE_TESTE = "django-insecure-local-development-key"  # está no código: não protege nada
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", SECRET_KEY_DE_TESTE)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 # Sem a variável, vale como publicado: um servidor mal configurado não sobe com chaves conhecidas.
@@ -48,19 +49,21 @@ DEMO = os.environ.get("DEMO", "").lower() == "true"
 DADOS_CHAVES_SECRETAS = [c.strip() for c in os.environ.get("DADOS_CHAVE", "").split(",") if c.strip()]
 if any(len(c) < 32 for c in DADOS_CHAVES_SECRETAS):
     raise ImproperlyConfigured("Cada chave de DADOS_CHAVE precisa ter pelo menos 32 caracteres.")
-if not DADOS_CHAVES_SECRETAS:
+if not DADOS_CHAVES_SECRETAS or DADOS_CHAVES_SECRETAS[0] == SECRET_KEY_DE_TESTE:
     # A chave padrão está no código. Só serve para dados de teste, num banco desta máquina.
+    # "host" depois do "?" (host ou hostaddr) vale mais que o endereço: pode ser outra máquina.
+    endereco = urlsplit(DATABASE_URL)
     banco_local = not DATABASE_URL or DATABASE_URL.startswith("sqlite") or (
-        urlsplit(DATABASE_URL).hostname in ("localhost", "127.0.0.1", "::1")
+        endereco.hostname in ("localhost", "127.0.0.1", "::1") and "host" not in endereco.query.lower()
     )
     if not ((DEBUG or DEMO) and banco_local):
         raise ImproperlyConfigured(
             "Defina DADOS_CHAVE para publicar. Para gerar: "
             'python -c "import secrets; print(secrets.token_urlsafe(48))". '
             "Guarde uma cópia fora do servidor: sem ela, CPF, PIX e contas não voltam. Se este "
-            "banco já foi usado sem ela, ponha também DJANGO_SECRET_KEY no fim da lista."
+            "banco já foi usado sem ela, ponha no fim da lista o valor que SECRET_KEY tinha."
         )
-    DADOS_CHAVES_SECRETAS = [SECRET_KEY]
+    DADOS_CHAVES_SECRETAS = DADOS_CHAVES_SECRETAS or [SECRET_KEY]
 
 # Quem responde por dados pessoais (e-mail ou telefone) e por quantos anos os pedidos pagos
 # ficam guardados. O prazo é decisão da empresa; depois dele, `limpar_dados` pode apagar.

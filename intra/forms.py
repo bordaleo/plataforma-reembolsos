@@ -27,7 +27,9 @@ def _validar_documento_por_tipo(valor, tipo_pessoa):
 
 
 def _validar_carteira_digital(chave):
-    """A chave vai para `conta_numero`, que é cifrado: o banco não confere o tamanho."""
+    """A chave vai para `conta_numero`, que é cifrado: o banco não confere o texto."""
+    if "\x00" in chave:
+        raise forms.ValidationError("Chave da carteira digital: há um caractere inválido. Digite de novo.")
     maximo = PerfilSolicitante._meta.get_field("conta_numero").max_length
     if len(chave) > maximo:
         raise forms.ValidationError(f"Chave da carteira digital: use até {maximo} caracteres.")

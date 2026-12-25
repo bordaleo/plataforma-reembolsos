@@ -17,10 +17,7 @@ class Command(BaseCommand):
         if confirmar:
             pedidos, arquivos, contas, consultas = privacidade.limpar_vencidos()
         else:
-            pedidos = privacidade.pedidos_vencidos().count()
-            arquivos = len(privacidade.arquivos_sem_dono())
-            contas = len(privacidade.contas_sem_registro())
-            consultas = privacidade.consultas_vencidas().count()
+            pedidos, arquivos, contas, consultas = privacidade.contar_vencidos()
         self.stdout.write(
             f"{'Apagados' if confirmar else 'Seriam apagados'}: {pedidos} pedido(s) concluído(s) há "
             f"mais de {settings.PRAZO_GUARDA_ANOS} anos, {arquivos} arquivo(s) sem dono, "

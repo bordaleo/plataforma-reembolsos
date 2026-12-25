@@ -5,7 +5,8 @@ O que se apaga e o que fica:
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
 - Pedidos pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
   empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
-- Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando.
+- Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando, ou
+  antes, junto com a conta, quando não resta pedido ligado à pessoa excluída.
 """
 import logging
 import os
@@ -22,6 +23,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
 
 from . import gestores
@@ -78,7 +80,7 @@ def _aba(livro, titulo, cabecalho, linhas):
         celula.font = Font(bold=True)
     for numero, linha in enumerate(linhas, 2):
         for coluna, valor in enumerate(linha, 1):
-            celula = aba.cell(numero, coluna, _texto(valor)[:32000])
+            celula = aba.cell(numero, coluna, ILLEGAL_CHARACTERS_RE.sub("", _texto(valor))[:32000])
             celula.data_type = "s"  # "=..." digitado por alguém é texto, não fórmula
     for coluna in aba.columns:
         maior = max(len(str(c.value or "")) for c in coluna)
@@ -268,8 +270,8 @@ def _participou(user):
     )
 
 
-def _tem_registro(user):
-    return S.objects.filter(Q(user=user) | _participou(user)).exists()
+def _tem_registro(user, fora=()):
+    return S.objects.filter(Q(user=user) | _participou(user)).exclude(pk__in=fora).exists()
 
 
 def _completar_pagamento(sol, perfil):
@@ -378,10 +380,22 @@ def arquivos_sem_dono():
     return achados
 
 
-def contas_sem_registro():
-    """Pessoas excluídas cujos pedidos já venceram: o nome não precisa mais ficar."""
+def contas_sem_registro(fora=()):
+    """Pessoas excluídas cujos pedidos já venceram: o nome não precisa mais ficar.
+
+    `fora`: pedidos que ainda existem, mas serão apagados na mesma limpeza.
+    """
     fechadas = User.objects.filter(is_active=False, username__startswith=SEM_CONTA)
-    return [u for u in fechadas if not _tem_registro(u)]
+    return [u for u in fechadas if not _tem_registro(u, fora)]
+
+
+def contar_vencidos():
+    """O que `limpar_vencidos` apagaria agora, na mesma ordem."""
+    pedidos = set(pedidos_vencidos().values_list("pk", flat=True))
+    contas = contas_sem_registro(pedidos)
+    # O registro de consultas sai junto com a conta, mesmo dentro do prazo.
+    consultas = ConsultaDados.objects.filter(Q(criado_em__lt=_limite()) | Q(pessoa__in=contas)).count()
+    return len(pedidos), len(arquivos_sem_dono()), len(contas), consultas
 
 
 def limpar_vencidos():
@@ -396,5 +410,6 @@ def limpar_vencidos():
     _apagar_arquivos(arquivos)
     contas = contas_sem_registro()
     for conta in contas:
-        conta.delete()
+        _, por_tipo = conta.delete()
+        consultas += por_tipo.get(ConsultaDados._meta.label, 0)
     return pedidos, len(arquivos), len(contas), consultas

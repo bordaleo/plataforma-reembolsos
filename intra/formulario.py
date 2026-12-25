@@ -191,14 +191,16 @@ def _capturar_dados_pagamento_post(request):
     }
 
 
-def _dados_longos_demais(dados_pagamento):
-    """Campos que passam do tamanho do modelo. O banco não confere os cifrados."""
-    campos = {campo: SolicitacaoReembolso._meta.get_field(campo) for campo in dados_pagamento}
-    return {
-        nome: f"{campo.verbose_name}: use até {campo.max_length} caracteres."
-        for nome, campo in campos.items()
-        if campo.max_length and len(dados_pagamento[nome]) > campo.max_length
-    }
+def _dados_recusados(dados_pagamento):
+    """Campos longos demais ou com caractere nulo. O banco não confere os cifrados."""
+    recusados = {}
+    for nome, texto in dados_pagamento.items():
+        campo = SolicitacaoReembolso._meta.get_field(nome)
+        if "\x00" in texto:
+            recusados[nome] = f"{campo.verbose_name}: há um caractere inválido. Digite de novo."
+        elif campo.max_length and len(texto) > campo.max_length:
+            recusados[nome] = f"{campo.verbose_name}: use até {campo.max_length} caracteres."
+    return recusados
 
 
 def _aplicar_dados_pagamento_solicitacao(sol, dados_pagamento):
@@ -256,7 +258,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
     if not itens:
         erros.append("Informe ao menos um item de despesa.")
     erros += _erros_dos_valores(itens)
-    erros += _dados_longos_demais(dados_pagamento).values()
+    erros += _dados_recusados(dados_pagamento).values()
 
     gestor = dados_pagamento["nome_gestor"]
     if gestor:

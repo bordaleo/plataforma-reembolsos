@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import FieldError, ValidationError
 from django.core.management import CommandError, call_command
-from django.db import connection
+from django.db import OperationalError, connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.urls import reverse
@@ -64,6 +64,14 @@ class CampoTest(BaseReembolso):
         perfil.cpf_pix = "1" * 19
         with self.assertRaises(ValidationError):
             perfil.clean_fields()
+
+    def test_nenhum_caminho_guarda_caractere_nulo(self):
+        sol = self.solicitacao()
+        sol.transf_cpf = "1\x002"
+        for gravar in (sol.save, lambda: S.objects.filter(pk=sol.pk).update(pix_cpf="1\x002"),
+                       lambda: S.objects.bulk_update([sol], ["transf_cpf"])):
+            with self.assertRaisesMessage(ValueError, "caractere nulo"):
+                gravar()
 
     def test_busca_pelo_campo_da_erro(self):
         self.assertEqual(S.objects.filter(pix_chave__isnull=True).count(), 0)
@@ -122,10 +130,33 @@ class TrocarChaveTest(BaseReembolso):
             for campo in protecao.CAMPOS["PerfilSolicitante"]:
                 PerfilSolicitante.objects.update(**{campo: "x"})
         antes = gravado(PerfilSolicitante, "cpf_pix", self.dono.perfil_solicitante.pk)
-        with self.assertRaisesMessage(CommandError, "Nada foi mudado"):
+        with self.assertRaisesMessage(CommandError, "Nada foi mudado") as erro:
             self.trocar(NOVA)
+        self.assertIn(f"SolicitacaoReembolso nº {sol.pk}, campo pix_chave", str(erro.exception))
         self.assertEqual(gravado(PerfilSolicitante, "cpf_pix", self.dono.perfil_solicitante.pk), antes)
         self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "PIX-SECRETA")
+
+
+    def test_lista_invertida_diz_qual_chave_nao_pode_sair(self):
+        self.solicitacao()
+        saida = self.trocar(ANTIGA, NOVA)  # a nova deveria vir na frente
+        self.assertNotIn("antiga", saida)
+        self.assertIn("só a PRIMEIRA chave de DADOS_CHAVE abre estes dados: não tire", saida)
+
+    def test_banco_ocupado_diz_que_nada_mudou(self):
+        with patch.object(protecao, "regravar", side_effect=OperationalError("database is locked")):
+            with self.assertRaisesMessage(CommandError, "(database is locked). Nada foi mudado."):
+                self.trocar(NOVA, ANTIGA)
+
+    def test_cifra_o_que_a_versao_anterior_gravou_aberto(self):
+        """Ela ainda atende enquanto a migração roda."""
+        sol = self.solicitacao()
+        with connection.cursor() as cursor:
+            cursor.execute(f"UPDATE {S._meta.db_table} SET pix_chave = 'aberta' WHERE id = %s", [sol.pk])
+        self.trocar(ANTIGA)
+        self.assertTrue(gravado(S, "pix_chave", sol.pk).startswith("c1:"))
+        sol.refresh_from_db()
+        self.assertEqual(sol.pix_chave, "aberta")
 
 
 class MigracaoTest(TransactionTestCase):
@@ -233,6 +264,15 @@ class ChaveNoAmbienteTest(SimpleTestCase):
         self.assertEqual(self.ler(**real, DADOS_CHAVE=f"{'a' * 40}, {'b' * 40}").stdout.strip(), "2")
         self.assertEqual(self.ler(**real, DEMO="True").stdout.strip(), "1")
 
+    def test_producao_recusa_a_chave_que_esta_no_codigo(self):
+        real = {"DJANGO_SECRET_KEY": "x" * 40}
+        publica = settings.SECRET_KEY_DE_TESTE
+        self.assertIn("Defina DADOS_CHAVE", self.ler(**real, DADOS_CHAVE=publica).stderr)
+        # No fim da lista ela só abre o que foi gravado antes, para a troca. No computador, vale a lista toda.
+        self.assertEqual(self.ler(**real, DADOS_CHAVE=f"{'a' * 40},{publica}").stdout.strip(), "2")
+        local = {"DJANGO_DEBUG": "True", "DADOS_CHAVE": f"{publica},{'a' * 40}"}
+        self.assertEqual(self.ler(**local).stdout.strip(), "2")
+
     def test_chave_padrao_so_vale_num_banco_desta_maquina(self):
         longe, perto = "postgres://u@banco.example/r", "postgres://u@127.0.0.1/r"
         recusa = (
@@ -242,6 +282,7 @@ class ChaveNoAmbienteTest(SimpleTestCase):
             {"DJANGO_DEBUG": "True", "DATABASE_URL": longe},
             {"DJANGO_SECRET_KEY": "x" * 40, "DEMO": "True", "DATABASE_URL": longe},
             {"DJANGO_DEBUG": "True", "DATABASE_URL": "postgres:///r?host=/nuvem/banco"},
+            {"DJANGO_DEBUG": "True", "DATABASE_URL": f"{perto}?hostaddr=203.0.113.9"},
         )
         for ambiente in recusa:
             with self.subTest(ambiente):
@@ -265,6 +306,8 @@ class TamanhoNoCadastroTest(BaseReembolso):
         self.entrar(self.financeiro)
         r = self.client.post(url, {**dados, "carteira_digital": "x" * 31})
         self.assertContains(r, "Chave da carteira digital: use até 30 caracteres.")
+        r = self.client.post(url, {**dados, "carteira_digital": "a\x00b"})
+        self.assertContains(r, "Chave da carteira digital: há um caractere inválido.")
         r = self.client.post(url, {**dados, "carteira_digital": "x" * 30})
         self.assertEqual(r.status_code, 302, r.context and r.context["form"].errors)
         self.assertEqual(PerfilSolicitante.objects.get(user=self.dono).conta_numero, "x" * 30)
@@ -409,6 +452,38 @@ class RegistroTest(BaseReembolso):
         consultas.registrar(self.chefe, self.dono, C.PDF, self.sol.pk)
         privacidade.excluir(self.dono, self.financeiro)
         self.assertEqual(self.registros(), [(self.chefe.pk, self.dono.pk, C.PDF, self.sol.pk)])
+
+    def test_aviso_diz_a_verdade_sobre_quem_so_aprovou_pedido_de_colega(self):
+        """A gestora excluída não tem pedidos, mas aprovou um: a conta e o registro ficam."""
+        S.objects.filter(pk=self.sol.pk).update(
+            pago=True, concluido=True, concluido_em=timezone.now(), aprovado_por_gestor=self.chefe
+        )
+        consultas.registrar(self.financeiro, self.chefe, C.CADASTRO)
+        privacidade.excluir(self.chefe, self.financeiro)
+        self.assertEqual(self.registros(), [(self.financeiro.pk, self.chefe.pk, C.CADASTRO, None)])
+        aviso = self.client.get("/privacidade/").content.decode()
+        self.assertNotIn("Se a conta não tiver pedidos pagos", aviso)
+        self.assertIn("nem pedido de colega em que ela tenha participado", aviso)
+
+    def test_limpeza_conta_o_registro_que_sai_com_a_conta(self):
+        """Pedido vencido, registro de hoje: a conta excluída perde o último pedido e leva o registro."""
+        S.objects.filter(pk=self.sol.pk).update(
+            pago=True, concluido=True, concluido_em=timezone.now() - timedelta(days=2200)
+        )
+        consultas.registrar(self.chefe, self.dono, C.PDF, self.sol.pk)
+        consultas.registrar(self.financeiro, self.dono, C.CADASTRO)
+        consultas.registrar(self.financeiro, self.colega, C.CADASTRO)  # continua
+        C.objects.filter(quem=self.chefe).update(criado_em=timezone.now() - timedelta(days=2200))
+        privacidade.excluir(self.dono, self.financeiro)
+        frases = []
+        for opcoes in ([], ["--confirmar"]):
+            saida = StringIO()
+            call_command("limpar_dados", *opcoes, stdout=saida)
+            frases.append(saida.getvalue().splitlines()[0].split(": ", 1)[1])
+        self.assertEqual(frases[0], frases[1])
+        self.assertIn("1 pedido(s)", frases[0])
+        self.assertIn("1 nome(s) sem uso, 2 registro(s) de consulta", frases[0])
+        self.assertEqual([r[1] for r in self.registros()], [self.colega.pk])
 
     def test_painel_apaga_a_pessoa_mas_nunca_so_o_registro(self):
         self.entrar(User.objects.create_superuser("raiz", "raiz@example.test", SENHA))

@@ -162,8 +162,8 @@ pip install -r requirements.txt
 
 No seu computador, basta `DJANGO_DEBUG=True` no terminal. Sem ela, o sistema se comporta como publicado e exige as chaves. As outras variáveis estão no `.env.example`; o arquivo `.env` não é lido sozinho.
 
-```bash
-set DJANGO_DEBUG=True
+```powershell
+$env:DJANGO_DEBUG="True"   # PowerShell. No cmd: set DJANGO_DEBUG=True. No Linux e no Mac: export DJANGO_DEBUG=True
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py runserver
@@ -196,7 +196,8 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
 1. Faça uma cópia do banco e confira se ela abre. As cópias antigas continuam com os dados em texto aberto.
 2. Crie `DADOS_CHAVE` e guarde uma cópia fora do servidor.
 3. Publique num horário sem uso. A versão anterior não entende o que foi cifrado: mostraria o texto cifrado nas telas e nos PDFs.
-4. Para voltar atrás, rode antes `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave. Só depois publique a versão anterior.
+4. Quando a versão nova estiver no ar, rode `python manage.py trocar_chave`: ele cifra o que a versão anterior tiver gravado durante a troca.
+5. Para voltar atrás, rode antes `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave. Só depois publique a versão anterior.
 
 ### Manual e política em PDF
 

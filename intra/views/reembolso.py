@@ -20,7 +20,7 @@ from ..formulario import (
     _aplicar_dados_pagamento_solicitacao,
     _build_contexto_formulario_reembolso,
     _capturar_dados_pagamento_post,
-    _dados_longos_demais,
+    _dados_recusados,
     _erros_do_pedido,
     _erros_dos_valores,
     _manter_valor_sem_mudanca,
@@ -275,8 +275,8 @@ def _salvar_rascunho(request, sol):
     erros = _erros_dos_valores(itens)
     if valor_total > MAIOR_VALOR:
         valor_total = ZERO  # não cabe no banco; a conta é refeita no envio
-    longos = _dados_longos_demais(dados_pagamento)
-    dados_pagamento.update(dict.fromkeys(longos, ""))
+    recusados = _dados_recusados(dados_pagamento)
+    dados_pagamento.update(dict.fromkeys(recusados, ""))
     anexos = _anexos_atuais(sol) if sol else {}
     sol = sol or SolicitacaoReembolso(user=request.user)
     sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
@@ -284,7 +284,7 @@ def _salvar_rascunho(request, sol):
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
     for erro in erros:
         messages.warning(request, f"{erro} No rascunho ficou zero.")
-    for erro in longos.values():
+    for erro in recusados.values():
         messages.warning(request, f"{erro} No rascunho ficou vazio.")
     messages.success(
         request,

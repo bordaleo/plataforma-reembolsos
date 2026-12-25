@@ -1,4 +1,7 @@
-"""Limite de tentativas de senha e de pedidos de link, por e-mail, e da mesma senha em muitas contas.
+"""Limite de tentativas de senha e de pedidos de link, por conta, e da mesma senha em muitas contas.
+
+O que foi digitado leva à conta, e o contador é dela: e-mail e nome de usuário somam juntos.
+Sem conta, conta o texto. A resposta é a mesma nos dois casos, para não revelar quem existe.
 
 Fica no banco para valer em todos os processos e depois de reiniciar. O limite não
 considera o endereço IP, porque atrás de um proxy ele pode ser forjado.
@@ -6,6 +9,7 @@ considera o endereço IP, porque atrás de um proxy ele pode ser forjado.
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.signals import user_logged_in, user_login_failed
 from django.db.models import Q
 from django.dispatch import receiver
@@ -32,8 +36,33 @@ AVISO_REPETIDA = (
 TAMANHO_MARCA = 32
 
 
+def _igualar(texto):
+    # Passa por maiúsculas como a busca por e-mail no banco: "ı" vira "i" e "ſ" vira "s".
+    return (texto or "").strip().upper().lower()
+
+
 def _chave(texto):
-    return (texto or "").strip().lower()[:254]
+    return _igualar(texto)[:254]
+
+
+def chaves_da_conta(user):
+    """A chave da conta e os textos que já contavam antes de ela existir."""
+    # Em maiúsculas, para nenhum texto digitado virar a chave de uma conta.
+    textos = {_chave(user.email), _chave(user.get_username())} - {""}
+    return [f"CONTA:{user.pk}", *sorted(textos)]
+
+
+def _alvos(quem):
+    """As chaves de cada conta que este texto alcança no login, ou só a do texto."""
+    if not isinstance(quem, str):
+        return [chaves_da_conta(quem)] if quem else []
+    texto = quem.strip()
+    if not texto:
+        return []
+    contas = get_user_model().objects.filter(
+        Q(email__iexact=texto) | Q(email__iexact=_igualar(texto)) | Q(username=texto)
+    ).only("pk", "email", "username")
+    return [chaves_da_conta(conta) for conta in contas] or [[_chave(texto)]]
 
 
 def _recentes(tipo):
@@ -42,8 +71,13 @@ def _recentes(tipo):
     )
 
 
-def bloqueado(tipo, email):
-    return _recentes(tipo).filter(chave=_chave(email)).count() >= LIMITES[tipo]
+def _cheio(tipo, chaves):
+    return _recentes(tipo).filter(chave__in=chaves).count() >= LIMITES[tipo]
+
+
+def bloqueado(tipo, quem):
+    """`quem` é a conta ou o que foi digitado para entrar."""
+    return any(_cheio(tipo, chaves) for chaves in _alvos(quem))
 
 
 def _apagar_velhas():
@@ -53,12 +87,13 @@ def _apagar_velhas():
     TentativaAcesso.objects.filter(velhas).delete()
 
 
-def registrar(tipo, email):
+def registrar(tipo, quem):
     # Quem já está bloqueado não soma, para o bloqueio terminar mesmo sob ataque.
-    if not _chave(email) or bloqueado(tipo, email):
+    alvos = _alvos(quem)
+    if any(_cheio(tipo, chaves) for chaves in alvos):
         return
     _apagar_velhas()
-    TentativaAcesso.objects.create(tipo=tipo, chave=_chave(email))
+    TentativaAcesso.objects.bulk_create(TentativaAcesso(tipo=tipo, chave=chaves[0]) for chaves in alvos)
 
 
 def _marca(sal, texto):
@@ -97,9 +132,7 @@ def _registrar_repetida(par):
 
 
 def limpar(user):
-    TentativaAcesso.objects.filter(
-        tipo=SENHA, chave__in=[_chave(user.email), _chave(user.get_username())]
-    ).delete()
+    TentativaAcesso.objects.filter(tipo=SENHA, chave__in=chaves_da_conta(user)).delete()
 
 
 def erro_na_senha(user, senha):
@@ -107,10 +140,10 @@ def erro_na_senha(user, senha):
 
     A senha bloqueada por repetição vale aqui, para a pessoa conseguir trocá-la.
     """
-    if bloqueado(SENHA, user.email):
+    if bloqueado(SENHA, user):
         return AVISO
     if not user.check_password(senha or ""):
-        registrar(SENHA, user.email)
+        registrar(SENHA, user)
         return "Senha incorreta."
     limpar(user)
     return ""

@@ -112,16 +112,33 @@ def _parse_itens_reembolso_post(request, rascunho=False):
     return itens_dados, sum((item["valor"] for item in itens_dados), ZERO)
 
 
-def _manter_valor_sem_mudanca(itens, sol):
-    """Na edição pelo financeiro, km igual mantém o valor já aprovado, mesmo calculado por outra regra."""
-    guardados = dict(enumerate(sol.itens.all()))
+def _manter_valor_sem_mudanca(request, itens, sol):
+    """Na edição pelo financeiro, item com o mesmo km e o mesmo valor fica como foi aprovado.
+
+    Sem isto, um valor calculado por outra regra mudaria só de abrir e salvar. O par vem do
+    conteúdo, não da posição: tirar ou trocar itens de lugar não leva o valor de um para outro.
+    """
+    guardados = list(sol.itens.all())
     for item in itens:
-        antes = guardados.get(int(item["idx"]))
-        if item["km"] is None or not antes or antes.tipo_despesa != item["tipo_despesa"]:
+        if item["km"] is None:
             continue
-        if item["km"] == _km_guardado(antes):
-            item["valor"] = antes.valor
+        igual = next((
+            i for i in guardados
+            if (i.tipo_despesa, _km_guardado(i)) == (item["tipo_despesa"], item["km"])
+            and _valor_da_tela(request, item) == i.valor
+        ), None)
+        if igual:
+            guardados.remove(igual)
+            item["valor"], item["km"] = igual.valor, igual.km
     return sum((item["valor"] for item in itens), ZERO)
+
+
+def _valor_da_tela(request, item):
+    """Só para reconhecer o item. O valor gravado sai do banco ou da conta do km."""
+    try:
+        return _ler_decimal(request.POST.get(f"valor_{item['idx']}", "").strip(), "valor", MAIOR_VALOR)
+    except ValueError:
+        return None
 
 
 def _km_guardado(item):

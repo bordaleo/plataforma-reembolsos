@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 
+from intra import assinaturas
 from intra.models import HistoricoReembolso, ItemReembolso, TipoDespesa
 
 from .base import S, BaseReembolso
@@ -174,19 +175,60 @@ class ValoresTest(BaseReembolso):
         sol.refresh_from_db()
         self.assertEqual((sol.valor_total, sol.itens.get().valor), (Decimal("1.05"), Decimal("1.05")))
 
-    def test_financeiro_nao_muda_valor_aprovado_sem_mudar_o_km(self):
-        """10,06 / 1,10 = 9,15, e 9,15 x 1,10 = 10,07: refazer a conta mudaria um valor já aprovado."""
-        for km in (None, Decimal("9.15")):
+    def pedido_com_km(self, *itens):
+        """Pedido aprovado, com valores de outra regra. Cada item: (descrição, valor, km)."""
+        sol = self.aprovada(valor_total=sum(Decimal(valor) for _, valor, _ in itens))
+        sol.itens.all().delete()
+        for descricao, valor, km in itens:
+            ItemReembolso.objects.create(
+                solicitacao=sol, tipo_despesa="DESLOCAMENTO", cod_despesa="1", data_despesa="2026-12-01",
+                descricao=descricao, valor=valor, km=km, anexo=SimpleUploadedFile("nota.pdf", b"%PDF-1.4"),
+            )
+        return sol
+
+    def itens_de(self, sol):
+        sol.refresh_from_db()
+        self.assertEqual(sol.valor_total, sum(i.valor for i in sol.itens.all()))
+        return [(i.descricao, str(i.valor), i.km and str(i.km)) for i in sol.itens.order_by("pk")]
+
+    def test_abrir_e_salvar_nao_muda_o_que_foi_aprovado(self):
+        """10,06 / 1,10 = 9,15, e 9,15 x 1,10 = 10,07: refazer a conta mudaria o valor."""
+        for km in (None, "9.15"):
             with self.subTest(km):
-                sol = self.aprovada(valor_total=Decimal("10.06"))
-                sol.itens.update(tipo_despesa="DESLOCAMENTO", valor=Decimal("10.06"), km=km)
-                sol.itens.get().anexo.save("nota.pdf", SimpleUploadedFile("nota.pdf", b"%PDF-1.4"))
-                self.editar_admin(sol, self.carro(km="9.15", valor="10,07", anexo=None))
-                sol.refresh_from_db()
-                self.assertEqual((str(sol.valor_total), str(sol.itens.get().valor)), ("10.06", "10.06"))
-                self.editar_admin(sol, self.carro(km="9.16", valor="10,07", anexo=None))
-                sol.refresh_from_db()
-                self.assertEqual(str(sol.valor_total), "10.08")
+                sol = self.pedido_com_km(("item 0", "10.06", km))
+                antes = assinaturas.retrato(sol)
+                self.editar_admin(sol, self.carro(km="9.15", valor="10,06", anexo=None))
+                self.assertEqual(self.itens_de(sol), [("item 0", "10.06", km)])
+                depois = assinaturas.retrato(sol)
+                self.assertEqual(depois[1], antes[1])  # a assinatura continua valendo
+                self.editar_admin(sol, self.carro(km="9.16", valor="10,06", anexo=None))
+                self.assertEqual(self.itens_de(sol), [("item 0", "10.08", "9.16")])
+
+    def test_valor_adulterado_pelo_financeiro_e_recalculado(self):
+        sol = self.pedido_com_km(("item 0", "10.06", "9.15"))
+        self.editar_admin(sol, self.carro(km="9.15", valor="500,00", anexo=None))
+        self.assertEqual(self.itens_de(sol), [("item 0", "10.07", "9.15")])
+
+    def test_valor_guardado_segue_o_item_e_nao_a_posicao(self):
+        """Dois itens com o mesmo km e valores antigos diferentes."""
+        dois = ("item 0", "10.05", "9.15"), ("item 1", "10.06", "9.15")
+        a, b = (self.carro(n, km="9.15", valor=v, anexo=None) for n, v in ((0, "10,05"), (1, "10,06")))
+        trocados = [
+            self.carro(0, km="9.15", valor="10,06", descricao="item 1", anexo=None),
+            self.carro(1, km="9.15", valor="10,05", descricao="item 0", anexo=None),
+        ]
+        repetido = self.carro(2, km="9.15", valor="10,06")
+        casos = {
+            "iguais": ([a, b], [("item 0", "10.05"), ("item 1", "10.06")]),
+            "tirou o primeiro": ([b], [("item 1", "10.06")]),
+            "trocou de lugar": (trocados, [("item 1", "10.06"), ("item 0", "10.05")]),
+            "copiou um deles": ([a, b, repetido], [("item 0", "10.05"), ("item 1", "10.06"), ("item 2", "10.07")]),
+        }
+        for nome, (enviados, esperado) in casos.items():
+            with self.subTest(nome):
+                sol = self.pedido_com_km(*dois)
+                self.editar_admin(sol, *enviados)
+                self.assertEqual([i[:2] for i in self.itens_de(sol)], esperado)
 
     def test_solicitante_nao_aproveita_valor_guardado(self):
         """Só o que o financeiro já viu é mantido: no reenvio, a conta é refeita."""

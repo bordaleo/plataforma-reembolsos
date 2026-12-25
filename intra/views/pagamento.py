@@ -53,7 +53,9 @@ def reembolso_enviar_docusign(request, pk):
         # Recusado ou cancelado não anda mais: sai o envelope antigo e vai um novo.
         with transaction.atomic():
             sol = get_object_or_404(SolicitacaoReembolso.objects.select_for_update(), pk=pk)
-            assinaturas.descartar(sol, request.user)
+            # Outra pessoa pode ter pedido antes, ou desfeito o pagamento.
+            if sol.pago and (sol.status_docusign or "").lower() in ("declined", "voided"):
+                assinaturas.descartar(sol, request.user, "O envelope foi recusado ou cancelado no DocuSign.")
     tag, extra = _pedir_assinaturas(sol, request)
     if tag == "ok":
         messages.success(

@@ -373,7 +373,7 @@ def reenviar_envelope_docusign(envelope_id):
 
 
 def cancelar_envelope(envelope_id):
-    """O documento mudou: ninguém deve assinar o antigo. Se não der, só registra: aqui ele já não vale."""
+    """O documento mudou: ninguém deve assinar o antigo. Devolve se deu certo: aqui ele já não vale."""
     try:
         resposta = requests.put(
             _url_envelope(envelope_id),
@@ -383,8 +383,10 @@ def cancelar_envelope(envelope_id):
         )
         if resposta.status_code != 200:
             logger.warning("Envelope %s não foi cancelado: %s", envelope_id, resposta.status_code)
+        return resposta.status_code == 200
     except Exception:
         logger.exception("Envelope %s não foi cancelado", envelope_id)
+        return False
 
 
 def baixar_pdf_assinado(envelope_id):

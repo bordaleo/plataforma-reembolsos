@@ -282,8 +282,9 @@ def reembolso_decidir_lote(request):
         verbo = "aprovada" if aprovar else "rejeitada"
         nome = f"solicitação {verbo}" if len(feitas) == 1 else f"solicitações {verbo}s"
         messages.success(request, f"{len(feitas)} {nome}{final}.")
-    for pk, (_, motivo) in sem_assinatura.items():
-        messages.warning(request, f"#{pk}: {motivo}. Use Pedir assinatura em Últimos reembolsos.")
+    for pk, (tag, motivo) in sem_assinatura.items():
+        falhou = "o pedido de assinatura falhou, " if tag == "error" else ""
+        messages.warning(request, f"#{pk}: {falhou}{motivo}. Use Pedir assinatura em Últimos reembolsos.")
     if mudaram:
         messages.error(
             request,

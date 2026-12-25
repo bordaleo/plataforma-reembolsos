@@ -38,6 +38,13 @@ class Correio(EmailBackend):
             self.fail_silently = calado
 
 
+def recado(texto):
+    """Algo falhou depois de gravar, longe da tela que pediu: a pessoa lê o aviso na próxima página."""
+    estado = _requisicao.get()
+    if estado:
+        estado["recados"].append(texto)
+
+
 def nao_saiu():
     """Um aviso falhou, e a tela que o pediu não tem como dizer."""
     estado = _requisicao.get()
@@ -52,12 +59,14 @@ class CorreioMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        estado = {"fora": False, "faltaram": 0}
+        estado = {"fora": False, "faltaram": 0, "recados": []}
         anterior = _requisicao.set(estado)
         try:
             resposta = self.get_response(request)
         finally:
             _requisicao.reset(anterior)
+        for texto in estado["recados"]:
+            messages.warning(request, texto)
         if n := estado["faltaram"]:
             quantos = "o aviso por e-mail não saiu" if n == 1 else f"{n} avisos por e-mail não saíram"
             messages.warning(request, f"Ficou tudo gravado, mas {quantos}. Se for urgente, avise a pessoa.")

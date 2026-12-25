@@ -2,7 +2,7 @@
 
 Fonte única: PDF, comprovantes, detalhe e cadastros perguntam aqui.
 """
-from .models import RegraUsuario, SolicitacaoReembolso
+from .models import AssinaturaReembolso, RegraUsuario, SolicitacaoReembolso
 from .pessoas import conta_que_assina_como_gestor
 
 
@@ -36,6 +36,25 @@ def assina_como_gestor(user, solicitacao):
     return conta is not None and conta.pk == user.pk
 
 
+def falta_a_assinatura_dele(user, solicitacao):
+    """O pedido foi pago e espera a assinatura desta pessoa como gestor."""
+    return solicitacao.pago and not solicitacao.concluido and assina_como_gestor(user, solicitacao) and not (
+        AssinaturaReembolso.objects.filter(
+            documento__solicitacao=solicitacao, documento__substituido_em=None,
+            papel=AssinaturaReembolso.GESTOR, usuario=user,
+        ).exists()
+    )
+
+
+def pode_ler_documento(user, solicitacao):
+    """O PDF e os comprovantes. Quem não é mais gestor os lê enquanto falta a assinatura dele, e só eles."""
+    return pode_ver_solicitacao(user, solicitacao) or (
+        user.is_authenticated
+        and solicitacao.status != SolicitacaoReembolso.STATUS_RASCUNHO
+        and falta_a_assinatura_dele(user, solicitacao)
+    )
+
+
 def pode_ver_solicitacao(user, solicitacao):
     """Solicitante, financeiro (gestor administrativo) e o gestor daquela solicitação."""
     if not user.is_authenticated:
@@ -46,8 +65,6 @@ def pode_ver_solicitacao(user, solicitacao):
         return True
     if solicitacao.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return False
-    if solicitacao.pago and assina_como_gestor(user, solicitacao):
-        return True  # quem precisa assinar tem de poder ler, mesmo que não seja mais gestor
     return tem_papel(user, RegraUsuario.ROLE_GESTOR) and (
         solicitacao.aprovado_por_gestor_id == user.pk
         or eh_gestor_indicado(user, solicitacao)

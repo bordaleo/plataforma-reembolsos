@@ -11,8 +11,8 @@ from django.urls import reverse
 from PIL import Image
 from pypdf import PdfReader
 
-from intra import assinaturas, comprovantes, docusign_integration, situacao
-from intra.models import RegraUsuario
+from intra import assinaturas, comprovantes, docusign_integration, pedido_assinatura, situacao
+from intra.models import ItemReembolso, RegraUsuario
 from intra.pedido_assinatura import _get_status_assinatura_docusign_parallel, _guardar_status_docusign
 from intra.pdf_reembolso import gerar_pdf
 
@@ -74,8 +74,42 @@ class ArquivoTest(SimpleTestCase):
             self.assertIn("passa de", self.erro(PDF))
         with patch.object(comprovantes, "MAIOR_IMAGEM", 100):
             self.assertIn("grande demais", self.erro(imagem("PNG")))
+            self.assertEqual(self.erro(imagem("JPEG")), "")  # a foto abre reduzida e tem o limite dela
+        with patch.object(comprovantes, "MAIOR_FOTO", 100):
+            self.assertIn("grande demais", self.erro(imagem("JPEG")))
         with patch.object(Image, "MAX_IMAGE_PIXELS", 100):
             self.assertIn("grande demais", self.erro(imagem("PNG")))
+
+    def test_tiff_entra_com_todas_as_paginas(self):
+        def folhas(*tamanhos):
+            um, *outros = [Image.new("RGB", tamanho, "red") for tamanho in tamanhos]
+            saida = BytesIO()
+            um.save(saida, "TIFF", save_all=True, append_images=outros)
+            return saida.getvalue()
+
+        tres = folhas((40, 30), (3000, 60), (20, 50))
+        self.assertEqual(self.erro(tres), "")
+        self.assertEqual([pontos(p).size for p in paginas(comprovantes.em_pdf(tres, "x"))], [(40, 30), (2500, 50), (20, 50)])
+        with patch.object(comprovantes, "MAIS_PAGINAS", 2):
+            self.assertIn("tem 3 páginas, e o limite para TIFF é 2", self.erro(tres))
+        with patch.object(comprovantes, "MAIOR_IMAGEM", 2000):
+            self.assertIn("grande demais", self.erro(tres))
+        cortado = folhas((40, 30), (40, 30))
+        self.assertIn("defeito", self.erro(cortado[:len(cortado) // 2 + 200]))
+
+    def test_foto_grande_entra_leve(self):
+        foto = Image.effect_noise((3000, 4000), 40).convert("RGB")
+        saida = BytesIO()
+        foto.save(saida, "JPEG", quality=95)
+        documento = comprovantes.em_pdf(saida.getvalue(), "foto")
+        self.assertEqual(pontos(paginas(documento)[0]).size, (1875, 2500))
+        self.assertLess(len(documento), len(saida.getvalue()))
+        self.assertIn(b"/DCTDecode", documento)
+        self.assertNotIn(b"/ASCII85Decode", documento)
+
+    def test_conferir_o_envio_nao_monta_o_documento(self):
+        with patch.object(comprovantes.canvas, "Canvas", side_effect=AssertionError):
+            self.assertEqual(self.erro(imagem("PNG")), "")
 
     def test_conferir_nao_gasta_o_arquivo(self):
         arquivo = SimpleUploadedFile("nota.pdf", PDF)
@@ -206,15 +240,41 @@ class DocumentoCompletoTest(BaseAssinatura):
         with patch("intra.assinaturas.send_mail", side_effect=OSError):
             self.assertIn("o e-mail não saiu", self.pedir(sol))
 
-    def test_quem_assina_le_o_documento_sem_o_papel_de_gestor(self):
+    def ve(self, user, sol):
+        """O que esta pessoa abre: documento, lista de comprovantes, comprovante e detalhe."""
+        self.entrar(user)
+        enderecos = (
+            reverse("intra:reembolso_pdf", args=[sol.pk]), reverse("intra:reembolso_anexos_json", args=[sol.pk]),
+            reverse("intra:item_anexo", args=[sol.itens.get().pk]),
+            reverse("intra:reembolso_detalhe_gestor_json", args=[sol.pk]),
+        )
+        return [self.client.get(endereco).status_code for endereco in enderecos]
+
+    def test_quem_perdeu_o_papel_le_o_documento_so_enquanto_falta_assinar(self):
         sol = self.com_recibo()
+        self.assertEqual(self.ve(self.chefe, sol), [200] * 4)
         RegraUsuario.objects.filter(user=self.chefe).delete()
-        ver = f"/reembolso/{sol.pk}/pdf/"
-        self.assertEqual(self.entrar(self.chefe).get(ver).status_code, 403)
+        self.assertEqual(self.ve(self.chefe, sol), [403] * 4)
         self.pagar_e_ver(sol)
-        self.assertEqual(self.entrar(self.chefe).get(ver).status_code, 200)
+        self.assertEqual(self.ve(self.chefe, sol), [200, 200, 200, 403])
         for user in (self.outro_gestor, self.colega):
-            self.assertEqual(self.entrar(user).get(ver).status_code, 403)
+            self.assertEqual(self.ve(user, sol), [403] * 4)
+        doc = assinaturas.documento_atual(sol)
+        assinaturas.assinar(sol, self.chefe, doc.sha256, "", "")
+        self.assertEqual(self.ve(self.chefe, sol), [403] * 4)
+        # O documento mudou: precisa assinar de novo e, para isso, ler.
+        assinaturas.descartar(sol, self.financeiro)
+        self.assertEqual(self.ve(self.chefe, sol), [200, 200, 200, 403])
+        S.objects.filter(pk=sol.pk).update(concluido=True)
+        self.assertEqual(self.ve(self.chefe, sol), [403] * 4)
+
+    def test_comprovantes_na_ordem_dos_itens(self):
+        sol = self.aprovada()
+        sol.itens.all().delete()
+        for lado in (31, 32, 33):
+            item = ItemReembolso.objects.create(solicitacao=sol, tipo_despesa="X", descricao=str(lado), valor=1)
+            item.anexo.save(f"{lado}.png", ContentFile(imagem("PNG", tamanho=(lado, 20))))
+        self.assertEqual([pontos(p).width for p in paginas(gerar_pdf(sol))[1:]], [31, 32, 33])
 
     def test_endereco_registrado_guarda_o_fim(self):
         sol = self.pagar()
@@ -229,8 +289,8 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
     """No DocuSign vale a mesma regra: mudou o pedido, assina de novo."""
 
     test_armazenamento_fora_nao_gera_documento_incompleto = None
-    test_email_que_nao_saiu_e_dito = test_quem_assina_le_o_documento_sem_o_papel_de_gestor = None
-    test_endereco_registrado_guarda_o_fim = None
+    test_email_que_nao_saiu_e_dito = test_quem_perdeu_o_papel_le_o_documento_so_enquanto_falta_assinar = None
+    test_comprovantes_na_ordem_dos_itens = test_endereco_registrado_guarda_o_fim = None
 
     def url(self, sol):
         return reverse("intra:reembolso_admin_editar", args=[sol.pk])
@@ -239,7 +299,6 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
         super().setUp()
         self.enviar = self.trocar(ENVIAR, side_effect=[{"envelopeId": f"env-{n}", "status": "sent"} for n in range(1, 9)])
         self.cancelar = self.trocar("intra.assinaturas.cancelar_envelope")
-        self.cancelar_no_envio = self.trocar("intra.pedido_assinatura.cancelar_envelope")
         self.trocar("intra.pedido_assinatura.consultar_status_envelope", side_effect=OSError)
 
     def trocar(self, alvo, **opcoes):
@@ -300,7 +359,96 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
         self.enviar.side_effect = mudar
         self.assertIn("mudou durante o envio", self.pagar_e_ver(sol))
         self.assertFalse(sol.envelope_id_docusign)
-        self.cancelar_no_envio.assert_called_once_with("env-velho")
+        self.cancelar.assert_called_once_with("env-velho")
+
+    def no_meio_do_envio(self, sol, **mudancas):
+        """O pedido muda no banco enquanto o DocuSign responde."""
+        def mudar(**dados):
+            S.objects.filter(pk=sol.pk).update(**mudancas)
+            return {"envelopeId": "env-tarde", "status": "sent"}
+
+        self.enviar.side_effect = mudar
+
+    def test_dois_pedidos_de_assinatura_juntos_ficam_com_o_primeiro(self):
+        sol = self.com_recibo()
+        S.objects.filter(pk=sol.pk).update(pago=True, status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS)
+        self.no_meio_do_envio(sol, envelope_id_docusign="env-primeiro", status_docusign="sent")
+        self.assertIn("já possui", self.pedir(sol))
+        self.assertEqual(sol.envelope_id_docusign, "env-primeiro")
+        self.cancelar.assert_called_once_with("env-tarde")
+        self.assertFalse(sol.historico.filter(acao="Pedido de assinatura falhou").exists())
+
+    def test_pagamento_desfeito_durante_o_envio_nao_deixa_envelope(self):
+        sol = self.com_recibo()
+        self.no_meio_do_envio(sol, pago=False)
+        self.assertIn("mudou durante o envio", self.pagar_e_ver(sol))
+        self.assertFalse(sol.envelope_id_docusign)
+        self.cancelar.assert_called_once_with("env-tarde")
+
+    def test_o_envio_le_o_pedido_atual(self):
+        sol = self.com_recibo()
+        S.objects.filter(pk=sol.pk).update(pago=True)
+        velho = S.objects.get(pk=sol.pk)
+        S.objects.filter(pk=sol.pk).update(valor_total=77)
+        with patch.object(pedido_assinatura, "gerar_pdf", return_value=b"") as gerar:
+            self.assertEqual(pedido_assinatura._enviar_docusign_para_solicitacao(velho), ("ok", None))
+        self.assertEqual(gerar.call_args.args[0].valor_total, 77)
+        self.assertEqual(gerar.call_args.kwargs, {"para_assinar": True})
+
+    def test_so_a_leitura_travada_decide_se_o_envelope_vale(self):
+        sol = self.com_recibo()
+        with patch.object(S.objects, "select_for_update", side_effect=AssertionError("sem trava")):
+            self.assertRaisesMessage(
+                AssertionError, "sem trava", pedido_assinatura._guardar_envelope, sol, "env-9", "sent", None
+            )
+
+    def test_recusado_diz_por_que_o_envelope_saiu(self):
+        sol = self.no_docusign("declined")
+        self.pedir(sol)
+        texto = sol.historico.get(acao="Documento substituído").descricao
+        self.assertIn("O envelope foi recusado ou cancelado no DocuSign.", texto)
+        self.assertNotIn("O pedido mudou", texto)
+
+    def test_recusado_que_mudou_antes_da_trava_fica_como_esta(self):
+        for campos in ({"pago": False}, {"envelope_id_docusign": "env-novo", "status_docusign": "sent"}):
+            with self.subTest(campos):
+                sol = self.no_docusign("declined")
+                travar = S.objects.select_for_update
+
+                def mudar_antes(*args, _sol=sol, _campos=campos, **opcoes):
+                    S.objects.filter(pk=_sol.pk).update(**_campos)
+                    return travar(*args, **opcoes)
+
+                with patch.object(S.objects, "select_for_update", side_effect=mudar_antes):
+                    self.pedir(sol)
+                self.assertEqual(sol.envelope_id_docusign, campos.get("envelope_id_docusign", "env-0"))
+                self.assertFalse(sol.historico.filter(acao="Documento substituído").exists())
+
+    def test_envelope_novo_depois_do_descarte_nao_herda_a_situacao(self):
+        sol = self.no_docusign("completed")
+        assinaturas.descartar(sol, self.financeiro)
+        sol.refresh_from_db()
+        self.assertEqual((sol.envelope_id_docusign, sol.status_docusign), ("", ""))
+
+    def test_so_cancela_no_docusign_depois_de_gravar(self):
+        sol = self.no_docusign()
+        with self.captureOnCommitCallbacks() as depois:
+            assinaturas.descartar(sol, self.financeiro)
+        self.cancelar.assert_not_called()
+        depois[0]()
+        self.cancelar.assert_called_once_with("env-0")
+
+    def test_envelope_que_o_docusign_nao_cancelou_aparece_na_tela_e_no_historico(self):
+        sol = self.no_docusign()
+        self.cancelar.return_value = False
+        self.entrar(self.financeiro)
+        with patch("intra.assinaturas.transaction.on_commit", side_effect=lambda depois, **_: depois()):
+            resposta = self.client.post(self.url(sol), self.tela(sol, valor_0="8,00"), follow=True)
+        aviso = " ".join(str(m) for m in resposta.context["messages"])
+        self.assertIn("env-0", sol.historico.get(acao="Envelope não cancelado").descricao)
+        self.assertIn(f"O envelope env-0 da solicitação #{sol.pk} não vale mais e não foi cancelado", aviso)
+        # Pedido excluído nesse meio-tempo: a tela ainda avisa, e não há histórico onde escrever.
+        assinaturas.cancelar_no_docusign(sol.pk + 1000, "env-0")
 
     def test_resposta_do_envelope_antigo_nao_conclui_o_novo(self):
         sol = self.no_docusign()
@@ -314,7 +462,7 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
         for resposta in ({"side_effect": OSError}, {"return_value": Mock(status_code=400)}):
             with self.subTest(resposta), patch.object(docusign_integration, "gerar_token", return_value="t"), \
                     patch.object(docusign_integration.requests, "put", **resposta) as put:
-                docusign_integration.cancelar_envelope("env-0")
+                self.assertFalse(docusign_integration.cancelar_envelope("env-0"))
                 self.assertEqual(put.call_args.kwargs["json"]["status"], "voided")
 
 

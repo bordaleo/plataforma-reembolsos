@@ -8,7 +8,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from . import assinaturas
-from .docusign_integration import cancelar_envelope, consultar_status_envelope, enviar_documento_para_assinatura
+from .docusign_integration import consultar_status_envelope, enviar_documento_para_assinatura
 from .models import HistoricoReembolso, SolicitacaoReembolso
 from .pdf_reembolso import gerar_pdf
 from .pessoas import gestor_que_assina, nome_de
@@ -201,8 +201,12 @@ def _enviar_docusign_para_solicitacao(sol):
         )
         envelope_id = resposta.get("envelopeId")
         status_envelope = resposta.get("status", "sent")
-        if not _guardar_envelope(sol, envelope_id, status_envelope, enviado):
-            cancelar_envelope(envelope_id)
+        outro = _guardar_envelope(sol, envelope_id, status_envelope, enviado)
+        if outro:
+            assinaturas.cancelar_no_docusign(sol.pk, envelope_id)
+        if outro == JA_TEM:
+            return "skipped", "já existe envelope DocuSign"
+        if outro:
             return "error", "o pedido mudou durante o envio ao DocuSign. Peça a assinatura de novo"
         logger.info(
             "DocuSign: solicitação #%s envelope=%s status=%s",
@@ -216,15 +220,20 @@ def _enviar_docusign_para_solicitacao(sol):
         return "error", str(e)
 
 
+JA_TEM, MUDOU = "ja tem", "mudou"
+
+
 def _guardar_envelope(sol, envelope_id, status, enviado):
-    """Só vale para o pedido que foi enviado: o envio demora, e ele pode mudar no meio."""
+    """Só vale para o pedido que foi enviado: o envio demora, e ele pode mudar no meio. Devolve por que não valeu."""
     with transaction.atomic():
         atual = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
-        if not atual or not atual.pago or atual.envelope_id_docusign or assinaturas.retrato(atual) != enviado:
-            return False
+        if not atual or not atual.pago or assinaturas.retrato(atual) != enviado:
+            return MUDOU
+        if atual.envelope_id_docusign:
+            return JA_TEM  # duas pessoas pediram ao mesmo tempo: vale o primeiro
         sol.envelope_id_docusign, sol.status_docusign = envelope_id, status
         sol.save(update_fields=["envelope_id_docusign", "status_docusign"])
-    return True
+    return ""
 
 
 def _pedir_assinaturas(sol, request):

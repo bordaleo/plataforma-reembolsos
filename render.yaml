@@ -9,7 +9,7 @@ services:
     plan: free
     region: virginia
     buildCommand: bash build.sh
-    startCommand: gunicorn base.wsgi
+    startCommand: gunicorn base.wsgi --timeout 60
     healthCheckPath: /login/
     autoDeploy: false
     envVars:

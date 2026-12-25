@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 
 from ..models import ItemReembolso
-from ..permissao import pode_ver_solicitacao
+from ..permissao import pode_ler_documento
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ def url_do_anexo(item):
 @login_required
 def item_anexo(request, pk):
     item = get_object_or_404(ItemReembolso.objects.select_related("solicitacao"), pk=pk)
-    if not pode_ver_solicitacao(request.user, item.solicitacao):
+    if not pode_ler_documento(request.user, item.solicitacao):
         return HttpResponse("Você não tem acesso a este comprovante.", status=403)
     if not item.anexo:
         raise Http404

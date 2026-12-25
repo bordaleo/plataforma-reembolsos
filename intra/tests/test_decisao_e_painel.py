@@ -105,7 +105,7 @@ class DataELoteTest(ComFinanceiro):
         with patch("intra.decisoes._pedir_assinaturas", side_effect=lambda sol, r: ERRO if sol.pk == um.pk else ("ok", None)):
             aviso = self.lote(um, dois, marcar_como_pago="on")
         self.assertIn("2 solicitações aprovadas e marcadas como pagas", aviso)
-        self.assertIn(f"#{um.pk}: não foi possível gerar o documento", aviso)
+        self.assertIn(f"#{um.pk}: o pedido de assinatura falhou, não foi possível gerar o documento", aviso)
         self.assertNotIn(f"#{dois.pk}:", aviso)
 
     def test_numero_enorme_nao_derruba_a_tela(self):
@@ -195,6 +195,19 @@ class CorreioForaTest(Itens, BaseReembolso):
                 self.assertIn("enviada com sucesso", aviso)
                 self.assertIn("o aviso por e-mail não saiu", aviso)
                 self.assertNotIn("foi avisado", aviso)
+
+    def test_financeiro_e_avisado_do_gestor_novo_ate_o_aviso_sair(self):
+        def indicar():
+            dados = {**self.tela(self.solicitacao()), "acao": "enviar", "nome_gestor": "ainda.nao@example.test"}
+            return self.avisos(self.entrar(self.dono).post(reverse("intra:reembolso"), dados, follow=True))
+
+        avisos_ao_financeiro = lambda: [m for m in mail.outbox if "Confirmar novo gestor" in m.subject]  # noqa: E731
+        for _ in range(2):
+            self.assertIn("o aviso por e-mail não saiu", indicar())
+        with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            for _ in range(2):
+                self.assertNotIn("não saiu", indicar())
+                self.assertEqual(len(avisos_ao_financeiro()), 1)
 
     def test_link_de_acesso_e_troca_de_senha_nao_dizem_enviado(self):
         resposta = self.client.post("/esqueceu-acesso/", {"email": self.dono.email})

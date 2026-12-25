@@ -1,1 +1,1 @@
-web: gunicorn base.wsgi
+web: gunicorn base.wsgi --timeout 60

@@ -27,7 +27,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from xml.sax.saxutils import escape
 
-from . import empresa
+from . import correio, empresa
 from .docusign_integration import cancelar_envelope
 from .enderecos import url_publica
 from .models import (
@@ -265,7 +265,21 @@ def retrato(sol):
     ]
 
 
-def descartar(sol, user):
+def cancelar_no_docusign(pk, envelope, user=None):
+    """Se o DocuSign não cancelar, alguém ainda pode assinar o documento errado: fica no histórico e na tela."""
+    if cancelar_envelope(envelope):
+        return
+    correio.recado(
+        f"O envelope {envelope} da solicitação #{pk} não vale mais e não foi cancelado no DocuSign. Cancele por lá."
+    )
+    if SolicitacaoReembolso.objects.filter(pk=pk).exists():
+        HistoricoReembolso.objects.create(
+            solicitacao_id=pk, usuario=user, acao="Envelope não cancelado",
+            descricao=f"O envelope {envelope} não vale mais e continua aberto no DocuSign. Cancele por lá.",
+        )
+
+
+def descartar(sol, user, motivo="O pedido mudou."):
     """O documento vigente deixa de valer. Também ao pagar: documento de antes do pagamento é de outra versão."""
     doc, envelope = documento_atual(sol), sol.envelope_id_docusign
     if not doc and not envelope:
@@ -278,12 +292,12 @@ def descartar(sol, user):
         sol.envelope_id_docusign = sol.status_docusign = ""
         sol.save(update_fields=["envelope_id_docusign", "status_docusign"])
         if em_andamento:
-            transaction.on_commit(lambda: cancelar_envelope(envelope))
+            transaction.on_commit(lambda: cancelar_no_docusign(sol.pk, envelope, user))
     HistoricoReembolso.objects.create(
         solicitacao=sol,
         usuario=user,
         acao="Documento substituído",
-        descricao="O pedido mudou. As assinaturas anteriores deixaram de valer."
+        descricao=f"{motivo} As assinaturas anteriores deixaram de valer."
         + (f" Envelope do DocuSign: {envelope}." if envelope else ""),
     )
 

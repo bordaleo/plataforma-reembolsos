@@ -522,6 +522,7 @@ class GestorAutorizado(models.Model):
         related_name="gestores_decididos",
     )
     decidido_em = models.DateTimeField("Decidido em", null=True, blank=True)
+    aviso_saiu = models.BooleanField("Financeiro avisado", default=False, db_default=False)
 
     class Meta:
         verbose_name = "Gestor autorizado"

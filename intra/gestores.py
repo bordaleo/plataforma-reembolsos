@@ -251,26 +251,29 @@ def trocar_email(user, antes):
 
 
 def _enviar(assunto, texto, para):
+    """Devolve se saiu."""
     para = [e for e in para if e]
     if not para:
-        return
+        return False
     try:
         send_mail(assunto, texto, settings.DEFAULT_FROM_EMAIL, para)
+        return True
     except Exception:
         # O registro já está gravado e aparece na tela de Gestores.
         logger.exception("Falha ao enviar e-mail: %s", assunto)
         correio.nao_saiu()
+        return False
 
 
 def pedir_confirmacao(request, solicitacao):
-    """Registra a indicação e avisa o financeiro uma vez por e-mail indicado."""
+    """Registra a indicação e avisa o financeiro uma vez por e-mail indicado. Se o aviso não saiu, tenta na próxima."""
     email = normalizar(solicitacao.nome_gestor)
-    registro, criado = GestorAutorizado.objects.get_or_create(
+    registro, _ = GestorAutorizado.objects.get_or_create(
         email=email, defaults={"indicado_por": request.user}
     )
-    if not criado:
+    if registro.aviso_saiu or registro.situacao != GestorAutorizado.PENDENTE:
         return registro
-    _enviar(
+    saiu = _enviar(
         f"{empresa.atual().nome} - Confirmar novo gestor",
         (
             "Olá,\n\n"
@@ -284,6 +287,8 @@ def pedir_confirmacao(request, solicitacao):
             regras_usuario__role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO,
         ).values_list("email", flat=True),
     )
+    if saiu:
+        GestorAutorizado.objects.filter(pk=registro.pk).update(aviso_saiu=True)
     return registro
 
 

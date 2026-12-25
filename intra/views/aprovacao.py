@@ -10,8 +10,8 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
-from .. import assinaturas, decisoes, empresa
-from ..comum import _is_gestor, _is_gestor_simples
+from .. import assinaturas, decisoes, empresa, situacao
+from ..comum import _is_gestor, _is_gestor_simples, _versoes_da_tela
 from ..models import SolicitacaoReembolso
 from ..pedido_assinatura import _consulta_docusign_sem_cache, _get_status_assinatura_docusign_parallel
 from .listas import _preparar
@@ -70,6 +70,7 @@ def aprovar_reembolsos(request):
     ids_aprovaveis = list(_buscar(aprovaveis, busca).order_by("-criado_em").values_list("pk", flat=True))
 
     page_obj = Paginator(pedidos.order_by("-criado_em"), 5).get_page(request.GET.get("page"))
+    versoes = situacao.versoes(page_obj.object_list.values_list("pk", flat=True))
     solicitacoes = list(page_obj)
     status_docusign_map = _get_status_assinatura_docusign_parallel(
         [sol for sol in solicitacoes if sol.status_gestor_admin == S.STATUS_APROVADO],
@@ -94,6 +95,7 @@ def aprovar_reembolsos(request):
             "financeiro": como_financeiro,
             "totalAprovaveis": len(ids_aprovaveis),
             "urlLote": reverse("intra:reembolso_decidir_lote"),
+            "versoes": versoes,
         },
     })
 
@@ -111,13 +113,14 @@ def reembolso_decidir(request, pk):
         return redirect("intra:aprovar_reembolsos")
     aprovar = acao == "aprovar"
     motivo = request.POST.get("motivo_rejeicao") or ""
+    versao = _versoes_da_tela(request).get(pk, "")
     quem = "gestor" if como_gestor else "gestor administrativo"
     try:
         if como_gestor:
-            decisoes.decidir_como_gestor(pk, request.user, aprovar, request, motivo)
+            decisoes.decidir_como_gestor(pk, request.user, aprovar, request, motivo, versao=versao)
             proximo = "Aguardando aprovação do gestor administrativo."
         elif aprovar:
-            decisoes.aprovar_no_financeiro(pk, request.user)
+            decisoes.aprovar_no_financeiro(pk, request.user, versao)
             proximo = "Aguardando pagamento."
         else:
             decisoes.rejeitar_no_financeiro(pk, request.user, motivo)
@@ -140,18 +143,13 @@ class _PedidoInvalido(Exception):
 
 def _ids_do_lote(request, aprovar, fila):
     """Pedidos escolhidos que ainda estão na fila desta pessoa."""
-    # Rejeitar sempre exige escolher, porque cada pedido leva um motivo.
-    if not (aprovar and request.POST.get("aprovar_todos") == "1"):
-        escolhidos = request.POST.getlist("ids") or request.POST.get("ids_csv", "").split(",")
-        escolhidos = [i.strip() for i in escolhidos if i.strip()]
-        if not all(i.isdecimal() for i in escolhidos):
-            raise _PedidoInvalido("Seleção inválida.")
-        if not escolhidos:
-            raise _PedidoInvalido(
-                "Selecione ao menos uma solicitação para " + ("aprovar." if aprovar else "rejeitar.")
-            )
-        fila = fila.filter(pk__in=[int(i) for i in escolhidos])
-    ids = list(fila.values_list("pk", flat=True))
+    escolhidos = request.POST.getlist("ids") or request.POST.get("ids_csv", "").split(",")
+    escolhidos = [i.strip() for i in escolhidos if i.strip()]
+    if not all(i.isdecimal() for i in escolhidos):
+        raise _PedidoInvalido("Seleção inválida.")
+    if not escolhidos:
+        raise _PedidoInvalido("Selecione ao menos uma solicitação para " + ("aprovar." if aprovar else "rejeitar."))
+    ids = list(fila.filter(pk__in=[int(i) for i in escolhidos]).values_list("pk", flat=True))
     if not ids:
         raise _PedidoInvalido("Nenhuma solicitação pendente encontrada.")
     return ids
@@ -182,22 +180,24 @@ def _data_do_lote(request):
 
 def _executar(ids, decidir):
     """Decide um por um: um pedido com problema não impede os outros."""
-    resultados, falhas = [], 0
+    resultados, falhas, mudaram = [], 0, []
     for pk in ids:
         try:
             resultados.append(decidir(pk))
+        except decisoes.PedidoMudou:
+            mudaram.append(pk)
         except decisoes.NaoPermitido as erro:
             logger.info("Lote: solicitação #%s não processada: %s", pk, erro)
             falhas += 1
         except Exception:
             logger.exception("Erro na solicitação #%s em lote", pk)
             falhas += 1
-    return resultados, falhas
+    return resultados, falhas, mudaram
 
 
 @login_required
 def reembolso_decidir_lote(request):
-    """Aprova ou rejeita várias solicitações de uma vez (selecionadas ou todas pendentes)."""
+    """Aprova ou rejeita as solicitações marcadas."""
     como_gestor = _is_gestor_simples(request.user)
     if not como_gestor and not _is_gestor(request.user):
         return HttpResponse("Acesso restrito a Gestores ou Gestores Administrativos.", status=403)
@@ -214,20 +214,23 @@ def reembolso_decidir_lote(request):
     try:
         ids = _ids_do_lote(request, aprovar, fila)
         motivos = {} if aprovar else _motivos_do_lote(request, ids)
+        versoes = _versoes_da_tela(request)
         if como_gestor:
-            feitas, falhas = _executar(ids, lambda pk: decisoes.decidir_como_gestor(
-                pk, user, aprovar, request, motivos.get(pk, ""), em_lote=True
+            feitas, falhas, mudaram = _executar(ids, lambda pk: decisoes.decidir_como_gestor(
+                pk, user, aprovar, request, motivos.get(pk, ""), em_lote=True, versao=versoes.get(pk, "")
             ))
             final = " pelo gestor. Aguardando aprovação do gestor administrativo" if aprovar else ""
         elif aprovar:
             data = _data_do_lote(request)
-            feitas, falhas = _executar(ids, lambda pk: decisoes.pagar_ou_agendar(pk, user, request, data, em_lote=True))
+            feitas, falhas, mudaram = _executar(ids, lambda pk: decisoes.pagar_ou_agendar(
+                pk, user, request, data, em_lote=True, versao=versoes.get(pk, "")
+            ))
             if any(agendou for agendou, _ in feitas):
                 final = f" com pagamento programado para {data:%d/%m/%Y}"
             else:
                 final = " e marcada como paga" if len(feitas) == 1 else " e marcadas como pagas"
         else:
-            feitas, falhas = _executar(
+            feitas, falhas, mudaram = _executar(
                 ids, lambda pk: decisoes.rejeitar_no_financeiro(pk, user, motivos[pk], em_lote=True)
             )
     except _PedidoInvalido as erro:
@@ -238,6 +241,11 @@ def reembolso_decidir_lote(request):
         verbo = "aprovada" if aprovar else "rejeitada"
         nome = f"solicitação {verbo}" if len(feitas) == 1 else f"solicitações {verbo}s"
         messages.success(request, f"{len(feitas)} {nome}{final}.")
+    if mudaram:
+        quais = ", ".join(f"#{pk}" for pk in mudaram)
+        messages.error(
+            request, f"Mudaram enquanto a tela estava aberta e não foram aprovados: {quais}. Confira e decida de novo."
+        )
     if falhas:
         messages.warning(request, f"{falhas} solicitação(ões) não puderam ser processadas.")
     return redirect("intra:aprovar_reembolsos")

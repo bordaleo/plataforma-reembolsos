@@ -1,11 +1,12 @@
 // Janela que agenda o pagamento ou marca como pago.
 const formPagamento = document.getElementById('form-pagamento');
 
-function abrirPagamento({ titulo, acao, ids = [], data = '' }) {
+function abrirPagamento({ titulo, acao, ids = [], versoes = '', data = '' }) {
     document.getElementById('pagamento-titulo').textContent = titulo;
     formPagamento.reset();
     formPagamento.action = acao;
     formPagamento.ids_csv.value = ids.join(',');
+    formPagamento.versoes.value = versoes;
     formPagamento.data_pagamento.value = data;
     formPagamento.data_pagamento.disabled = false;
     abrirJanela('janela-pagamento');
@@ -17,6 +18,7 @@ formPagamento.marcar_como_pago.addEventListener('change', e => {
 
 document.querySelectorAll('.js-pagar').forEach(botao => botao.addEventListener('click', () => {
     const { pk, data } = botao.dataset;
+    const versao = botao.dataset.versao || TELA.versoes?.[pk];
     const voltar = encodeURIComponent(location.pathname + location.search);
-    abrirPagamento({ titulo: `Pagamento do pedido #${pk}`, acao: `/reembolso/${pk}/programar-pagamento/?next=${voltar}`, data });
+    abrirPagamento({ titulo: `Pagamento do pedido #${pk}`, acao: `/reembolso/${pk}/programar-pagamento/?next=${voltar}`, versoes: `${pk}:${versao}`, data });
 }));

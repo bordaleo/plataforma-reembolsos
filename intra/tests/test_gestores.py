@@ -163,7 +163,7 @@ class IndicacaoTest(BaseGestores):
     def test_segundo_email_nao_aprova_antes_da_confirmacao(self):
         _, sol = self.pedir(self.colega.email)
         self.entrar(self.colega)
-        self.client.post(f"/reembolso/{sol.pk}/decidir/", {"acao": "aprovar"})
+        self.client.post(f"/reembolso/{sol.pk}/decidir/", {"acao": "aprovar", "versoes": self.versoes(sol)})
         sol.refresh_from_db()
         self.assertEqual(sol.status_gestor, S.STATUS_PENDENTE)
 
@@ -173,7 +173,7 @@ class IndicacaoTest(BaseGestores):
         self.decidir(self.colega.email, "autorizar")
         self.assertEqual(self.destinos(), [self.colega.email])
         self.entrar(self.colega)
-        self.client.post(f"/reembolso/{sol.pk}/decidir/", {"acao": "aprovar"})
+        self.client.post(f"/reembolso/{sol.pk}/decidir/", {"acao": "aprovar", "versoes": self.versoes(sol)})
         sol.refresh_from_db()
         self.assertEqual(sol.status_gestor, S.STATUS_APROVADO)
 

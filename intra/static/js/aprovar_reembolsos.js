@@ -20,16 +20,20 @@
         });
     }
 
+    // O que a tela mostrava de cada pedido: se ele mudou desde então, o servidor não aprova.
+    const versoes = ids => ids.map(pk => `${pk}:${TELA.versoes[pk]}`).join(',');
+
     function aprovar(ids) {
         const titulo = ids.length > 1 ? `Aprovar ${ids.length} pedidos` : `Aprovar o pedido #${ids[0]}`;
         if (TELA.financeiro) {
             const acao = ids.length > 1 ? TELA.urlLote : `/reembolso/${ids[0]}/programar-pagamento/`;
-            abrirPagamento({ titulo, acao, ids });
+            abrirPagamento({ titulo, acao, ids, versoes: versoes(ids) });
             return;
         }
         const form = document.getElementById('form-aprovar');
         if (ids.length === 1) form.action = `/reembolso/${ids[0]}/decidir/`;
         form.ids_csv.value = ids.join(',');
+        form.versoes.value = versoes(ids);
         showLoading('Aprovando...');
         form.submit();
     }

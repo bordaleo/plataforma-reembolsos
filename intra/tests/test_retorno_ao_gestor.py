@@ -172,6 +172,77 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
         self.assertIn("pelo gestor: caro.", sol.historico.order_by("-pk").first().descricao)
 
 
+class TelaDeAprovarAntigaTest(Itens, BaseReembolso):
+    """Quem aprova ou paga confirma o que a tela dele mostrava, não o que o pedido virou."""
+
+    def setUp(self):
+        super().setUp()
+        self.quando = (timezone.localdate() + timedelta(days=5)).isoformat()
+
+    def mandar(self, quem, rota, pedidos, versoes, **dados):
+        args = [] if rota == "reembolso_decidir_lote" else [pedidos[0].pk]
+        dados = {"acao": "aprovar", "ids_csv": ",".join(str(p.pk) for p in pedidos), "versoes": versoes, **dados}
+        resposta = self.entrar(quem).post(reverse(f"intra:{rota}", args=args), dados, follow=True)
+        return " ".join(str(m) for m in resposta.context["messages"])
+
+    def test_nao_aprova_nem_paga_o_que_mudou(self):
+        no_financeiro = {"status_gestor": APROVADO}
+        pagavel = {**no_financeiro, "status_gestor_admin": APROVADO, "status": S.STATUS_AGUARDANDO_PAGAMENTO}
+        pagar = {"marcar_como_pago": "on"}
+        casos = [
+            (self.chefe, "reembolso_decidir", {}, {}),
+            (self.chefe, "reembolso_decidir_lote", {}, {}),
+            (self.financeiro, "reembolso_decidir", no_financeiro, {}),
+            (self.financeiro, "reembolso_decidir_lote", no_financeiro, pagar),
+            (self.financeiro, "reembolso_programar_pagamento", no_financeiro, pagar),
+            (self.financeiro, "reembolso_programar_pagamento", pagavel, {"data_pagamento": self.quando}),
+            (self.financeiro, "reembolso_marcar_pago", pagavel, {}),
+        ]
+        for quem, rota, campos, dados in casos:
+            with self.subTest(quem.email, rota=rota, dados=dados):
+                sol = self.solicitacao(**campos)
+                antiga, antes = self.versoes(sol), self.situacao_de(sol)
+                S.objects.filter(pk=sol.pk).update(valor_total=50)
+                mail.outbox.clear()
+                for versoes in (antiga, "", f"{sol.pk}:", f"{sol.pk}:é", "x:y"):
+                    aviso = self.mandar(quem, rota, [sol], versoes, **dados)
+                    self.assertRegex(aviso, "mudou enquanto|Mudaram enquanto")
+                    self.assertIn(f"#{sol.pk}", aviso)
+                self.assertEqual((self.situacao_de(sol), sol.pago, self.acoes(sol)), (antes, False, []))
+                self.assertEqual(mail.outbox, [])
+                self.mandar(quem, rota, [sol], self.versoes(sol), **dados)
+                self.assertNotEqual((self.situacao_de(sol), self.acoes(sol)), (antes, []))
+
+    def test_no_lote_so_fica_de_fora_o_que_mudou(self):
+        igual, mudou = self.solicitacao(), self.solicitacao()
+        versoes = self.versoes(igual, mudou)
+        mudou.itens.update(descricao="outra")
+        aviso = self.mandar(self.chefe, "reembolso_decidir_lote", [igual, mudou], versoes)
+        self.assertIn("1 solicitação aprovada", aviso)
+        self.assertIn(f"não foram aprovados: #{mudou.pk}.", aviso)
+        self.assertEqual((self.situacao_de(igual), self.situacao_de(mudou)),
+                         ("aguardando_gestor_admin", "aguardando_gestor"))
+
+    def test_rejeitar_nao_depende_da_tela_nem_perde_o_motivo(self):
+        sol = self.solicitacao()
+        antiga = self.versoes(sol)
+        S.objects.filter(pk=sol.pk).update(valor_total=50)
+        self.mandar(self.chefe, "reembolso_decidir", [sol], antiga, acao="rejeitar", motivo_rejeicao="caro")
+        self.assertEqual((self.situacao_de(sol), sol.motivo_rejeicao_gestor), ("rejeitado_gestor", "caro"))
+
+    def test_as_telas_trazem_a_versao(self):
+        esperando = self.solicitacao()
+        tela = self.entrar(self.chefe).get(reverse("intra:aprovar_reembolsos")).context["tela"]
+        self.assertEqual(tela["versoes"], {esperando.pk: situacao.versao(esperando.pk)})
+        pagavel = self.aprovada()
+        agendado = self.aprovada(
+            status=S.STATUS_PAGAMENTO_AGENDADO, data_pagamento_programada=timezone.localdate() + timedelta(days=3)
+        )
+        lista = self.entrar(self.financeiro).get(reverse("intra:ultimos_reembolsos"))
+        self.assertContains(lista, f'name="versoes" value="{self.versoes(pagavel)}"')
+        self.assertContains(lista, f'data-versao="{situacao.versao(agendado.pk)}"')
+
+
 class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
     APROVADAS = {
         "aguardando_gestor_admin": {"status": PENDENTE, "status_gestor_admin": PENDENTE},
@@ -265,7 +336,9 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
             {"acao": "rejeitar", f"motivo_{sol.pk}": "x"},
         ):
             with self.subTest(lote=campos):
-                self.client.post(reverse("intra:reembolso_decidir_lote"), {"ids": [sol.pk], **campos})
+                self.client.post(reverse("intra:reembolso_decidir_lote"), {
+                    "ids": [sol.pk], "versoes": self.versoes(sol), **campos
+                })
                 self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
         with self.assertRaises(decisoes.NaoPermitido):
             decisoes.pagar_ou_agendar(sol.pk, self.financeiro, None)

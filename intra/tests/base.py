@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
 
+from intra import situacao
 from intra.models import (
     ItemReembolso,
     PerfilSolicitante,
@@ -65,6 +66,10 @@ class BaseReembolso(TestCase):
         }
         dados.update(campos)
         return self.solicitacao(**dados)
+
+    def versoes(self, *pedidos):
+        """O que a lista aberta agora manda ao decidir."""
+        return ",".join(f"{p.pk}:{situacao.versao(p.pk)}" for p in pedidos)
 
     def entrar(self, user):
         self.client.force_login(user)

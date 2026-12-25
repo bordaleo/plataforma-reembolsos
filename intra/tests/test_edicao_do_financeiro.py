@@ -661,19 +661,29 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         self.assertEqual(f"{sol.valor_total} {sol.itens.get().valor}", "4.06 4.06")
         self.assertEqual(sol.historico.count(), 1)
 
-    def test_pagamento_espera_a_edicao_e_paga_o_valor_novo(self):
+    def test_pagamento_espera_a_edicao_e_nao_paga_valor_que_a_tela_nao_mostrava(self):
         sol = self.aprovada()
-        cliente = self.cliente(self.financeiro)
+        cliente, versoes = self.cliente(self.financeiro), BaseReembolso.versoes(self, sol)
         pagar = reverse("intra:reembolso_marcar_pago", args=[sol.pk])
-        self.durante_a_edicao(sol, self.tela(sol, valor_0="8,00"), lambda: cliente.post(pagar))
-        self.assertEqual((sol.pago, f"{sol.valor_total}"), (True, "8.00"))
+        self.durante_a_edicao(sol, self.tela(sol, valor_0="8,00"), lambda: cliente.post(pagar, {"versoes": versoes}))
+        self.assertEqual((sol.pago, f"{sol.valor_total}"), (False, "8.00"))
+        cliente.post(pagar, {"versoes": BaseReembolso.versoes(self, sol)})
         self.assertIn("8.00", sol.historico.get(acao="PAGAMENTO_REALIZADO").descricao)
+
+    def test_aprovacao_do_gestor_espera_a_edicao_e_nao_aprova_o_que_mudou(self):
+        sol = self.solicitacao(gestor=self.chefe)
+        cliente, versoes = self.cliente(self.chefe), BaseReembolso.versoes(self, sol)
+        aprovar = reverse("intra:reembolso_decidir", args=[sol.pk])
+        self.durante_a_edicao(
+            sol, self.tela(sol, valor_0="42,00"), lambda: cliente.post(aprovar, {"acao": "aprovar", "versoes": versoes})
+        )
+        self.assertEqual((self.situacao_de(sol), sol.valor_total), ("aguardando_gestor", 42))
 
     def test_pagamento_espera_a_edicao_que_aumenta_e_nao_paga(self):
         sol = self.aprovada()
-        cliente = self.cliente(self.financeiro)
-        pagar = reverse("intra:reembolso_marcar_pago", args=[sol.pk])
-        self.durante_a_edicao(sol, self.tela(sol, valor_0="42,00"), lambda: cliente.post(pagar))
+        self.durante_a_edicao(sol, self.tela(sol, valor_0="42,00"), lambda: decisoes.marcar_paga(
+            sol.pk, self.financeiro, None
+        ))
         self.assertEqual((self.situacao_de(sol), sol.pago), ("aguardando_gestor", False))
 
     def test_ultima_assinatura_nao_conclui_o_documento_trocado(self):

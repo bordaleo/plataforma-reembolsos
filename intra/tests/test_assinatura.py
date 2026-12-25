@@ -20,7 +20,7 @@ class BaseAssinatura(BaseReembolso):
         sol = self.aprovada(aprovado_por_gestor=self.chefe, **campos)
         self.entrar(self.financeiro)
         mail.outbox.clear()
-        self.client.post(f"/reembolso/{sol.pk}/marcar-pago/")
+        self.client.post(f"/reembolso/{sol.pk}/marcar-pago/", {"versoes": self.versoes(sol)})
         sol.refresh_from_db()
         return sol
 

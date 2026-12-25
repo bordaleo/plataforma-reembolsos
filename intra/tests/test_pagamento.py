@@ -102,7 +102,7 @@ class ProgramarPagamentoTest(BaseReembolso):
 
     def test_data_futura_aprova_e_agenda(self):
         quando = date.today() + timedelta(days=5)
-        self.client.post(self.url, {"data_pagamento": quando.isoformat()})
+        self.client.post(self.url, {"data_pagamento": quando.isoformat(), "versoes": self.versoes(self.sol)})
         self.sol.refresh_from_db()
         self.assertEqual(self.sol.status_gestor_admin, S.STATUS_APROVADO)
         self.assertEqual(self.sol.status, S.STATUS_PAGAMENTO_AGENDADO)
@@ -113,7 +113,7 @@ class ProgramarPagamentoTest(BaseReembolso):
     def test_mudar_a_data_nao_repete_o_aviso_de_aprovacao(self):
         for dias in (5, 9):
             quando = date.today() + timedelta(days=dias)
-            self.client.post(self.url, {"data_pagamento": quando.isoformat()})
+            self.client.post(self.url, {"data_pagamento": quando.isoformat(), "versoes": self.versoes(self.sol)})
             self.sol.refresh_from_db()
             self.assertEqual(self.sol.data_pagamento_programada, quando)
             if dias == 5:
@@ -121,7 +121,7 @@ class ProgramarPagamentoTest(BaseReembolso):
         self.assertEqual(len(mail.outbox), avisos)
 
     def test_marcar_como_pago_aprova_e_paga(self):
-        self.client.post(self.url, {"marcar_como_pago": "on"})
+        self.client.post(self.url, {"marcar_como_pago": "on", "versoes": self.versoes(self.sol)})
         self.sol.refresh_from_db()
         self.assertEqual(self.sol.status_gestor_admin, S.STATUS_APROVADO)
         self.assertTrue(self.sol.pago)

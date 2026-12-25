@@ -10,6 +10,7 @@ import logging
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 
 from . import assinaturas, empresa
 from .emails import (
@@ -20,6 +21,7 @@ from .emails import (
 from .models import HistoricoReembolso, SolicitacaoReembolso as S
 from .pedido_assinatura import _pedir_assinaturas
 from .permissao import pode_decidir_como_gestor
+from .situacao import versao as versao_atual
 
 logger = logging.getLogger(__name__)
 FALTA_MOTIVO = "É obrigatório informar o motivo da rejeição."
@@ -27,6 +29,19 @@ FALTA_MOTIVO = "É obrigatório informar o motivo da rejeição."
 
 class NaoPermitido(Exception):
     """A decisão não pode ser tomada. O texto já serve para mostrar à pessoa."""
+
+
+class PedidoMudou(NaoPermitido):
+    """A pessoa ia aprovar ou pagar algo diferente do que estava na tela dela."""
+
+
+def _conferir_versao(sol, versao):
+    """Com o pedido travado e antes de gravar. None é para quem não decide por uma tela."""
+    if versao is not None and not constant_time_compare(versao, versao_atual(sol.pk)):
+        raise PedidoMudou(
+            f"O pedido #{sol.pk} mudou enquanto a tela estava aberta, e nada foi feito. "
+            "Confira os dados atuais e decida de novo."
+        )
 
 
 def travar(pk):
@@ -62,7 +77,7 @@ def _no_lote(em_lote):
     return " (em lote)" if em_lote else ""
 
 
-def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False):
+def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False, versao=None):
     """Primeira aprovação: só o gestor indicado, e nunca no próprio pedido."""
     motivo = motivo.strip()[:500]
     if not aprovar and not motivo:
@@ -75,6 +90,8 @@ def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False):
             raise NaoPermitido("Você não pode aprovar o próprio pedido.")
         if not pode_decidir_como_gestor(user, sol):
             raise NaoPermitido("Você não é o gestor indicado nesta solicitação.")
+        if aprovar:
+            _conferir_versao(sol, versao)
         sol.aprovado_por_gestor = user
         sol.aprovado_em_gestor = timezone.now()
         sol.motivo_rejeicao_gestor = "" if aprovar else motivo
@@ -117,11 +134,12 @@ def _aprovar_no_financeiro(sol, user, em_lote=False):
     )
 
 
-def aprovar_no_financeiro(pk, user):
+def aprovar_no_financeiro(pk, user, versao=None):
     """Segunda aprovação, sem pagar ainda."""
     with transaction.atomic():
         sol = travar(pk)
         _aprovar_no_financeiro(sol, user)
+        _conferir_versao(sol, versao)
         sol.save()
     _enviar_email_aprovacao_final(sol, aprovado=True)
     return sol
@@ -187,15 +205,17 @@ def _agendar(sol, user, data, em_lote):
         )
 
 
-def marcar_paga(pk, user, request):
+def marcar_paga(pk, user, request, versao=None):
     """Registra o pagamento de um pedido já aprovado. Devolve o resultado do pedido de assinatura."""
     with transaction.atomic():
         sol = travar(pk)
+        _conferir_pagamento(sol, user)
+        _conferir_versao(sol, versao)
         _marcar_paga(sol, user, "Marcada como paga.")
     return _pedir_assinaturas(sol, request)
 
 
-def pagar_ou_agendar(pk, user, request, data=None, em_lote=False):
+def pagar_ou_agendar(pk, user, request, data=None, em_lote=False, versao=None):
     """Aprova no financeiro, se faltar, e paga ou agenda. Data de hoje ou passada paga já.
 
     Devolve (agendou, resultado do pedido de assinatura).
@@ -208,6 +228,8 @@ def pagar_ou_agendar(pk, user, request, data=None, em_lote=False):
         aprovou = sol.status_gestor_admin != S.STATUS_APROVADO
         if aprovou:
             _aprovar_no_financeiro(sol, user, em_lote)
+        _conferir_pagamento(sol, user)
+        _conferir_versao(sol, versao)
         if agendou:
             _agendar(sol, user, data, em_lote)
         else:

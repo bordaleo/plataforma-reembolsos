@@ -27,6 +27,12 @@ def medir_tempo(view_func):
     return wrapper
 
 
+def _versoes_da_tela(request):
+    """{pedido: versão} que a lista mostrava. O que falta ou veio errado fica de fora, e a decisão é recusada."""
+    pares = (par.partition(":") for par in request.POST.get("versoes", "").split(","))
+    return {int(pk): versao for pk, _, versao in pares if pk.isascii() and pk.isdecimal()}
+
+
 def _is_gestor(user):
     """Usuário com regra Gestor Administrativo (Regras de usuários no Admin)."""
     return (

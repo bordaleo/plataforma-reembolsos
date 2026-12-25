@@ -8,7 +8,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 
 from .. import assinaturas, consultas, decisoes
-from ..comum import _is_gestor, _safe_next_url, _voltar_para_origem
+from ..comum import _is_gestor, _safe_next_url, _versoes_da_tela, _voltar_para_origem
 from ..docusign_integration import criar_url_assinatura, reenviar_envelope_docusign
 from ..enderecos import url_publica
 from ..models import ConsultaDados, SolicitacaoReembolso
@@ -27,7 +27,8 @@ def reembolso_marcar_pago(request, pk):
     if request.method != "POST":
         return redirect("intra:ultimos_reembolsos")
     try:
-        _avisar_pagamento(request, decisoes.marcar_paga(pk, request.user, request))
+        versao = _versoes_da_tela(request).get(pk, "")
+        _avisar_pagamento(request, decisoes.marcar_paga(pk, request.user, request, versao))
     except decisoes.NaoPermitido as erro:
         messages.error(request, str(erro))
     return _voltar_para_origem(request)
@@ -154,7 +155,9 @@ def reembolso_programar_pagamento(request, pk):
             return _voltar_para_a_lista(request)
 
     try:
-        agendou, assinatura = decisoes.pagar_ou_agendar(pk, request.user, request, data)
+        agendou, assinatura = decisoes.pagar_ou_agendar(
+            pk, request.user, request, data, versao=_versoes_da_tela(request).get(pk, "")
+        )
     except decisoes.NaoPermitido as erro:
         messages.error(request, str(erro))
         return redirect("intra:aprovar_reembolsos")

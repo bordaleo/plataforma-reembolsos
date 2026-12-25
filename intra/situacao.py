@@ -127,6 +127,17 @@ def versao(pk):
     return salted_hmac("versao-do-pedido", repr((estado, assinaturas.retrato(sol)))).hexdigest()
 
 
+def versoes(pks):
+    """A versão de cada pedido da lista, para a tela devolver ao decidir. Ler antes dos dados mostrados."""
+    achadas = {}
+    for pk in pks:
+        try:
+            achadas[pk] = versao(pk)
+        except S.DoesNotExist:
+            pass  # excluído agora; sem versão, a decisão é recusada
+    return achadas
+
+
 def passou_do_gestor(descritivo):
     """Situação em que a aprovação do gestor já vale e o pedido segue para o pagamento."""
     return descritivo not in REJEICOES and _GRAVADO[descritivo][1] == S.STATUS_APROVADO

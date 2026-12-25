@@ -193,10 +193,11 @@ def avisar_acesso_trocado(quem, email, novo_email=""):
     else:
         assunto, mudou = "Sua senha foi trocada", "trocou a senha da sua conta"
     # O nome é digitado pela própria pessoa: numa linha só e com o e-mail, para não se passar por outra.
-    nome = " ".join(nome_de(quem).split())
+    conta = quem.email or quem.get_username()
+    nome = " ".join(nome_de(quem).split()) or conta
     return _enviar_texto(
         assunto,
-        f"Olá,\n\n{nome} ({quem.email}), do financeiro, {mudou}.\n\n"
+        f"Olá,\n\n{nome} ({conta}), do financeiro, {mudou}.\n\n"
         "Se você não pediu essa troca, avise o administrador da plataforma.",
         [email],
     )

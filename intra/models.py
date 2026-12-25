@@ -332,6 +332,8 @@ class SolicitacaoReembolso(models.Model):
     # O valor aumentou por mão do financeiro ou depois da aprovação do gestor: ninguém decide no lugar do gestor até ele aprovar.
     # db_default: a versão anterior do sistema continua gravando se for preciso voltar.
     so_gestor_decide = models.BooleanField("Só o gestor decide", default=False, db_default=False)
+    # Só em rascunho: o financeiro rejeitou, e desde a aprovação do gestor nada do que ele aprovou mudou.
+    aprovacao_guardada = models.BooleanField("Aprovação do gestor guardada", default=False, db_default=False)
 
     class Meta:
         verbose_name = "Solicitação de reembolso"

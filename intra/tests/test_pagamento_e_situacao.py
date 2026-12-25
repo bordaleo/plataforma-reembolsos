@@ -119,6 +119,8 @@ class VersaoTest(ComFinanceiro):
         antes = situacao.versao(sol.pk)
         S.objects.filter(pk=sol.pk).update(status_docusign="delivered")
         self.assertEqual(situacao.versao(sol.pk), antes)
+        S.objects.filter(pk=sol.pk).update(status_docusign="completed")
+        self.assertNotEqual(situacao.versao(sol.pk), antes)
 
     def test_motivos_contam(self):
         for campo in ("motivo_rejeicao_gestor", "motivo_rejeicao_gestor_admin"):

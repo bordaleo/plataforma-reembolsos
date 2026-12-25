@@ -166,6 +166,9 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
     if alvo == "rejeitado_gestor_admin" and alvo != _get_status_descritivo(sol) and sol.status_gestor != S.STATUS_APROVADO:
         # Esta situação diz que o gestor aprovou. Sem isso, o pedido corrigido voltaria sem passar por ele.
         return "O gestor ainda não aprovou este pedido. Para rejeitar agora, escolha Rejeitado pelo gestor."
+    if alvo == "rejeitado_gestor" and alvo != _get_status_descritivo(sol) and sol.status_gestor == S.STATUS_APROVADO:
+        # Trocaria quem aprovou por quem rejeitou, e o gestor apareceria recusando o que aprovou.
+        return "O gestor já aprovou este pedido. Para rejeitar agora, escolha Rejeitado pelo financeiro."
     if (
         sol.user_id == usuario.pk
         and _GRAVADO[alvo][1] == S.STATUS_APROVADO

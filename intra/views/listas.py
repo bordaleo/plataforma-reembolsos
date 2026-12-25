@@ -99,7 +99,7 @@ def _listar(request, pedidos_por_aba):
         10,
     ).get_page(request.GET.get("page"))
     versoes = {}
-    if atual == "em-processo":
+    if atual == "em-processo" and _is_gestor(request.user):  # só o financeiro age por estas listas
         versoes = situacao.versoes(pagina.object_list.values_list("pk", flat=True))
     pedidos = list(pagina)
     if atual == "em-processo":

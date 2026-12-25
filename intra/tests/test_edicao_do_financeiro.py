@@ -77,7 +77,7 @@ class TelaAntigaTest(ComFinanceiro):
         acoes = self.acoes(sol)
         aviso = self.salvar(sol, antiga)
         self.assertIn(self.AVISO, aviso)
-        self.assertIn("Valor total: R$ 10.00 → R$ 5.00", aviso)  # a pessoa vê o que precisa refazer
+        self.assertIn("Valor total: R$ 10,00 → R$ 5,00", aviso)  # a pessoa vê o que precisa refazer
         self.assertEqual((sol.pago, sol.valor_total, self.acoes(sol)), (True, 10, acoes))
 
     def test_qualquer_mudanca_recusa(self):
@@ -271,7 +271,7 @@ class SituacaoEscolhidaTest(ComFinanceiro):
                 aviso = self.salvar(sol, status_admin="concluido", valor_0="8,00")
                 self.assertIn("assinado de novo", aviso)
                 self.assertEqual(self.situacao_de(sol), "pago_aguardando_assinaturas")
-                texto = sol.historico.get(acao="Modificada pelo gestor administrativo", descricao__contains="8.00").descricao
+                texto = sol.historico.get(acao="Modificada pelo gestor administrativo", descricao__contains="8,00").descricao
                 self.assertNotIn("→ 'Concluído'", texto)
                 self.assertEqual("'Concluído' → 'Aguarda assinatura'" in texto, antes == "concluido")
 
@@ -328,7 +328,8 @@ class DataProgramadaTest(ComFinanceiro):
 
     def test_a_data_sai_quando_o_pedido_deixa_de_estar_agendado(self):
         for alvo in situacao.STATUS_ADMIN_LABELS:
-            if alvo in ("pagamento_agendado", "concluido"):
+            # O agendado já passou pelo gestor: rejeitar agora é do financeiro.
+            if alvo in ("pagamento_agendado", "concluido", "rejeitado_gestor"):
                 continue
             with self.subTest(alvo):
                 sol = self.agendada()
@@ -514,6 +515,7 @@ class GestorExcluidoTest(ComFinanceiro):
     def test_pedido_que_ja_esteve_pago_pede_outro_gestor(self):
         sol = self.aprovada(gestor=self.chefe)
         self.pagar(sol)
+        self.salvar(sol, status_admin="aguardando_gestor")
         self.salvar(sol, status_admin="rejeitado_gestor", motivo_rejeicao="refaça")
         privacidade.excluir(self.chefe, self.financeiro)
         sol.refresh_from_db()
@@ -667,7 +669,7 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         self.durante_a_edicao(sol, self.tela(sol, valor_0="8,00"), lambda: cliente.post(pagar, {"versoes": versoes}))
         self.assertEqual((sol.pago, f"{sol.valor_total}"), (False, "8.00"))
         cliente.post(pagar, {"versoes": BaseReembolso.versoes(self, sol)})
-        self.assertIn("8.00", sol.historico.get(acao="PAGAMENTO_REALIZADO").descricao)
+        self.assertIn("8,00", sol.historico.get(acao="PAGAMENTO_REALIZADO").descricao)
 
     def test_aprovacao_do_gestor_espera_a_edicao_e_nao_aprova_o_que_mudou(self):
         sol = self.solicitacao(gestor=self.chefe)

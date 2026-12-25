@@ -20,6 +20,7 @@ from .listas import _preparar
 
 logger = logging.getLogger(__name__)
 S = SolicitacaoReembolso
+MAIS_CITADOS = 20
 
 
 def _buscar(pedidos, busca):
@@ -164,18 +165,30 @@ class _PedidoInvalido(Exception):
     """O formulário do lote veio incompleto. O texto já serve para mostrar à pessoa."""
 
 
+def _quais(pks):
+    """Os números, para a pessoa achar cada um. Numa lista enorme, os primeiros e quantos faltam."""
+    texto = ", ".join(f"#{pk}" for pk in pks[:MAIS_CITADOS])
+    return texto + (f" e mais {len(pks) - MAIS_CITADOS}" if len(pks) > MAIS_CITADOS else "")
+
+
 def _ids_do_lote(request, aprovar, fila):
-    """Pedidos escolhidos que ainda estão na fila desta pessoa."""
+    """(pedidos escolhidos que ainda estão na fila desta pessoa, os que já saíram dela)."""
     escolhidos = request.POST.getlist("ids") or request.POST.get("ids_csv", "").split(",")
     escolhidos = [i.strip() for i in escolhidos if i.strip()]
     if None in [numero(i) for i in escolhidos]:
         raise _PedidoInvalido("Seleção inválida.")
     if not escolhidos:
         raise _PedidoInvalido("Selecione ao menos uma solicitação para " + ("aprovar." if aprovar else "rejeitar."))
-    ids = list(fila.filter(pk__in=[numero(i) for i in escolhidos]).values_list("pk", flat=True))
+    escolhidos = list(dict.fromkeys(numero(i) for i in escolhidos))
+    ids = list(fila.filter(pk__in=escolhidos).values_list("pk", flat=True))
+    fora = [pk for pk in escolhidos if pk not in set(ids)]
     if not ids:
-        raise _PedidoInvalido("Nenhuma solicitação pendente encontrada.")
-    return ids
+        raise _PedidoInvalido(f"Nada foi {'aprovado' if aprovar else 'rejeitado'}. {_ja_sairam(fora)}")
+    return ids, fora
+
+
+def _ja_sairam(pks):
+    return f"Não esperam mais a sua decisão: {_quais(pks)}. Alguém já decidiu, mudou ou excluiu."
 
 
 def _motivos_do_lote(request, ids):
@@ -206,7 +219,7 @@ def _data_do_lote(request):
 
 def _executar(ids, decidir):
     """Decide um por um: um pedido com problema não impede os outros."""
-    resultados, falhas, mudaram = [], 0, []
+    resultados, falhas, mudaram = [], [], []
     for pk in ids:
         try:
             resultados.append(decidir(pk))
@@ -214,10 +227,10 @@ def _executar(ids, decidir):
             mudaram.append(pk)
         except decisoes.NaoPermitido as erro:
             logger.info("Lote: solicitação #%s não processada: %s", pk, erro)
-            falhas += 1
+            falhas.append(pk)
         except Exception:
             logger.exception("Erro na solicitação #%s em lote", pk)
-            falhas += 1
+            falhas.append(pk)
     return resultados, falhas, mudaram
 
 
@@ -238,7 +251,7 @@ def reembolso_decidir_lote(request):
     fila = decisoes.fila_do_gestor(user) if como_gestor else decisoes.fila_do_financeiro(user)
     final, sem_assinatura = "", {}
     try:
-        ids = _ids_do_lote(request, aprovar, fila)
+        ids, fora = _ids_do_lote(request, aprovar, fila)
         motivos = {} if aprovar else _motivos_do_lote(request, ids)
         versoes = _versoes_da_tela(request)
         if como_gestor:
@@ -272,10 +285,14 @@ def reembolso_decidir_lote(request):
     for pk, (_, motivo) in sem_assinatura.items():
         messages.warning(request, f"#{pk}: {motivo}. Use Pedir assinatura em Últimos reembolsos.")
     if mudaram:
-        quais = ", ".join(f"#{pk}" for pk in mudaram)
         messages.error(
-            request, f"Mudaram enquanto a tela estava aberta e não foram aprovados: {quais}. Confira e decida de novo."
+            request,
+            f"Mudaram enquanto a tela estava aberta e não foram aprovados: {_quais(mudaram)}. Confira e decida de novo.",
         )
+    if fora:
+        messages.warning(request, _ja_sairam(fora))
     if falhas:
-        messages.warning(request, f"{falhas} solicitação(ões) não puderam ser processadas.")
+        messages.warning(
+            request, f"Não foi possível {'aprovar' if aprovar else 'rejeitar'}: {_quais(falhas)}. Abra cada um para ver."
+        )
     return _voltar(request, como_gestor)

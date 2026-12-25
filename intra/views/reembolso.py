@@ -242,10 +242,10 @@ def _salvar_edicao(request, pk, next_url):
         voltou = aumenta and alvo == "aguardando_gestor" and sol.status_gestor == sol.STATUS_APROVADO
         if aumenta or passou:  # já aprovado e ainda marcado: sobra de uma volta de versão
             sol.so_gestor_decide = aumenta
-        # Só ele pode decidir: sem aviso, o pedido ficaria parado.
-        avisar_gestor = voltou or (sol.so_gestor_decide and alvo == "aguardando_gestor" and (
+        # O pedido passou a esperar por ele agora: sem aviso, ficaria parado.
+        avisar_gestor = alvo == "aguardando_gestor" and (
             alvo != atual or gestores.normalizar(nome_gestor) != gestores.normalizar(sol.nome_gestor)
-        ))
+        )
         muda_data = alvo == "pagamento_agendado" and data and data != sol.data_pagamento_programada
         # Comparado sem espaços e quebras de linha: o navegador os muda ao devolver o texto.
         muda_motivo = (
@@ -368,7 +368,7 @@ def _reabrir(sol, so_financeiro):
     sol.motivo_rejeicao_gestor = sol.motivo_rejeicao_gestor_admin = ""
     sol.aprovado_por_gestor_admin = None
     sol.aprovado_em_gestor_admin = None
-    sol.pago = sol.concluido = False
+    sol.pago = sol.concluido = sol.aprovacao_guardada = False
     sol.pago_em = sol.concluido_em = sol.data_pagamento_programada = None
     sol.envelope_id_docusign = sol.status_docusign = ""
     sol.criado_em = timezone.now()
@@ -383,8 +383,12 @@ def _gestor_ja_aprovou(sol):
 
 def _aprovacao_do_gestor_vale(sol, conteudo, nome_gestor):
     """Pedido rejeitado pelo financeiro que volta igual ao que o gestor aprovou, e com o mesmo gestor."""
+    if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
+        rejeitado_pelo_financeiro = sol.aprovacao_guardada
+    else:
+        rejeitado_pelo_financeiro = sol.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO
     return (
-        sol.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO
+        rejeitado_pelo_financeiro
         and _gestor_ja_aprovou(sol)
         and not conteudo
         and not sol.so_gestor_decide
@@ -461,14 +465,15 @@ def _salvar_rascunho(request, sol):
             return _conta_parada(request)
         anexos = _anexos_atuais(sol, request) if sol else {}
         sol = sol or SolicitacaoReembolso(user=request.user)
-        alteracoes = []
+        alteracoes, guarda = [], False
         if sol.aprovado_em_gestor:  # pedido que já foi decidido: o que muda aqui também fica no histórico
             valor_total = _manter_centavo_do_km(itens, sol)
-            alteracoes = sum(
-                mudancas.do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request), []
-            )
+            conteudo, resto = mudancas.do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request)
+            alteracoes = conteudo + resto
+            guarda = _aprovacao_do_gestor_vale(sol, conteudo, dados_pagamento["nome_gestor"])
             if _gestor_ja_aprovou(sol) and valor_total > sol.valor_total:
                 sol.so_gestor_decide = True
+        sol.aprovacao_guardada = guarda
         sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
         if alteracoes or privacidade.ja_foi_pago(sol):
@@ -548,7 +553,7 @@ def _enviar_pedido(request, editado):
         if sol.pago:  # só em rascunho antigo; o financeiro não edita rascunho, então recusar o prenderia
             HistoricoReembolso.objects.create(
                 solicitacao=sol, usuario=request.user, acao="PAGAMENTO_DESFEITO",
-                descricao=f"Rascunho que constava como pago foi enviado de novo. Valor: R$ {sol.valor_total:.2f}.",
+                descricao=f"Rascunho que constava como pago foi enviado de novo. Valor: {_moeda(sol.valor_total)}.",
             )
         if editado:
             _reabrir(sol, volta_ao_financeiro)

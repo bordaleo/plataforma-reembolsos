@@ -186,7 +186,7 @@ class LoteTest(BaseReembolso):
 
     def test_nao_alcanca_pedido_de_outro_gestor(self):
         sol = self.solicitacao(nome_gestor=self.outro_gestor.email)
-        self.assertIn("Nenhuma solicitação pendente", self.lote(self.chefe, acao="aprovar", ids=[sol.pk]))
+        self.assertIn(f"Nada foi aprovado. Não esperam mais a sua decisão: #{sol.pk}.", self.lote(self.chefe, acao="aprovar", ids=[sol.pk]))
         self.assertIn("Seleção inválida", self.lote(self.chefe, acao="aprovar", ids_csv="1,x"))
 
     def test_um_erro_nao_impede_os_outros(self):
@@ -201,7 +201,7 @@ class LoteTest(BaseReembolso):
         with mock.patch("intra.decisoes.decidir_como_gestor", side_effect=falha_no_primeiro):
             aviso = self.lote(self.chefe, acao="aprovar", ids=[p.pk for p in pedidos])
         self.assertIn("1 solicitação aprovada", aviso)
-        self.assertIn("1 solicitação(ões) não puderam", aviso)
+        self.assertIn(f"Não foi possível aprovar: #{pedidos[0].pk}.", aviso)
 
 
 @skipUnless(connection.features.has_select_for_update, "só o PostgreSQL trava linhas")

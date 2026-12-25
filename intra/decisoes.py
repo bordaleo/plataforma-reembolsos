@@ -17,6 +17,7 @@ from .emails import (
     _enviar_email_aprovacao_final,
     _enviar_email_aprovacao_gestor,
     _enviar_email_nova_solicitacao_gestor_admin,
+    _moeda,
 )
 from .models import HistoricoReembolso, SolicitacaoReembolso as S
 from .pedido_assinatura import _pedir_assinaturas
@@ -106,7 +107,7 @@ def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False, ve
         if aprovar:
             sol.status_gestor = S.STATUS_APROVADO
             sol.so_gestor_decide = False
-            texto = f"Solicitação aprovada pelo gestor{_no_lote(em_lote)}. Valor total: R$ {sol.valor_total:.2f}"
+            texto = f"Solicitação aprovada pelo gestor{_no_lote(em_lote)}. Valor total: {_moeda(sol.valor_total)}"
         else:
             sol.status_gestor = sol.status = S.STATUS_REJEITADO
             texto = f"Rejeitada pelo gestor{_no_lote(em_lote)}. Motivo: {motivo}"
@@ -138,7 +139,7 @@ def _aprovar_no_financeiro(sol, user, em_lote=False):
     sol.motivo_rejeicao_gestor_admin = ""
     _registrar(
         sol, user, "Aprovada pelo gestor administrativo",
-        f"Solicitação aprovada pelo gestor administrativo{_no_lote(em_lote)}. Valor total: R$ {sol.valor_total:.2f}.",
+        f"Solicitação aprovada pelo gestor administrativo{_no_lote(em_lote)}. Valor total: {_moeda(sol.valor_total)}.",
     )
 
 
@@ -194,7 +195,7 @@ def _marcar_paga(sol, user, texto):
     sol.data_pagamento_programada = None
     sol.save()
     assinaturas.descartar(sol, user)
-    _registrar(sol, user, "PAGAMENTO_REALIZADO", f"{texto} Valor: R$ {sol.valor_total:.2f}.")
+    _registrar(sol, user, "PAGAMENTO_REALIZADO", f"{texto} Valor: {_moeda(sol.valor_total)}.")
 
 
 def _agendar(sol, user, data, em_lote):

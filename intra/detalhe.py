@@ -169,6 +169,8 @@ def para_quem_decide(sol, user, eh_financeiro):
         "aprovacao_gestor_admin": financeiro,
         "data_pagamento_programada": programada.strftime("%d/%m/%Y") if programada else None,
         "is_gestor_admin": eh_financeiro,
+        # O gestor vê o histórico enquanto decide: o pedido pode ter mudado e voltado para ele. Depois, não.
+        "historico": dados["historico"] if eh_financeiro or sol.status_gestor == S.STATUS_PENDENTE else [],
         "pode_modificar": eh_financeiro and not empresa.bloqueia_proprio_pedido(user, sol),
     })
     return dados

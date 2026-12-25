@@ -245,6 +245,7 @@ class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
         "aprovado_por_gestor", "aprovado_em_gestor", "aprovado_por_gestor_admin", "aprovado_em_gestor_admin",
         "motivo_rejeicao_gestor", "motivo_rejeicao_gestor_admin",
         "pago", "pago_em", "data_pagamento_programada", "concluido", "concluido_em", "so_gestor_decide",
+        "aprovacao_guardada",
         "user", "forma_pagamento", *CAMPOS_DO_PIX, *CAMPOS_DA_TRANSFERENCIA, "envelope_id_docusign", "status_docusign",
     )
 

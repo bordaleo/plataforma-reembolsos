@@ -138,6 +138,21 @@ class SituacaoEscolhidaTest(ComFinanceiro):
         self.assertIn("PAGAMENTO_REALIZADO", self.acoes(sol))
         self.assertIsNotNone(assinaturas.documento_atual(sol))
 
+    def test_pagamento_pede_assinatura_num_documento_novo(self):
+        """Um documento que sobrou de antes do pagamento não é reaproveitado."""
+        def pela_edicao(sol):
+            self.salvar(sol, status_admin="pago_aguardando_assinaturas")
+
+        for pagar in (self.pagar, pela_edicao):
+            with self.subTest(pagar.__name__):
+                sol = self.aprovada()
+                self.salvar(sol)
+                sobra = DocumentoAssinatura.objects.create(solicitacao=sol, sha256="x", arquivo="de-antes.pdf")
+                pagar(sol)
+                atual = assinaturas.documento_atual(sol)
+                self.assertTrue(sol.pago and atual and atual != sobra)
+                self.assertEqual(self.acoes(sol).count("Documento substituído"), 1)
+
     def test_so_pedido_pago_e_concluido(self):
         sol = self.aprovada()
         self.assertIn("ainda não foi pago", self.salvar(sol, status_admin="concluido"))
@@ -483,10 +498,14 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         return cliente
 
     def durante_a_edicao(self, sol, dados, outra):
-        """Salva a edição e, com o pedido travado por ela, dispara a outra ação."""
+        return self.durante(lambda: self.cliente(self.financeiro).post(self.url(sol), dados), outra, sol)
+
+    def durante(self, uma, outra, sol, onde=None):
+        """Roda `uma` e, com o pedido travado por ela, ao chegar em `onde`, dispara a outra ação."""
         import intra.views.reembolso as tela
 
-        gravar, erros = tela._gravar, []
+        modulo, nome = onde or (tela, "_gravar")
+        gravar, erros = getattr(modulo, nome), []
 
         def rodar():
             try:
@@ -504,10 +523,11 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
             self.assertTrue(linha.is_alive(), "A outra ação não esperou.")
             return gravar(*args)
 
-        with patch.object(tela, "_gravar", no_meio):
-            self.cliente(self.financeiro).post(self.url(sol), dados)
+        with patch.object(modulo, nome, no_meio):
+            uma()
         linha.join(20)
-        sol.refresh_from_db()
+        if S.objects.filter(pk=sol.pk).exists():
+            sol.refresh_from_db()
         return erros
 
     def test_duas_edicoes_juntas_valem_uma(self):
@@ -544,8 +564,80 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
 
     def test_exclusao_da_pessoa_nao_leva_o_pedido_pago_neste_instante(self):
         sol = self.solicitacao(status=REJEITADO, status_gestor=REJEITADO)
-        feitos = []
-        excluir = lambda: feitos.append(privacidade.excluir(self.dono, self.financeiro))  # noqa: E731
-        self.durante_a_edicao(sol, self.tela(sol, status_admin="pago_aguardando_assinaturas"), excluir)
-        self.assertEqual(len(feitos), 1)
+        erros = self.durante_a_edicao(
+            sol, self.tela(sol, status_admin="pago_aguardando_assinaturas"), lambda: self.excluir(self.dono)
+        )
+        self.assertIn("em andamento feitos por esta pessoa", erros[0])
         self.assertTrue(S.objects.filter(pk=sol.pk, pago=True).exists())
+
+    def excluir(self, pessoa):
+        privacidade.excluir(pessoa, self.financeiro)
+
+    def rejeitado(self):
+        return self.solicitacao(status=REJEITADO, status_gestor=REJEITADO, nome_gestor=self.chefe.email)
+
+    def test_exclusao_da_pessoa_nao_leva_o_pedido_aprovado_neste_instante(self):
+        sol = self.rejeitado()
+        erros = self.durante_a_edicao(
+            sol, self.tela(sol, status_admin="aguardando_pagamento"), lambda: self.excluir(self.dono)
+        )
+        self.assertIn("em andamento feitos por esta pessoa", erros[0])
+        self.assertEqual(self.situacao_de(sol), "aguardando_pagamento")
+
+    def test_edicao_recusada_nao_atrapalha_a_exclusao_da_pessoa(self):
+        import intra.views.reembolso as tela
+
+        sol, respostas = self.rejeitado(), []
+        cliente, dados = self.cliente(self.financeiro), self.tela(sol, centro_custo="")
+        erros = self.durante(
+            lambda: respostas.append(cliente.post(self.url(sol), dados).status_code),
+            lambda: self.excluir(self.dono), sol, (tela, "_mostrar_edicao"),
+        )
+        self.assertEqual((respostas, erros), ([200], []))
+        self.assertFalse(User.objects.filter(pk=self.dono.pk).exists())
+
+    def test_reenvio_e_exclusao_de_quem_pediu_ou_do_gestor(self):
+        for pessoa, motivo in ((self.dono, "feitos por esta pessoa"), (self.chefe, "dependem desta pessoa")):
+            with self.subTest(motivo):
+                sol = self.rejeitado()
+                cliente, dados = self.cliente(self.dono), self.tela(sol, editar_id=sol.pk, valor_0="11,00", acao="enviar")
+                erros = self.durante(
+                    lambda: cliente.post(reverse("intra:reembolso"), dados), lambda: self.excluir(pessoa), sol,  # noqa: B023
+                )
+                self.assertIn(motivo, erros[0])
+                self.assertEqual((sol.status, sol.gestor, sol.valor_total), (PENDENTE, self.chefe, 11))
+                S.objects.all().delete()
+
+    def test_decidir_pedido_excluido_neste_instante_avisa(self):
+        sol = self.aprovada()
+        cliente = self.cliente(self.financeiro)
+        erros = self.durante(
+            lambda: cliente.post(reverse("intra:reembolso_admin_excluir", args=[sol.pk])),
+            lambda: decisoes.marcar_paga(sol.pk, self.financeiro, None), sol, (privacidade, "apagar_pedido"),
+        )
+        self.assertEqual(erros, ["Esta solicitação não existe mais."])
+
+    def test_dois_cliques_em_excluir_a_pessoa(self):
+        sol = self.rejeitado()
+        cliente, codigos = self.cliente(self.financeiro), []
+        url = reverse("intra:cadastro_dados", args=[self.dono.pk])
+        dados = {"acao": "excluir", "senha": SENHA}
+        erros = self.durante(
+            lambda: self.excluir(self.dono), lambda: codigos.append(cliente.post(url, dados, follow=True).status_code),
+            sol, (privacidade, "apagar_pedido"),
+        )
+        self.assertEqual((erros, codigos), ([], [200]))
+
+    def test_tela_de_assinar_nao_guarda_documento_de_pagamento_desfeito(self):
+        for envio in (None, {"aceite": "on", "senha": SENHA}):
+            with self.subTest(envio):
+                sol = self.aprovada()
+                request = RequestFactory().get("/")
+                request.user = self.financeiro
+                decisoes.marcar_paga(sol.pk, self.financeiro, request)
+                cliente, url, codigos = self.cliente(self.dono), reverse("intra:reembolso_assinar", args=[sol.pk]), []
+                abrir = lambda: codigos.append((cliente.post(url, envio) if envio else cliente.get(url)).status_code)  # noqa: B023, E731
+                sol.refresh_from_db()
+                erros = self.durante_a_edicao(sol, self.tela(sol, status_admin="aguardando_pagamento"), abrir)
+                self.assertEqual((erros, codigos, sol.pago), ([], [302], False))
+                self.assertIsNone(assinaturas.documento_atual(sol))

@@ -307,8 +307,13 @@ def _completar_pagamento(sol, perfil):
 def excluir(user, por):
     """Apaga os dados pessoais. Devolve o resumo do que foi feito."""
     with transaction.atomic():
-        user = User.objects.select_for_update().get(pk=user.pk)
-        if foi_excluida(user):
+        # A lista de gestores e os pedidos vêm antes da pessoa, na mesma ordem das outras telas: na ordem inversa, uma espera a outra
+        # para sempre. Quem estava aprovando ou enviando termina, e os impedimentos já contam com isso.
+        list(GestorAutorizado.objects.select_for_update().filter(email=gestores.normalizar(user.email)))
+        ligados = Q(user=user) | Q(gestor=user) | Q(aprovado_por_gestor=user)
+        list(S.objects.select_for_update().filter(ligados).order_by("pk"))
+        user = User.objects.select_for_update().filter(pk=user.pk).first()
+        if not user or foi_excluida(user):
             raise NaoPodeExcluir("Esta pessoa já foi excluída.")
         motivos = impedimentos(user, por)
         if motivos:
@@ -317,7 +322,6 @@ def excluir(user, por):
         nome, email = nome_de(user), gestores.normalizar(user.email)
         perfil = PerfilSolicitante.objects.filter(user=user).first()
 
-        # Com trava, e conferindo depois dela: o pedido pago neste instante fica.
         for sol in S.objects.select_for_update().filter(user=user).order_by("pk"):
             if ja_foi_pago(sol):
                 _completar_pagamento(sol, perfil)

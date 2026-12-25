@@ -47,6 +47,9 @@ TERMO = (
 )
 
 
+NAO_AGUARDA = "Esta solicitação não está aguardando assinatura."
+
+
 class ErroAssinatura(Exception):
     """Mensagem pronta para mostrar à pessoa."""
 
@@ -140,7 +143,9 @@ def situacao(sol):
 def preparar(sol):
     """Guarda o PDF que será assinado. Se já houver um, usa o mesmo."""
     with transaction.atomic():
-        sol = SolicitacaoReembolso.objects.select_for_update().get(pk=sol.pk)
+        sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
+        if not sol or not sol.pago:
+            raise ErroAssinatura(NAO_AGUARDA)
         doc = documento_atual(sol)
         if doc:
             return doc
@@ -198,10 +203,10 @@ def ler_documento(doc):
 def assinar(sol, user, sha256, ip, navegador):
     """Registra a assinatura e conclui o pedido quando todos assinaram."""
     with transaction.atomic():
-        sol = SolicitacaoReembolso.objects.select_for_update().get(pk=sol.pk)
-        doc = documento_atual(sol)
-        if not sol.pago or not interna(sol) or not doc:
-            raise ErroAssinatura("Esta solicitação não está aguardando assinatura.")
+        sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
+        doc = documento_atual(sol) if sol else None
+        if not doc or not sol.pago or not interna(sol):
+            raise ErroAssinatura(NAO_AGUARDA)
         if doc.sha256 != sha256:
             raise ErroAssinatura("O documento mudou. Leia a versão nova antes de assinar.")
         papel = papel_de(user, sol)
@@ -252,6 +257,21 @@ def retrato(sol):
     return [getattr(sol, c) or "" for c in campos], [[v or "" for v in i] for i in itens]
 
 
+def descartar(sol, user):
+    """O documento vigente deixa de valer. Também ao pagar: documento de antes do pagamento é de outra versão."""
+    doc = documento_atual(sol)
+    if not doc:
+        return
+    doc.substituido_em = timezone.now()
+    doc.save(update_fields=["substituido_em"])
+    HistoricoReembolso.objects.create(
+        solicitacao=sol,
+        usuario=user,
+        acao="Documento substituído",
+        descricao="O pedido mudou. As assinaturas anteriores deixaram de valer.",
+    )
+
+
 def substituir_se_mudou(sol, antes, request):
     """Na mesma gravação da edição do financeiro: descarta o documento que deixou de valer.
 
@@ -262,14 +282,7 @@ def substituir_se_mudou(sol, antes, request):
     doc = documento_atual(sol)
     mudou = bool(doc) and retrato(sol) != antes
     if doc and (mudou or not sol.pago):
-        doc.substituido_em = timezone.now()
-        doc.save(update_fields=["substituido_em"])
-        HistoricoReembolso.objects.create(
-            solicitacao=sol,
-            usuario=request.user,
-            acao="Documento substituído",
-            descricao="O pedido mudou. As assinaturas anteriores deixaram de valer.",
-        )
+        descartar(sol, request.user)
     if mudou and sol.pago and sol.concluido:
         sol.concluido = False
         sol.concluido_em = None

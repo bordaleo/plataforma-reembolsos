@@ -107,7 +107,8 @@ def cadastro_dados(request, user_id):
         feito = privacidade.excluir(pessoa, request.user)
     except privacidade.NaoPodeExcluir as e:
         messages.error(request, str(e))
-        return redirect(volta)
+        existe = type(pessoa).objects.filter(pk=pessoa.pk).exists()
+        return redirect(volta if existe else "intra:gestao_cadastros")
     avisar_exclusao_respondida(request, email, guardados=feito["guarda"])
     texto = "Dados pessoais excluídos."
     if feito["guarda"]:

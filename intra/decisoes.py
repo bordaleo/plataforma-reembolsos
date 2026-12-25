@@ -31,7 +31,10 @@ class NaoPermitido(Exception):
 
 def travar(pk):
     """Lê o pedido e o segura até o fim da transação."""
-    return S.objects.select_for_update().get(pk=pk)
+    sol = S.objects.select_for_update().filter(pk=pk).first()
+    if not sol:
+        raise NaoPermitido("Esta solicitação não existe mais.")
+    return sol
 
 
 def fila_do_gestor(user):
@@ -161,6 +164,7 @@ def _marcar_paga(sol, user, texto):
     sol.status = S.STATUS_PAGO_AGUARDANDO_ASSINATURAS
     sol.data_pagamento_programada = None
     sol.save()
+    assinaturas.descartar(sol, user)
     _registrar(sol, user, "PAGAMENTO_REALIZADO", f"{texto} Valor: R$ {sol.valor_total:.2f}.")
 
 

@@ -173,6 +173,7 @@ def _mudar_situacao(sol, alvo, usuario, motivo, data):
         quando = f" de {timezone.localtime(pago_em):%d/%m/%Y}" if pago_em else ""
         registrar("PAGAMENTO_DESFEITO", f"Pagamento{quando} desfeito. Valor: {valor}.")
     elif sol.pago and not estava_pago:
+        assinaturas.descartar(sol, usuario)
         registrar("PAGAMENTO_REALIZADO", "Marcada como paga na edição do pedido.")
     mudancas = []
     if data_antes != sol.data_pagamento_programada:

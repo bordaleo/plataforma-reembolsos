@@ -142,6 +142,7 @@ class SituacaoEscolhidaTest(ComFinanceiro):
         sol = self.aprovada()
         self.assertIn("ainda não foi pago", self.salvar(sol, status_admin="concluido"))
         self.assertFalse(sol.concluido)
+        self.salvar(sol)  # deixa o conteúdo igual ao da tela: mudar algo pediria novas assinaturas
         self.pagar(sol)
         self.salvar(sol, status_admin="concluido")
         self.assertEqual((sol.pago, sol.concluido), (True, True))
@@ -424,8 +425,9 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         self.assertEqual(assinaturas.documento_atual(sol).assinaturas.count(), 0)
 
     def test_exclusao_da_pessoa_nao_leva_o_pedido_pago_neste_instante(self):
-        sol = self.aprovada()
+        sol = self.solicitacao(status=REJEITADO, status_gestor=REJEITADO)
         feitos = []
         excluir = lambda: feitos.append(privacidade.excluir(self.dono, self.financeiro))  # noqa: E731
         self.durante_a_edicao(sol, self.tela(sol, status_admin="pago_aguardando_assinaturas"), excluir)
+        self.assertEqual(len(feitos), 1)
         self.assertTrue(S.objects.filter(pk=sol.pk, pago=True).exists())

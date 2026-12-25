@@ -54,7 +54,8 @@ class AssinarTest(BaseAssinatura):
 
     def test_pagamento_programado_tambem_pede(self):
         sol = self.aprovada(
-            aprovado_por_gestor=self.chefe, data_pagamento_programada=date(2026, 1, 1)
+            aprovado_por_gestor=self.chefe, data_pagamento_programada=date(2026, 1, 1),
+            status=S.STATUS_PAGAMENTO_AGENDADO,
         )
         self.entrar(self.financeiro).get("/ultimos-reembolsos/")
         sol.refresh_from_db()

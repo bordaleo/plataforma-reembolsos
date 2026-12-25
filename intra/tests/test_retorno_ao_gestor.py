@@ -10,7 +10,7 @@ from intra import decisoes, privacidade, situacao
 from intra.formulario import _duas_casas, _km_guardado, FATOR_REEMBOLSO_KM
 from intra.models import GestorAutorizado, RegraUsuario
 
-from .base import S, BaseReembolso, User
+from .base import BaseReembolso, PDF, S, User
 from .test_edicao_do_financeiro import APROVADO, PENDENTE, REJEITADO, ComFinanceiro, Edicao
 
 
@@ -49,7 +49,7 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
             "data": ({"data_despesa_0": "2026-01-11"}, "11/01/2026"),
             "centro de custo": ({"centro_custo": "Outra"}, "Centro de custo: 'Área' → 'Outra'"),
             "comprovante": (
-                {"anexo_0": SimpleUploadedFile("novo.pdf", b"%PDF-1.4")}, "Comprovante do item 1 incluído"
+                {"anexo_0": SimpleUploadedFile("novo.pdf", PDF)}, "Comprovante do item 1 incluído"
             ),
         }
         for nome, (campos, texto) in casos.items():
@@ -283,8 +283,12 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
                 self.assertEqual([m.to for m in mail.outbox], [[self.chefe.email]])
                 self.assertIn("e o pedido voltou ao gestor.", sol.historico.get().descricao)
 
-    def test_erro_ao_aumentar_diz_que_nada_foi_salvo(self):
-        self.assertIn("refaça a mudança", self.salvar(self.aprovada(), valor_0="50,00", nome_gestor=""))
+    def test_erro_ao_aumentar_mantem_na_tela_o_valor_digitado(self):
+        sol = self.aprovada()
+        resposta = self.client.post(self.url(sol), self.tela(sol, valor_0="50,00", nome_gestor=""))
+        self.assertIn("indique o gestor", " ".join(str(m) for m in resposta.context["messages"]))
+        self.assertEqual(resposta.context["tela"]["solicitacao"]["itens"][0]["valor"], 50)
+        self.assertEqual(sol.itens.get().valor, 10)
 
     def test_marca_que_sobrou_nao_trava_pedido_ja_aprovado(self):
         """A versão anterior aprova sem baixar a marca."""
@@ -305,7 +309,7 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
         sol = self.aprovada()
         self.salvar(sol, valor_0="4,00", **{
             "tipo_despesa_1": "PASSAGENS", "cod_despesa_1": "2", "data_despesa_1": "2026-01-12",
-            "descricao_1": "almoço", "valor_1": "6,00", "anexo_1": SimpleUploadedFile("a.pdf", b"%PDF-1.4"),
+            "descricao_1": "almoço", "valor_1": "6,00", "anexo_1": SimpleUploadedFile("a.pdf", PDF),
         })
         self.assertEqual((sol.valor_total, self.situacao_de(sol)), (10, "aguardando_pagamento"))
         descricao = sol.historico.get().descricao
@@ -315,7 +319,7 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
         for campo in ("tipo_despesa", "cod_despesa", "data_despesa", "descricao"):
             dados[f"{campo}_1"] = dados.pop(f"{campo}_0")
         del dados["valor_0"]
-        dados["anexo_1"] = SimpleUploadedFile("b.pdf", b"%PDF-1.4")
+        dados["anexo_1"] = SimpleUploadedFile("b.pdf", PDF)
         self.salvar(sol, dados)
         ultima = sol.historico.order_by("-pk").first().descricao
         self.assertIn("Item 1 retirado: 'recibo, PASSAGENS, código 1, 10/01/2026, R$ 4.00'", ultima)

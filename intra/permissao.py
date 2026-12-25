@@ -3,6 +3,7 @@
 Fonte única: PDF, comprovantes, detalhe e cadastros perguntam aqui.
 """
 from .models import RegraUsuario, SolicitacaoReembolso
+from .pessoas import conta_que_assina_como_gestor
 
 
 def tem_papel(user, papel):
@@ -30,6 +31,11 @@ def pode_decidir_como_gestor(user, solicitacao):
     )
 
 
+def assina_como_gestor(user, solicitacao):
+    conta = conta_que_assina_como_gestor(solicitacao)
+    return conta is not None and conta.pk == user.pk
+
+
 def pode_ver_solicitacao(user, solicitacao):
     """Solicitante, financeiro (gestor administrativo) e o gestor daquela solicitação."""
     if not user.is_authenticated:
@@ -40,6 +46,8 @@ def pode_ver_solicitacao(user, solicitacao):
         return True
     if solicitacao.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return False
+    if solicitacao.pago and assina_como_gestor(user, solicitacao):
+        return True  # quem precisa assinar tem de poder ler, mesmo que não seja mais gestor
     return tem_papel(user, RegraUsuario.ROLE_GESTOR) and (
         solicitacao.aprovado_por_gestor_id == user.pk
         or eh_gestor_indicado(user, solicitacao)

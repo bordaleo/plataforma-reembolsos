@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.urls import reverse
 
-from . import gestores
+from . import comprovantes, gestores
 from .catalogo import (
     _contexto_tipos_despesa,
     _programas_formulario,
@@ -96,6 +96,7 @@ def _parse_item_reembolso_post(request, idx, numero, rascunho=False):
         erro = f"Item {numero}: {e}"
     return {
         "idx": idx,
+        "numero": numero,
         "tipo_despesa": tipo,
         "cod_despesa": cod_despesa,
         "data_despesa": data_despesa,
@@ -172,6 +173,17 @@ def _erros_dos_valores(itens):
     if sum(item["valor"] for item in itens) > MAIOR_VALOR:
         erros.append("O valor total do pedido é grande demais.")
     return erros
+
+
+def _comprovantes_recusados(request, itens):
+    """{campo do arquivo: aviso} dos comprovantes que o documento não conseguiria mostrar."""
+    recusados = {}
+    for item in itens:
+        campo = f"anexo_{item['idx']}"
+        erro = comprovantes.erro_do_arquivo(request.FILES[campo]) if campo in request.FILES else ""
+        if erro:
+            recusados[campo] = f"Comprovante do item {item['numero']}: {erro}"
+    return recusados
 
 
 def _capturar_dados_pagamento_post(request):
@@ -291,6 +303,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         erros.append("O campo 'Descrição' é obrigatório para todos os itens de despesa.")
     if any(not _item_tem_anexo_obrigatorio(item, request, anexos) for item in itens):
         erros.append("Cada item de despesa precisa de um anexo (exceto tipos com anexo opcional).")
+    erros += _comprovantes_recusados(request, itens).values()
     return erros
 
 
@@ -348,6 +361,7 @@ def _dados_da_solicitacao(sol):
         "transf_carteira_digital": sol.transf_conta_numero or "",
         "itens": [
             {
+                "indice": indice,
                 "tipo_despesa": item.tipo_despesa or "",
                 "cod_despesa": item.cod_despesa or "",
                 "data_despesa": item.data_despesa.isoformat() if item.data_despesa else "",
@@ -357,8 +371,31 @@ def _dados_da_solicitacao(sol):
                 "anexo_url": reverse("intra:item_anexo", args=[item.pk]) if item.anexo else None,
                 "anexo_nome": item.anexo.name if item.anexo else None,
             }
-            for item in sol.itens.all()
+            for indice, item in enumerate(sol.itens.all())
         ],
+    }
+
+
+def _dados_digitados(request, sol, dados_post, itens):
+    """O que a pessoa mandou e foi recusado, no formato do pedido guardado. Arquivo novo ela escolhe de novo."""
+    guardados = {i["indice"]: i for i in _dados_da_solicitacao(sol)["itens"]} if sol else {}
+    linhas = []
+    for item in itens:
+        indice = int(item["idx"])
+        anexo = {} if f"anexo_{indice}" in request.FILES else guardados.get(indice, {})
+        linhas.append({
+            "indice": indice,
+            **{campo: item[campo] for campo in ("tipo_despesa", "cod_despesa", "descricao")},
+            "data_despesa": item["data_despesa"].isoformat() if item["data_despesa"] else "",
+            "valor": float(item["valor"]),
+            "km": float(item["km"]) if item["km"] is not None else None,
+            "anexo_url": anexo.get("anexo_url"),
+            "anexo_nome": anexo.get("anexo_nome"),
+        })
+    return {
+        "pk": sol.pk if sol else None,
+        **_textos(dados_post.get, ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO]),
+        "itens": linhas,
     }
 
 
@@ -369,6 +406,7 @@ def _build_contexto_formulario_reembolso(
     eh_edicao_admin=False,
     next_url=None,
     dados_post=None,
+    itens=(),
     versao="",
     pode_excluir=False,
 ):
@@ -425,6 +463,10 @@ def _build_contexto_formulario_reembolso(
         ]
 
     tipos = _contexto_tipos_despesa(incluir_codigos=incluir_tipos)
+    if dados_post:
+        pedido = _dados_digitados(request, solicitacao_editar, dados_post, itens)
+    else:
+        pedido = _dados_da_solicitacao(solicitacao_editar) if solicitacao_editar else None
     context = {
         "tela": {
             "tiposDespesa": tipos["tipos_despesa"],
@@ -435,10 +477,7 @@ def _build_contexto_formulario_reembolso(
             "podeDeixarIncompleto": eh_rascunho or eh_edicao_admin,
             "mantemValor": eh_edicao_admin,
             "perfil": _dados_do_perfil(perfil),
-            "dadosPost": _textos(dados_post.get, ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO])
-            if dados_post
-            else None,
-            "solicitacao": _dados_da_solicitacao(solicitacao_editar) if solicitacao_editar else None,
+            "solicitacao": pedido,
         },
         "programas": programas,
         "codigos": codigos_visiveis,

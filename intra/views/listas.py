@@ -122,6 +122,9 @@ def _listar(request, pedidos_por_aba, campo_decisao):
                 and not empresa.bloqueia_proprio_pedido(request.user, sol)
             )
             sol.status_docusign_info = status_docusign_map.get(sol.pk)
+            sol.pode_pedir_assinatura = sol.pago and (
+                not sol.envelope_id_docusign or (sol.status_docusign or "").lower() in ("declined", "voided")
+            )
             sol.pode_reenviar_docusign = bool(
                 sol.pago
                 and (sol.envelope_id_docusign or "").strip()

@@ -26,6 +26,7 @@ from ..formulario import (
     _aplicar_dados_pagamento_solicitacao,
     _build_contexto_formulario_reembolso,
     _capturar_dados_pagamento_post,
+    _comprovantes_recusados,
     _dados_recusados,
     _erros_do_pedido,
     _erros_dos_valores,
@@ -53,10 +54,12 @@ def _ler_formulario(request, rascunho=False):
     )
 
 
-def _mostrar_erros(request, erros, centro_custo, dados_pagamento, **contexto):
+def _mostrar_erros(request, erros, centro_custo, itens, dados_pagamento, **contexto):
     """Volta ao formulário com os avisos e o que a pessoa tinha preenchido."""
     for erro in erros:
         messages.error(request, erro)
+    if any(f"anexo_{item['idx']}" in request.FILES for item in itens):
+        messages.info(request, "Nada foi salvo. Antes de enviar de novo, escolha outra vez os comprovantes que faltarem.")
     dados_post = {
         "centro_custo": centro_custo,
         **dados_pagamento,
@@ -65,7 +68,7 @@ def _mostrar_erros(request, erros, centro_custo, dados_pagamento, **contexto):
         "data_pagamento": request.POST.get("data_pagamento", ""),
     }
     return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(
-        request, dados_post=dados_post, **contexto
+        request, dados_post=dados_post, itens=itens, **contexto
     ))
 
 
@@ -94,14 +97,14 @@ def _impedimento_da_edicao(user, sol):
     return ""
 
 
-def _mostrar_edicao(request, sol, next_url, versao, erros=(), centro_custo="", dados_pagamento=None):
+def _mostrar_edicao(request, sol, next_url, versao, erros=(), centro_custo="", itens=(), dados_pagamento=None):
     consultas.registrar_pedido(request.user, sol, ConsultaDados.EDICAO)
     contexto = {
         "solicitacao_editar": sol, "eh_edicao_admin": True, "next_url": next_url,
         "versao": versao, "pode_excluir": not privacidade.ja_foi_pago(sol),
     }
     if erros:
-        return _mostrar_erros(request, erros, centro_custo, dados_pagamento, **contexto)
+        return _mostrar_erros(request, erros, centro_custo, itens, dados_pagamento, **contexto)
     return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(request, **contexto))
 
 
@@ -224,10 +227,8 @@ def _salvar_edicao(request, pk, next_url):
             erro = situacao.erro_da_mudanca(sol, alvo, request.user, motivo, data) if muda_situacao else ""
         if erro:
             erros.append(erro)
-        if erros and aumenta:
-            messages.warning(request, "Nada foi salvo. Os itens voltaram ao que estava gravado: refaça a mudança.")
         if erros:
-            return _mostrar_edicao(request, sol, next_url, versao, erros, centro_custo, dados_pagamento)
+            return _mostrar_edicao(request, sol, next_url, versao, erros, centro_custo, itens, dados_pagamento)
 
         retrato_antes = assinaturas.retrato(sol)
         if muda_situacao:
@@ -254,8 +255,12 @@ def _salvar_edicao(request, pk, next_url):
 
     if nao_concluiu:
         messages.warning(request, "O conteúdo do pedido mudou: ele precisa ser assinado de novo e não está concluído.")
-    if falta_assinar and _pedir_assinaturas(sol, request)[0] == "error":
-        messages.warning(request, "O pedido foi salvo, mas o pedido de assinatura falhou.")
+    if falta_assinar:
+        tag, detalhe = _pedir_assinaturas(sol, request)
+        if tag == "error":
+            messages.warning(request, f"O pedido foi salvo, mas o pedido de assinatura falhou: {detalhe}.")
+        elif tag == "sem_aviso":
+            messages.warning(request, f"O pedido foi salvo, mas {detalhe}.")
     if muda_situacao and alvo == "rejeitado_gestor":
         _enviar_email_aprovacao_gestor(sol, aprovado=False)
     elif muda_situacao and alvo == "rejeitado_gestor_admin":
@@ -380,6 +385,9 @@ def _salvar_rascunho(request, sol):
         valor_total = ZERO  # não cabe no banco; a conta é refeita no envio
     recusados = _dados_recusados(dados_pagamento)
     dados_pagamento.update(dict.fromkeys(recusados, ""))
+    sem_comprovante = _comprovantes_recusados(request, itens)
+    for campo in sem_comprovante:
+        del request.FILES[campo]
     with transaction.atomic():
         if sol:
             sol = _travar_para_editar(request, sol)
@@ -407,6 +415,8 @@ def _salvar_rascunho(request, sol):
         messages.warning(request, f"{erro} No rascunho ficou zero.")
     for erro in recusados.values():
         messages.warning(request, f"{erro} No rascunho ficou vazio.")
+    for erro in sem_comprovante.values():
+        messages.warning(request, f"{erro} Ele não foi guardado.")
     messages.success(
         request,
         f"Rascunho #{sol.pk} salvo! Você pode continuar depois em Meus Reembolsos, clicando em Continuar.",
@@ -444,7 +454,7 @@ def _enviar_pedido(request, editado):
             erros.append("Informe o e-mail do gestor que vai aprovar.")
         if erros:
             return _mostrar_erros(
-                request, erros, centro_custo, dados_pagamento, solicitacao_editar=editado, eh_rascunho=eh_rascunho
+                request, erros, centro_custo, itens, dados_pagamento, solicitacao_editar=editado, eh_rascunho=eh_rascunho
             )
 
         historico = ""

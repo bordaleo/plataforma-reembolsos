@@ -4,6 +4,7 @@ from datetime import datetime
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 
@@ -48,12 +49,19 @@ def reembolso_enviar_docusign(request, pk):
             "Só é possível pedir assinatura depois que a solicitação estiver marcada como paga.",
         )
         return redirect("intra:ultimos_reembolsos")
+    if (sol.status_docusign or "").lower() in ("declined", "voided"):
+        # Recusado ou cancelado não anda mais: sai o envelope antigo e vai um novo.
+        with transaction.atomic():
+            sol = get_object_or_404(SolicitacaoReembolso.objects.select_for_update(), pk=pk)
+            assinaturas.descartar(sol, request.user)
     tag, extra = _pedir_assinaturas(sol, request)
     if tag == "ok":
         messages.success(
             request,
             f"Quem falta assinar a solicitação #{sol.pk} foi avisado por e-mail.",
         )
+    elif tag == "sem_aviso":
+        messages.warning(request, f"O documento está pronto, mas {extra}. Peça que entre na plataforma para assinar.")
     elif tag == "skipped":
         messages.info(
             request,

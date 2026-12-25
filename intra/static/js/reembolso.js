@@ -44,7 +44,8 @@
         var inputAnexo = linha.querySelector('input[name^="anexo_"]');
         var asteriscoAnexo = linha.querySelector('.anexo-required');
         if (!inputAnexo) return;
-        if (tipoAnexoOpcional(codigo)) {
+        // Com comprovante já guardado, exigir outro num campo escondido travava o envio sem avisar.
+        if (tipoAnexoOpcional(codigo) || inputAnexo.hasAttribute('data-anexo-oculto')) {
             inputAnexo.removeAttribute('required');
             if (asteriscoAnexo) asteriscoAnexo.style.display = 'none';
         } else {
@@ -398,7 +399,7 @@
             '<div class="form-group"><label>Data da despesa <span class="required">*</span></label><input type="date" name="data_despesa_' + count + '" required class="form-control" max="' + dataMaxima + '"></div>' +
             '<div class="form-group"><label>Tipo de despesa <span class="required">*</span></label><select name="tipo_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsTipo + '</select></div>' +
             '<div class="form-group"><label>Código no orçamento <span class="required">*</span></label><select name="cod_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsCod + '<option value="Outro">Outro</option></select><input type="text" name="cod_despesa_outro_' + count + '" class="form-control" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;"></div>' +
-            '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Anexo <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.svg,image/*" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Clique para selecionar um arquivo</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
+            '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Anexo <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Clique para selecionar um arquivo</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
             '<div class="acoes-linha-container"><button type="button" class="btn btn-small btn-danger btn-remover">Remover item</button></div>';
         // Adicionar listener para tornar anexo opcional quando for Passagens de Ônibus
         var selectTipo = div.querySelector('select[name^="tipo_despesa_"]');
@@ -1143,117 +1144,7 @@
         return true;
     }
 
-    // Pré-preencher dados se houver erro de validação (dados do POST)
-    if (TELA.dadosPost) {
-    setTimeout(function() {
-        var dadosPost = TELA.dadosPost;
-
-        // Preencher centro de custo
-        if (dadosPost.centro_custo) {
-            var centroCusto = document.getElementById('centro_custo');
-            if (centroCusto) centroCusto.value = dadosPost.centro_custo;
-        }
-
-        // Preencher nome do gestor
-        if (dadosPost.nome_gestor) {
-            var nomeGestor = document.getElementById('nome_gestor');
-            if (nomeGestor) nomeGestor.value = dadosPost.nome_gestor;
-        }
-
-        // Preencher forma de pagamento
-        if (dadosPost.forma_pagamento && formaPagamento) {
-            formaPagamento.value = dadosPost.forma_pagamento;
-            atualizarCamposPagamento();
-
-            // Preencher campos PIX
-            if (dadosPost.forma_pagamento === 'PIX') {
-                var pixChave = document.getElementById('pix_chave');
-                var pixBanco = document.getElementById('pix_banco');
-                var pixBancoOutro = document.getElementById('pix_banco_outro');
-                var pixCpf = document.getElementById('pix_cpf');
-                if (pixChave && dadosPost.pix_chave) pixChave.value = dadosPost.pix_chave;
-                if (pixBanco && dadosPost.pix_banco) {
-                    // Verificar se o banco está na lista de choices
-                    var bancoNaLista = false;
-                    var selectOptions = pixBanco.querySelectorAll('option');
-                    for (var i = 0; i < selectOptions.length; i++) {
-                        if (selectOptions[i].value === dadosPost.pix_banco) {
-                            bancoNaLista = true;
-                            break;
-                        }
-                    }
-
-                    if (bancoNaLista) {
-                        pixBanco.value = dadosPost.pix_banco;
-                    } else {
-                        // Se não estiver na lista, usar "Outro" e preencher campo
-                        pixBanco.value = 'Outro';
-                        if (pixBancoOutro) {
-                            pixBancoOutro.value = dadosPost.pix_banco;
-                        }
-                        atualizarCampoOutroPix();
-                    }
-                }
-                if (pixCpf && dadosPost.pix_cpf) pixCpf.value = dadosPost.pix_cpf;
-            }
-
-            // Preencher campos Transferência
-            if (dadosPost.forma_pagamento === 'TRANSFERENCIA') {
-                var transfBanco = document.getElementById('transf_banco');
-                var transfBancoOutro = document.getElementById('transf_banco_outro');
-                var transfAgencia = document.getElementById('transf_agencia');
-                var transfContaTipo = document.getElementById('transf_conta_tipo');
-                var transfContaNumero = document.getElementById('transf_conta_numero');
-                var transfCpf = document.getElementById('transf_cpf');
-                var transfCarteiraDigital = document.getElementById('transf_carteira_digital');
-
-                if (transfBanco && dadosPost.transf_banco) {
-                    // Verificar se o banco está na lista de choices
-                    var bancoNaLista = false;
-                    var selectOptions = transfBanco.querySelectorAll('option');
-                    for (var i = 0; i < selectOptions.length; i++) {
-                        if (selectOptions[i].value === dadosPost.transf_banco) {
-                            bancoNaLista = true;
-                            break;
-                        }
-                    }
-
-                    if (bancoNaLista) {
-                        transfBanco.value = dadosPost.transf_banco;
-                    } else {
-                        // Se não estiver na lista, usar "Outro" e preencher campo
-                        transfBanco.value = 'Outro';
-                        if (transfBancoOutro) {
-                            transfBancoOutro.value = dadosPost.transf_banco;
-                        }
-                        atualizarCampoOutroTransf();
-                    }
-
-                    // Verificar se é Carteira Digital
-                    if (dadosPost.transf_banco === 'Carteira Digital') {
-                        atualizarCamposCarteiraDigital(true);
-                        if (transfCarteiraDigital && dadosPost.transf_conta_numero) {
-                            transfCarteiraDigital.value = dadosPost.transf_conta_numero;
-                        }
-                    } else {
-                        atualizarCamposCarteiraDigital(false);
-                        if (transfAgencia && dadosPost.transf_agencia) transfAgencia.value = dadosPost.transf_agencia;
-                        if (transfContaTipo && dadosPost.transf_conta_tipo) transfContaTipo.value = dadosPost.transf_conta_tipo;
-                        if (transfContaNumero && dadosPost.transf_conta_numero) transfContaNumero.value = dadosPost.transf_conta_numero;
-                    }
-                }
-
-                if (transfCpf && dadosPost.transf_cpf) transfCpf.value = dadosPost.transf_cpf;
-            }
-        }
-
-        // Preencher itens do POST (se houver)
-        // Nota: Os itens precisam ser reconstruídos do POST, mas isso é mais complexo
-        // Por enquanto, apenas os campos de pagamento são mantidos
-    }, 100);
-    }
-
-    // Pré-preencher dados se estiver editando
+    // Pré-preencher com o pedido guardado ou, se o envio foi recusado, com o que a pessoa digitou
     if (TELA.solicitacao) {
     setTimeout(function() {
         var sol = TELA.solicitacao;
@@ -1349,24 +1240,11 @@
             if (container) {
                 // Limpar todas as linhas existentes
                 container.innerHTML = '';
-                count = 0;
-
-                sol.itens.forEach(function(item, index) {
-                    if (index === 0) {
-                        // Criar primeira linha
-                        novaLinha();
-                        var primeiraLinha = container.querySelector('.linha-despesa[data-index="0"]');
-                        if (primeiraLinha) {
-                            preencherLinha(primeiraLinha, item, 0);
-                        }
-                    } else {
-                        // Criar novas linhas
-                        novaLinha();
-                        var linha = container.querySelector('.linha-despesa[data-index="' + index + '"]');
-                        if (linha) {
-                            preencherLinha(linha, item, index);
-                        }
-                    }
+                sol.itens.forEach(function(item) {
+                    // O número da linha diz ao servidor de qual item é o comprovante já guardado.
+                    count = item.indice;
+                    novaLinha();
+                    preencherLinha(container.lastElementChild, item, item.indice);
                 });
 
                 // Atualizar total após um pequeno delay para garantir que os valores foram preenchidos

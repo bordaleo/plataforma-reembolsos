@@ -6,7 +6,7 @@ from django.urls import reverse
 from intra import situacao
 from intra.models import GestorAutorizado, RegraUsuario
 
-from .base import S, BaseReembolso, User
+from .base import BaseReembolso, PDF, S, User
 
 NOVO = "novo.gestor@example.test"
 
@@ -39,7 +39,7 @@ class BaseGestores(BaseReembolso):
                 "data_despesa_0": "2026-01-10",
                 "descricao_0": "almoço",
                 "valor_0": "10,00",
-                "anexo_0": SimpleUploadedFile("r.pdf", b"%PDF-1.4"),
+                "anexo_0": SimpleUploadedFile("r.pdf", PDF),
                 "nome_gestor": gestor,
                 "forma_pagamento": "PIX",
                 "pix_chave": "chave",

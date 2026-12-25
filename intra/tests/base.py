@@ -1,6 +1,9 @@
+from io import BytesIO
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from pypdf import PdfWriter
 
 from intra import situacao
 from intra.models import (
@@ -13,6 +16,20 @@ from intra.models import (
 User = get_user_model()
 S = SolicitacaoReembolso
 SENHA = "senha-de-teste-9"
+
+
+def pdf(paginas=1, senha=""):
+    """Um PDF que abre, para servir de comprovante."""
+    escritor, saida = PdfWriter(), BytesIO()
+    for _ in range(paginas):
+        escritor.add_blank_page(100, 100)
+    if senha:
+        escritor.encrypt(senha)
+    escritor.write(saida)
+    return saida.getvalue()
+
+
+PDF = pdf()
 
 
 class BaseReembolso(TestCase):

@@ -262,13 +262,22 @@ class MigracaoTest(TransactionTestCase):
 
 
 class ChaveNoAmbienteTest(SimpleTestCase):
-    def ler(self, **ambiente):
+    def ler(self, mostrar="len(s.DADOS_CHAVES_SECRETAS)", **ambiente):
         limpo = {c: v for c, v in os.environ.items() if not c.startswith(("DADOS_", "DJANGO_", "DEMO", "DATABASE_"))}
         return subprocess.run(
-            [sys.executable, "-c", "from base import settings as s; print(len(s.DADOS_CHAVES_SECRETAS))"],
+            [sys.executable, "-c", f"from base import settings as s; print({mostrar})"],
             env={**limpo, **ambiente},
             cwd=settings.BASE_DIR, capture_output=True, text=True,
         )
+
+    def test_prazo_de_guarda_e_de_pelo_menos_um_ano(self):
+        local = {"DJANGO_DEBUG": "True", "mostrar": "s.PRAZO_GUARDA_ANOS"}
+        for prazo, anos in (("", "5"), (" 7 ", "7"), ("1", "1")):
+            with self.subTest(prazo):
+                self.assertEqual(self.ler(**local, PRAZO_GUARDA_ANOS=prazo).stdout.strip(), anos)
+        for prazo in ("0", "-1", "00", "0.5", "cinco", "5000"):
+            with self.subTest(prazo):
+                self.assertIn("PRAZO_GUARDA_ANOS precisa ser", self.ler(**local, PRAZO_GUARDA_ANOS=prazo).stderr)
 
     def test_producao_exige_chave_longa(self):
         real = {"DJANGO_DEBUG": "False", "DJANGO_SECRET_KEY": "x" * 40}

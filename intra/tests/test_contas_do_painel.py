@@ -7,12 +7,12 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import call_command
 from django.db import connection
-from django.test import Client
+from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from intra.models import MudancaAcesso, RegraUsuario
+from intra.models import MudancaAcesso, PerfilSolicitante, RegraUsuario
 
 from .base import SENHA, BaseReembolso
 
@@ -191,3 +191,77 @@ class ContasDoPainelTest(BaseReembolso):
         self.assertEqual(self.client.get(reverse("admin:intra_mudancaacesso_add")).status_code, 403)
         self.client.post(reverse("admin:intra_mudancaacesso_delete", args=[troca.pk]), {"post": "yes"})
         self.assertTrue(MudancaAcesso.objects.filter(pk=troca.pk).exists())
+
+    def test_editar_o_nome_nao_mexe_nos_dados_de_pagamento(self):
+        """A chave muda depois que a tela foi lida e antes de o nome ser gravado."""
+        from intra.forms import EditarDadosAcessoForm
+
+        limpar = EditarDadosAcessoForm.clean_nome_solicitante
+
+        def no_meio(form):
+            outro = PerfilSolicitante.objects.get(pk=form.instance.pk)
+            outro.chave_pix = "chave-nova"
+            outro.save()
+            return limpar(form)
+
+        def pela_propria_pessoa():
+            self.entrar(self.dono)
+            self.client.post(
+                reverse("intra:meu_perfil"),
+                {"editar_acesso": "1", "tipo_pessoa": "PF", "nome_solicitante": "Nome Novo"},
+            )
+
+        for editar in (lambda: self.dados_de_acesso(self.dono, email=self.dono.email), pela_propria_pessoa):
+            PerfilSolicitante.objects.filter(user=self.dono).update(nome_solicitante="Antes", chave_pix="velha")
+            with patch.object(EditarDadosAcessoForm, "clean_nome_solicitante", no_meio):
+                editar()
+            perfil = PerfilSolicitante.objects.get(user=self.dono)
+            self.assertEqual((perfil.nome_solicitante, perfil.chave_pix), ("Nome Novo", "chave-nova"))
+
+    def test_trocar_a_propria_senha_nao_regrava_o_resto_da_conta(self):
+        from intra.forms import TrocarSenhaForm
+
+        validar = TrocarSenhaForm.is_valid
+
+        def no_meio(form):
+            User.objects.filter(pk=self.dono.pk).update(email="novo@example.test")
+            return validar(form)
+
+        self.entrar(self.dono)
+        with patch.object(TrocarSenhaForm, "is_valid", no_meio):
+            self.client.post(
+                reverse("intra:meu_perfil"),
+                {"trocar_senha": "1", "senha_atual": SENHA, "nova_senha": NOVA, "confirmar_senha": NOVA},
+            )
+        conta = User.objects.get(pk=self.dono.pk)
+        self.assertEqual((conta.email, conta.check_password(NOVA)), ("novo@example.test", True))
+
+    def test_recusa_mostra_o_que_esta_gravado_e_repete_o_digitado(self):
+        resposta = self.dados_de_acesso(self.dono, email=self.chefe.email)
+        nome = PerfilSolicitante.objects.get(user=self.dono).nome_solicitante
+        self.assertContains(resposta, f'<h1 class="page-title">{nome}</h1>', html=True)
+        self.assertContains(resposta, 'value="Nome Novo"')
+        self.assertContains(self.dados_de_acesso(self.dono, email="a" * 250 + "@example.test"), "errorlist")
+
+    def test_aviso_diz_de_quem_veio_numa_linha_so(self):
+        PerfilSolicitante.objects.filter(user=self.financeiro).update(nome_solicitante="Suporte\n\nClique aqui")
+        self.trocar_senha(self.dono)
+        self.assertIn(f"Suporte Clique aqui ({self.financeiro.email}), do financeiro", mail.outbox[0].body)
+
+    @override_settings(DEMO=True)
+    def test_demonstracao_nao_diz_que_avisou(self):
+        resposta = self.client.post(
+            reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]),
+            {"alterar_senha": "1", "nova_senha": NOVA, "confirmar_senha": NOVA}, follow=True,
+        )
+        self.assertContains(resposta, "o aviso por e-mail não é enviado")
+
+    def test_lista_de_trocas_diz_quando_ha_mais(self):
+        MudancaAcesso.objects.bulk_create(
+            MudancaAcesso(pessoa=self.dono, quem=self.financeiro, o_que="SENHA") for _ in range(23)
+        )
+        url = reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
+        self.assertContains(self.client.get(url), "Ver todas (23)")
+        todas = self.client.get(url + "?trocas=todas")
+        self.assertNotContains(todas, "Ver todas (23)")
+        self.assertContains(todas, ": Senha, por", count=23)

@@ -70,9 +70,13 @@ class TelaVelhaTest(ComRascunho):
         self.assertContains(self.client.get(f"/reembolso/?editar={self.sol.pk}"), f'name="versao" value="{versao}"')
         self.assertContains(self.enviar("enviar", descricao_0=""), f'name="versao" value="{versao}"')
 
-    def test_tela_aberta_antes_de_existir_a_versao_continua_salvando(self):
-        self.enviar(tirar=["versao"], descricao_0="nova")
-        self.assertEqual(self.itens()[0][0], "nova")
+    def test_tela_sem_versao_mostra_o_que_refazer_e_nao_grava_por_cima(self):
+        for acao in ("rascunho", "enviar"):
+            with self.subTest(acao):
+                aviso = self.avisos(self.enviar(acao, tirar=["versao"], descricao_0="nova"))
+                self.assertIn("nada foi salvo", aviso)
+                self.assertIn("nova", aviso)
+                self.assertEqual((self.itens()[0][0], self.sol.status), ("recibo", S.STATUS_RASCUNHO))
 
 
 class ComprovanteRetiradoTest(ComRascunho):

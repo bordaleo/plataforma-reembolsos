@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 
+from intra import situacao
 from intra.models import HistoricoReembolso, TipoDespesa
 
 from .base import BaseReembolso, PDF, S
@@ -23,6 +24,8 @@ class FormularioTest(BaseReembolso):
             "anexo_0": SimpleUploadedFile("nota.pdf", PDF),
         }
         dados.update(campos)
+        if "editar_id" in campos:
+            dados["versao"] = situacao.versao(campos["editar_id"])
         return {campo: valor for campo, valor in dados.items() if valor is not None}
 
     def enviar(self, **campos):

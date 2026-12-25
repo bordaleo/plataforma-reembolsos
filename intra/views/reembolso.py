@@ -434,9 +434,9 @@ def _travar_para_editar(request, editado):
 def _tela_velha(request, sol, *lidos):
     """A pessoa editou o pedido noutra tela: a posição dos itens pode ter mudado, e com ela os comprovantes.
 
-    A tela aberta antes de existir a versão não a manda, e continua valendo.
+    A tela que não manda a versão foi aberta antes de uma atualização do sistema, e também não se sabe o que mostrava.
     """
-    if "versao" not in request.POST or constant_time_compare(request.POST["versao"], situacao.versao(sol.pk)):
+    if constant_time_compare(request.POST.get("versao", ""), situacao.versao(sol.pk)):
         return None
     _avisar_tela_velha(request, sum(mudancas.do_pedido(sol, *lidos, request), []))
     return redirect(f"{reverse('intra:reembolso')}?editar={sol.pk}")

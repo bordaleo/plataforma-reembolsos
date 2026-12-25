@@ -30,6 +30,8 @@ class ValoresTest(BaseReembolso):
 
     def enviar(self, *itens, user=None, url=URL, **campos):
         dados = {"centro_custo": "Comercial", "nome_gestor": self.chefe.email, **campos}
+        if "editar_id" in campos:
+            dados["versao"] = situacao.versao(campos["editar_id"])
         for item in itens:
             dados.update(item)
         return self.entrar(user or self.dono).post(url, dados)

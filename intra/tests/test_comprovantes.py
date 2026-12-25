@@ -9,7 +9,7 @@ from django.urls import reverse
 from PIL import Image
 from pypdf import PdfReader
 
-from intra import assinaturas, comprovantes, docusign_integration
+from intra import assinaturas, comprovantes, docusign_integration, situacao
 from intra.models import RegraUsuario
 from intra.pedido_assinatura import _guardar_status_docusign
 from intra.pdf_reembolso import gerar_pdf
@@ -132,8 +132,8 @@ class EnvioTest(BaseReembolso):
             sol.itens.create(tipo_despesa="REFEICAO", descricao=nome, valor=1).anexo.save(f"{nome}.pdf", ContentFile(PDF))
         a, b, c = sol.itens.all()
         # Tirou o primeiro item, trocou o comprovante do segundo e errou o centro de custo.
-        dados = {"editar_id": sol.pk, "centro_custo": "", "nome_gestor": self.chefe.email, "forma_pagamento": "PIX",
-                 "pix_chave": "nova", "anexo_1": SimpleUploadedFile("novo.pdf", PDF)}
+        dados = {"editar_id": sol.pk, "versao": situacao.versao(sol.pk), "centro_custo": "", "nome_gestor": self.chefe.email,
+                 "forma_pagamento": "PIX", "pix_chave": "nova", "anexo_1": SimpleUploadedFile("novo.pdf", PDF)}
         for n, descricao in ((1, "b mudado"), (2, "c mudado")):
             dados |= {f"tipo_despesa_{n}": "REFEICAO", f"cod_despesa_{n}": "1", f"descricao_{n}": descricao,
                       f"valor_{n}": "5,00", f"data_despesa_{n}": "2026-12-01"}

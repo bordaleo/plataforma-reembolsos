@@ -166,10 +166,22 @@ def _data_do_pagamento(request):
         return None
 
 
+def _escolhas_da_tela(sol, alvo, motivo, data):
+    """O que a tela velha traz além do conteúdo, para a pessoa saber tudo o que precisa refazer."""
+    escolhas = []
+    if alvo in STATUS_ADMIN_LABELS and alvo != _get_status_descritivo(sol):
+        escolhas.append(f"Situação: {STATUS_ADMIN_LABELS[alvo]}")
+    if alvo == "pagamento_agendado" and data and data != sol.data_pagamento_programada:
+        escolhas.append(f"Data do pagamento: {data:%d/%m/%Y}")
+    if alvo in situacao.REJEICOES and motivo and motivo.split() != sol.motivo_da_rejeicao.split():
+        escolhas.append(f"Motivo da rejeição: {motivo}")
+    return escolhas
+
+
 def _mudar_situacao(sol, alvo, usuario, motivo, data):
     """Aplica a situação escolhida, registra pagamento feito ou desfeito e devolve o que mudou, em texto."""
     pago_em, data_antes = sol.pago_em, sol.data_pagamento_programada
-    estava_pago, valor = sol.pago or sol.concluido, f"R$ {sol.valor_total:.2f}"
+    estava_pago, estava_concluido, valor = sol.pago, sol.concluido, _moeda(sol.valor_total)
     if alvo in situacao.REJEICOES and alvo == _get_status_descritivo(sol):
         # Só o motivo mudou: o resto do pedido fica como está.
         situacao._decidir(sol, alvo.removeprefix("rejeitado_"), sol.STATUS_REJEITADO, usuario, motivo)
@@ -182,6 +194,9 @@ def _mudar_situacao(sol, alvo, usuario, motivo, data):
     if estava_pago and not sol.pago:
         quando = f" de {timezone.localtime(pago_em):%d/%m/%Y}" if pago_em else ""
         registrar("PAGAMENTO_DESFEITO", f"Pagamento{quando} desfeito. Valor: {valor}.")
+    elif estava_concluido and not sol.pago:
+        # Pedido antigo, concluído sem marca de pago. O registro também o guarda pelo prazo da empresa.
+        registrar("CONCLUSAO_DESFEITA", f"O pedido estava concluído e não constava como pago. Valor: {valor}.")
     elif sol.pago and not estava_pago:
         assinaturas.descartar(sol, usuario)
         registrar("PAGAMENTO_REALIZADO", "Marcada como paga na edição do pedido.")
@@ -215,7 +230,7 @@ def _salvar_edicao(request, pk, next_url):
         alteracoes = conteudo + resto
         versao = request.POST.get("versao", "")
         if not constant_time_compare(versao, situacao.versao(pk)):
-            _avisar_tela_velha(request, alteracoes)
+            _avisar_tela_velha(request, alteracoes + _escolhas_da_tela(sol, alvo, motivo, data))
             return redirect(f"{reverse('intra:reembolso_admin_editar', args=[pk])}?{urlencode({'next': next_url})}")
 
         atual = _get_status_descritivo(sol)

@@ -232,7 +232,7 @@ def avisar_exclusao_respondida(request, email, motivo="", guardados=0, decididos
             texto += (
                 f"\n\n{guardados} pedido(s) que estão ou já estiveram pagos continuam guardados, com seu nome e "
                 f"os dados do pagamento, por {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão ou, se terminou "
-                "rejeitado, do último registro no histórico."
+                "rejeitado ou como rascunho, do último registro no histórico."
             )
         if decididos:
             texto += (

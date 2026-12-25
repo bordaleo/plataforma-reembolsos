@@ -48,7 +48,7 @@ from .textos import FORA_DO_XML
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
-PAGAMENTO = ("PAGAMENTO_REALIZADO", "PAGAMENTO_DESFEITO")
+PAGAMENTO = ("PAGAMENTO_REALIZADO", "PAGAMENTO_DESFEITO", "CONCLUSAO_DESFEITA")
 PAGO = (  # está pago ou já esteve
     Q(pago=True) | Q(concluido=True)
     | Q(pk__in=HistoricoReembolso.objects.filter(acao__in=PAGAMENTO).values("solicitacao_id"))

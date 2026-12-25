@@ -21,11 +21,15 @@ from .emails import (
 from .models import HistoricoReembolso, SolicitacaoReembolso as S
 from .pedido_assinatura import _pedir_assinaturas
 from .permissao import pode_decidir_como_gestor
-from .pessoas import CONTA_PARADA, segurar
-from .situacao import versao as versao_atual
+from .pessoas import CONTA_PARADA, contas_excluidas, segurar
+from .situacao import aprovador_saiu, versao as versao_atual
 
 logger = logging.getLogger(__name__)
 DATA_PASSADA = "A data do pagamento já passou. Se o dinheiro já saiu, marque como pago."
+APROVADOR_SAIU = (
+    "A conta de quem aprovou este pedido como gestor foi excluída, e ninguém poderia assinar por ela. "
+    "Em Modificar, indique outro gestor e escolha Aguarda gestor."
+)
 FALTA_MOTIVO = "É obrigatório informar o motivo da rejeição."
 
 
@@ -176,6 +180,8 @@ def _conferir_pagamento(sol, user):
         raise NaoPermitido("Esta solicitação já foi concluída.")
     if not sol.status_gestor == sol.status_gestor_admin == S.STATUS_APROVADO:
         raise NaoPermitido("Esta solicitação não pode ser marcada como paga.")
+    if aprovador_saiu(sol):
+        raise NaoPermitido(APROVADOR_SAIU)
     if user and empresa.bloqueia_proprio_pedido(user, sol):
         raise NaoPermitido("Outra pessoa do financeiro precisa pagar o seu pedido.")
 
@@ -251,10 +257,13 @@ def processar_pagamentos_programados(request):
         return
     vencidos = S.objects.filter(
         data_pagamento_programada__lte=timezone.localdate(),
-        pago=False,
+        pago=False, concluido=False,
+        status_gestor=S.STATUS_APROVADO,
         status_gestor_admin=S.STATUS_APROVADO,
         status=S.STATUS_PAGAMENTO_AGENDADO,
-    ).values_list("pk", flat=True)[:10]
+    ).exclude(
+        aprovado_por_gestor__in=contas_excluidas()  # não pode ser pago; não ocupa a vez dos outros
+    ).order_by("data_pagamento_programada", "pk").values_list("pk", flat=True)[:10]
     for pk in vencidos:
         try:
             with transaction.atomic():

@@ -129,7 +129,7 @@ class SituacaoEscolhidaTest(ComFinanceiro):
         desfeito = sol.historico.get(acao="PAGAMENTO_DESFEITO")
         self.assertEqual(desfeito.usuario, self.financeiro)
         self.assertIn(f"{timezone.localdate():%d/%m/%Y}", desfeito.descricao)
-        self.assertIn("R$ 10.00", desfeito.descricao)
+        self.assertIn("R$ 10,00", desfeito.descricao)
 
     def test_pagar_pela_edicao_registra_o_pagamento(self):
         sol = self.aprovada()
@@ -432,7 +432,7 @@ class ExcluirPedidoTest(ComFinanceiro):
         self.salvar(sol, status_admin="rejeitado_gestor_admin", motivo_rejeicao="conta errada")
         tela = self.client.get(reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]))
         self.assertContains(tela, "1 pedido que está ou já esteve pago")
-        self.assertContains(tela, "se terminou rejeitado, do último registro no histórico")
+        self.assertContains(tela, "se terminou rejeitado ou como rascunho, do último registro no histórico")
         mail.outbox.clear()
         resposta = self.client.post(
             reverse("intra:cadastro_dados", args=[self.dono.pk]), {"acao": "excluir", "senha": SENHA}, follow=True

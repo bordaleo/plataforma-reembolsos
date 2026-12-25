@@ -59,7 +59,7 @@ def reembolso_detalhe_gestor_json(request, pk):
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
     if not pode_ver_solicitacao(request.user, sol):
         return JsonResponse({"error": "Você não tem acesso a esta solicitação."}, status=403)
-    dados = detalhe.para_quem_decide(sol, _is_gestor(request.user))
+    dados = detalhe.para_quem_decide(sol, request.user, _is_gestor(request.user))
     consultas.registrar_pedido(request.user, sol, ConsultaDados.DETALHE)
     return JsonResponse(dados)
 

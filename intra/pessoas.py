@@ -12,6 +12,10 @@ CONTA_PARADA = "A sua conta não está mais ativa."
 EXCLUIDA = Q(is_active=False, username=Concat(Value(SEM_CONTA), Cast("pk", CharField())))
 
 
+def contas_excluidas():
+    return get_user_model().objects.filter(EXCLUIDA)
+
+
 def foi_excluida(user):
     return not user.is_active and user.username == f"{SEM_CONTA}{user.pk}"
 

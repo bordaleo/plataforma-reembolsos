@@ -18,6 +18,7 @@ def _formatar_acao_historico(acao):
         "REJEICAO_GESTOR_ADMIN": "Rejeição pelo Gestor Administrativo",
         "PAGAMENTO_REALIZADO": "Pagamento Realizado",
         "PAGAMENTO_DESFEITO": "Pagamento Desfeito",
+        "CONCLUSAO_DESFEITA": "Conclusão Desfeita",
         "CONCLUSAO": "Conclusão",
     }
     return acoes_formatadas.get(acao, acao.replace("_", " ").title())
@@ -121,7 +122,9 @@ def versao(pk):
     """Resumo do pedido como está gravado. A tela de edição o devolve, e se ele mudou a tela ficou velha."""
     sol = S.objects.get(pk=pk)
     estado = [sol.status, sol.status_gestor, sol.status_gestor_admin, sol.pago, sol.pago_em, sol.concluido,
-              sol.data_pagamento_programada, sol.motivo_rejeicao_gestor, sol.motivo_rejeicao_gestor_admin]
+              sol.data_pagamento_programada, sol.motivo_rejeicao_gestor, sol.motivo_rejeicao_gestor_admin,
+              # Do DocuSign conta o que muda a situação. "Enviado" virar "entregue" não envelhece a tela.
+              sol.envelope_id_docusign or "", _get_status_descritivo(sol)]
     return salted_hmac("versao-do-pedido", repr((estado, assinaturas.retrato(sol)))).hexdigest()
 
 
@@ -141,10 +144,14 @@ def passou_do_gestor(descritivo):
     return descritivo not in REJEICOES and _GRAVADO[descritivo][1] == S.STATUS_APROVADO
 
 
-def aprovador_saiu(sol):
-    """Quem aprovou como gestor teve a conta excluída: não há quem assine, e outra pessoa precisa aprovar."""
+def aprovador_saiu(sol, alvo=""):
+    """Quem aprovou como gestor teve a conta excluída: não há quem assine, e outra pessoa precisa aprovar.
+
+    O pedido pago guarda quem aprovou, a não ser que a mudança para `alvo` desfaça o pagamento.
+    """
     quem = sol.aprovado_por_gestor
-    return bool(quem) and not sol.pago and foi_excluida(quem)
+    continua_pago = sol.pago and (not alvo or _GRAVADO[alvo][3])
+    return bool(quem) and not continua_pago and foi_excluida(quem)
 
 
 def erro_da_mudanca(sol, alvo, usuario, motivo, data):
@@ -162,7 +169,7 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
     if (
         sol.user_id == usuario.pk
         and _GRAVADO[alvo][1] == S.STATUS_APROVADO
-        and (sol.status_gestor != S.STATUS_APROVADO or aprovador_saiu(sol))
+        and (sol.status_gestor != S.STATUS_APROVADO or aprovador_saiu(sol, alvo))
     ):
         return "Você não pode aprovar o próprio pedido no lugar do gestor."
     if alvo in REJEICOES and not motivo:
@@ -172,9 +179,9 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
     return ""
 
 
-def _decidir(sol, sufixo, decisao, usuario, motivo):
+def _decidir(sol, sufixo, decisao, usuario, motivo, alvo=""):
     """Grava a decisão do gestor ou do financeiro em nome de quem a tomou agora. A que já valia fica como está."""
-    outra_pessoa = sufixo == "gestor" and decisao == S.STATUS_APROVADO and aprovador_saiu(sol)
+    outra_pessoa = sufixo == "gestor" and decisao == S.STATUS_APROVADO and aprovador_saiu(sol, alvo)
     if getattr(sol, f"status_{sufixo}") == decisao and not outra_pessoa:
         if decisao == S.STATUS_REJEITADO:
             setattr(sol, f"motivo_rejeicao_{sufixo}", motivo)
@@ -189,7 +196,7 @@ def _decidir(sol, sufixo, decisao, usuario, motivo):
 def _aplicar_status_admin(sol, alvo, usuario, motivo="", data=None):
     """Põe o pedido na situação escolhida pelo financeiro. Quem chama já conferiu `erro_da_mudanca`."""
     sol.status, do_gestor, do_financeiro, pago = _GRAVADO[alvo]
-    _decidir(sol, "gestor", do_gestor, usuario, motivo)
+    _decidir(sol, "gestor", do_gestor, usuario, motivo, alvo)
     _decidir(sol, "gestor_admin", do_financeiro, usuario, motivo)
     # A data só vale para o pedido agendado: se sobrasse, pagaria sozinha depois.
     sol.data_pagamento_programada = data if alvo == "pagamento_agendado" else None

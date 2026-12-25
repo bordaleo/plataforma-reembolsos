@@ -51,8 +51,8 @@
         <h2>Por quanto tempo</h2>
         <ul>
             <li>O cadastro fica enquanto a conta existir.</li>
-            <li>Rascunhos e pedidos que não foram pagos são apagados quando a conta é excluída.</li>
-            <li>Pedidos pagos ficam guardados por {{ anos }} anos depois da conclusão, mesmo que a conta seja excluída. Se o pagamento foi desfeito e o pedido terminou rejeitado, o prazo conta do último registro no histórico. A empresa precisa deles para comprovar o pagamento. Depois do prazo, podem ser apagados.</li>
+            <li>Rascunhos e pedidos que nunca foram pagos são apagados quando a conta é excluída.</li>
+            <li>Pedidos pagos ficam guardados por {{ anos }} anos depois da conclusão, mesmo que a conta seja excluída. Se o pagamento foi desfeito e o pedido terminou rejeitado ou como rascunho, ele também fica, e o prazo conta do último registro no histórico. A empresa precisa deles para comprovar o pagamento. Depois do prazo, podem ser apagados.</li>
             <li>Os registros de quem abriu CPF, PIX ou conta e de quem trocou senha, e-mail ou dados de pagamento também ficam por {{ anos }} anos e depois podem ser apagados. Eles saem antes, junto com a conta excluída, se não restar nenhum pedido pago da pessoa nem pedido de colega em que ela tenha participado (por exemplo, ao decidir, alterar ou assinar).</li>
             <li>Quem aprovou ou assinou pedidos de colegas continua identificado neles enquanto esses pedidos existirem.</li>
         </ul>

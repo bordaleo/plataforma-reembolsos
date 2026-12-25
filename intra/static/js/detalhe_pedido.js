@@ -56,7 +56,7 @@
         if (d.status_descritivo !== 'rascunho') {
             botoes.push(`<a class="btn btn-small" href="/reembolso/${pk}/pdf/" target="_blank" rel="noopener">Abrir PDF</a>`);
         }
-        if (d.is_gestor_admin) {
+        if (d.pode_modificar) {
             botoes.push(`<a class="btn btn-small" href="/reembolso/${pk}/editar-admin/?next=${voltar}">Modificar</a>`);
         }
         // O gestor vê o histórico enquanto decide: o pedido pode ter mudado e voltado para ele. Depois, não.

@@ -154,6 +154,7 @@ class ArmazenamentoForaTest(ComRascunho):
                     resposta = self.enviar(acao, descricao_0="digitado agora", anexo_1=arquivo())
                 self.assertIn("Não foi possível guardar os comprovantes", self.avisos(resposta))
                 self.assertEqual(resposta.context["tela"]["solicitacao"]["itens"][0]["descricao"], "digitado agora")
+                self.assertEqual(resposta.context["versao"], situacao.versao(self.sol.pk))  # e dá para tentar de novo
                 self.assertEqual(self.itens(), [("recibo", False), ("almoço", True)])
 
     def test_pedido_novo_tambem(self):
@@ -183,6 +184,14 @@ class ArmazenamentoForaTest(ComRascunho):
                 with self.assertLogs("intra.views.anexos", "ERROR"):
                     self.assertEqual(self.client.get(url).status_code, status)
 
+    def test_financeiro_corrige_pedido_com_data_antiga(self):
+        self.entrar(self.financeiro)
+        sol = self.solicitacao()
+        sol.itens.update(data_despesa="1998-01-10")
+        enviar = lambda data: self.avisos(self.client.post(self.url(sol), self.tela(sol, data_despesa_0=data), follow=True))  # noqa: E731
+        self.assertIn("modificada com sucesso", enviar("1998-01-10"))
+        self.assertIn("data da despesa", enviar("1998-01-11"))
+
     def test_financeiro_tambem(self):
         sol = self.solicitacao()
         self.entrar(self.financeiro)
@@ -190,6 +199,7 @@ class ArmazenamentoForaTest(ComRascunho):
             resposta = self.client.post(self.url(sol), self.tela(sol, descricao_0="mudei", anexo_0=arquivo()))
         self.assertContains(resposta, "Não foi possível guardar os comprovantes")
         self.assertEqual(resposta.context["tela"]["solicitacao"]["itens"][0]["descricao"], "mudei")
+        self.assertEqual(resposta.context["versao"], situacao.versao(sol.pk))
 
 
 class ItemConferidoTest(ComRascunho):
@@ -211,7 +221,8 @@ class ItemConferidoTest(ComRascunho):
         for data in ("0026-01-10", "1999-12-31", (hoje + timedelta(days=2)).isoformat(), "2026-02-31"):
             with self.subTest(data):
                 self.assertIn("data da despesa", self.avisos(self.enviar("enviar", data_despesa_0=data)))
-        self.assertIn("com sucesso", self.avisos(self.enviar("enviar", data_despesa_0=hoje.isoformat())))
+        amanha = hoje + timedelta(days=1)  # o computador da pessoa pode estar um dia à frente
+        self.assertIn("com sucesso", self.avisos(self.enviar("enviar", data_despesa_0=amanha.isoformat())))
 
     def test_data_estranha_do_rascunho_e_conferida_no_envio(self):
         self.enviar(data_despesa_0="1998-01-10")
@@ -221,6 +232,19 @@ class ItemConferidoTest(ComRascunho):
         S.objects.filter(pk=self.sol.pk).update(status=S.STATUS_PENDENTE, status_gestor=S.STATUS_REJEITADO)
         self.sol.itens.filter(descricao="recibo").update(data_despesa="1998-01-10")
         self.assertIn("com sucesso", self.avisos(self.enviar("enviar", data_despesa_0="1998-01-10")))
+
+    def test_nulo_no_codigo_digitado_e_na_busca(self):
+        self.enviar(cod_despesa_0="Outro", cod_despesa_outro_0="9\x00.9")
+        self.assertEqual(self.sol.itens.first().cod_despesa, "9.9")
+        self.entrar(self.financeiro)
+        for url in ("/ultimos-reembolsos/", "/aprovar-reembolsos/", "/gestao-cadastros/"):
+            self.assertEqual(self.client.get(url, {"busca": "a\x00b"}).status_code, 200)
+
+    def test_itens_na_ordem_em_que_entraram(self):
+        """A posição diz de quem é cada comprovante, e o PostgreSQL põe no fim a linha alterada."""
+        primeiro = self.sol.itens.first()
+        type(primeiro).objects.filter(pk=primeiro.pk).update(valor=11)
+        self.assertEqual([i.descricao for i in self.sol.itens.all()], ["recibo", "almoço"])
 
     def test_nome_do_arquivo(self):
         casos = {

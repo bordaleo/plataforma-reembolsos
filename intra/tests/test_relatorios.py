@@ -285,6 +285,23 @@ class PlanilhaTest(Relatorios):
                 for celula in linha:
                     self.assertNotEqual(celula.data_type, "f", (aba.title, celula.coordinate))
 
+    def test_nenhum_comeco_vira_formula(self):
+        for comeco in ("=", "+", "-", "@", "\t=", "\n=", "\r="):
+            with self.subTest(repr(comeco)):
+                S.objects.all().delete()
+                texto = comeco + "1+1"
+                PerfilSolicitante.objects.filter(user=self.dono).update(nome_solicitante=texto)
+                self.concluido(centro_custo=texto).itens.update(descricao=texto, cod_despesa=texto, tipo_despesa=texto)
+                livro = self.planilha()
+                achados = 0
+                for aba in livro:
+                    for linha in aba.iter_rows():
+                        for celula in linha:
+                            if isinstance(celula.value, str) and celula.value.endswith("1+1"):
+                                achados += 1
+                                self.assertEqual(celula.data_type, "s", (aba.title, celula.coordinate))
+                self.assertGreaterEqual(achados, 4)
+
     def test_valores_e_datas_tem_formato(self):
         self.concluido(valor_total="1234.56", criado_em=make_aware(datetime(2026, 3, 1, 23, 30)))
         self.concluido()

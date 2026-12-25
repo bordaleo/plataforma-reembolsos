@@ -5,6 +5,8 @@ ExigeCadastroCompletoMiddleware redireciona usuário logado que ainda não compl
 para /completar-cadastro/. Usa request.path para evitar loop (resolver_match
 pode não estar definido quando o middleware executa).
 """
+import re
+
 from django.conf import settings
 from django.contrib import messages
 from django.shortcuts import redirect, resolve_url
@@ -22,7 +24,12 @@ _PATH_PODE_NAO_TER_CADASTRO = (
     "/privacidade",
     "/admin",
     "/aprovar-reembolsos",
+    "/ultimos-reembolsos-gestor",
+    "/reembolso/decidir-lote",
+    "/anexo/",
 )
+# Para aprovar não é preciso ter conta bancária. Para pedir e para assinar, sim: o nome vai no documento.
+_DECIDIR = re.compile(r"/reembolso/\d+/(decidir|detalhe|detalhe-gestor|anexos|pdf)/")
 
 
 def _is_gestor(user):
@@ -88,7 +95,7 @@ class ExigeCadastroCompletoMiddleware:
         if _is_gestor(request.user):
             return self.get_response(request)
         path = request.path
-        if any(path.startswith(p) for p in _PATH_PODE_NAO_TER_CADASTRO):
+        if _DECIDIR.fullmatch(path) or any(path.startswith(p) for p in _PATH_PODE_NAO_TER_CADASTRO):
             return self.get_response(request)
         try:
             perfil, _ = PerfilSolicitante.objects.get_or_create(user=request.user)

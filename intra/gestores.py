@@ -25,6 +25,7 @@ from .models import (
     RegraUsuario,
     SolicitacaoReembolso,
 )
+from .pessoas import CONTA_PARADA, segurar
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -33,6 +34,13 @@ MOTIVO_DEVOLUCAO = (
     "O gestor indicado não foi confirmado pelo financeiro. "
     "Indique outra pessoa e reenvie."
 )
+
+
+SO_FINANCEIRO = "{} é do financeiro e já faz a segunda aprovação. Escolha outra pessoa como gestor."
+
+
+class NaoPodeAutorizar(Exception):
+    """O texto já serve para mostrar à pessoa."""
 
 
 def normalizar(email):
@@ -83,6 +91,35 @@ def motivo_para_nao_indicar(email):
     return ""
 
 
+def travar(*emails, pedidos=False):
+    """Segura a situação destes e-mails na lista e, se pedido, as solicitações abertas que os indicam.
+
+    Devolve {e-mail: registro}. Toda gravação segue a mesma ordem, para ninguém ficar esperando o outro:
+    lista de gestores, pedidos, contas.
+    """
+    registros = {}
+    emails = sorted({normalizar(e) for e in emails} - {""})
+    for email in emails:
+        if _tem_papel(email, RegraUsuario.ROLE_GESTOR):
+            # Gestor antigo, de antes da lista: sem registro não haveria o que segurar.
+            novo, criou = GestorAutorizado.objects.get_or_create(
+                email=email, defaults={"situacao": GestorAutorizado.AUTORIZADO}
+            )
+            # Criar pode ter esperado alguém excluir a pessoa ou trocar o e-mail dela.
+            if criou and not _tem_papel(email, RegraUsuario.ROLE_GESTOR):
+                novo.delete()
+        registro = GestorAutorizado.objects.select_for_update().filter(email=email).first()
+        if registro:
+            registros[email] = registro
+    if pedidos and emails:
+        quais = Q()
+        for email in emails:
+            quais |= Q(nome_gestor__iexact=email) | Q(gestor__email__iexact=email)
+        abertos = SolicitacaoReembolso.objects.filter(quais, pago=False, concluido=False)
+        list(abertos.select_for_update(of=("self",)).order_by("pk"))
+    return registros
+
+
 def conceder_se_autorizado(user):
     """No cadastro: quem está na lista já entra como gestor."""
     if GestorAutorizado.objects.filter(
@@ -109,13 +146,19 @@ def pedidos_aguardando(email):
     ).exclude(status=S.STATUS_RASCUNHO)
 
 
+def _segurar_contas(financeiro, email):
+    if not segurar(financeiro, email):
+        raise NaoPodeAutorizar(CONTA_PARADA)
+
+
 def autorizar(email, financeiro):
     """Autoriza o e-mail. Devolve os pedidos que estavam esperando a confirmação."""
     email = normalizar(email)
     with transaction.atomic():
-        registro, _ = GestorAutorizado.objects.select_for_update().get_or_create(
-            email=email
-        )
+        registro = travar(email, pedidos=True).get(email) or GestorAutorizado.objects.get_or_create(email=email)[0]
+        _segurar_contas(financeiro, email)
+        if eh_so_financeiro(email):
+            raise NaoPodeAutorizar(SO_FINANCEIRO.format(email))
         esperava = registro.situacao == GestorAutorizado.PENDENTE
         registro.situacao = GestorAutorizado.AUTORIZADO
         registro.decidido_por = financeiro
@@ -132,6 +175,8 @@ def recusar(email, financeiro):
     email = normalizar(email)
     S = SolicitacaoReembolso
     with transaction.atomic():
+        travar(email, pedidos=True)
+        _segurar_contas(financeiro, email)
         GestorAutorizado.objects.update_or_create(
             email=email,
             defaults={
@@ -161,6 +206,50 @@ def recusar(email, financeiro):
     return devolvidos
 
 
+def erro_na_troca(antes, novo):
+    """Por que o e-mail desta pessoa não pode mudar para o novo, ou vazio. Com a lista já travada."""
+    situacoes = dict(
+        GestorAutorizado.objects.filter(email__in=(normalizar(antes), normalizar(novo))).values_list("email", "situacao")
+    )
+    if situacoes.get(normalizar(novo)) == GestorAutorizado.RECUSADO and situacoes.get(normalizar(antes)) in (
+        GestorAutorizado.AUTORIZADO, GestorAutorizado.PENDENTE
+    ):
+        return "O financeiro não autorizou este e-mail como gestor. Autorize em Gestores antes de trocar."
+    return ""
+
+
+def trocar_email(user, antes):
+    """A autorização e os pedidos abertos acompanham a pessoa. Devolve os que passaram a esperar por ela.
+
+    Com a lista e os pedidos dos dois e-mails travados. O e-mail antigo sai da lista: quem abrisse uma conta
+    com ele entraria como gestor.
+    """
+    antes, novo = normalizar(antes), normalizar(user.email)
+    antigo = GestorAutorizado.objects.filter(email=antes).first()
+    if antigo and (antigo.situacao == GestorAutorizado.PENDENTE or (
+        antigo.situacao == GestorAutorizado.AUTORIZADO
+        and user.regras_usuario.filter(role=RegraUsuario.ROLE_GESTOR).exists()
+    )):
+        atual = GestorAutorizado.objects.filter(email=novo).first()
+        if not atual:
+            antigo.email = novo
+            antigo.save(update_fields=["email"])
+        else:
+            if antigo.situacao == GestorAutorizado.AUTORIZADO:
+                atual.situacao = GestorAutorizado.AUTORIZADO
+                atual.decidido_por, atual.decidido_em = antigo.decidido_por, antigo.decidido_em
+                atual.save()
+            antigo.delete()
+    S = SolicitacaoReembolso
+    S.objects.filter(Q(gestor=user) | Q(gestor=None), nome_gestor__iexact=antes, pago=False, concluido=False).update(
+        nome_gestor=novo
+    )
+    sem_conta = list(pedidos_aguardando(novo).filter(gestor=None).values_list("pk", flat=True))
+    conceder_se_autorizado(user)
+    ligar_pedidos(user)
+    return list(S.objects.filter(pk__in=sem_conta).select_related("user")) if pode_aprovar(novo) else []
+
+
 def _enviar(assunto, texto, para):
     para = [e for e in para if e]
     if not para:
@@ -176,7 +265,7 @@ def pedir_confirmacao(request, solicitacao):
     """Registra a indicação e avisa o financeiro uma vez por e-mail indicado."""
     email = normalizar(solicitacao.nome_gestor)
     registro, criado = GestorAutorizado.objects.get_or_create(
-        email=email, defaults={"indicado_por": solicitacao.user}
+        email=email, defaults={"indicado_por": request.user}
     )
     if not criado:
         return registro
@@ -184,7 +273,7 @@ def pedir_confirmacao(request, solicitacao):
         f"{empresa.atual().nome} - Confirmar novo gestor",
         (
             "Olá,\n\n"
-            f"{solicitacao.user.email} indicou {email} como gestor na solicitação "
+            f"{request.user.email} indicou {email} como gestor na solicitação "
             f"#{solicitacao.pk}. Este e-mail ainda não é de um gestor.\n\n"
             "A solicitação só segue depois que você confirmar ou recusar em:\n"
             f"{url_publica(request, reverse('intra:gestores'))}"
@@ -232,6 +321,7 @@ def listar():
     for r in registros:
         conta = contas.get(r.email)
         r.tem_conta = conta is not None
+        r.desativada = conta is not None and not conta.is_active
         r.nome = getattr(
             getattr(conta, "perfil_solicitante", None), "nome_solicitante", ""
         )

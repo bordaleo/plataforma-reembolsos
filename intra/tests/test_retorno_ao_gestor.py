@@ -105,6 +105,14 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
         User.objects.filter(pk=self.chefe.pk).update(is_active=False)
         self.assertIn("está desativada", self.reenviar(self.rejeitada(), valor_0="11,00"))
 
+    def test_aprovacao_de_conta_desativada_nao_vale_no_reenvio(self):
+        """Sem entrar, a pessoa não assinaria o documento."""
+        sol = self.rejeitada()
+        User.objects.filter(pk=self.chefe.pk).update(is_active=False)
+        self.assertIn("está desativada", self.reenviar(sol, pix_chave="outra"))
+        self.assertIn("volta ao gestor", self.reenviar(sol, pix_chave="outra", nome_gestor=self.outro_gestor.email))
+        self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
+
     def test_sem_gestor_nao_reenvia(self):
         sol = self.rejeitada(gestor=None, nome_gestor=None)
         self.assertIn("Informe o e-mail do gestor", self.reenviar(sol, nome_gestor="", valor_0="11,00"))

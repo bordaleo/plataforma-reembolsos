@@ -9,9 +9,9 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.timezone import localtime
 
-from .. import cadastro, consultas, privacidade
+from .. import cadastro, consultas, gestores, privacidade
 from ..comum import _is_gestor
-from ..emails import avisar_troca
+from ..emails import _enviar_email_nova_solicitacao_gestor, avisar_troca
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
 from ..models import (
     ConsultaDados,
@@ -134,14 +134,20 @@ def _trocar_senha(request, user_id):
 
 def _editar_acesso(request, user_id):
     """E-mail, tipo, nome e CNPJ. Devolve o mesmo que `_trocar_senha`."""
+    antes = User.objects.values_list("email", flat=True).filter(pk=user_id).first() or ""
+    esperavam = []
     with transaction.atomic():
+        if gestores.normalizar(request.POST.get("email")) != gestores.normalizar(antes):
+            gestores.travar(antes, request.POST.get("email"), pedidos=True)
         pessoa, perfil = cadastro.travar(user_id)
         if not _ainda_financeiro(request):
             return None
         if not pessoa:
             messages.error(request, EXCLUIDOS)
             return None
-        antes = pessoa.email
+        if pessoa.email != antes:
+            messages.error(request, "O e-mail desta conta mudou agora, e nada foi salvo. Confira e tente de novo.")
+            return None
         form = AdminEditarAcessoForm(request.POST, instance=perfil, **_opcoes_do_acesso(request.user, pessoa))
         if not form.is_valid():
             return form
@@ -149,6 +155,9 @@ def _editar_acesso(request, user_id):
         mudou = pessoa.email.lower() != antes.lower()
         if mudou:
             MudancaAcesso.objects.create(pessoa=pessoa, quem=request.user, o_que=MudancaAcesso.EMAIL)
+            esperavam = gestores.trocar_email(pessoa, antes)
+    for sol in esperavam:
+        _enviar_email_nova_solicitacao_gestor(sol, request, pessoa.email)
     aviso = _aviso_enviado(avisar_troca(request.user, antes, MudancaAcesso.EMAIL, pessoa.email)) if mudou else ""
     messages.success(request, "Dados de acesso atualizados com sucesso." + aviso)
     return None

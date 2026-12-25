@@ -125,9 +125,11 @@ def _conta_do_primeiro_acesso(email):
         return None, False
     try:
         with transaction.atomic():
+            gestores.travar(email, pedidos=True)
             user = User.objects.create_user(username=email[:150], email=email)
             PerfilSolicitante.objects.get_or_create(user=user)
             gestores.conceder_se_autorizado(user)
+            gestores.ligar_pedidos(user)
     except IntegrityError:  # clique duplo: o outro pedido criou a conta neste instante
         return busca.first(), False
     return user, True
@@ -199,6 +201,8 @@ class RedefinirSenhaConfirmView(PasswordResetConfirmView):
 def completar_cadastro_view(request):
     """Primeiro acesso: obriga preenchimento de nome e dados de pagamento."""
     with transaction.atomic():
+        if request.method == "POST":
+            gestores.travar(request.user.email, pedidos=True)
         conta, perfil = cadastro.travar(request.user.pk)
         if not conta:
             return _conta_excluida(request)
@@ -206,17 +210,11 @@ def completar_cadastro_view(request):
         gravou = form.is_valid()
         if gravou:
             form.save()
+            # Papéis antigos saem. Quem está na lista do financeiro entra como gestor; os demais, como solicitante.
+            conta.regras_usuario.exclude(role__in=dict(RegraUsuario.ROLE_CHOICES)).delete()
+            gestores.conceder_se_autorizado(conta)
+            gestores.ligar_pedidos(conta)
     if gravou:
-        # Normaliza roles legadas após o primeiro cadastro.
-        # Quem está na lista do financeiro entra como gestor; os demais, como solicitante.
-        allowed_roles = {
-            RegraUsuario.ROLE_GESTOR,
-            RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO,
-        }
-        request.user.regras_usuario.exclude(role__in=allowed_roles).delete()
-        gestores.conceder_se_autorizado(request.user)
-        gestores.ligar_pedidos(request.user)
-
         messages.success(request, "Cadastro concluído. Você já pode usar a plataforma.")
         next_url = request.POST.get("next") or request.GET.get("next")
         return redirect(_safe_next_url(next_url, default_name="intra:home"))

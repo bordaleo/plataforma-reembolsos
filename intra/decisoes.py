@@ -21,6 +21,7 @@ from .emails import (
 from .models import HistoricoReembolso, SolicitacaoReembolso as S
 from .pedido_assinatura import _pedir_assinaturas
 from .permissao import pode_decidir_como_gestor
+from .pessoas import CONTA_PARADA, segurar
 from .situacao import versao as versao_atual
 
 logger = logging.getLogger(__name__)
@@ -45,11 +46,13 @@ def _conferir_versao(sol, versao):
         )
 
 
-def travar(pk):
-    """Lê o pedido e o segura até o fim da transação."""
+def travar(pk, user=None):
+    """Lê o pedido e o segura até o fim da transação, com a conta de quem decide."""
     sol = S.objects.select_for_update().filter(pk=pk).first()
     if not sol:
         raise NaoPermitido("Esta solicitação não existe mais.")
+    if user and not segurar(user):
+        raise NaoPermitido(CONTA_PARADA)
     return sol
 
 
@@ -84,7 +87,7 @@ def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False, ve
     if not aprovar and not motivo:
         raise NaoPermitido(FALTA_MOTIVO)
     with transaction.atomic():
-        sol = travar(pk)
+        sol = travar(pk, user)
         if sol.status == S.STATUS_RASCUNHO or sol.status_gestor != S.STATUS_PENDENTE:
             raise NaoPermitido("Esta solicitação já foi processada pelo gestor.")
         if sol.user_id == user.pk:
@@ -138,7 +141,7 @@ def _aprovar_no_financeiro(sol, user, em_lote=False):
 def aprovar_no_financeiro(pk, user, versao=None):
     """Segunda aprovação, sem pagar ainda."""
     with transaction.atomic():
-        sol = travar(pk)
+        sol = travar(pk, user)
         _aprovar_no_financeiro(sol, user)
         _conferir_versao(sol, versao)
         sol.save()
@@ -151,7 +154,7 @@ def rejeitar_no_financeiro(pk, user, motivo, em_lote=False):
     if not motivo:
         raise NaoPermitido(FALTA_MOTIVO)
     with transaction.atomic():
-        sol = travar(pk)
+        sol = travar(pk, user)
         _conferir_vez_do_financeiro(sol, user)
         sol.status_gestor_admin = sol.status = S.STATUS_REJEITADO
         sol.aprovado_por_gestor_admin = user
@@ -209,7 +212,7 @@ def _agendar(sol, user, data, em_lote):
 def marcar_paga(pk, user, request, versao=None):
     """Registra o pagamento de um pedido já aprovado. Devolve o resultado do pedido de assinatura."""
     with transaction.atomic():
-        sol = travar(pk)
+        sol = travar(pk, user)
         _conferir_pagamento(sol, user)
         _conferir_versao(sol, versao)
         _marcar_paga(sol, user, "Marcada como paga.")
@@ -225,7 +228,7 @@ def pagar_ou_agendar(pk, user, request, data=None, em_lote=False, versao=None):
         raise NaoPermitido(DATA_PASSADA)
     agendou = bool(data) and data > timezone.localdate()
     with transaction.atomic():
-        sol = travar(pk)
+        sol = travar(pk, user)
         if sol.pago:
             raise NaoPermitido("Esta solicitação já foi paga.")
         aprovou = sol.status_gestor_admin != S.STATUS_APROVADO
@@ -270,7 +273,7 @@ def processar_pagamentos_programados(request):
 def concluir(pk, user):
     """Encerra um pedido aprovado, pago e assinado por todos."""
     with transaction.atomic():
-        sol = travar(pk)
+        sol = travar(pk, user)
         if sol.concluido:
             raise NaoPermitido("Esta solicitação já foi concluída.")
         if sol.status_gestor_admin != S.STATUS_APROVADO:

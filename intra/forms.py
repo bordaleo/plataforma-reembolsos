@@ -8,6 +8,7 @@ from django.db.models import Q
 from .tentativas import erro_na_senha
 from . import documentos, empresa
 from .models import Configuracao, PerfilSolicitante
+from .gestores import erro_na_troca
 from .textos import nome_visivel
 
 User = get_user_model()
@@ -778,6 +779,8 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
             qs = qs.exclude(pk=self.usuario.pk)
         if qs.exists():
             raise forms.ValidationError("Já existe um usuário com este e-mail.")
+        if self.usuario and (erro := erro_na_troca(self.usuario.email, email)):
+            raise forms.ValidationError(erro)
         return email
 
     def clean(self):

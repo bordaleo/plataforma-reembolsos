@@ -142,7 +142,7 @@ class IndicacaoTest(BaseGestores):
         _, sol = self.pedir(self.chefe.email)
         self.assertEqual(sol.nome_gestor, self.chefe.email)
         self.assertEqual(self.destinos(), [self.chefe.email])
-        self.assertEqual(GestorAutorizado.objects.count(), 0)
+        self.assertFalse(GestorAutorizado.objects.exclude(situacao=GestorAutorizado.AUTORIZADO).exists())
 
     def test_indicado_novo_espera_o_financeiro(self):
         resposta, sol = self.pedir(NOVO)

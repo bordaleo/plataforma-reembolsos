@@ -7,6 +7,7 @@
         <form method="post" id="form-pagamento" class="modal-body" data-carregando="Registrando pagamento...">
             {% csrf_token %}
             <input type="hidden" name="acao" value="aprovar">
+            <input type="hidden" name="como" value="financeiro">
             <input type="hidden" name="ids_csv">
             <input type="hidden" name="versoes">
             <div class="form-group">

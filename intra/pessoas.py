@@ -7,6 +7,7 @@ from .textos import nome_visivel
 
 
 SEM_CONTA = "excluido-"
+CONTA_PARADA = "A sua conta não está mais ativa."
 # O nome de usuário inteiro, com o número da conta: um e-mail também pode começar com "excluido-".
 EXCLUIDA = Q(is_active=False, username=Concat(Value(SEM_CONTA), Cast("pk", CharField())))
 
@@ -26,6 +27,17 @@ def conta_do_email(email):
     if not email:
         return None
     return get_user_model().objects.filter(email__iexact=email, is_active=True).order_by("pk").first()
+
+
+def segurar(user, email=""):
+    """Segura até o fim da transação a conta de quem age e a do e-mail indicado. Devolve se quem age segue ativo.
+
+    Vem sempre depois do pedido: a exclusão de conta trava na mesma ordem. `no_key` porque outros registros
+    só apontam para a conta, e isso não precisa esperar.
+    """
+    quais = Q(pk=user.pk) | Q(email__iexact=email.strip()) if email and email.strip() else Q(pk=user.pk)
+    contas = get_user_model().objects.select_for_update(no_key=True).filter(quais).order_by("pk")
+    return any(conta.pk == user.pk and conta.is_active for conta in contas)
 
 
 def conta_que_assina_como_gestor(sol):

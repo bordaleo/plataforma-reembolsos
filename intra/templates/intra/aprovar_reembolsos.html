@@ -4,15 +4,21 @@
 {% block content %}
 <h1 class="page-title">Aprovar reembolsos</h1>
 <p class="page-intro">{{ page_obj.paginator.count }} pedido{{ page_obj.paginator.count|pluralize }} esperando você.</p>
+{% if filas %}
+<nav class="abas" aria-label="Filas">
+    {% for fila in filas %}<a href="?como={{ fila.id }}"{% if fila.id == como %} aria-current="page"{% endif %}>{{ fila.nome }} ({{ fila.total }})</a>{% endfor %}
+</nav>
+{% endif %}
 
 <form method="get" class="filtros filtros-busca" data-carregando="Buscando...">
+    {% if filas %}<input type="hidden" name="como" value="{{ como }}">{% endif %}
     <div class="form-group">
         <label for="busca">Buscar</label>
         <input type="search" id="busca" name="busca" value="{{ busca }}" placeholder="Número, e-mail, nome ou centro de custo">
     </div>
     <div class="acoes">
         <button class="btn">Buscar</button>
-        {% if busca %}<a class="btn" href="{% url 'intra:aprovar_reembolsos' %}">Limpar</a>{% endif %}
+        {% if busca %}<a class="btn" href="{% url 'intra:aprovar_reembolsos' %}{% if filas %}?como={{ como }}{% endif %}">Limpar</a>{% endif %}
     </div>
 </form>
 
@@ -64,11 +70,12 @@
 </div>
 
 {% include "intra/_janela_detalhe.html" %}
-{% if is_gestor_admin %}{% include "intra/_janela_pagamento.html" %}{% endif %}
+{% if como == "financeiro" %}{% include "intra/_janela_pagamento.html" %}{% endif %}
 
 <form method="post" action="{% url 'intra:reembolso_decidir_lote' %}" id="form-aprovar" hidden>
     {% csrf_token %}
     <input type="hidden" name="acao" value="aprovar">
+    <input type="hidden" name="como" value="{{ como }}">
     <input type="hidden" name="ids_csv">
     <input type="hidden" name="versoes">
 </form>
@@ -82,6 +89,7 @@
         <form method="post" id="form-rejeitar" class="modal-body" data-carregando="Rejeitando...">
             {% csrf_token %}
             <input type="hidden" name="acao" value="rejeitar">
+            <input type="hidden" name="como" value="{{ como }}">
             <input type="hidden" name="ids_csv">
             <p>O motivo é enviado por e-mail a quem fez o pedido.</p>
             <div id="rejeitar-motivos"></div>
@@ -111,6 +119,6 @@
 {% endblock %}
 {% block extra_js %}
 <script src="{% static 'js/detalhe_pedido.js' %}"></script>
-{% if is_gestor_admin %}<script src="{% static 'js/pagamento.js' %}"></script>{% endif %}
+{% if como == "financeiro" %}<script src="{% static 'js/pagamento.js' %}"></script>{% endif %}
 <script src="{% static 'js/aprovar_reembolsos.js' %}"></script>
 {% endblock %}

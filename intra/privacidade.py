@@ -325,7 +325,9 @@ def excluir(user, por):
         # A lista de gestores e os pedidos vêm antes da pessoa, na mesma ordem das outras telas: na ordem
         # inversa, uma espera a outra para sempre. Quem estava aprovando ou enviando termina, e os
         # impedimentos já contam com isso.
-        list(GestorAutorizado.objects.select_for_update().filter(email=gestores.normalizar(user.email)))
+        # Também os e-mails que ela indicou ou decidiu: apagar a conta mexe neles.
+        dela = GestorAutorizado.objects.filter(Q(indicado_por=user) | Q(decidido_por=user))
+        gestores.travar(user.email, *dela.values_list("email", flat=True))
         ligados = Q(user=user) | _indicado(user) | Q(aprovado_por_gestor=user)
         list(S.objects.select_for_update().filter(ligados).order_by("pk"))
         user = User.objects.select_for_update().filter(pk=user.pk).first()

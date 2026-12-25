@@ -42,6 +42,7 @@ from ..formulario import (
 )
 from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _pedir_assinaturas
+from ..pessoas import CONTA_PARADA, segurar
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
 from ..textos import numero
 
@@ -84,6 +85,11 @@ def _avisar_tela_velha(request, alteracoes):
         "O pedido mudou enquanto esta tela estava aberta, e nada foi salvo. Confira os dados atuais e refaça "
         "a mudança." + (" Na sua tela estava diferente: " + "; ".join(alteracoes) + "." if alteracoes else ""),
     )
+
+
+def _conta_parada(request):
+    messages.error(request, CONTA_PARADA)
+    return redirect("intra:login")
 
 
 def _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos):
@@ -196,7 +202,10 @@ def _salvar_edicao(request, pk, next_url):
     alvo = (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
 
     with transaction.atomic():
+        gestores.travar(nome_gestor)
         sol = get_object_or_404(SolicitacaoReembolso.objects.select_for_update(), pk=pk)
+        if not segurar(request.user, nome_gestor):
+            return _conta_parada(request)
         impedimento = _impedimento_da_edicao(request.user, sol)
         if impedimento:
             messages.error(request, impedimento)
@@ -232,7 +241,8 @@ def _salvar_edicao(request, pk, next_url):
         anexos = _anexos_atuais(sol, request)
         erros = _erros_do_pedido(
             request, centro_custo, itens, dados_pagamento, sol.user, anexos, sol=sol,
-            gestor_ja_aceito=nome_gestor == (sol.nome_gestor or "") and not aumenta,
+            gestor_ja_aceito=nome_gestor == (sol.nome_gestor or "") and not aumenta
+            and (alvo == atual or alvo != "aguardando_gestor"),
         )
         if aumenta:
             erros += _erro_do_limite(valor_total)
@@ -365,6 +375,7 @@ def _aprovacao_do_gestor_vale(sol, conteudo, nome_gestor):
         and not sol.so_gestor_decide
         and gestores.normalizar(nome_gestor) == gestores.normalizar(sol.nome_gestor)
         and not situacao.aprovador_saiu(sol)
+        and (not sol.aprovado_por_gestor or sol.aprovado_por_gestor.is_active)  # sem entrar, não assina
     )
 
 
@@ -431,6 +442,8 @@ def _salvar_rascunho(request, sol):
             velha = _tela_velha(request, sol, centro_custo, itens, valor_total, dados_pagamento)
             if velha:
                 return velha
+        if not segurar(request.user, dados_pagamento["nome_gestor"]):
+            return _conta_parada(request)
         anexos = _anexos_atuais(sol, request) if sol else {}
         sol = sol or SolicitacaoReembolso(user=request.user)
         alteracoes = []
@@ -466,6 +479,7 @@ def _enviar_pedido(request, editado):
     """Envia um pedido novo, um rascunho ou um pedido rejeitado que foi corrigido."""
     centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request)
     with transaction.atomic():
+        gestores.travar(dados_pagamento["nome_gestor"])
         if editado:
             editado = _travar_para_editar(request, editado)
             if not editado:
@@ -473,6 +487,8 @@ def _enviar_pedido(request, editado):
             velha = _tela_velha(request, editado, centro_custo, itens, valor_total, dados_pagamento)
             if velha:
                 return velha
+        if not segurar(request.user, dados_pagamento["nome_gestor"]):
+            return _conta_parada(request)
         eh_rascunho = bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO
         reenvio = bool(editado) and (not eh_rascunho or bool(editado.aprovado_em_gestor))
         conteudo, resto = [], []

@@ -48,14 +48,29 @@ def _marcar_acoes(sol, como_gestor):
     sol.pode_concluir = not como_gestor and sol.pago and not sol.concluido and assinaturas.completa(sol)
 
 
+def _papel_da_tela(user, escolhido):
+    """(é gestor, é do financeiro, decide como gestor). Quem tem os dois papéis escolhe a fila na tela."""
+    gestor, financeiro = _is_gestor_simples(user), _is_gestor(user)
+    if gestor and financeiro:
+        if escolhido not in ("gestor", "financeiro"):
+            escolhido = "gestor" if decisoes.fila_do_gestor(user).exists() else "financeiro"
+        return True, True, escolhido == "gestor"
+    return gestor, financeiro, gestor
+
+
+def _voltar(request, como_gestor):
+    dois = _is_gestor_simples(request.user) and _is_gestor(request.user)
+    fila = f"?como={'gestor' if como_gestor else 'financeiro'}" if dois else ""
+    return redirect(reverse("intra:aprovar_reembolsos") + fila)
+
+
 @login_required
 def aprovar_reembolsos(request):
     """Pedidos que esperam a decisão desta pessoa."""
-    como_gestor = _is_gestor_simples(request.user)
-    como_financeiro = _is_gestor(request.user)
-    if not como_gestor and not como_financeiro:
+    eh_gestor, eh_financeiro, como_gestor = _papel_da_tela(request.user, request.GET.get("como"))
+    if not eh_gestor and not eh_financeiro:
         return HttpResponse("Acesso restrito a Gestores ou Gestores Administrativos.", status=403)
-    if como_financeiro:
+    if eh_financeiro:
         decisoes.processar_pagamentos_programados(request)
 
     busca = request.GET.get("busca", "").strip()
@@ -90,12 +105,15 @@ def aprovar_reembolsos(request):
         "solicitacoes": solicitacoes,
         "page_obj": page_obj,
         "busca": busca,
-        "is_gestor_simples": como_gestor,
-        "is_gestor_admin": como_financeiro,
+        "como": "gestor" if como_gestor else "financeiro",
+        "filas": [
+            {"id": "gestor", "nome": "Como gestor", "total": decisoes.fila_do_gestor(request.user).count()},
+            {"id": "financeiro", "nome": "Como financeiro", "total": decisoes.fila_do_financeiro(request.user).count()},
+        ] if eh_gestor and eh_financeiro else [],
         "ids_aprovaveis": ids_aprovaveis,
         "total_aprovaveis": len(ids_aprovaveis),
         "tela": {
-            "financeiro": como_financeiro,
+            "financeiro": not como_gestor,
             "totalAprovaveis": len(ids_aprovaveis),
             "urlLote": reverse("intra:reembolso_decidir_lote"),
             "versoes": versoes,
@@ -106,14 +124,14 @@ def aprovar_reembolsos(request):
 @login_required
 def reembolso_decidir(request, pk):
     """Aprova ou rejeita uma solicitação (gestor ou gestor administrativo)."""
-    como_gestor = _is_gestor_simples(request.user)
-    if not como_gestor and not _is_gestor(request.user):
+    eh_gestor, eh_financeiro, como_gestor = _papel_da_tela(request.user, request.POST.get("como"))
+    if not eh_gestor and not eh_financeiro:
         return HttpResponse("Acesso restrito a Gestores ou Gestores Administrativos.", status=403)
     get_object_or_404(S, pk=pk)
 
     acao = request.POST.get("acao")
     if request.method != "POST" or acao not in ("aprovar", "rejeitar"):
-        return redirect("intra:aprovar_reembolsos")
+        return _voltar(request, como_gestor)
     aprovar = acao == "aprovar"
     motivo = request.POST.get("motivo_rejeicao") or ""
     versao = _versoes_da_tela(request).get(pk, "")
@@ -134,7 +152,7 @@ def reembolso_decidir(request, pk):
             messages.success(request, f"Solicitação aprovada pelo {quem}. {proximo}")
         else:
             messages.success(request, f"Solicitação rejeitada pelo {quem}. O solicitante pode editar e reenviar.")
-    return redirect("intra:aprovar_reembolsos")
+    return _voltar(request, como_gestor)
 
 
 # --- Em lote ---
@@ -204,15 +222,15 @@ def _executar(ids, decidir):
 @login_required
 def reembolso_decidir_lote(request):
     """Aprova ou rejeita as solicitações marcadas."""
-    como_gestor = _is_gestor_simples(request.user)
-    if not como_gestor and not _is_gestor(request.user):
+    eh_gestor, eh_financeiro, como_gestor = _papel_da_tela(request.user, request.POST.get("como"))
+    if not eh_gestor and not eh_financeiro:
         return HttpResponse("Acesso restrito a Gestores ou Gestores Administrativos.", status=403)
     if request.method != "POST":
-        return redirect("intra:aprovar_reembolsos")
+        return _voltar(request, como_gestor)
     acao = (request.POST.get("acao") or "aprovar").strip().lower()
     if acao not in ("aprovar", "rejeitar"):
         messages.error(request, "Ação inválida.")
-        return redirect("intra:aprovar_reembolsos")
+        return _voltar(request, como_gestor)
 
     user, aprovar = request.user, acao == "aprovar"
     fila = decisoes.fila_do_gestor(user) if como_gestor else decisoes.fila_do_financeiro(user)
@@ -243,7 +261,7 @@ def reembolso_decidir_lote(request):
             )
     except _PedidoInvalido as erro:
         messages.error(request, str(erro))
-        return redirect("intra:aprovar_reembolsos")
+        return _voltar(request, como_gestor)
 
     if feitas:
         verbo = "aprovada" if aprovar else "rejeitada"
@@ -258,4 +276,4 @@ def reembolso_decidir_lote(request):
         )
     if falhas:
         messages.warning(request, f"{falhas} solicitação(ões) não puderam ser processadas.")
-    return redirect("intra:aprovar_reembolsos")
+    return _voltar(request, como_gestor)

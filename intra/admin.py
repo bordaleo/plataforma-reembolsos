@@ -1,3 +1,5 @@
+from functools import partial
+
 from django import forms
 from django.contrib import admin
 from django.contrib.admin.forms import AdminAuthenticationForm, AdminPasswordChangeForm
@@ -9,7 +11,8 @@ from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.urls import reverse
 
-from . import consultas, privacidade, tentativas
+from . import consultas, gestores, privacidade, tentativas
+from .emails import _enviar_email_nova_solicitacao_gestor
 from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 
 User = get_user_model()
@@ -60,6 +63,8 @@ class ComEmail:
         outras = User.objects.exclude(pk=self.instance.pk)
         if email and outras.filter(email__iexact=email).exists():
             raise ValidationError("Já existe um usuário com este e-mail.")
+        if self.instance.pk and email and (erro := gestores.erro_na_troca(self.instance.email, email)):
+            raise ValidationError(erro)
         return email
 
     def clean(self):
@@ -104,8 +109,17 @@ class UserAdminComRegras(BaseUserAdmin):
         if obj and request.method == "POST" and connection.in_atomic_block:
             # no_key: o registro de ações aponta para a conta de quem salva, e dois administradores
             # podem salvar a conta um do outro. Ainda espera a troca feita pelo financeiro.
+            if "email" in request.POST:  # a lista de gestores e os pedidos vêm antes da conta
+                gestores.travar(obj.email, request.POST["email"], pedidos=True)
             obj = User.objects.select_for_update(no_key=True).filter(pk=obj.pk).first()
         return obj
+
+    def save_model(self, request, obj, form, change):
+        antes = User.objects.values_list("email", flat=True).get(pk=obj.pk) if change else ""
+        super().save_model(request, obj, form, change)
+        if change and antes and gestores.normalizar(antes) != gestores.normalizar(obj.email):
+            for sol in gestores.trocar_email(obj, antes):
+                transaction.on_commit(partial(_enviar_email_nova_solicitacao_gestor, sol, request, obj.email))
 
     def delete_queryset(self, request, queryset):
         with transaction.atomic():

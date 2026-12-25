@@ -79,6 +79,26 @@ class MudancaDoDestinoTest(Itens, ComFinanceiro):
                 self.salvar(sol, **{**atual, campo: "12.ABN.345/01DE-35"})
                 self.assertTrue(sol.historico.filter(descricao__contains="Destino do pagamento mudou (CPF/CNPJ)").exists())
 
+    def test_chave_copiada_e_gravada_como_vai_aparecer_no_documento(self):
+        copiada, certa = " ana\u2011lima@example.test\u200b", "ana-lima@example.test"
+        for tela, campo in (({**PIX, "pix_chave": copiada}, "pix_chave"),
+                            ({**CARTEIRA, "transf_carteira_digital": copiada}, "transf_conta_numero")):
+            sol = self.aprovada(**do_banco(PIX))
+            self.salvar(sol, **tela)
+            self.assertEqual(getattr(sol, campo), certa)
+        for tela, campo in ((
+            {"forma_pagamento": "PIX", "chave_pix": copiada, "banco_pix_select": "Nubank", "banco_pix": "Nubank",
+             "cpf_pix": "529.982.247-25"}, "chave_pix"), (
+            {"forma_pagamento": "TRANSFERENCIA", "banco_transf_select": "Carteira Digital", "banco": "Carteira Digital",
+             "agencia": "0001", "conta_tipo": "CORRENTE", "conta_numero": "0", "carteira_digital": copiada, "cpf_transferencia": "529.982.247-25"}, "conta_numero")):
+            for url, mais in (("/meu-perfil/", {"editar_pagamento": "1"}),
+                              ("/completar-cadastro/", {"nome_solicitante": "Dono", "tipo_pessoa": "PF"})):
+                with self.subTest(url, campo=campo):
+                    PerfilSolicitante.objects.filter(user=self.dono).update(
+                        forma_pagamento="PIX", chave_pix="" if "completar" in url else "velha", conta_numero="")
+                    self.entrar(self.dono).post(url, {**tela, **mais})
+                    self.assertEqual(getattr(PerfilSolicitante.objects.get(user=self.dono), campo), certa)
+
     def test_abrir_e_salvar_nao_conta_como_mudanca(self):
         for atual in (PIX, CONTA, CARTEIRA):
             with self.subTest(atual):

@@ -7,6 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.utils.timezone import localtime, make_naive
 from django.views.decorators.http import require_POST
+from PIL.Image import DecompressionBombError
 from pptx import Presentation
 from pptx.util import Inches, Pt
 
@@ -33,7 +34,7 @@ def _so_do_financeiro(view):
             return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
         try:
             return view(request, json.loads(request.body))
-        except (ValueError, TypeError, KeyError, AttributeError, OSError):
+        except (ValueError, TypeError, KeyError, AttributeError, OSError, DecompressionBombError):
             return HttpResponse("Requisição inválida.", status=400)
 
     return conferida
@@ -59,7 +60,10 @@ def dashboard_export_pptx(request, dados):
         texto.text = FORA_DO_XML.sub("", grafico["title"])
         texto.font.size, texto.font.bold = Pt(20), True
         imagem = BytesIO(b64decode(grafico["image_data_url"].partition(",")[2]))
-        slide.shapes.add_picture(imagem, Inches(0.75), Inches(1.2), width=Inches(8))
+        figura = slide.shapes.add_picture(imagem, Inches(0.75), Inches(1.2), width=Inches(8))
+        if figura.height > Inches(5.8):  # gráfico em pé, do celular: não pode passar da borda de baixo
+            figura.width, figura.height = int(figura.width * Inches(5.8) / figura.height), Inches(5.8)
+            figura.left = int((apresentacao.slide_width - figura.width) / 2)
 
     saida = BytesIO()
     apresentacao.save(saida)

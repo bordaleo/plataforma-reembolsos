@@ -33,9 +33,9 @@ def _data(texto):
         return None
 
 
-def centros_de_custo():
-    """Os programas cadastrados e os que só aparecem em pedidos antigos."""
-    nos_pedidos = S.objects.exclude(centro_custo="").order_by("centro_custo").values_list("centro_custo", flat=True)
+def centros_de_custo(quais=Q()):
+    """Os programas cadastrados e os que só aparecem nos pedidos que a pessoa vê."""
+    nos_pedidos = S.objects.filter(quais).exclude(status=S.STATUS_RASCUNHO).exclude(centro_custo="").order_by("centro_custo").values_list("centro_custo", flat=True)
     return list(dict.fromkeys([*_programas_centro_custo(), *nos_pedidos.distinct()]))
 
 
@@ -53,7 +53,15 @@ class Filtros:
     @classmethod
     def de(cls, dados):
         """Lê de `request.GET` ou de um dicionário."""
-        return cls(**{campo: str(dados.get(campo) or "").strip() for campo in cls.__dataclass_fields__})
+        filtros = {campo: str(dados.get(campo) or "").strip() for campo in cls.__dataclass_fields__}
+        filtros["centro_custo"] = str(dados.get("centro_custo") or "")  # igual ao do pedido, com os espaços
+        for campo, vale in (
+            ("data_inicio", _data), ("data_fim", _data), ("status", NOMES_DOS_STATUS.get),
+            ("id", lambda texto: numero(texto) is not None),
+        ):
+            if not vale(filtros[campo]):
+                filtros[campo] = ""
+        return cls(**filtros)
 
     @property
     def inicio(self):

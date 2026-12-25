@@ -24,10 +24,11 @@ MAIS_CITADOS = 20
 
 
 def _buscar(pedidos, busca):
-    """Número procura pelo pedido; texto procura por pessoa, área ou código."""
+    """Número procura pelo pedido e pelo código exato; texto procura por pessoa, área ou código."""
     if busca.isdecimal():
         pk = numero(busca)
-        return pedidos.none() if pk is None else pedidos.filter(pk=pk)
+        do_codigo = ItemReembolso.objects.filter(cod_despesa=busca).values("solicitacao_id")
+        return pedidos.filter(Q(pk__in=[] if pk is None else [pk]) | Q(cod_despesa=busca) | Q(pk__in=do_codigo))
     if not busca:
         return pedidos
     return pedidos.filter(

@@ -81,7 +81,8 @@
             await tarefa();
         } catch (erro) {
             console.error(erro);
-            showError(erro.message);
+            // TypeError é do navegador, em inglês: a conexão caiu.
+            showError(erro instanceof TypeError ? 'Não foi possível gerar o arquivo. Confira a internet e tente de novo.' : erro.message);
         } finally {
             botao.disabled = false;
             hideLoading();

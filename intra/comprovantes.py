@@ -13,6 +13,8 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
+from .textos import imprimivel
+
 FORMATOS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF")
 ACEITOS = "PDF, JPG, PNG, WEBP, GIF, BMP ou TIFF"
 MAIOR_ARQUIVO_MB = 20
@@ -123,7 +125,7 @@ def _paginas_das_imagens(conteudo, nome):
         imagem.save(foto, "JPEG", quality=QUALIDADE)
         foto.seek(0)
         c.setFont("Helvetica-Bold", 10)
-        c.drawString(margem, altura - 20 * mm, f"Anexo: {nome}")
+        c.drawString(margem, altura - 20 * mm, imprimivel(f"Anexo: {nome}"))
         c.drawImage(ImageReader(foto), (largura - w) / 2, altura - 30 * mm - h, width=w, height=h)
         c.showPage()
     c.save()
@@ -162,7 +164,7 @@ def aviso_em_pdf(nome, motivo):
     saida = BytesIO()
     c = canvas.Canvas(saida, pagesize=A4)
     c.setFont("Helvetica-Bold", 10)
-    c.drawString(20 * mm, altura - 20 * mm, f"Anexo: {nome}")
+    c.drawString(20 * mm, altura - 20 * mm, imprimivel(f"Anexo: {nome}"))
     c.setFont("Helvetica", 10)
     c.drawString(20 * mm, altura - 30 * mm, "Este comprovante não aparece aqui. O arquivo continua guardado na plataforma.")
     c.setFont("Helvetica", 8)

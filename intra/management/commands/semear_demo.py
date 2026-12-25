@@ -12,6 +12,7 @@ from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
+from django.utils.timezone import localtime
 from reportlab.pdfgen import canvas
 
 from intra import assinaturas
@@ -163,7 +164,7 @@ class Command(BaseCommand):
             solicitacao=sol,
             tipo_despesa=tipo,
             cod_despesa=CODIGOS[codigo][0],
-            data_despesa=data.date(),
+            data_despesa=localtime(data).date(),
             descricao=desc,
             valor=valor,
             anexo=_recibo(desc, valor),

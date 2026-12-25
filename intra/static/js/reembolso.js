@@ -1063,7 +1063,7 @@
     setTimeout(function() {
         var sol = TELA.solicitacao;
 
-        // Preencher nome do gestor 
+        // Preencher nome do gestor
         if (sol.nome_gestor) {
             var nomeGestor = document.getElementById('nome_gestor');
             if (nomeGestor) nomeGestor.value = sol.nome_gestor;

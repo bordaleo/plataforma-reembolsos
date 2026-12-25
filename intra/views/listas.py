@@ -1,4 +1,7 @@
 """Listas de pedidos de cada papel."""
+from functools import reduce
+from operator import or_
+
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db.models import Case, F, Q, When
@@ -136,7 +139,7 @@ def _listar(request, pedidos_por_aba):
         "filtros": filtros.como_dict(),
         "active_filter_badges": filtros.etiquetas(),
         "status_choices": [(status, NOMES_DOS_STATUS[status]) for status in STATUS_POR_ABA[atual]],
-        "centros_custo": centros_de_custo(),
+        "centros_custo": centros_de_custo(reduce(or_, pedidos_por_aba.values())),
         "tipos_despesa": _tipos_despesa_choices(ativos_apenas=False),
     })
 
@@ -160,7 +163,8 @@ def ultimos_reembolsos_gestor(request):
     if not _is_gestor_simples(request.user):
         return HttpResponse("Acesso restrito a Gestores.", status=403)
 
-    meus = Q(aprovado_por_gestor=request.user)
+    # A correção que o dono ainda não enviou não é para o gestor ver.
+    meus = Q(aprovado_por_gestor=request.user) & ~Q(status=SolicitacaoReembolso.STATUS_RASCUNHO)
     rejeitado = Q(status_gestor=SolicitacaoReembolso.STATUS_REJEITADO) | q_rejeitado()
     return _listar(
         request,

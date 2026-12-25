@@ -9,7 +9,7 @@ from .tentativas import erro_na_senha
 from . import documentos, empresa
 from .models import Configuracao, PerfilSolicitante
 from .gestores import erro_na_troca
-from .textos import nome_visivel
+from .textos import chave_de_pagamento, nome_visivel
 
 User = get_user_model()
 
@@ -200,7 +200,7 @@ class CompletarCadastroForm(forms.ModelForm):
         return forma
 
     def clean_chave_pix(self):
-        chave_pix = self.cleaned_data.get("chave_pix", "").strip()
+        chave_pix = chave_de_pagamento(self.cleaned_data.get("chave_pix"))
         forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
         if forma_pagamento == "PIX" and not chave_pix:
             raise forms.ValidationError("Este campo é obrigatório.")
@@ -309,7 +309,7 @@ class CompletarCadastroForm(forms.ModelForm):
             cleaned_data["chave_pix"] = ""
             cleaned_data["cpf_pix"] = ""
             if cleaned_data["banco"] == "Carteira Digital":
-                _validar_carteira_digital(self.data.get("carteira_digital", "").strip())
+                _validar_carteira_digital(chave_de_pagamento(self.data.get("carteira_digital")))
         
         return cleaned_data
 
@@ -343,7 +343,7 @@ class CompletarCadastroForm(forms.ModelForm):
             banco_selecionado = instance.banco
 
             if banco_selecionado == "Carteira Digital":
-                carteira_digital = self.data.get("carteira_digital", "").strip()
+                carteira_digital = chave_de_pagamento(self.data.get("carteira_digital"))
                 if carteira_digital:
                     instance.conta_numero = carteira_digital
                 instance.agencia = ""
@@ -473,7 +473,7 @@ class EditarPagamentoForm(forms.ModelForm):
         return forma
 
     def clean_chave_pix(self):
-        chave_pix = self.cleaned_data.get("chave_pix", "").strip()
+        chave_pix = chave_de_pagamento(self.cleaned_data.get("chave_pix"))
         forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
         if forma_pagamento == "PIX" and not chave_pix:
             raise forms.ValidationError("Este campo é obrigatório.")
@@ -581,7 +581,7 @@ class EditarPagamentoForm(forms.ModelForm):
             cleaned_data["chave_pix"] = ""
             cleaned_data["cpf_pix"] = ""
             if cleaned_data["banco"] == "Carteira Digital":
-                _validar_carteira_digital(self.data.get("carteira_digital", "").strip())
+                _validar_carteira_digital(chave_de_pagamento(self.data.get("carteira_digital")))
 
         return cleaned_data
 
@@ -606,7 +606,7 @@ class EditarPagamentoForm(forms.ModelForm):
             banco_selecionado = instance.banco
 
             if banco_selecionado == "Carteira Digital":
-                carteira_digital = self.data.get("carteira_digital", "").strip()
+                carteira_digital = chave_de_pagamento(self.data.get("carteira_digital"))
                 if carteira_digital:
                     instance.conta_numero = carteira_digital
                 instance.agencia = ""

@@ -257,9 +257,14 @@ class Folha:
         perfil = self.perfil
         self.cnpj = (perfil.cnpj or "").strip() if perfil else ""
         self.empresa = bool(perfil and (perfil.tipo_pessoa or "").strip() == "PJ")
-        dados = self.dados_de_pagamento()
+        quem = [f"Razão Social: {self.nome}", f"CNPJ: {self.cnpj or '-'}"] if self.empresa else [f"Nome: {self.nome}"]
+        fonte = ("Helvetica", 9)
+        linhas = [
+            linha for texto in (*quem, *self.dados_de_pagamento())
+            for linha in _quebrar(self.c, texto, LARGURA - 2 * MARGEM, *fonte)
+        ]
         # O bloco vai inteiro para outra página se for encostar nas orientações.
-        if self.y - (18 + 5 * self.empresa + 5 * len(dados)) * mm < TOPO_DAS_ORIENTACOES + 5 * mm:
+        if self.y - (13 + 5 * len(linhas)) * mm < TOPO_DAS_ORIENTACOES + 5 * mm:
             self.c.showPage()
             self.y = ALTURA - 20 * mm
         self.y -= 10 * mm
@@ -268,15 +273,9 @@ class Folha:
             8 * mm,
             ("Helvetica", 10),
         )
-        if self.empresa:
-            self.linha(f"Razão Social: {self.nome}", 5 * mm, ("Helvetica", 9))
-            self.linha(f"CNPJ: {self.cnpj or '-'}", 5 * mm)
-        else:
-            self.linha(f"Nome: {self.nome}", 5 * mm, ("Helvetica", 9))
-
-        for n, texto in enumerate(dados):
-            if n:
-                self.y -= 5 * mm
+        self.c.setFont(*fonte)
+        for n, texto in enumerate(linhas):
+            self.y -= 5 * mm * bool(n)
             self.linha(texto)
         self.y -= 10 * mm
 

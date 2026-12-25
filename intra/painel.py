@@ -34,22 +34,25 @@ class _Recorte:
         return {linha[campo]: (linha["total"], linha["quantos"]) for linha in linhas}
 
     def por_mes(self):
-        """Todos os meses, do primeiro ao último com pedido. Sem data inicial, os 12 últimos."""
+        """Todos os meses, do primeiro ao último com pedido. Sem data inicial, os 12 últimos, com ou sem pedido."""
         consulta = self.consulta.filter(
             self.situacoes["concluido"] | self.situacoes["em_processo"] | self.situacoes["rejeitado"]
         )
         if not self.filtros.inicio:
             fim = self.filtros.fim or localtime().date()
             meses = max(fim.year * 12 + fim.month - MESES_SEM_FILTRO, 12)  # 12 é janeiro do ano 1
-            consulta = consulta.filter(
-                **{f"{self.prefixo}criado_em__date__gte": date(meses // 12, meses % 12 + 1, 1)}
-            )
+            primeiro, ultimo = date(meses // 12, meses % 12 + 1, 1), fim.replace(day=1)
+            consulta = consulta.filter(**{f"{self.prefixo}criado_em__date__gte": primeiro})
         linhas = consulta.annotate(mes=TruncMonth(f"{self.prefixo}criado_em")).values("mes").annotate(
             **{f"valor_{nome}": Sum(self.valor, filter=q) for nome, q in self.situacoes.items()}
         ).order_by("mes")
         achados = {localtime(linha["mes"]).date(): linha for linha in linhas}
-        meses, mes = [], min(achados, default=None)
-        while achados and mes <= max(achados):
+        if not achados:
+            return []
+        if self.filtros.inicio:
+            primeiro, ultimo = min(achados), max(achados)
+        meses, mes = [], primeiro
+        while mes <= max(ultimo, *achados):
             linha = achados.get(mes, {})
             meses.append({
                 "nome": f"{mes:%m/%Y}", **{nome: float(linha.get(f"valor_{nome}") or 0) for nome in self.situacoes},

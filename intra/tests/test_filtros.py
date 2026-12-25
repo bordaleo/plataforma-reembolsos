@@ -38,8 +38,8 @@ class FiltrosTest(BaseReembolso):
         self.assertEqual(self.totais(tipo_despesa="TAXI", status="concluido"), [0, 0, 0])
 
     def test_grafico_por_mes_segue_os_filtros(self):
-        self.assertEqual(self.painel(tipo_despesa="TAXI")["meses"][0]["em_processo"], 30)
-        self.assertEqual(self.painel(status="concluido")["meses"][0]["em_processo"], 0)
+        self.assertEqual(self.painel(tipo_despesa="TAXI")["meses"][-1]["em_processo"], 30)
+        self.assertEqual(self.painel(status="concluido")["meses"][-1]["em_processo"], 0)
 
     def test_gastos_por_tipo_segue_o_status(self):
         self.assertEqual(sum(g["valor"] for g in self.painel(status="concluido")["tipos"]), 10)

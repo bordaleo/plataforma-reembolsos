@@ -20,6 +20,7 @@ from .catalogo import (
 )
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso
 from .situacao import _get_status_descritivo, STATUS_ADMIN_CHOICES
+from .textos import chave_de_pagamento
 
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
@@ -222,7 +223,7 @@ def _comprovantes_recusados(request, itens):
 
 def _capturar_dados_pagamento_post(request):
     forma_pagamento = request.POST.get("forma_pagamento", "").strip()
-    pix_chave = request.POST.get("pix_chave", "").strip()
+    pix_chave = chave_de_pagamento(request.POST.get("pix_chave"))
     pix_banco = request.POST.get("pix_banco", "").strip()
     if pix_banco == "Outro":
         pix_banco_outro = request.POST.get("pix_banco_outro", "").strip()
@@ -238,7 +239,7 @@ def _capturar_dados_pagamento_post(request):
     transf_conta_tipo = request.POST.get("transf_conta_tipo", "").strip()
     transf_conta_numero = request.POST.get("transf_conta_numero", "").strip()
     if transf_banco == "Carteira Digital":
-        transf_conta_numero = request.POST.get("transf_carteira_digital", "").strip() or transf_conta_numero
+        transf_conta_numero = chave_de_pagamento(request.POST.get("transf_carteira_digital")) or transf_conta_numero
     transf_cpf = request.POST.get("transf_cpf", "").strip()
     nome_gestor = request.POST.get("nome_gestor", "").strip()
     return {

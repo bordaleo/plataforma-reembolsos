@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.urls import reverse
 
-from . import empresa, gestores
+from . import gestores
 from .catalogo import (
     _contexto_tipos_despesa,
     _programas_formulario,
@@ -354,6 +354,8 @@ def _build_contexto_formulario_reembolso(
     eh_edicao_admin=False,
     next_url=None,
     dados_post=None,
+    versao="",
+    pode_excluir=False,
 ):
     programas = _programas_formulario(
         incluir=solicitacao_editar.centro_custo if solicitacao_editar else None
@@ -434,7 +436,8 @@ def _build_contexto_formulario_reembolso(
         "bancos_choices": BANCOS_CHOICES_REEMBOLSO,
         "status_admin_choices": STATUS_ADMIN_CHOICES,
         "status_admin_atual": "",
-        "situacao_bloqueada": eh_edicao_admin and empresa.bloqueia_proprio_pedido(request.user, solicitacao_editar),
+        "versao": versao,
+        "pode_excluir": pode_excluir,
     }
     if eh_edicao_admin and solicitacao_editar:
         if dados_post and dados_post.get("status_descritivo"):

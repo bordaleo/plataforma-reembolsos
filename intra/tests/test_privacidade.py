@@ -219,6 +219,7 @@ class ExcluirTest(ComPedidos):
 
     def test_excluir_pedido_apaga_os_arquivos(self):
         anexo = self.pago.itens.get().anexo
+        S.objects.filter(pk=self.pago.pk).update(pago=False, concluido=False)
         self.entrar(self.financeiro)
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(reverse("intra:reembolso_admin_excluir", args=[self.pago.pk]))

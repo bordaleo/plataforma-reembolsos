@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from .. import assinaturas, consultas, privacidade, protecao
 from ..models import ConsultaDados as C, PerfilSolicitante, SolicitacaoReembolso
+from intra import situacao
 from .base import SENHA, S, BaseReembolso
 
 User = get_user_model()
@@ -387,7 +388,7 @@ class RegistroTest(BaseReembolso):
         self.assertEqual(self.registros(), [(self.chefe.pk, self.dono.pk, C.PDF, self.sol.pk)])
 
     def test_formulario_recusado_tambem_mostra_os_dados(self):
-        self.entrar(self.financeiro).post(reverse("intra:reembolso_admin_editar", args=[self.sol.pk]), {})
+        self.entrar(self.financeiro).post(reverse("intra:reembolso_admin_editar", args=[self.sol.pk]), {"versao": situacao.versao(self.sol.pk)})
         self.assertEqual(self.registros(), [(self.financeiro.pk, self.dono.pk, C.EDICAO, self.sol.pk)])
 
     def test_painel_registra_a_dona_gravada_e_nao_a_digitada(self):

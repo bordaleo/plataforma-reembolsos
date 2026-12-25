@@ -41,7 +41,7 @@ def _marcar_acoes(sol, como_gestor):
     sol.pode_decidir = como_gestor or (
         sol.status_gestor == S.STATUS_APROVADO and sol.status_gestor_admin == S.STATUS_PENDENTE
     )
-    sol.pode_marcar_pago = not como_gestor and aprovada and not sol.pago
+    sol.pode_marcar_pago = not como_gestor and aprovada and not sol.pago and not sol.concluido
     sol.pode_concluir = not como_gestor and sol.pago and not sol.concluido and assinaturas.completa(sol)
 
 
@@ -62,8 +62,8 @@ def aprovar_reembolsos(request):
         aprovaveis = decisoes.fila_do_financeiro(request.user)
         # O financeiro também vê o que já aprovou e ainda não pagou nem agendou.
         pedidos = aprovaveis | S.objects.filter(
-            status_gestor_admin=S.STATUS_APROVADO, pago=False, data_pagamento_programada=None
-        ).exclude(status=S.STATUS_RASCUNHO)
+            status_gestor_admin=S.STATUS_APROVADO, pago=False, concluido=False
+        ).exclude(status__in=(S.STATUS_RASCUNHO, S.STATUS_PAGAMENTO_AGENDADO))
     pedidos = _buscar(pedidos, busca).select_related("user").prefetch_related("user__perfil_solicitante")
     ids_aprovaveis = list(_buscar(aprovaveis, busca).order_by("-criado_em").values_list("pk", flat=True))
 

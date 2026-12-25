@@ -1,4 +1,7 @@
 """Criar, editar e excluir pedidos."""
+from datetime import datetime
+from urllib.parse import urlencode
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
@@ -6,12 +9,15 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, consultas, empresa, gestores, privacidade
+from .. import assinaturas, consultas, empresa, gestores, privacidade, situacao
 from ..comum import _is_gestor, _safe_next_url
 from ..emails import (
     _moeda,
+    _enviar_email_aprovacao_final,
+    _enviar_email_aprovacao_gestor,
     _enviar_email_nova_solicitacao_gestor,
     _enviar_email_nova_solicitacao_gestor_admin,
 )
@@ -31,7 +37,8 @@ from ..formulario import (
     ZERO,
 )
 from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
-from ..situacao import _aplicar_status_admin, _get_status_descritivo, STATUS_ADMIN_LABELS
+from ..pedido_assinatura import _pedir_assinaturas
+from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
 
 
 def _ler_formulario(request, rascunho=False):
@@ -53,6 +60,8 @@ def _mostrar_erros(request, erros, centro_custo, dados_pagamento, **contexto):
         "centro_custo": centro_custo,
         **dados_pagamento,
         "status_descritivo": request.POST.get("status_descritivo") or request.POST.get("status_admin", ""),
+        "motivo_rejeicao": request.POST.get("motivo_rejeicao", ""),
+        "data_pagamento": request.POST.get("data_pagamento", ""),
     }
     return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(
         request, dados_post=dados_post, **contexto
@@ -66,6 +75,11 @@ def _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, ane
     _aplicar_dados_pagamento_solicitacao(sol, dados_pagamento)
     sol.save()
     _salvar_itens_reembolso(sol, itens, request, anexos_existentes=anexos)
+
+
+def _erro_do_limite(valor_total):
+    limite = empresa.atual().limite_por_pedido
+    return [f"O pedido passa do limite de {_moeda(limite)}."] if limite is not None and valor_total > limite else []
 
 
 def _tem_anexo_novo(request):
@@ -96,56 +110,125 @@ def _alteracoes_do_financeiro(sol, request, centro_custo, itens, valor_total, da
     return alteracoes
 
 
+def _impedimento_da_edicao(user, sol):
+    if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
+        return "Não é possível modificar um rascunho pelo painel administrativo."
+    if empresa.bloqueia_proprio_pedido(user, sol):
+        return "Outra pessoa do financeiro precisa modificar o seu pedido."
+    return ""
+
+
+def _mostrar_edicao(request, sol, next_url, versao, erros=(), centro_custo="", dados_pagamento=None):
+    consultas.registrar_pedido(request.user, sol, ConsultaDados.EDICAO)
+    contexto = {
+        "solicitacao_editar": sol, "eh_edicao_admin": True, "next_url": next_url,
+        "versao": versao, "pode_excluir": not privacidade.ja_foi_pago(sol),
+    }
+    if erros:
+        return _mostrar_erros(request, erros, centro_custo, dados_pagamento, **contexto)
+    return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(request, **contexto))
+
+
 @login_required
 @ensure_csrf_cookie
 def reembolso_admin_editar(request, pk):
     """Permite ao gestor administrativo modificar qualquer campo da solicitação."""
     if not _is_gestor(request.user):
         return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
-
-    sol = get_object_or_404(SolicitacaoReembolso.objects.prefetch_related("itens"), pk=pk)
-    if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
-        messages.error(request, "Não é possível modificar um rascunho pelo painel administrativo.")
-        return redirect("intra:aprovar_reembolsos")
-
+    get_object_or_404(SolicitacaoReembolso, pk=pk)
     next_url = _safe_next_url(
         request.POST.get("next") or request.GET.get("next") or "",
         default_name="intra:ultimos_reembolsos",
     )
-    contexto = {"solicitacao_editar": sol, "eh_edicao_admin": True, "next_url": next_url}
-    if request.method != "POST":
-        consultas.registrar_pedido(request.user, sol, ConsultaDados.EDICAO)
-        return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(request, **contexto))
+    if request.method == "POST":
+        return _salvar_edicao(request, pk, next_url)
 
+    # A versão vem antes dos dados: se o pedido mudar no meio, a tela já nasce velha e não salva.
+    versao = situacao.versao(pk)
+    sol = SolicitacaoReembolso.objects.prefetch_related("itens").get(pk=pk)
+    impedimento = _impedimento_da_edicao(request.user, sol)
+    if impedimento:
+        messages.error(request, impedimento)
+        return redirect("intra:aprovar_reembolsos")
+    return _mostrar_edicao(request, sol, next_url, versao)
+
+
+def _data_do_pagamento(request):
+    try:
+        return datetime.strptime(request.POST.get("data_pagamento", "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _mudar_situacao(sol, alvo, usuario, motivo, data):
+    """Aplica a situação escolhida, registra pagamento feito ou desfeito e devolve o que mudou, em texto."""
+    atual, pago_em, data_antes = _get_status_descritivo(sol), sol.pago_em, sol.data_pagamento_programada
+    estava_pago, valor = sol.pago, f"R$ {sol.valor_total:.2f}"
+    situacao._aplicar_status_admin(sol, alvo, usuario, motivo, data)
+
+    def registrar(acao, descricao):
+        HistoricoReembolso.objects.create(solicitacao=sol, usuario=usuario, acao=acao, descricao=descricao)
+
+    if estava_pago and not sol.pago:
+        quando = f" de {timezone.localtime(pago_em):%d/%m/%Y}" if pago_em else ""
+        registrar("PAGAMENTO_DESFEITO", f"Pagamento{quando} desfeito. Valor: {valor}.")
+    elif sol.pago and not estava_pago:
+        registrar("PAGAMENTO_REALIZADO", "Marcada como paga na edição do pedido.")
+    mudancas = []
+    if alvo != atual:
+        mudancas.append(f"Status: '{STATUS_ADMIN_LABELS[atual]}' → '{STATUS_ADMIN_LABELS[alvo]}'")
+    if data_antes != sol.data_pagamento_programada:
+        antes, depois = (f"{d:%d/%m/%Y}" if d else "—" for d in (data_antes, sol.data_pagamento_programada))
+        mudancas.append(f"Data de pagamento: {antes} → {depois}")
+    if alvo in situacao.REJEICOES:
+        mudancas.append(f"Motivo da rejeição: {motivo}")
+    return mudancas
+
+
+def _salvar_edicao(request, pk, next_url):
+    """Relê o pedido com trava, confere se a tela ainda vale e grava tudo junto."""
     centro_custo, itens, _, dados_pagamento = _ler_formulario(request)
-    valor_total = _manter_valor_sem_mudanca(request, itens, sol)
     nome_gestor = dados_pagamento["nome_gestor"]
-    anexos = _anexos_atuais(sol)
-    erros = _erros_do_pedido(
-        request, centro_custo, itens, dados_pagamento, sol.user, anexos,
-        gestor_ja_aceito=nome_gestor == (sol.nome_gestor or ""),
-    )
-    if erros:
-        consultas.registrar_pedido(request.user, sol, ConsultaDados.EDICAO)
-        return _mostrar_erros(request, erros, centro_custo, dados_pagamento, **contexto)
-
-    retrato_antes = assinaturas.retrato(sol)
-    alteracoes = _alteracoes_do_financeiro(sol, request, centro_custo, itens, valor_total, dados_pagamento)
-    status_atual = _get_status_descritivo(sol)
-    status_alvo = "" if empresa.bloqueia_proprio_pedido(request.user, sol) else (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
+    motivo, data = request.POST.get("motivo_rejeicao", "").strip()[:500], _data_do_pagamento(request)
+    alvo = (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
 
     with transaction.atomic():
-        if status_alvo in STATUS_ADMIN_LABELS and status_alvo != status_atual:
-            _aplicar_status_admin(sol, status_alvo, request.user)
-            alteracoes.append(
-                f"Status: '{STATUS_ADMIN_LABELS.get(status_atual, status_atual)}' → '{STATUS_ADMIN_LABELS[status_alvo]}'"
+        sol = get_object_or_404(SolicitacaoReembolso.objects.select_for_update(), pk=pk)
+        impedimento = _impedimento_da_edicao(request.user, sol)
+        if impedimento:
+            messages.error(request, impedimento)
+            return redirect("intra:aprovar_reembolsos")
+        valor_total = _manter_valor_sem_mudanca(request, itens, sol)
+        alteracoes = _alteracoes_do_financeiro(sol, request, centro_custo, itens, valor_total, dados_pagamento)
+        versao = request.POST.get("versao", "")
+        if not constant_time_compare(versao, situacao.versao(pk)):
+            messages.error(
+                request,
+                "O pedido mudou enquanto esta tela estava aberta, e nada foi salvo. Confira os dados atuais e refaça "
+                "a mudança." + (" Na sua tela estava diferente: " + "; ".join(alteracoes) + "." if alteracoes else ""),
             )
+            return redirect(f"{reverse('intra:reembolso_admin_editar', args=[pk])}?{urlencode({'next': next_url})}")
+
+        atual = _get_status_descritivo(sol)
+        muda_data = alvo == "pagamento_agendado" and data and data != sol.data_pagamento_programada
+        muda_situacao = alvo in STATUS_ADMIN_LABELS and (alvo != atual or muda_data)
+        anexos = _anexos_atuais(sol)
+        erros = _erros_do_pedido(
+            request, centro_custo, itens, dados_pagamento, sol.user, anexos,
+            gestor_ja_aceito=nome_gestor == (sol.nome_gestor or ""),
+        )
+        if valor_total > sol.valor_total:
+            erros += _erro_do_limite(valor_total)
+        erro = situacao.erro_da_mudanca(sol, alvo, request.user, motivo, data) if muda_situacao else ""
+        if erro:
+            erros.append(erro)
+        if erros:
+            return _mostrar_edicao(request, sol, next_url, versao, erros, centro_custo, dados_pagamento)
+
+        retrato_antes = assinaturas.retrato(sol)
+        if muda_situacao:
+            alteracoes += _mudar_situacao(sol, alvo, request.user, motivo, data)
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
-        if status_alvo in STATUS_ADMIN_LABELS:
-            sol.refresh_from_db()
-            if _get_status_descritivo(sol) != status_alvo:
-                _aplicar_status_admin(sol, status_alvo, request.user)
-                sol.save()
         descricao = "Solicitação modificada pelo gestor administrativo."
         if alteracoes:
             descricao += " Alterações: " + "; ".join(alteracoes)
@@ -155,8 +238,14 @@ def reembolso_admin_editar(request, pk):
             descricao=descricao,
             usuario=request.user,
         )
+        falta_assinar = assinaturas.substituir_se_mudou(sol, retrato_antes, request)
 
-    assinaturas.substituir_se_mudou(sol, retrato_antes, request)
+    if falta_assinar and _pedir_assinaturas(sol, request)[0] == "error":
+        messages.warning(request, "O pedido foi salvo, mas o pedido de assinatura falhou.")
+    if muda_situacao and alvo == "rejeitado_gestor":
+        _enviar_email_aprovacao_gestor(sol, aprovado=False)
+    elif muda_situacao and alvo == "rejeitado_gestor_admin":
+        _enviar_email_aprovacao_final(sol, aprovado=False)
     aviso_gestor = ""
     if sol.status_gestor == SolicitacaoReembolso.STATUS_PENDENTE and nome_gestor:
         if not gestores.pode_aprovar(nome_gestor):
@@ -168,24 +257,28 @@ def reembolso_admin_editar(request, pk):
 
 @login_required
 def reembolso_admin_excluir(request, pk):
-    """Exclui permanentemente uma solicitação (apenas gestor administrativo)."""
+    """Exclui permanentemente uma solicitação que nunca foi paga (apenas gestor administrativo)."""
     if not _is_gestor(request.user):
         return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
     if request.method != "POST":
         return HttpResponse("Método não permitido.", status=405)
 
-    sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
     next_url = _safe_next_url(
         request.POST.get("next") or "",
         default_name="intra:ultimos_reembolsos",
     )
-    sol_pk = sol.pk
-    solicitante = sol.user.email if sol.user_id else "—"
     with transaction.atomic():
+        sol = get_object_or_404(SolicitacaoReembolso.objects.select_for_update(), pk=pk)
+        if privacidade.ja_foi_pago(sol):
+            messages.error(
+                request, f"A solicitação #{pk} já foi paga e não pode ser excluída: o registro do pagamento fica guardado."
+            )
+            return redirect(next_url)
+        solicitante = sol.user.email if sol.user_id else "—"
         privacidade.apagar_pedido(sol)
     messages.success(
         request,
-        f"Solicitação #{sol_pk} ({solicitante}) excluída com sucesso.",
+        f"Solicitação #{pk} ({solicitante}) excluída com sucesso.",
     )
     return redirect(next_url)
 
@@ -238,7 +331,7 @@ def _reabrir(sol):
     sol.aprovado_por_gestor_admin = None
     sol.aprovado_em_gestor_admin = None
     sol.pago = sol.concluido = False
-    sol.pago_em = sol.concluido_em = None
+    sol.pago_em = sol.concluido_em = sol.data_pagamento_programada = None
     sol.envelope_id_docusign = sol.status_docusign = ""
     sol.criado_em = timezone.now()
 
@@ -270,6 +363,15 @@ def _avisar_quem_decide(request, sol, volta_ao_financeiro):
     return ""
 
 
+def _travar_para_editar(request, editado):
+    """Relê o pedido com trava. Se ele já não pode ser editado, avisa e devolve None."""
+    sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=editado.pk).first()
+    if sol and _pode_editar_solicitacao_reembolso(sol):
+        return sol
+    messages.error(request, "Esta solicitação não pode ser editada.")
+    return None
+
+
 def _salvar_rascunho(request, sol):
     centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, rascunho=True)
     erros = _erros_dos_valores(itens)
@@ -277,10 +379,14 @@ def _salvar_rascunho(request, sol):
         valor_total = ZERO  # não cabe no banco; a conta é refeita no envio
     recusados = _dados_recusados(dados_pagamento)
     dados_pagamento.update(dict.fromkeys(recusados, ""))
-    anexos = _anexos_atuais(sol) if sol else {}
-    sol = sol or SolicitacaoReembolso(user=request.user)
-    sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
     with transaction.atomic():
+        if sol:
+            sol = _travar_para_editar(request, sol)
+            if not sol:
+                return redirect("intra:meus_reembolsos")
+        anexos = _anexos_atuais(sol) if sol else {}
+        sol = sol or SolicitacaoReembolso(user=request.user)
+        sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
     for erro in erros:
         messages.warning(request, f"{erro} No rascunho ficou zero.")
@@ -295,38 +401,39 @@ def _salvar_rascunho(request, sol):
 
 def _enviar_pedido(request, editado):
     """Envia um pedido novo, um rascunho ou um pedido rejeitado que foi corrigido."""
-    eh_rascunho = bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO
-    reenvio = bool(editado) and not eh_rascunho
-    volta_ao_financeiro = reenvio and _volta_ao_financeiro(editado)
     centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request)
-    anexos = _anexos_atuais(editado) if editado else {}
-
-    erros = _erros_do_pedido(
-        request, centro_custo, itens, dados_pagamento, request.user, anexos,
-        gestor_ja_aceito=volta_ao_financeiro,
-    )
-    limite = empresa.atual().limite_por_pedido
-    if limite is not None and valor_total > limite:
-        erros.append(f"O pedido passa do limite de {_moeda(limite)}.")
-    if erros:
-        return _mostrar_erros(
-            request, erros, centro_custo, dados_pagamento, solicitacao_editar=editado, eh_rascunho=eh_rascunho
-        )
-
-    historico = ""
-    if reenvio:
-        alteracoes = _alteracoes_do_reenvio(editado, centro_custo, itens, valor_total, dados_pagamento)
-        if not alteracoes and _itens_iguais(editado, itens) and not _tem_anexo_novo(request):
-            messages.warning(
-                request, "Nenhuma alteração detectada. Faça alguma mudança antes de reenviar a solicitação."
-            )
-            return redirect(f"{reverse('intra:reembolso')}?editar={editado.pk}")
-        historico = "Solicitação editada e reenviada após rejeição." + _motivo_da_rejeicao(editado)
-        if alteracoes:
-            historico += " Alterações realizadas: " + "; ".join(alteracoes)
-
-    sol = editado or SolicitacaoReembolso(user=request.user)
     with transaction.atomic():
+        if editado:
+            editado = _travar_para_editar(request, editado)
+            if not editado:
+                return redirect("intra:meus_reembolsos")
+        eh_rascunho = bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO
+        reenvio = bool(editado) and not eh_rascunho
+        volta_ao_financeiro = reenvio and _volta_ao_financeiro(editado)
+        anexos = _anexos_atuais(editado) if editado else {}
+
+        erros = _erros_do_pedido(
+            request, centro_custo, itens, dados_pagamento, request.user, anexos,
+            gestor_ja_aceito=volta_ao_financeiro,
+        ) + _erro_do_limite(valor_total)
+        if erros:
+            return _mostrar_erros(
+                request, erros, centro_custo, dados_pagamento, solicitacao_editar=editado, eh_rascunho=eh_rascunho
+            )
+
+        historico = ""
+        if reenvio:
+            alteracoes = _alteracoes_do_reenvio(editado, centro_custo, itens, valor_total, dados_pagamento)
+            if not alteracoes and _itens_iguais(editado, itens) and not _tem_anexo_novo(request):
+                messages.warning(
+                    request, "Nenhuma alteração detectada. Faça alguma mudança antes de reenviar a solicitação."
+                )
+                return redirect(f"{reverse('intra:reembolso')}?editar={editado.pk}")
+            historico = "Solicitação editada e reenviada após rejeição." + _motivo_da_rejeicao(editado)
+            if alteracoes:
+                historico += " Alterações realizadas: " + "; ".join(alteracoes)
+
+        sol = editado or SolicitacaoReembolso(user=request.user)
         if editado:
             _reabrir(sol)
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)

@@ -16,16 +16,18 @@ logger = logging.getLogger(__name__)
 
 
 def _guardar_status_docusign(sol, status):
-    """Grava o status novo. Quando todos assinam, conclui o pedido uma vez só e registra."""
+    """Grava o status novo. Quando todos assinam, conclui o pedido pago uma vez só e registra."""
     if status != sol.status_docusign:
         sol.status_docusign = status
         sol.save(update_fields=["status_docusign"])
     if status.lower() not in ("completed", "signed") or sol.status == SolicitacaoReembolso.STATUS_CONCLUIDO:
         return
+    if not sol.pago:
+        return
     sol.status = SolicitacaoReembolso.STATUS_CONCLUIDO
     sol.concluido = True
     sol.concluido_em = sol.concluido_em or timezone.now()
-    concluiu = SolicitacaoReembolso.objects.filter(pk=sol.pk).exclude(status=sol.status).update(
+    concluiu = SolicitacaoReembolso.objects.filter(pk=sol.pk, pago=True).exclude(status=sol.status).update(
         status=sol.status, concluido=True, concluido_em=sol.concluido_em
     )
     if concluiu:

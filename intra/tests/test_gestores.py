@@ -3,6 +3,7 @@ from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
+from intra import situacao
 from intra.models import GestorAutorizado, RegraUsuario
 
 from .base import S, BaseReembolso, User
@@ -226,6 +227,7 @@ class IndicacaoTest(BaseGestores):
         resposta = self.client.post(
             reverse("intra:reembolso_admin_editar", args=[sol.pk]),
             {
+                "versao": situacao.versao(sol.pk),
                 "centro_custo": "Área",
                 "tipo_despesa_0": "PASSAGENS",
                 "cod_despesa_0": "1",

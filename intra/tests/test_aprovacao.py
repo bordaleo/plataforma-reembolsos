@@ -1,6 +1,7 @@
 """Ninguém aprova, como gestor, o próprio pedido."""
 from django.urls import reverse
 
+from intra import situacao
 from .base import S, BaseReembolso
 
 
@@ -79,7 +80,7 @@ class IndicarASiMesmoTest(BaseReembolso):
         sol = self.solicitacao()
         self.entrar(self.financeiro)
         url = reverse("intra:reembolso_admin_editar", args=[sol.pk])
-        resposta = self.client.post(url, {"nome_gestor": self.dono.email}, follow=True)
+        resposta = self.client.post(url, {"nome_gestor": self.dono.email, "versao": situacao.versao(sol.pk)}, follow=True)
         self.assertIn(self.AVISO, self.avisos(resposta))
         sol.refresh_from_db()
         self.assertEqual(sol.nome_gestor, self.chefe.email)

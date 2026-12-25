@@ -28,6 +28,7 @@
     <input type="hidden" name="editar_id" value="{{ solicitacao_editar.pk }}">
     {% endif %}
     {% if eh_edicao_admin %}
+    <input type="hidden" name="versao" value="{{ versao }}">
     <input type="hidden" name="status_admin" id="status_admin_hidden" value="{{ status_admin_atual|default:'' }}">
     {% endif %}
 
@@ -52,9 +53,7 @@
                        placeholder="Digite o e-mail do gestor/aprovador">
             </div>
         </div>
-        {% if situacao_bloqueada %}
-        <p class="form-help">A situação deste pedido só pode ser mudada por outra pessoa do financeiro, porque ele é seu.</p>
-        {% elif eh_edicao_admin %}
+        {% if eh_edicao_admin %}
         <div class="form-group">
             <label for="status_descritivo">Situação do pedido</label>
             <select name="status_admin" id="status_descritivo" class="form-control" form="form-reembolso">
@@ -62,7 +61,15 @@
                 <option value="{{ opcao.0 }}" {% if opcao.0 == status_admin_atual %}selected{% endif %}>{{ opcao.1 }}</option>
                 {% endfor %}
             </select>
-            <p class="form-help">Mudar a situação não dispara e-mails automáticos de aprovação ou rejeição.</p>
+            <p class="form-help">Rejeitar avisa por e-mail. As outras mudanças de aprovação e pagamento não avisam.</p>
+        </div>
+        <div class="form-group" data-situacao="rejeitado_gestor rejeitado_gestor_admin" hidden>
+            <label for="motivo_rejeicao">Motivo da rejeição <span class="required">*</span></label>
+            <textarea name="motivo_rejeicao" id="motivo_rejeicao" class="form-control" rows="2" maxlength="500">{% if dados_post %}{{ dados_post.motivo_rejeicao }}{% else %}{{ solicitacao_editar.motivo_rejeicao_gestor|default:solicitacao_editar.motivo_rejeicao_gestor_admin|default:"" }}{% endif %}</textarea>
+        </div>
+        <div class="form-group" data-situacao="pagamento_agendado" hidden>
+            <label for="data_pagamento">Data do pagamento <span class="required">*</span></label>
+            <input type="date" name="data_pagamento" id="data_pagamento" class="form-control" value="{% if dados_post %}{{ dados_post.data_pagamento }}{% else %}{{ solicitacao_editar.data_pagamento_programada|date:'Y-m-d' }}{% endif %}">
         </div>
         {% endif %}
     </div>
@@ -245,7 +252,7 @@
     </div>
 </form>
 
-{% if eh_edicao_admin and solicitacao_editar %}
+{% if pode_excluir %}
 <form method="post" action="{% url 'intra:reembolso_admin_excluir' solicitacao_editar.pk %}" id="form-excluir-admin" class="card" data-confirmar="Excluir de vez o pedido #{{ solicitacao_editar.pk }}? Não dá para desfazer.">
     {% csrf_token %}
     {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}

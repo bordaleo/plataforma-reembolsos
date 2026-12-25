@@ -27,6 +27,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 
 from . import gestores, tentativas
+from .formulario import CAMPOS_DE_PAGAMENTO
 from .models import (
     AssinaturaReembolso,
     ConsultaDados,
@@ -207,6 +208,11 @@ def _apagar_arquivos(arquivos):
     return apagados
 
 
+def ja_foi_pago(sol):
+    """Está pago ou já esteve: o registro fica guardado pelo prazo da empresa."""
+    return sol.pago or sol.concluido or sol.historico.filter(acao="PAGAMENTO_REALIZADO").exists()
+
+
 def apagar_pedido(sol):
     """Apaga o pedido e, confirmada a gravação, os arquivos dele."""
     arquivos = [(i.anexo.storage, i.anexo.name) for i in sol.itens.all() if i.anexo]
@@ -291,7 +297,7 @@ def _completar_pagamento(sol, perfil):
         sol.transf_banco, sol.transf_agencia = perfil.banco, perfil.agencia
         sol.transf_conta_tipo, sol.transf_conta_numero = perfil.conta_tipo, perfil.conta_numero
         sol.transf_cpf = perfil.cpf_transferencia
-    sol.save()
+    sol.save(update_fields=CAMPOS_DE_PAGAMENTO)
 
 
 def excluir(user, por):
@@ -307,7 +313,8 @@ def excluir(user, por):
         nome, email = nome_de(user), gestores.normalizar(user.email)
         perfil = PerfilSolicitante.objects.filter(user=user).first()
 
-        for sol in S.objects.filter(user=user).exclude(PAGO):
+        # Com trava: o pedido pago neste instante deixa de entrar na lista.
+        for sol in S.objects.select_for_update().filter(user=user).exclude(PAGO):
             apagar_pedido(sol)
         for sol in S.objects.filter(user=user):
             _completar_pagamento(sol, perfil)

@@ -148,6 +148,22 @@ class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
     list_display = ("user", "centro_custo", "cod_despesa", "valor_total", "status", "criado_em")
     list_filter = ("status", "criado_em")
     search_fields = ("user__email", "centro_custo", "cod_despesa")
+    # Aprovar, pagar e mudar valor é nas telas do sistema, que conferem, travam e registram no histórico.
+    so_leitura = (
+        "valor_total", "status", "status_gestor", "status_gestor_admin", "aprovado_por", "aprovado_em",
+        "aprovado_por_gestor", "aprovado_em_gestor", "aprovado_por_gestor_admin", "aprovado_em_gestor_admin",
+        "motivo_rejeicao_gestor", "motivo_rejeicao_gestor_admin",
+        "pago", "pago_em", "data_pagamento_programada", "concluido", "concluido_em",
+    )
+
+    def get_readonly_fields(self, request, obj=None):
+        return self.so_leitura if obj else ()
+
+    def get_object(self, request, object_id, from_field=None):
+        obj = super().get_object(request, object_id, from_field)
+        if obj and request.method == "POST" and connection.in_atomic_block:
+            obj = SolicitacaoReembolso.objects.select_for_update().filter(pk=obj.pk).first()
+        return obj
 
 
 @admin.register(TipoDespesa)

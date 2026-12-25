@@ -1550,6 +1550,12 @@
             statusSelect.disabled = false;
             statusHidden.disabled = false;
             statusHidden.value = statusSelect.value || '';
+            // Motivo e data só aparecem, e só são exigidos, na situação que os usa.
+            document.querySelectorAll('[data-situacao]').forEach(function(grupo) {
+                var usa = grupo.dataset.situacao.split(' ').indexOf(statusSelect.value) >= 0;
+                grupo.hidden = !usa;
+                grupo.querySelector('input, textarea').required = usa;
+            });
         }
 
         var statusSelectInit = document.getElementById('status_descritivo');

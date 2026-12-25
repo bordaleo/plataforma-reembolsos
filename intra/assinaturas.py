@@ -230,7 +230,7 @@ def assinar(sol, user, sha256, ip, navegador):
             sol.concluido = True
             sol.concluido_em = timezone.now()
             sol.status = SolicitacaoReembolso.STATUS_CONCLUIDO
-            sol.save()
+            sol.save(update_fields=["concluido", "concluido_em", "status"])
             HistoricoReembolso.objects.create(
                 solicitacao=sol,
                 acao="Concluída",
@@ -253,9 +253,12 @@ def retrato(sol):
 
 
 def substituir_se_mudou(sol, antes, request):
-    """Depois de uma edição do financeiro: descarta o documento que deixou de valer."""
+    """Na mesma gravação da edição do financeiro: descarta o documento que deixou de valer.
+
+    Devolve se é preciso pedir as assinaturas. Quem chama pede depois de gravar.
+    """
     if not interna(sol):
-        return
+        return False
     doc = documento_atual(sol)
     mudou = bool(doc) and retrato(sol) != antes
     if doc and (mudou or not sol.pago):
@@ -271,10 +274,8 @@ def substituir_se_mudou(sol, antes, request):
         sol.concluido = False
         sol.concluido_em = None
         sol.status = SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS
-        sol.save()
-    if sol.pago and not sol.concluido and (mudou or not doc):
-        preparar(sol)
-        avisar(sol, request)
+        sol.save(update_fields=["concluido", "concluido_em", "status"])
+    return sol.pago and not sol.concluido and (mudou or not doc)
 
 
 def _comprovante(sol, doc):

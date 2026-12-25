@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from intra import assinaturas
+from intra import assinaturas, situacao
 from intra.models import HistoricoReembolso, ItemReembolso, TipoDespesa
 
 from .base import S, BaseReembolso
@@ -206,7 +206,8 @@ class ValoresTest(BaseReembolso):
     # --- Edição ---
 
     def editar_admin(self, sol, *itens):
-        return self.enviar(*itens, user=self.financeiro, url=f"/reembolso/{sol.pk}/editar-admin/")
+        url = f"/reembolso/{sol.pk}/editar-admin/"
+        return self.enviar(*itens, user=self.financeiro, url=url, versao=situacao.versao(sol.pk))
 
     def test_financeiro_tambem_tem_o_km_calculado(self):
         sol = self.aprovada()

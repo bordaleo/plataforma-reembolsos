@@ -103,6 +103,7 @@ def _aprovar_no_financeiro(sol, user, em_lote=False):
     sol.status_gestor_admin = S.STATUS_APROVADO
     sol.status = S.STATUS_AGUARDANDO_PAGAMENTO
     sol.pago = False
+    sol.data_pagamento_programada = None
     sol.aprovado_por_gestor_admin = user
     sol.aprovado_em_gestor_admin = timezone.now()
     sol.motivo_rejeicao_gestor_admin = ""
@@ -142,11 +143,19 @@ def rejeitar_no_financeiro(pk, user, motivo, em_lote=False):
     return sol
 
 
-def _marcar_paga(sol, user, texto):
+def _conferir_pagamento(sol, user):
     if sol.pago:
         raise NaoPermitido("Esta solicitação já foi paga.")
-    if sol.status_gestor_admin != S.STATUS_APROVADO:
+    if sol.concluido:
+        raise NaoPermitido("Esta solicitação já foi concluída.")
+    if not sol.status_gestor == sol.status_gestor_admin == S.STATUS_APROVADO:
         raise NaoPermitido("Esta solicitação não pode ser marcada como paga.")
+    if user and empresa.bloqueia_proprio_pedido(user, sol):
+        raise NaoPermitido("Outra pessoa do financeiro precisa pagar o seu pedido.")
+
+
+def _marcar_paga(sol, user, texto):
+    _conferir_pagamento(sol, user)
     sol.pago = True
     sol.pago_em = timezone.now()
     sol.status = S.STATUS_PAGO_AGUARDANDO_ASSINATURAS
@@ -156,6 +165,7 @@ def _marcar_paga(sol, user, texto):
 
 
 def _agendar(sol, user, data, em_lote):
+    _conferir_pagamento(sol, user)
     anterior = sol.data_pagamento_programada
     sol.data_pagamento_programada = data
     sol.status = S.STATUS_PAGAMENTO_AGENDADO
@@ -210,15 +220,15 @@ def processar_pagamentos_programados(request):
         data_pagamento_programada__lte=timezone.localdate(),
         pago=False,
         status_gestor_admin=S.STATUS_APROVADO,
-        status__in=(S.STATUS_AGUARDANDO_PAGAMENTO, S.STATUS_PAGAMENTO_AGENDADO),
+        status=S.STATUS_PAGAMENTO_AGENDADO,
     ).values_list("pk", flat=True)[:10]
     for pk in vencidos:
         try:
             with transaction.atomic():
                 sol = travar(pk)
                 data = sol.data_pagamento_programada
-                if not data or data > timezone.localdate():
-                    continue  # alguém mudou a data enquanto isso
+                if sol.status != S.STATUS_PAGAMENTO_AGENDADO or not data or data > timezone.localdate():
+                    continue  # alguém mudou a data ou a situação enquanto isso
                 _marcar_paga(sol, None, f"Paga automaticamente na data programada, {data:%d/%m/%Y}.")
             _pedir_assinaturas(sol, request)
         except NaoPermitido:

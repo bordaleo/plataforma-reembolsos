@@ -9,7 +9,7 @@ from django.test import override_settings
 from django.urls import reverse
 from pypdf import PdfReader
 
-from intra import assinaturas
+from intra import assinaturas, situacao
 from intra.models import AssinaturaReembolso, DocumentoAssinatura
 
 from .base import SENHA, S, BaseReembolso
@@ -171,7 +171,7 @@ class EdicaoTest(BaseAssinatura):
             "pix_cpf": "52998224725",
             "status_admin": "pago_aguardando_assinaturas",
         }
-        dados.update(campos)
+        dados.update(campos, versao=situacao.versao(sol.pk))
         self.client.post(reverse("intra:reembolso_admin_editar", args=[sol.pk]), dados)
         sol.refresh_from_db()
 

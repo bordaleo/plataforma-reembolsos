@@ -6,7 +6,7 @@ from unittest.mock import patch
 from django.core import mail
 from django.core.cache import cache
 from django.db import connections
-from django.test import Client, RequestFactory, TransactionTestCase, skipUnlessDBFeature
+from django.test import Client, RequestFactory, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
@@ -207,6 +207,65 @@ class SituacaoEscolhidaTest(ComFinanceiro):
                 self.assertIn("nota ilegível", mail.outbox[0].body)
                 self.assertIn("nota ilegível", sol.historico.latest("pk").descricao)
 
+    def test_corrigir_so_o_motivo_grava_e_avisa(self):
+        for quem, campos in (
+            ("gestor", {"status_gestor": REJEITADO}),
+            ("gestor_admin", {"status_gestor": APROVADO, "status_gestor_admin": REJEITADO, "motivo_rejeicao_gestor": "de antes"}),
+            ("gestor_admin", {"status_gestor": REJEITADO, "status_gestor_admin": REJEITADO}),
+        ):
+            with self.subTest(campos):
+                campo = f"motivo_rejeicao_{quem}"
+                sol = self.solicitacao(**{
+                    "status": REJEITADO, "aprovado_por_gestor": self.chefe, campo: "linha um\nlinha dois", **campos,
+                })
+                alvo = {} if situacao._get_status_descritivo(sol).endswith(quem) else {"status_admin": f"rejeitado_{quem}"}
+                mail.outbox.clear()
+                if not alvo:
+                    self.salvar(sol, motivo_rejeicao="linha um\r\nlinha dois")  # nada mudou
+                    self.assertEqual(mail.outbox, [])
+                self.assertIn("com sucesso", self.salvar(sol, motivo_rejeicao="corrigido", **alvo))
+                self.assertEqual((getattr(sol, campo), sol.aprovado_por_gestor), ("corrigido", self.financeiro if alvo else self.chefe))
+                self.assertIn("Motivo da rejeição: corrigido", sol.historico.latest("pk").descricao)
+                self.assertIn("corrigido", mail.outbox[0].body)
+
+    def test_apagar_o_motivo_e_recusado(self):
+        sol = self.solicitacao(status=REJEITADO, status_gestor=REJEITADO, motivo_rejeicao_gestor="faltou nota")
+        self.assertIn("motivo da rejeição", self.salvar(sol, motivo_rejeicao=" "))
+        self.assertEqual(sol.motivo_rejeicao_gestor, "faltou nota")
+
+    def test_quem_aprovou_continua_mesmo_sem_data(self):
+        sol = self.solicitacao(user=self.financeiro, status_gestor=APROVADO, aprovado_por_gestor=self.chefe)
+        self.salvar(sol, status_admin="aguardando_pagamento")
+        self.assertEqual(sol.aprovado_por_gestor, self.chefe)
+
+    def test_conteudo_mudado_nao_fica_concluido(self):
+        for antes in ("pago_aguardando_assinaturas", "concluido"):
+            with self.subTest(antes):
+                sol = self.aprovada()
+                self.salvar(sol)
+                self.pagar(sol)
+                if antes == "concluido":
+                    self.salvar(sol, status_admin="concluido")
+                aviso = self.salvar(sol, status_admin="concluido", valor_0="12,00")
+                self.assertIn("assinado de novo", aviso)
+                self.assertEqual(self.situacao_de(sol), "pago_aguardando_assinaturas")
+                texto = sol.historico.get(acao="Modificada pelo gestor administrativo", descricao__contains="12.00").descricao
+                self.assertNotIn("→ 'Concluído'", texto)
+                self.assertEqual("'Concluído' → 'Aguarda assinatura'" in texto, antes == "concluido")
+
+    @override_settings(ASSINATURA_PROVEDOR="docusign")
+    def test_pagar_pela_edicao_envia_ao_docusign_uma_vez(self):
+        sol = self.aprovada()
+
+        def enviar(pedido, *args, **kwargs):
+            S.objects.filter(pk=sol.pk).update(envelope_id_docusign="env")
+            return "success", ""
+
+        with patch("intra.views.reembolso._pedir_assinaturas", side_effect=enviar) as externo:
+            self.salvar(sol, status_admin="pago_aguardando_assinaturas")
+            self.salvar(sol, valor_0="12,00")
+        self.assertEqual(externo.call_count, 1)
+
     def test_recusa_devolve_o_motivo_e_a_data_digitados(self):
         sol = self.solicitacao()
         resposta = self.client.post(self.url(sol), self.tela(
@@ -310,6 +369,33 @@ class ExcluirPedidoTest(ComFinanceiro):
         self.assertFalse(self.excluir(sol))  # já esteve pago
         self.assertEqual(DocumentoAssinatura.objects.filter(solicitacao=sol).count(), 1)
 
+    def test_pagamento_sem_registro_no_historico_tambem_fica(self):
+        """Versões anteriores não registravam o pagamento feito pela edição."""
+        sol = self.aprovada(pago=True, pago_em=timezone.now(), status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS)
+        self.salvar(sol, status_admin="aguardando_pagamento")
+        self.assertFalse(self.excluir(sol))
+
+    def test_exclusao_da_pessoa_guarda_o_que_ja_esteve_pago(self):
+        sol, nunca = self.aprovada(), self.solicitacao(status=REJEITADO, status_gestor=REJEITADO)
+        self.pagar(sol)
+        self.salvar(sol, status_admin="rejeitado_gestor_admin", motivo_rejeicao="conta errada")
+        feito = privacidade.excluir(self.dono, self.financeiro)
+        self.assertEqual((feito["apaga"], feito["guarda"]), (1, 1))
+        self.assertEqual(list(S.objects.all()), [sol])
+        self.assertFalse(S.objects.filter(pk=nunca.pk).exists())
+        # Vence pelo último registro no histórico, porque não chegou a ser concluído.
+        self.assertEqual(list(privacidade.pedidos_vencidos()), [])
+        sol.historico.update(criado_em=timezone.now() - timedelta(days=2000))
+        self.assertEqual(list(privacidade.pedidos_vencidos()), [sol])
+
+    def test_pedido_em_andamento_nao_vence(self):
+        sol = self.aprovada()
+        self.pagar(sol)
+        sol.historico.update(criado_em=timezone.now() - timedelta(days=2000))
+        self.assertEqual(list(privacidade.pedidos_vencidos()), [])
+        S.objects.filter(pk=sol.pk).update(pago=False, status=S.STATUS_AGUARDANDO_PAGAMENTO)
+        self.assertEqual(list(privacidade.pedidos_vencidos()), [])
+
     def test_pedido_nunca_pago_sai(self):
         self.assertTrue(self.excluir(self.aprovada()))
 
@@ -328,7 +414,39 @@ class PainelTest(Edicao, BaseReembolso):
         self.assertEqual(sol.status, S.STATUS_AGUARDANDO_PAGAMENTO)
 
 
+class BotaoDePagarTest(ComFinanceiro):
+    def test_some_no_proprio_pedido_se_a_empresa_bloqueia(self):
+        for bloqueia in (False, True):
+            proprio, outro = self.aprovada(user=self.financeiro), self.aprovada()
+            agendado = self.aprovada(
+                user=self.financeiro, status=S.STATUS_PAGAMENTO_AGENDADO,
+                data_pagamento_programada=timezone.localdate() + timedelta(days=3),
+            )
+            regra = lambda user, sol: bloqueia and sol.user_id == user.pk  # noqa: B023, E731
+            with self.subTest(bloqueia), patch("intra.empresa.bloqueia_proprio_pedido", regra):
+                pagina = self.client.get(reverse("intra:aprovar_reembolsos")).context["solicitacoes"]
+                botao = {s.pk: s.pode_marcar_pago for s in pagina}
+                self.assertEqual((botao[proprio.pk], botao[outro.pk]), (not bloqueia, True))
+                lista = self.client.get(reverse("intra:ultimos_reembolsos")).content.decode()
+                self.assertEqual(f'action="{reverse("intra:reembolso_marcar_pago", args=[proprio.pk])}"' in lista, not bloqueia)
+                self.assertIn(f'action="{reverse("intra:reembolso_marcar_pago", args=[outro.pk])}"', lista)
+                self.assertEqual(f'js-pagar" data-pk="{agendado.pk}"' in lista, not bloqueia)
+            S.objects.all().delete()
+
+    def test_pedido_sem_o_gestor_fica_so_na_fila_dele(self):
+        self.aprovada(status_gestor=PENDENTE, gestor=self.chefe)
+        self.assertEqual(self.client.get(reverse("intra:aprovar_reembolsos")).context["solicitacoes"], [])
+
+
 class ReenvioTest(Edicao, BaseReembolso):
+    def test_pedido_pago_nao_e_reaberto_por_quem_pediu(self):
+        sol = self.solicitacao(status=REJEITADO, status_gestor_admin=REJEITADO, pago=True, pago_em=timezone.now())
+        self.entrar(self.dono).post(
+            reverse("intra:reembolso"), self.tela(sol, editar_id=sol.pk, valor_0="11,00", acao="enviar")
+        )
+        sol.refresh_from_db()
+        self.assertEqual((sol.pago, sol.valor_total), (True, 10))
+
     def test_tela_aberta_antes_do_reenvio_nao_reabre(self):
         sol = self.solicitacao(status=REJEITADO, status_gestor=REJEITADO)
         self.entrar(self.dono)

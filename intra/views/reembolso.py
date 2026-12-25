@@ -162,7 +162,7 @@ def _data_do_pagamento(request):
 
 def _mudar_situacao(sol, alvo, usuario, motivo, data):
     """Aplica a situação escolhida, registra pagamento feito ou desfeito e devolve o que mudou, em texto."""
-    atual, pago_em, data_antes = _get_status_descritivo(sol), sol.pago_em, sol.data_pagamento_programada
+    pago_em, data_antes = sol.pago_em, sol.data_pagamento_programada
     estava_pago, valor = sol.pago, f"R$ {sol.valor_total:.2f}"
     situacao._aplicar_status_admin(sol, alvo, usuario, motivo, data)
 
@@ -175,8 +175,6 @@ def _mudar_situacao(sol, alvo, usuario, motivo, data):
     elif sol.pago and not estava_pago:
         registrar("PAGAMENTO_REALIZADO", "Marcada como paga na edição do pedido.")
     mudancas = []
-    if alvo != atual:
-        mudancas.append(f"Status: '{STATUS_ADMIN_LABELS[atual]}' → '{STATUS_ADMIN_LABELS[alvo]}'")
     if data_antes != sol.data_pagamento_programada:
         antes, depois = (f"{d:%d/%m/%Y}" if d else "—" for d in (data_antes, sol.data_pagamento_programada))
         mudancas.append(f"Data de pagamento: {antes} → {depois}")
@@ -211,7 +209,12 @@ def _salvar_edicao(request, pk, next_url):
 
         atual = _get_status_descritivo(sol)
         muda_data = alvo == "pagamento_agendado" and data and data != sol.data_pagamento_programada
-        muda_situacao = alvo in STATUS_ADMIN_LABELS and (alvo != atual or muda_data)
+        # Comparado sem espaços e quebras de linha: o navegador os muda ao devolver o texto.
+        muda_motivo = (
+            alvo in situacao.REJEICOES and alvo == atual and "motivo_rejeicao" in request.POST
+            and motivo.split() != sol.motivo_da_rejeicao[:500].split()
+        )
+        muda_situacao = alvo in STATUS_ADMIN_LABELS and (alvo != atual or muda_data or muda_motivo)
         anexos = _anexos_atuais(sol)
         erros = _erros_do_pedido(
             request, centro_custo, itens, dados_pagamento, sol.user, anexos,
@@ -229,6 +232,13 @@ def _salvar_edicao(request, pk, next_url):
         if muda_situacao:
             alteracoes += _mudar_situacao(sol, alvo, request.user, motivo, data)
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
+        concluiu = sol.concluido
+        falta_assinar = assinaturas.substituir_se_mudou(sol, retrato_antes, request)
+        # Mudar o conteúdo de um pedido concluído pede novas assinaturas.
+        nao_concluiu = concluiu and not sol.concluido
+        final = "pago_aguardando_assinaturas" if nao_concluiu else alvo
+        if (muda_situacao or nao_concluiu) and final != atual:
+            alteracoes.append(f"Status: '{STATUS_ADMIN_LABELS[atual]}' → '{STATUS_ADMIN_LABELS[final]}'")
         descricao = "Solicitação modificada pelo gestor administrativo."
         if alteracoes:
             descricao += " Alterações: " + "; ".join(alteracoes)
@@ -238,8 +248,9 @@ def _salvar_edicao(request, pk, next_url):
             descricao=descricao,
             usuario=request.user,
         )
-        falta_assinar = assinaturas.substituir_se_mudou(sol, retrato_antes, request)
 
+    if nao_concluiu:
+        messages.warning(request, "O conteúdo do pedido mudou: ele precisa ser assinado de novo e não está concluído.")
     if falta_assinar and _pedir_assinaturas(sol, request)[0] == "error":
         messages.warning(request, "O pedido foi salvo, mas o pedido de assinatura falhou.")
     if muda_situacao and alvo == "rejeitado_gestor":

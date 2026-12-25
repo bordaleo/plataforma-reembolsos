@@ -145,9 +145,9 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
 
 def _decidir(sol, sufixo, decisao, usuario, motivo):
     """Grava a decisão do gestor ou do financeiro em nome de quem a tomou agora. A que já valia fica como está."""
-    if getattr(sol, f"status_{sufixo}") == decisao and (
-        decisao == S.STATUS_PENDENTE or getattr(sol, f"aprovado_em_{sufixo}")
-    ):
+    if getattr(sol, f"status_{sufixo}") == decisao:
+        if decisao == S.STATUS_REJEITADO:
+            setattr(sol, f"motivo_rejeicao_{sufixo}", motivo)
         return
     decidiu = decisao != S.STATUS_PENDENTE
     setattr(sol, f"status_{sufixo}", decisao)

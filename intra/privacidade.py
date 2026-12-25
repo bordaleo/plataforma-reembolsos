@@ -3,7 +3,7 @@
 O que se apaga e o que fica:
 
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
-- Pedidos pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
+- Pedidos pagos, ou que já estiveram pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
   empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
 - Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando, ou
   antes, junto com a conta, quando não resta pedido ligado à pessoa excluída.
@@ -49,7 +49,11 @@ User = get_user_model()
 
 SEM_CONTA = "excluido-"
 FORA_DO_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")  # a planilha não aceita
-PAGO = Q(pago=True) | Q(concluido=True)
+PAGAMENTO = ("PAGAMENTO_REALIZADO", "PAGAMENTO_DESFEITO")
+PAGO = (  # está pago ou já esteve
+    Q(pago=True) | Q(concluido=True)
+    | Q(pk__in=HistoricoReembolso.objects.filter(acao__in=PAGAMENTO).values("solicitacao_id"))
+)
 ENCERRADO = Q(concluido=True) | Q(status__in=[S.STATUS_RASCUNHO, S.STATUS_REJEITADO], pago=False)
 
 
@@ -210,7 +214,7 @@ def _apagar_arquivos(arquivos):
 
 def ja_foi_pago(sol):
     """Está pago ou já esteve: o registro fica guardado pelo prazo da empresa."""
-    return sol.pago or sol.concluido or sol.historico.filter(acao="PAGAMENTO_REALIZADO").exists()
+    return sol.pago or sol.concluido or sol.historico.filter(acao__in=PAGAMENTO).exists()
 
 
 def apagar_pedido(sol):
@@ -313,11 +317,12 @@ def excluir(user, por):
         nome, email = nome_de(user), gestores.normalizar(user.email)
         perfil = PerfilSolicitante.objects.filter(user=user).first()
 
-        # Com trava: o pedido pago neste instante deixa de entrar na lista.
-        for sol in S.objects.select_for_update().filter(user=user).exclude(PAGO):
-            apagar_pedido(sol)
-        for sol in S.objects.filter(user=user):
-            _completar_pagamento(sol, perfil)
+        # Com trava, e conferindo depois dela: o pedido pago neste instante fica.
+        for sol in S.objects.select_for_update().filter(user=user).order_by("pk"):
+            if ja_foi_pago(sol):
+                _completar_pagamento(sol, perfil)
+            else:
+                apagar_pedido(sol)
         # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor.
         S.objects.exclude(PAGO).filter(gestor=user).update(gestor=None, nome_gestor=None)
 
@@ -358,8 +363,15 @@ def _limite():
 
 
 def pedidos_vencidos():
-    """Pedidos encerrados há mais tempo que o prazo de guarda."""
-    return S.objects.filter(PAGO, concluido=True, concluido_em__lt=_limite())
+    """Pedidos encerrados há mais tempo que o prazo de guarda.
+
+    O que já esteve pago e terminou rejeitado não tem data de conclusão: vale a do último registro no histórico.
+    """
+    recentes = HistoricoReembolso.objects.filter(criado_em__gte=_limite()).values("solicitacao_id")
+    return S.objects.filter(
+        Q(concluido=True, concluido_em__lt=_limite())
+        | Q(PAGO, ENCERRADO, concluido=False) & ~Q(pk__in=recentes)
+    )
 
 
 # Quem viu os dados e quem trocou a senha ou o e-mail de cada pessoa.

@@ -26,9 +26,9 @@
                     <td class="col-acoes"><div class="acoes">
                         <button type="button" class="btn btn-small js-ver" data-pk="{{ s.pk }}">Ver</button>
                         {% if is_gestor_admin and tabela_atual == 'em-processo' %}
-                            {% if s.status_descritivo == 'pagamento_agendado' %}
+                            {% if s.status_descritivo == 'pagamento_agendado' and s.pode_pagar %}
                             <button type="button" class="btn btn-small js-pagar" data-pk="{{ s.pk }}" data-data="{{ s.data_pagamento_programada|date:'Y-m-d' }}">Mudar data</button>
-                            {% elif s.status_descritivo == 'aguardando_pagamento' %}
+                            {% elif s.status_descritivo == 'aguardando_pagamento' and s.pode_pagar %}
                             <form method="post" action="{% url 'intra:reembolso_marcar_pago' s.pk %}" data-confirmar="Marcar o pedido #{{ s.pk }} como pago?">{% csrf_token %}<button class="btn btn-primary btn-small">Marcar pago</button></form>
                             {% elif s.pago and not s.envelope_id_docusign %}
                             <form method="post" action="{% url 'intra:reembolso_enviar_docusign' s.pk %}" data-confirmar="Pedir assinatura do pedido #{{ s.pk }}? Quem ainda não assinou recebe um e-mail com o link.">{% csrf_token %}<button class="btn btn-small">Pedir assinatura</button></form>

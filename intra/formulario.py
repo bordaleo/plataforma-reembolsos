@@ -300,7 +300,8 @@ def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
 def _pode_editar_solicitacao_reembolso(solicitacao):
     if solicitacao.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return True
-    return (
+    # Pagamento só se desfaz de propósito, na edição do financeiro.
+    return not solicitacao.pago and (
         solicitacao.status_gestor == SolicitacaoReembolso.STATUS_REJEITADO
         or solicitacao.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO
     )

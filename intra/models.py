@@ -325,6 +325,13 @@ class SolicitacaoReembolso(models.Model):
     def __str__(self):
         return f"Reembolso {self.pk} - {self.valor_total}"
 
+    @property
+    def motivo_da_rejeicao(self):
+        """O motivo de quem rejeitou por último."""
+        if self.status_gestor == self.STATUS_REJEITADO:
+            return self.motivo_rejeicao_gestor or ""
+        return self.motivo_rejeicao_gestor_admin or ""
+
     def indicar_gestor(self, email):
         """Troca o gestor indicado. A conta dele é ligada ao salvar."""
         if (self.nome_gestor or "").strip().lower() != email.strip().lower():

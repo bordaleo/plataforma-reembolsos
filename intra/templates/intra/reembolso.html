@@ -12,7 +12,7 @@
 {% elif solicitacao_editar %}
 <div class="aviso aviso-vermelho">
     <h3>Motivo da rejeição</h3>
-    <p class="texto-livre">{{ solicitacao_editar.motivo_rejeicao_gestor|default:solicitacao_editar.motivo_rejeicao_gestor_admin|default:"Nenhum motivo informado." }}</p>
+    <p class="texto-livre">{{ solicitacao_editar.motivo_da_rejeicao|default:"Nenhum motivo informado." }}</p>
 </div>
 {% else %}
 <p class="page-intro">Informe as despesas e anexe os comprovantes. Seu gestor recebe o pedido por e-mail.</p>
@@ -65,7 +65,7 @@
         </div>
         <div class="form-group" data-situacao="rejeitado_gestor rejeitado_gestor_admin" hidden>
             <label for="motivo_rejeicao">Motivo da rejeição <span class="required">*</span></label>
-            <textarea name="motivo_rejeicao" id="motivo_rejeicao" class="form-control" rows="2" maxlength="500">{% if dados_post %}{{ dados_post.motivo_rejeicao }}{% else %}{{ solicitacao_editar.motivo_rejeicao_gestor|default:solicitacao_editar.motivo_rejeicao_gestor_admin|default:"" }}{% endif %}</textarea>
+            <textarea name="motivo_rejeicao" id="motivo_rejeicao" class="form-control" rows="2" maxlength="500">{% if dados_post %}{{ dados_post.motivo_rejeicao }}{% else %}{{ solicitacao_editar.motivo_da_rejeicao }}{% endif %}</textarea>
         </div>
         <div class="form-group" data-situacao="pagamento_agendado" hidden>
             <label for="data_pagamento">Data do pagamento <span class="required">*</span></label>

@@ -6,6 +6,7 @@ from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils.timezone import localtime
 
+from .. import empresa
 from ..catalogo import _tipos_despesa_choices, CENTROS_CUSTO
 from ..comum import _is_gestor, _is_gestor_simples
 from ..decisoes import processar_pagamentos_programados
@@ -110,6 +111,7 @@ def _listar(request, pedidos_por_aba, campo_decisao):
             "concluidos": sol.concluido_em_brasilia,
         }[atual]
         if atual == "em-processo":
+            sol.pode_pagar = not empresa.bloqueia_proprio_pedido(request.user, sol)
             sol.status_docusign_info = status_docusign_map.get(sol.pk)
             sol.pode_reenviar_docusign = bool(
                 sol.pago

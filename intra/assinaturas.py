@@ -258,7 +258,7 @@ def substituir_se_mudou(sol, antes, request):
     Devolve se é preciso pedir as assinaturas. Quem chama pede depois de gravar.
     """
     if not interna(sol):
-        return False
+        return sol.pago and not sol.concluido and not sol.envelope_id_docusign
     doc = documento_atual(sol)
     mudou = bool(doc) and retrato(sol) != antes
     if doc and (mudou or not sol.pago):

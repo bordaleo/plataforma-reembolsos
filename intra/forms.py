@@ -4,6 +4,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from .tentativas import erro_na_senha
 from . import empresa
 from .models import Configuracao, PerfilSolicitante
@@ -680,7 +681,8 @@ class EditarDadosAcessoForm(forms.ModelForm):
         else:
             instance.cnpj = ""
         if commit:
-            instance.save()
+            # Só estes campos: o PIX ou a conta podem ter mudado enquanto a tela estava aberta.
+            instance.save(update_fields=self.Meta.fields)
         return instance
 
 
@@ -744,19 +746,30 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
             "placeholder": "seu@email.com",
         }),
         required=True,
+        max_length=254,
+        error_messages={"max_length": "O e-mail é longo demais."},
     )
 
     def __init__(self, *args, **kwargs):
         self.usuario = kwargs.pop("usuario", None)
+        self.muda_email = kwargs.pop("muda_email", True)
         super().__init__(*args, **kwargs)
-        if self.usuario and not self.is_bound:
+        if self.usuario:
             self.fields["email"].initial = self.usuario.email
+        if not self.muda_email:
+            self.fields["email"].disabled = True
+            self.fields["email"].required = False
 
     def clean_email(self):
+        if not self.muda_email:
+            if self.data.get("email", self.usuario.email).strip().lower() != self.usuario.email.lower():
+                raise forms.ValidationError("O e-mail desta conta só muda no painel de administração.")
+            return self.usuario.email
         email = self.cleaned_data.get("email", "").strip().lower()
         if not email:
             raise forms.ValidationError("Informe o e-mail.")
-        qs = User.objects.filter(email__iexact=email)
+        # O nome de usuário acompanha o e-mail e também não se repete.
+        qs = User.objects.filter(Q(email__iexact=email) | Q(username=email[:150]))
         if self.usuario:
             qs = qs.exclude(pk=self.usuario.pk)
         if qs.exists():
@@ -765,7 +778,7 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
 
     def save(self, commit=True):
         instance = super().save(commit=False)
-        if self.usuario:
+        if self.usuario and self.muda_email:
             email = self.cleaned_data.get("email", "").strip().lower()
             self.usuario.email = email
             # Mantém username alinhado ao e-mail (padrão do sistema)
@@ -773,7 +786,7 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
             if commit:
                 self.usuario.save(update_fields=["email", "username"])
         if commit:
-            instance.save()
+            instance.save(update_fields=self.Meta.fields)
         return instance
 
 

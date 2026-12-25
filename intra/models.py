@@ -718,3 +718,35 @@ class ConsultaDados(models.Model):
 
     def __str__(self):
         return f"{self.get_onde_display()} - {self.criado_em}"
+
+
+class MudancaAcesso(models.Model):
+    """Senha ou e-mail de uma conta trocados por outra pessoa, na Gestão de cadastros."""
+
+    SENHA = "SENHA"
+    EMAIL = "EMAIL"
+    O_QUE_CHOICES = [(SENHA, "Senha"), (EMAIL, "E-mail")]
+
+    pessoa = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="mudancas_de_acesso",
+        verbose_name="Dona da conta",
+    )
+    quem = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="mudancas_de_acesso_feitas",
+        verbose_name="Quem trocou",
+    )
+    o_que = models.CharField("O que mudou", max_length=10, choices=O_QUE_CHOICES)
+    criado_em = models.DateTimeField("Data", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Troca de senha ou e-mail"
+        verbose_name_plural = "Trocas de senha ou e-mail"
+        ordering = ["-criado_em", "-pk"]
+
+    def __str__(self):
+        return f"{self.get_o_que_display()} - {self.criado_em}"

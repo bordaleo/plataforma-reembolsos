@@ -105,6 +105,12 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 * A mesma senha errada em dez contas diferentes, em 24 horas: ninguém mais entra com essa senha até completar o prazo. Solicitantes e gestores criam outra pelo link do e-mail. O financeiro pede ao administrador. Se o próprio administrador ficar de fora, troque a senha dele no servidor: `python manage.py changepassword usuario`.
 * Na demonstração vale só o primeiro limite, porque todas as contas têm a mesma senha.
 
+### Contas de administrador e do financeiro
+
+O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Nas contas de administradores e de outras pessoas do financeiro, não: a própria pessoa troca a senha em Meu perfil, e o administrador troca a senha ou o e-mail no painel (`/admin/`).
+
+Cada troca feita pelo financeiro na conta de outra pessoa fica registrada (quem, de quem e quando, sem a senha), e a plataforma avisa a dona da conta por e-mail. Se o e-mail não sair, a tela diz ao financeiro para contar à pessoa. Na demonstração, o aviso não é enviado. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
+
 ### Dados pessoais (LGPD)
 
 * **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga. Os PDFs gerados e os documentos enviados para assinatura não são cifrados.
@@ -112,7 +118,7 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
 * **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos ficam até o fim do prazo de guarda.
-* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5; confirme com a contabilidade). `python manage.py limpar_dados` mostra o que venceu, e `--confirmar` apaga. Nada é apagado sozinho.
+* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade). `python manage.py limpar_dados` mostra o que venceu, e `--confirmar` apaga. Nada é apagado sozinho.
 
 Cópias no DocuSign e nos backups do banco não são apagadas por aqui.
 
@@ -204,6 +210,8 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
    4. Só então volte a abrir o sistema. Depois do passo 2, a versão nova também dá erro ao salvar.
 
    Se o passo 2 parar com `value too long`, alguém salvou um pedido durante o comando, e repetir não resolve. Com o sistema fora do ar, rode `python manage.py migrate intra 0036` e depois, de novo, `python manage.py migrate intra 0034`.
+
+Para voltar só à versão anterior ao registro de trocas de senha e e-mail, rode antes `python manage.py migrate intra 0036`: isso apaga esse registro. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
 
 ### Manual e política em PDF
 

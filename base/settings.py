@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import os
+import re
 
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
@@ -70,7 +71,10 @@ if not DADOS_CHAVES_SECRETAS or DADOS_CHAVES_SECRETAS[0] == SECRET_KEY_DE_TESTE:
 # Quem responde por dados pessoais (e-mail ou telefone) e por quantos anos os pedidos pagos
 # ficam guardados. O prazo é decisão da empresa; depois dele, `limpar_dados` pode apagar.
 PRIVACIDADE_CONTATO = os.environ.get("PRIVACIDADE_CONTATO", "").strip()
-PRAZO_GUARDA_ANOS = int(os.environ.get("PRAZO_GUARDA_ANOS") or 5)
+PRAZO_GUARDA_ANOS = os.environ.get("PRAZO_GUARDA_ANOS", "").strip() or "5"
+if not re.fullmatch(r"[0-9]{1,3}", PRAZO_GUARDA_ANOS) or int(PRAZO_GUARDA_ANOS) < 1:
+    raise ImproperlyConfigured("PRAZO_GUARDA_ANOS precisa ser um número inteiro de anos, de 1 a 999.")
+PRAZO_GUARDA_ANOS = int(PRAZO_GUARDA_ANOS)
 
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"

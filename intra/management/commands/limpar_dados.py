@@ -1,4 +1,4 @@
-"""Apaga pedidos e consultas depois do prazo de guarda, arquivos sem dono e nomes sem uso."""
+"""Apaga pedidos e registros depois do prazo de guarda, arquivos sem dono e nomes sem uso."""
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
@@ -15,13 +15,13 @@ class Command(BaseCommand):
 
     def handle(self, *args, confirmar, **options):
         if confirmar:
-            pedidos, arquivos, contas, consultas = privacidade.limpar_vencidos()
+            pedidos, arquivos, contas, registros = privacidade.limpar_vencidos()
         else:
-            pedidos, arquivos, contas, consultas = privacidade.contar_vencidos()
+            pedidos, arquivos, contas, registros = privacidade.contar_vencidos()
         self.stdout.write(
             f"{'Apagados' if confirmar else 'Seriam apagados'}: {pedidos} pedido(s) concluído(s) há "
             f"mais de {settings.PRAZO_GUARDA_ANOS} anos, {arquivos} arquivo(s) sem dono, "
-            f"{contas} nome(s) sem uso, {consultas} registro(s) de consulta."
+            f"{contas} nome(s) sem uso, {registros} registro(s) de consulta ou de troca de acesso."
         )
         if not confirmar:
             self.stdout.write("Nada foi apagado. Para apagar, use --confirmar. Não dá para desfazer.")

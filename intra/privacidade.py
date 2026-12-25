@@ -34,6 +34,7 @@ from .models import (
     GestorAutorizado,
     HistoricoReembolso,
     ItemReembolso,
+    MudancaAcesso,
     PedidoExclusao,
     PerfilSolicitante,
     RegraUsuario,
@@ -354,8 +355,8 @@ def pedidos_vencidos():
     return S.objects.filter(PAGO, concluido=True, concluido_em__lt=_limite())
 
 
-def consultas_vencidas():
-    return ConsultaDados.objects.filter(criado_em__lt=_limite())
+# Quem viu os dados e quem trocou a senha ou o e-mail de cada pessoa.
+REGISTROS = (ConsultaDados, MudancaAcesso)
 
 
 def _listar(armazenamento, pasta):
@@ -398,14 +399,15 @@ def contar_vencidos():
     """O que `limpar_vencidos` apagaria agora, na mesma ordem."""
     pedidos = set(pedidos_vencidos().values_list("pk", flat=True))
     contas = contas_sem_registro(pedidos)
-    # O registro de consultas sai junto com a conta, mesmo dentro do prazo.
-    consultas = ConsultaDados.objects.filter(Q(criado_em__lt=_limite()) | Q(pessoa__in=contas)).count()
-    return len(pedidos), len(arquivos_sem_dono()), len(contas), consultas
+    # Os registros saem junto com a conta, mesmo dentro do prazo.
+    vencidos = Q(criado_em__lt=_limite()) | Q(pessoa__in=contas)
+    registros = sum(modelo.objects.filter(vencidos).count() for modelo in REGISTROS)
+    return len(pedidos), len(arquivos_sem_dono()), len(contas), registros
 
 
 def limpar_vencidos():
-    """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e consultas foram apagados."""
-    consultas, _ = consultas_vencidas().delete()
+    """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados."""
+    registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in REGISTROS)
     pedidos = 0
     for sol in pedidos_vencidos():
         with transaction.atomic():
@@ -415,5 +417,5 @@ def limpar_vencidos():
     contas = contas_sem_registro()
     for conta in contas:
         _, por_tipo = conta.delete()
-        consultas += por_tipo.get(ConsultaDados._meta.label, 0)
-    return pedidos, arquivos, len(contas), consultas
+        registros += sum(por_tipo.get(m._meta.label, 0) for m in REGISTROS)
+    return pedidos, arquivos, len(contas), registros

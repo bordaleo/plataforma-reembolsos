@@ -1,8 +1,10 @@
 """Cadastros de pessoas, para o financeiro, e busca de gestores."""
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import EmptyPage, InvalidPage, Paginator
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,8 +12,17 @@ from django.utils.timezone import localtime
 
 from .. import consultas, privacidade
 from ..comum import _is_gestor
+from ..emails import avisar_acesso_trocado
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
-from ..models import ConsultaDados, PedidoExclusao, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso
+from ..models import (
+    ConsultaDados,
+    MudancaAcesso,
+    PedidoExclusao,
+    PerfilSolicitante,
+    RegraUsuario,
+    SolicitacaoReembolso,
+)
+from ..permissao import pode_mudar_entrada
 from ..situacao import _get_status_descritivo
 
 User = get_user_model()
@@ -116,6 +127,74 @@ def gestao_cadastros(request):
     })
 
 
+def _travar_conta(user_id):
+    """A conta como está agora, parada até o fim da transação. None se já foi excluída."""
+    pessoa = get_object_or_404(User.objects.select_for_update(), pk=user_id)
+    return None if privacidade.foi_excluida(pessoa) else pessoa
+
+
+def _ainda_financeiro(request):
+    """Quem pediu a troca pode ter perdido o papel enquanto esperava a trava."""
+    quem = User.objects.filter(pk=request.user.pk, is_active=True).first()
+    if quem and _is_gestor(quem):
+        return True
+    messages.error(request, "Acesso restrito ao gestor administrativo.")
+    return False
+
+
+def _aviso_enviado(enviado):
+    if settings.DEMO:
+        return " Na demonstração, o aviso por e-mail não é enviado."
+    return " A pessoa foi avisada por e-mail." if enviado else " O aviso por e-mail não saiu: conte à pessoa."
+
+
+def _trocar_senha(request, user_id):
+    """Devolve o formulário se houver erro, ou None quando já respondeu com um aviso."""
+    with transaction.atomic():
+        pessoa = _travar_conta(user_id)
+        if not _ainda_financeiro(request):
+            return None
+        if not pessoa or not pode_mudar_entrada(request.user, pessoa):
+            messages.error(request, "A senha desta conta não pode ser trocada por aqui.")
+            return None
+        form = AdminAlterarSenhaForm(user=pessoa, data=request.POST)
+        if not form.is_valid():
+            return form
+        pessoa.set_password(form.cleaned_data["nova_senha"])
+        # Só a senha: o resto da conta pode ter mudado no painel.
+        pessoa.save(update_fields=["password"])
+        de_outra = pessoa.pk != request.user.pk
+        if de_outra:
+            MudancaAcesso.objects.create(pessoa=pessoa, quem=request.user, o_que=MudancaAcesso.SENHA)
+    aviso = _aviso_enviado(avisar_acesso_trocado(request.user, pessoa.email)) if de_outra else ""
+    messages.success(request, "Senha alterada com sucesso." + aviso)
+    return None
+
+
+def _editar_acesso(request, user_id, perfil):
+    """E-mail, tipo, nome e CNPJ. Devolve o mesmo que `_trocar_senha`."""
+    with transaction.atomic():
+        pessoa = _travar_conta(user_id)
+        if not _ainda_financeiro(request):
+            return None
+        if not pessoa:
+            messages.error(request, "Os dados desta pessoa foram excluídos.")
+            return None
+        antes = pessoa.email
+        form = AdminEditarAcessoForm(
+            request.POST, instance=perfil, usuario=pessoa, muda_email=pode_mudar_entrada(request.user, pessoa)
+        )
+        if not form.is_valid():
+            return form
+        form.save()
+        de_outra = pessoa.pk != request.user.pk and pessoa.email.lower() != antes.lower()
+        if de_outra:
+            MudancaAcesso.objects.create(pessoa=pessoa, quem=request.user, o_que=MudancaAcesso.EMAIL)
+    aviso = _aviso_enviado(avisar_acesso_trocado(request.user, antes, pessoa.email)) if de_outra else ""
+    messages.success(request, "Dados de acesso atualizados com sucesso." + aviso)
+    return None
+
+
 @login_required
 def gestao_cadastro_editar(request, user_id):
     """Permite ao gestor administrativo editar o perfil completo de um usuário."""
@@ -134,13 +213,12 @@ def gestao_cadastro_editar(request, user_id):
         perfil.tipo_pessoa = "PF"
         perfil.save(update_fields=["tipo_pessoa"])
 
+    muda_entrada = pode_mudar_entrada(request.user, usuario)
+
     # Alterar senha (admin)
     if request.method == "POST" and "alterar_senha" in request.POST:
-        senha_form = AdminAlterarSenhaForm(user=usuario, data=request.POST)
-        if senha_form.is_valid():
-            usuario.set_password(senha_form.cleaned_data["nova_senha"])
-            usuario.save()
-            messages.success(request, "Senha alterada com sucesso.")
+        senha_form = _trocar_senha(request, usuario.pk)
+        if senha_form is None:
             return redirect("intra:gestao_cadastro_editar", user_id=usuario.pk)
         for field_errors in senha_form.errors.values():
             for error in field_errors:
@@ -150,16 +228,19 @@ def gestao_cadastro_editar(request, user_id):
 
     # Editar dados de acesso (e-mail, tipo, nome/CNPJ)
     if request.method == "POST" and "editar_acesso" in request.POST:
-        acesso_form = AdminEditarAcessoForm(request.POST, instance=perfil, usuario=usuario)
-        if acesso_form.is_valid():
-            acesso_form.save()
-            messages.success(request, "Dados de acesso atualizados com sucesso.")
+        try:
+            acesso_form = _editar_acesso(request, usuario.pk, perfil)
+        except IntegrityError:  # outra conta recebeu o mesmo e-mail neste instante
+            messages.error(request, "Já existe um usuário com este e-mail.")
+            acesso_form = None
+        if acesso_form is None:
             return redirect("intra:gestao_cadastro_editar", user_id=usuario.pk)
+        perfil.refresh_from_db()  # fora do formulário, a tela mostra o que está gravado
         for field_errors in acesso_form.errors.values():
             for error in field_errors:
                 messages.error(request, error)
     else:
-        acesso_form = AdminEditarAcessoForm(instance=perfil, usuario=usuario)
+        acesso_form = AdminEditarAcessoForm(instance=perfil, usuario=usuario, muda_email=muda_entrada)
 
     # Editar pagamento
     if request.method == "POST" and "editar_pagamento" in request.POST:
@@ -198,8 +279,14 @@ def gestao_cadastro_editar(request, user_id):
     if consultas.tem_dados(PerfilSolicitante.objects.get(pk=perfil.pk)):
         consultas.registrar(request.user, usuario, ConsultaDados.CADASTRO)
 
+    mudancas = usuario.mudancas_de_acesso.select_related("quem__perfil_solicitante")
+    total_mudancas = mudancas.count()
+    if request.GET.get("trocas") != "todas":
+        mudancas = mudancas[:consultas.ULTIMAS]
+
     return render(request, "intra/gestao_cadastro_editar.html", {
         "usuario": usuario,
+        "muda_entrada": muda_entrada,
         "perfil": perfil,
         "acesso_form": acesso_form,
         "form": form,
@@ -208,6 +295,8 @@ def gestao_cadastro_editar(request, user_id):
         "impedimentos": privacidade.impedimentos(usuario, request.user),
         "resumo": privacidade.resumo(usuario),
         "consultas": consultas.de(usuario, todas=request.GET.get("consultas") == "todas"),
+        "mudancas": mudancas,
+        "total_mudancas": total_mudancas,
         "total_consultas": usuario.consultas_recebidas.count(),
         "solicitacoes_em_processo": solicitacoes_em_processo,
         "solicitacoes_rejeitadas": solicitacoes_rejeitadas,

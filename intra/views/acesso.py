@@ -41,12 +41,13 @@ def login_view(request):
         if user is not None:
             login(request, user)
             return redirect(_safe_next_url(request.GET.get("next"), default_name="intra:home"))
-        messages.error(
-            request,
-            tentativas.AVISO
-            if tentativas.bloqueado(tentativas.SENHA, email)
-            else "E-mail ou senha incorretos.",
-        )
+        if tentativas.bloqueado(tentativas.SENHA, email):
+            erro = tentativas.AVISO
+        elif tentativas.senha_bloqueada(password):
+            erro = tentativas.AVISO_REPETIDA
+        else:
+            erro = "E-mail ou senha incorretos."
+        messages.error(request, erro)
     return render(request, "intra/login.html", {"form": form})
 
 

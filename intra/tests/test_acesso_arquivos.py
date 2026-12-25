@@ -89,11 +89,11 @@ class TentativasTest(BaseReembolso):
     def test_nove_erros_nao_bloqueiam_e_o_acerto_zera(self):
         self.errar(9)
         self.assertEqual(self.login(SENHA).status_code, 302)
-        self.assertEqual(TentativaAcesso.objects.count(), 0)
+        self.assertEqual(TentativaAcesso.objects.filter(tipo=tentativas.SENHA).count(), 0)
 
     def test_o_bloqueio_acaba_mesmo_se_o_ataque_continua(self):
         self.errar(15)
-        self.assertEqual(TentativaAcesso.objects.count(), 10)
+        self.assertEqual(TentativaAcesso.objects.filter(tipo=tentativas.SENHA).count(), 10)
         TentativaAcesso.objects.update(criada_em=timezone.now() - timedelta(minutes=16))
         self.assertEqual(self.login(SENHA).status_code, 302)
 
@@ -156,6 +156,15 @@ class DemonstracaoTest(TestCase):
                 self.assertEqual(r.status_code, 302)
                 self.assertContains(self.client.get(f"/{tela}/"), "dados fictícios")
                 self.client.post("/logout/")
+
+    @override_settings(DEMO=True)
+    def test_visitante_nao_tranca_a_demonstracao(self):
+        """Todas as contas têm a mesma senha: dez e-mails errados não podem bloqueá-la."""
+        self.semear()
+        for n in range(12):
+            self.client.post("/login/", {"email": f"visitante{n}@example.test", "password": SENHA})
+        r = self.client.post("/login/", {"email": "ana@empresa.example", "password": SENHA})
+        self.assertEqual(r.status_code, 302)
 
     @override_settings(DEMO=True)
     def test_nao_aceita_cadastro(self):

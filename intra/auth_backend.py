@@ -16,6 +16,12 @@ class EmailAuthBackend(ModelBackend):
             return None
         if tentativas.bloqueado(tentativas.SENHA, email):
             raise PermissionDenied  # interrompe também os outros backends
+        # Antes de conferir a senha, para a resposta não dizer se ela está certa.
+        if tentativas.senha_bloqueada(password):
+            raise PermissionDenied
+        if request is not None:
+            # Só conta se nenhum backend aceitar: veja `_login_errado`.
+            request.marca_do_par = tentativas.marca_do_par(password, email)
         try:
             user = User.objects.get(email__iexact=email)
         except User.DoesNotExist:

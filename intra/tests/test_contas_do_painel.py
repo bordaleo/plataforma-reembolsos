@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.db import IntegrityError, connection, connections
+from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -490,6 +491,9 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
                         linha.join(20)
                 self.assertEqual(respostas, [302, 302])
                 self.assertEqual(User.objects.filter(is_superuser=True).count(), 1)
+                perdeu = um if dois.pk in User.objects.values_list("pk", flat=True) else dois
+                with self.assertRaises(PermissionDenied), transaction.atomic():
+                    certo(perdeu, [um.pk, dois.pk])
 
     def test_salvar_no_painel_mantem_a_senha_nova(self):
         self.durante_a_troca(reverse("admin:auth_user_change", args=[self.dono.pk]), {

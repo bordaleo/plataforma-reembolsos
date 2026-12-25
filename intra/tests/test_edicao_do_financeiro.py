@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import assinaturas, decisoes, privacidade, situacao
-from intra.models import DocumentoAssinatura, RegraUsuario
+from intra.models import Configuracao, DocumentoAssinatura, RegraUsuario
 from intra.pedido_assinatura import _guardar_status_docusign
 
 from .base import S, SENHA, BaseReembolso, User
@@ -243,6 +243,14 @@ class SituacaoEscolhidaTest(ComFinanceiro):
                 self.assertIn("Motivo da rejeição: corrigido", sol.historico.latest("pk").descricao)
                 self.assertIn("corrigido", mail.outbox[0].body)
 
+    def test_corrigir_o_motivo_nao_mexe_no_pagamento(self):
+        for campos in ({"status_gestor": REJEITADO}, {"status_gestor": APROVADO, "status_gestor_admin": REJEITADO}):
+            with self.subTest(campos):
+                sol = self.solicitacao(status=REJEITADO, pago=True, pago_em=timezone.now(), **campos)
+                self.salvar(sol, motivo_rejeicao="corrigido")
+                self.assertEqual((sol.pago, sol.motivo_da_rejeicao), (True, "corrigido"))
+                self.assertNotIn("PAGAMENTO_DESFEITO", self.acoes(sol))
+
     def test_apagar_o_motivo_e_recusado(self):
         sol = self.solicitacao(status=REJEITADO, status_gestor=REJEITADO, motivo_rejeicao_gestor="faltou nota")
         self.assertIn("motivo da rejeição", self.salvar(sol, motivo_rejeicao=" "))
@@ -403,6 +411,36 @@ class ExcluirPedidoTest(ComFinanceiro):
         sol.historico.update(criado_em=timezone.now() - timedelta(days=2000))
         self.assertEqual(list(privacidade.pedidos_vencidos()), [sol])
 
+    def test_rascunho_em_uso_nao_vence(self):
+        sol = self.aprovada()
+        self.pagar(sol)
+        self.salvar(sol, status_admin="rejeitado_gestor_admin", motivo_rejeicao="conta errada")
+        sol.historico.update(criado_em=timezone.now() - timedelta(days=2000))
+        self.entrar(self.dono).post(
+            reverse("intra:reembolso"), self.tela(sol, editar_id=sol.pk, valor_0="33,00", acao="rascunho")
+        )
+        self.assertEqual(S.objects.get(pk=sol.pk).status, S.STATUS_RASCUNHO)
+        self.assertEqual(list(privacidade.pedidos_vencidos()), [])
+
+    def test_concluido_sem_marca_de_pago_continua_guardado_ao_reabrir(self):
+        sol = self.aprovada(concluido=True, status=S.STATUS_CONCLUIDO)
+        self.salvar(sol, status_admin="aguardando_pagamento")
+        self.assertFalse(self.excluir(sol))
+
+    def test_telas_dizem_o_prazo_do_que_ja_esteve_pago(self):
+        sol = self.aprovada()
+        self.pagar(sol)
+        self.salvar(sol, status_admin="rejeitado_gestor_admin", motivo_rejeicao="conta errada")
+        tela = self.client.get(reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]))
+        self.assertContains(tela, "1 pedido que está ou já esteve pago")
+        self.assertContains(tela, "se terminou rejeitado, do último registro no histórico")
+        mail.outbox.clear()
+        resposta = self.client.post(
+            reverse("intra:cadastro_dados", args=[self.dono.pk]), {"acao": "excluir", "senha": SENHA}, follow=True
+        )
+        self.assertContains(resposta, "1 pedido(s) que estão ou já estiveram pagos continuam guardados")
+        self.assertIn("do último registro no histórico", mail.outbox[0].body)
+
     def test_pedido_em_andamento_nao_vence(self):
         sol = self.aprovada()
         self.pagar(sol)
@@ -438,22 +476,104 @@ class BotaoDePagarTest(ComFinanceiro):
                 data_pagamento_programada=timezone.localdate() + timedelta(days=3),
             )
             regra = lambda user, sol: bloqueia and sol.user_id == user.pk  # noqa: B023, E731
-            with self.subTest(bloqueia), patch("intra.empresa.bloqueia_proprio_pedido", regra):
+            with self.subTest(bloqueia), patch("intra.empresa.bloqueia_proprio_pedido", regra), \
+                    patch("intra.empresa.atual", return_value=Configuracao(financeiro_aprova_proprio=not bloqueia)):
                 pagina = self.client.get(reverse("intra:aprovar_reembolsos")).context["solicitacoes"]
                 botao = {s.pk: s.pode_marcar_pago for s in pagina}
-                self.assertEqual((botao[proprio.pk], botao[outro.pk]), (not bloqueia, True))
+                self.assertEqual(botao, {outro.pk: True} if bloqueia else {proprio.pk: True, outro.pk: True})
                 lista = self.client.get(reverse("intra:ultimos_reembolsos")).content.decode()
                 self.assertEqual(f'action="{reverse("intra:reembolso_marcar_pago", args=[proprio.pk])}"' in lista, not bloqueia)
                 self.assertIn(f'action="{reverse("intra:reembolso_marcar_pago", args=[outro.pk])}"', lista)
                 self.assertEqual(f'js-pagar" data-pk="{agendado.pk}"' in lista, not bloqueia)
             S.objects.all().delete()
 
+    def test_mudar_data_so_com_as_duas_aprovacoes(self):
+        campos = {"status": S.STATUS_PAGAMENTO_AGENDADO, "data_pagamento_programada": timezone.localdate() + timedelta(days=3)}
+        pode, falta = self.aprovada(**campos), self.aprovada(status_gestor=PENDENTE, **campos)
+        lista = self.client.get(reverse("intra:ultimos_reembolsos")).content.decode()
+        self.assertIn(f'js-pagar" data-pk="{pode.pk}"', lista)
+        self.assertNotIn(f'js-pagar" data-pk="{falta.pk}"', lista)
+
     def test_pedido_sem_o_gestor_fica_so_na_fila_dele(self):
         self.aprovada(status_gestor=PENDENTE, gestor=self.chefe)
         self.assertEqual(self.client.get(reverse("intra:aprovar_reembolsos")).context["solicitacoes"], [])
 
 
+class GestorExcluidoTest(ComFinanceiro):
+    """A conta fica guardada porque decidiu outro pedido."""
+
+    def setUp(self):
+        super().setUp()
+        self.decidido = self.aprovada(
+            user=self.colega, gestor=self.chefe, aprovado_por_gestor=self.chefe,
+            pago=True, concluido=True, status=S.STATUS_CONCLUIDO,
+        )
+
+    def test_pedido_que_ja_esteve_pago_pede_outro_gestor(self):
+        sol = self.aprovada(gestor=self.chefe)
+        self.pagar(sol)
+        self.salvar(sol, status_admin="rejeitado_gestor", motivo_rejeicao="refaça")
+        privacidade.excluir(self.chefe, self.financeiro)
+        sol.refresh_from_db()
+        self.decidido.refresh_from_db()
+        self.assertEqual((sol.gestor, sol.nome_gestor), (None, None))
+        self.assertEqual(self.decidido.gestor, self.chefe)  # o concluído continua dizendo quem era
+
+    def rejeitado_no_financeiro(self, **campos):
+        sol = self.solicitacao(**{
+            "status": REJEITADO, "status_gestor": APROVADO, "status_gestor_admin": REJEITADO, "gestor": self.chefe,
+            "aprovado_por_gestor": self.chefe, "aprovado_em_gestor": timezone.now(), **campos,
+        })
+        privacidade.excluir(self.chefe, self.financeiro)
+        return sol
+
+    def test_reenvio_passa_pelo_gestor_novo(self):
+        sol = self.rejeitado_no_financeiro()
+        self.entrar(self.dono).post(reverse("intra:reembolso"), self.tela(
+            sol, editar_id=sol.pk, valor_0="11,00", acao="enviar", nome_gestor=self.outro_gestor.email,
+        ))
+        self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
+        self.assertEqual((sol.gestor, sol.aprovado_por_gestor), (self.outro_gestor, None))
+
+    def test_edicao_passa_a_aprovacao_a_quem_editou(self):
+        sol = self.rejeitado_no_financeiro()
+        self.salvar(sol, status_admin="aguardando_pagamento", nome_gestor=self.outro_gestor.email)
+        self.assertEqual((self.situacao_de(sol), sol.aprovado_por_gestor), ("aguardando_pagamento", self.financeiro))
+
+    def test_financeiro_nao_assume_a_aprovacao_do_proprio_pedido(self):
+        sol = self.rejeitado_no_financeiro(user=self.financeiro)
+        aviso = self.salvar(sol, status_admin="aguardando_pagamento", nome_gestor=self.outro_gestor.email)
+        self.assertIn("no lugar do gestor", aviso)
+        self.assertEqual(self.situacao_de(sol), "rejeitado_gestor_admin")
+
+
 class ReenvioTest(Edicao, BaseReembolso):
+    def test_rascunho_antigo_que_consta_pago_registra_ao_ser_enviado(self):
+        sol = self.solicitacao(
+            status=S.STATUS_RASCUNHO, status_gestor=S.STATUS_RASCUNHO, status_gestor_admin=S.STATUS_RASCUNHO, pago=True,
+        )
+        self.entrar(self.dono).post(reverse("intra:reembolso"), self.tela(sol, editar_id=sol.pk, acao="enviar"))
+        sol.refresh_from_db()
+        self.assertEqual((sol.status, sol.pago), (PENDENTE, False))
+        self.assertTrue(privacidade.ja_foi_pago(sol))
+
+    def test_historico_cita_o_motivo_de_quem_rejeitou(self):
+        sol = self.solicitacao(
+            status=REJEITADO, status_gestor=APROVADO, status_gestor_admin=REJEITADO,
+            motivo_rejeicao_gestor="antigo", motivo_rejeicao_gestor_admin="atual",
+        )
+        self.entrar(self.dono).post(
+            reverse("intra:reembolso"), self.tela(sol, editar_id=sol.pk, valor_0="11,00", acao="enviar")
+        )
+        self.assertIn("pelo gestor administrativo: atual.", sol.historico.get().descricao)
+
+    def test_botao_corrigir_so_quando_a_tela_abre(self):
+        campos = {"status": REJEITADO, "status_gestor": REJEITADO}
+        pode, pago = self.solicitacao(**campos), self.solicitacao(pago=True, **campos)
+        lista = self.entrar(self.dono).get(reverse("intra:meus_reembolsos"))
+        self.assertContains(lista, f"?editar={pode.pk}\"")
+        self.assertNotContains(lista, f"?editar={pago.pk}\"")
+
     def test_pedido_pago_nao_e_reaberto_por_quem_pediu(self):
         sol = self.solicitacao(status=REJEITADO, status_gestor_admin=REJEITADO, pago=True, pago_em=timezone.now())
         self.entrar(self.dono).post(
@@ -616,6 +736,33 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
             lambda: decisoes.marcar_paga(sol.pk, self.financeiro, None), sol, (privacidade, "apagar_pedido"),
         )
         self.assertEqual(erros, ["Esta solicitação não existe mais."])
+
+    def test_financeiro_nao_se_exclui_mutuamente(self):
+        outra, erros = self.pessoa("fin2", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO), []
+        conferir = privacidade.impedimentos
+
+        def rodar():
+            try:
+                privacidade.excluir(self.financeiro, outra)
+            except Exception as erro:
+                erros.append(str(erro))
+            finally:
+                connections.close_all()
+
+        linha = threading.Thread(target=rodar)
+
+        def no_meio(*args):
+            motivos = conferir(*args)
+            if threading.current_thread() is not linha:
+                linha.start()
+                linha.join(1)
+            return motivos
+
+        with patch.object(privacidade, "impedimentos", no_meio):
+            privacidade.excluir(outra, self.financeiro)
+        linha.join(20)
+        self.assertEqual(erros, ["A sua conta não está mais ativa."])
+        self.assertTrue(User.objects.filter(pk=self.financeiro.pk, is_active=True).exists())
 
     def test_dois_cliques_em_excluir_a_pessoa(self):
         sol = self.rejeitado()

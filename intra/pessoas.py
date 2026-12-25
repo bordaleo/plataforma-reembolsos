@@ -2,6 +2,13 @@
 from django.contrib.auth import get_user_model
 
 
+SEM_CONTA = "excluido-"
+
+
+def foi_excluida(user):
+    return not user.is_active and user.username.startswith(SEM_CONTA)
+
+
 def nome_de(user):
     perfil = getattr(user, "perfil_solicitante", None)
     nome = (getattr(perfil, "nome_solicitante", "") or "").strip()

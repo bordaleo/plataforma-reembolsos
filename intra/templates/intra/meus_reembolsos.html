@@ -20,7 +20,7 @@
                     <td class="col-acoes"><div class="acoes">
                         <button type="button" class="btn btn-small js-ver" data-pk="{{ s.pk }}">Ver</button>
                         {% if s.status_descritivo == 'rascunho' %}<a class="btn btn-primary btn-small" href="{% url 'intra:reembolso' %}?editar={{ s.pk }}">Continuar</a>
-                        {% elif s.status_descritivo == 'rejeitado_gestor' or s.status_descritivo == 'rejeitado_gestor_admin' %}<a class="btn btn-primary btn-small" href="{% url 'intra:reembolso' %}?editar={{ s.pk }}">Corrigir</a>
+                        {% elif s.pode_corrigir %}<a class="btn btn-primary btn-small" href="{% url 'intra:reembolso' %}?editar={{ s.pk }}">Corrigir</a>
                         {% elif s|pode_assinar:request.user.email %}{% include "intra/_botao_assinar.html" %}{% endif %}
                     </div></td>
                 </tr>

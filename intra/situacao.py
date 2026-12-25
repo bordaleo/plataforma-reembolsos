@@ -4,6 +4,7 @@ from django.utils.crypto import salted_hmac
 
 from . import assinaturas
 from .models import SolicitacaoReembolso
+from .pessoas import foi_excluida
 
 
 def _formatar_acao_historico(acao):
@@ -126,6 +127,12 @@ def versao(pk):
     return salted_hmac("versao-do-pedido", repr((estado, assinaturas.retrato(sol)))).hexdigest()
 
 
+def aprovador_saiu(sol):
+    """Quem aprovou como gestor teve a conta excluída: não há quem assine, e outra pessoa precisa aprovar."""
+    quem = sol.aprovado_por_gestor
+    return bool(quem) and not sol.pago and foi_excluida(quem)
+
+
 def erro_da_mudanca(sol, alvo, usuario, motivo, data):
     """Por que o financeiro não pode pôr o pedido nesta situação, ou vazio."""
     if alvo == "concluido" and not sol.pago:
@@ -133,7 +140,7 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
     if (
         sol.user_id == usuario.pk
         and _GRAVADO[alvo][1] == S.STATUS_APROVADO
-        and sol.status_gestor != S.STATUS_APROVADO
+        and (sol.status_gestor != S.STATUS_APROVADO or aprovador_saiu(sol))
     ):
         return "Você não pode aprovar o próprio pedido no lugar do gestor."
     if alvo in REJEICOES and not motivo:
@@ -145,7 +152,8 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
 
 def _decidir(sol, sufixo, decisao, usuario, motivo):
     """Grava a decisão do gestor ou do financeiro em nome de quem a tomou agora. A que já valia fica como está."""
-    if getattr(sol, f"status_{sufixo}") == decisao:
+    outra_pessoa = sufixo == "gestor" and decisao == S.STATUS_APROVADO and aprovador_saiu(sol)
+    if getattr(sol, f"status_{sufixo}") == decisao and not outra_pessoa:
         if decisao == S.STATUS_REJEITADO:
             setattr(sol, f"motivo_rejeicao_{sufixo}", motivo)
         return

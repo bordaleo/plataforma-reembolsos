@@ -163,7 +163,11 @@ def _data_do_pagamento(request):
 def _mudar_situacao(sol, alvo, usuario, motivo, data):
     """Aplica a situação escolhida, registra pagamento feito ou desfeito e devolve o que mudou, em texto."""
     pago_em, data_antes = sol.pago_em, sol.data_pagamento_programada
-    estava_pago, valor = sol.pago, f"R$ {sol.valor_total:.2f}"
+    estava_pago, valor = sol.pago or sol.concluido, f"R$ {sol.valor_total:.2f}"
+    if alvo in situacao.REJEICOES and alvo == _get_status_descritivo(sol):
+        # Só o motivo mudou: o resto do pedido fica como está.
+        situacao._decidir(sol, alvo.removeprefix("rejeitado_"), sol.STATUS_REJEITADO, usuario, motivo)
+        return [f"Motivo da rejeição: {motivo}"]
     situacao._aplicar_status_admin(sol, alvo, usuario, motivo, data)
 
     def registrar(acao, descricao):
@@ -349,15 +353,13 @@ def _reabrir(sol):
 
 
 def _volta_ao_financeiro(sol):
-    return sol.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO
+    return sol.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO and not situacao.aprovador_saiu(sol)
 
 
 def _motivo_da_rejeicao(sol):
-    if sol.motivo_rejeicao_gestor:
-        return f" Motivo da rejeição pelo gestor: {sol.motivo_rejeicao_gestor.rstrip('.')}."
-    if sol.motivo_rejeicao_gestor_admin:
-        return f" Motivo da rejeição pelo gestor administrativo: {sol.motivo_rejeicao_gestor_admin.rstrip('.')}."
-    return ""
+    quem = "gestor" if sol.status_gestor == sol.STATUS_REJEITADO else "gestor administrativo"
+    motivo = sol.motivo_da_rejeicao.rstrip(".")
+    return f" Motivo da rejeição pelo {quem}: {motivo}." if motivo else ""
 
 
 def _avisar_quem_decide(request, sol, volta_ao_financeiro):
@@ -400,6 +402,9 @@ def _salvar_rascunho(request, sol):
         sol = sol or SolicitacaoReembolso(user=request.user)
         sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
+        if privacidade.ja_foi_pago(sol):
+            # O prazo de guarda conta do último registro: sem este, o rascunho em uso poderia vencer.
+            HistoricoReembolso.objects.create(solicitacao=sol, usuario=request.user, acao="Rascunho salvo")
     for erro in erros:
         messages.warning(request, f"{erro} No rascunho ficou zero.")
     for erro in recusados.values():
@@ -446,6 +451,11 @@ def _enviar_pedido(request, editado):
                 historico += " Alterações realizadas: " + "; ".join(alteracoes)
 
         sol = editado or SolicitacaoReembolso(user=request.user)
+        if sol.pago:  # só em rascunho antigo; o financeiro não edita rascunho, então recusar o prenderia
+            HistoricoReembolso.objects.create(
+                solicitacao=sol, usuario=request.user, acao="PAGAMENTO_DESFEITO",
+                descricao=f"Rascunho que constava como pago foi enviado de novo. Valor: R$ {sol.valor_total:.2f}.",
+            )
         if editado:
             _reabrir(sol)
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)

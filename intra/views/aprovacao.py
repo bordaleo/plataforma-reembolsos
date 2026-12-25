@@ -35,16 +35,13 @@ def _buscar(pedidos, busca):
     )
 
 
-def _marcar_acoes(sol, como_gestor, user):
+def _marcar_acoes(sol, como_gestor):
     """Quais botões aparecem no pedido."""
     aprovada = sol.status_gestor_admin == S.STATUS_APROVADO
     sol.pode_decidir = como_gestor or (
         sol.status_gestor == S.STATUS_APROVADO and sol.status_gestor_admin == S.STATUS_PENDENTE
     )
-    sol.pode_marcar_pago = (
-        not como_gestor and aprovada and not sol.pago and not sol.concluido
-        and not empresa.bloqueia_proprio_pedido(user, sol)
-    )
+    sol.pode_marcar_pago = not como_gestor and aprovada and not sol.pago and not sol.concluido
     sol.pode_concluir = not como_gestor and sol.pago and not sol.concluido and assinaturas.completa(sol)
 
 
@@ -67,6 +64,8 @@ def aprovar_reembolsos(request):
         pedidos = aprovaveis | S.objects.filter(
             status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_APROVADO, pago=False, concluido=False
         ).exclude(status__in=(S.STATUS_RASCUNHO, S.STATUS_PAGAMENTO_AGENDADO))
+        if not empresa.atual().financeiro_aprova_proprio:
+            pedidos = pedidos.exclude(user=request.user)
     pedidos = _buscar(pedidos, busca).select_related("user").prefetch_related("user__perfil_solicitante")
     ids_aprovaveis = list(_buscar(aprovaveis, busca).order_by("-criado_em").values_list("pk", flat=True))
 
@@ -81,7 +80,7 @@ def aprovar_reembolsos(request):
         if sol.status_docusign_info:
             sol.status_docusign = sol.status_docusign_info.get("status", sol.status_docusign)
         _preparar(sol, "aprovado_em_gestor")
-        _marcar_acoes(sol, como_gestor, request.user)
+        _marcar_acoes(sol, como_gestor)
 
     return render(request, "intra/aprovar_reembolsos.html", {
         "solicitacoes": solicitacoes,

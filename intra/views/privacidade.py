@@ -112,7 +112,7 @@ def cadastro_dados(request, user_id):
     avisar_exclusao_respondida(request, email, guardados=feito["guarda"])
     texto = "Dados pessoais excluídos."
     if feito["guarda"]:
-        texto += f" {feito['guarda']} pedido(s) pago(s) continuam guardados."
+        texto += f" {feito['guarda']} pedido(s) que estão ou já estiveram pagos continuam guardados."
     if feito["docusign"]:
         texto += f" {feito['docusign']} documento(s) têm cópia no DocuSign: exclua lá também, se for o caso."
     messages.success(request, texto)

@@ -42,12 +42,11 @@ from .models import (
     SolicitacaoReembolso as S,
     TentativaAcesso,
 )
-from .pessoas import nome_de
+from .pessoas import SEM_CONTA, foi_excluida, nome_de
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
-SEM_CONTA = "excluido-"
 FORA_DO_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")  # a planilha não aceita
 PAGAMENTO = ("PAGAMENTO_REALIZADO", "PAGAMENTO_DESFEITO")
 PAGO = (  # está pago ou já esteve
@@ -59,10 +58,6 @@ ENCERRADO = Q(concluido=True) | Q(status__in=[S.STATUS_RASCUNHO, S.STATUS_REJEIT
 
 class NaoPodeExcluir(Exception):
     """Mensagem pronta para mostrar à pessoa."""
-
-
-def foi_excluida(user):
-    return not user.is_active and user.username.startswith(SEM_CONTA)
 
 
 # --- Cópia dos dados ---
@@ -307,8 +302,14 @@ def _completar_pagamento(sol, perfil):
 def excluir(user, por):
     """Apaga os dados pessoais. Devolve o resumo do que foi feito."""
     with transaction.atomic():
-        # A lista de gestores e os pedidos vêm antes da pessoa, na mesma ordem das outras telas: na ordem inversa, uma espera a outra
-        # para sempre. Quem estava aprovando ou enviando termina, e os impedimentos já contam com isso.
+        # Duas pessoas do financeiro não se excluem ao mesmo tempo: a segunda espera aqui.
+        financeiro = RegraUsuario.objects.filter(role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        list(financeiro.select_for_update().order_by("pk"))
+        if por and not User.objects.filter(pk=por.pk, is_active=True).exists():
+            raise NaoPodeExcluir("A sua conta não está mais ativa.")
+        # A lista de gestores e os pedidos vêm antes da pessoa, na mesma ordem das outras telas: na ordem
+        # inversa, uma espera a outra para sempre. Quem estava aprovando ou enviando termina, e os
+        # impedimentos já contam com isso.
         list(GestorAutorizado.objects.select_for_update().filter(email=gestores.normalizar(user.email)))
         ligados = Q(user=user) | Q(gestor=user) | Q(aprovado_por_gestor=user)
         list(S.objects.select_for_update().filter(ligados).order_by("pk"))
@@ -328,7 +329,7 @@ def excluir(user, por):
             else:
                 apagar_pedido(sol)
         # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor.
-        S.objects.exclude(PAGO).filter(gestor=user).update(gestor=None, nome_gestor=None)
+        S.objects.filter(ENCERRADO, concluido=False, gestor=user).update(gestor=None, nome_gestor=None)
 
         PedidoExclusao.objects.filter(user=user, situacao=PedidoExclusao.ABERTO).update(
             situacao=PedidoExclusao.ATENDIDO, decidido_por=por, decidido_em=timezone.now()

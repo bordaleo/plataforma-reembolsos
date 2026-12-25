@@ -225,7 +225,8 @@ def avisar_exclusao_respondida(request, email, motivo="", guardados=0):
         texto = "Sua conta e seus dados pessoais foram excluídos."
         if guardados:
             texto += (
-                f"\n\n{guardados} pedido(s) pago(s) continuam guardados, com seu nome e os dados do "
-                f"pagamento, por até {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão."
+                f"\n\n{guardados} pedido(s) que estão ou já estiveram pagos continuam guardados, com seu nome e "
+                f"os dados do pagamento, por {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão ou, se terminou "
+                "rejeitado, do último registro no histórico."
             )
     _enviar_texto("Exclusão de dados", f"Olá,\n\n{texto}\n\nAviso de privacidade:\n{aviso}", [email])

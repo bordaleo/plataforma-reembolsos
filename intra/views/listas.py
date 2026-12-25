@@ -13,6 +13,7 @@ from ..decisoes import processar_pagamentos_programados
 from ..filtros import (
     Filtros, NOMES_DOS_STATUS, q_concluido, q_em_processo, q_rejeitado, STATUS_EM_PROCESSO,
 )
+from ..formulario import _pode_editar_solicitacao_reembolso
 from ..models import SolicitacaoReembolso
 from ..pedido_assinatura import (
     _consulta_docusign_sem_cache,
@@ -50,6 +51,7 @@ def meus_reembolsos(request):
         if sol.status_docusign_info:
             sol.status_docusign = sol.status_docusign_info.get("status", sol.status_docusign)
         sol.status_descritivo = _get_status_descritivo(sol)
+        sol.pode_corrigir = sol.status_descritivo != "rascunho" and _pode_editar_solicitacao_reembolso(sol)
 
     return render(request, "intra/meus_reembolsos.html", {"page_obj": page_obj, "pedidos": solicitacoes})
 
@@ -111,7 +113,10 @@ def _listar(request, pedidos_por_aba, campo_decisao):
             "concluidos": sol.concluido_em_brasilia,
         }[atual]
         if atual == "em-processo":
-            sol.pode_pagar = not empresa.bloqueia_proprio_pedido(request.user, sol)
+            sol.pode_pagar = (
+                sol.status_gestor == sol.status_gestor_admin == SolicitacaoReembolso.STATUS_APROVADO
+                and not empresa.bloqueia_proprio_pedido(request.user, sol)
+            )
             sol.status_docusign_info = status_docusign_map.get(sol.pk)
             sol.pode_reenviar_docusign = bool(
                 sol.pago

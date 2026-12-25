@@ -109,6 +109,30 @@ class ValoresTest(BaseReembolso):
                 sol = S.objects.latest("pk")
                 self.assertEqual((sol.valor_total, sol.itens.get().valor), (Decimal(valor), Decimal(valor)))
 
+    def test_pagina_aberta_antes_da_atualizacao(self):
+        """O script antigo mandava o km sem arredondar, com ponto. No valor em reais, "1.234" segue recusado."""
+        casos = {"12.345": ("12.35", "13.59"), "1.234": ("1.23", "1.35"), "1234.5678": ("1234.57", "1358.03"),
+                 "0.30000000000000004": ("0.30", "0.33")}
+        for km, (guardado, valor) in casos.items():
+            with self.subTest(km):
+                itens = self.carro(km=km, valor="13,58"), self.item(1)
+                for acao in ("enviar", "rascunho"):
+                    self.enviar(*itens, acao=acao)
+                    sol = S.objects.latest("pk")
+                    carro, outro = sol.itens.order_by("pk")
+                    self.assertEqual((str(carro.km), str(carro.valor), outro.valor), (guardado, valor, 10))
+                    self.assertEqual(sol.valor_total, Decimal(valor) + 10)
+                    sol.delete()
+
+    def test_pagina_antiga_no_reenvio_e_na_edicao_do_financeiro(self):
+        velho = self.carro(km="12.345", valor="13,58")
+        sol = self.solicitacao(status=S.STATUS_REJEITADO, status_gestor=S.STATUS_REJEITADO)
+        self.enviar(velho, editar_id=sol.pk)
+        self.assertEqual(self.itens_de(sol), [("item 0", "13.59", "12.35")])
+        sol = self.aprovada()
+        self.editar_admin(sol, velho)
+        self.assertEqual(self.itens_de(sol), [("item 0", "13.59", "12.35")])
+
     def test_km_dispensa_o_valor_da_tela(self):
         for valor in ("", "abc", None):
             with self.subTest(valor):
@@ -121,6 +145,7 @@ class ValoresTest(BaseReembolso):
             "-10": "km inválido. Use o formato 1.234,56.",
             "NaN": "km inválido. Use o formato 1.234,56.",
             "1e3": "km inválido. Use o formato 1.234,56.",
+            "1.234.567": "km inválido. Use o formato 1.234,56.",
             "100000000": "km grande demais.",
         }
         for km, erro in casos.items():
@@ -137,7 +162,8 @@ class ValoresTest(BaseReembolso):
     # --- Rascunho ---
 
     def test_rascunho_aceita_incompleto(self):
-        self.enviar(self.carro(valor="50,00"), self.item(1, tipo_despesa="", valor=""), acao="rascunho")
+        self.enviar(self.carro(valor="0,00"), self.item(1, tipo_despesa="", valor=""), acao="rascunho")
+        self.assertEqual(len(self.avisos(self.client.get("/meus-reembolsos/"))), 1)  # só o de salvo
         sol = S.objects.get()
         self.assertEqual((sol.status, sol.valor_total), (S.STATUS_RASCUNHO, 0))
         self.assertEqual([(i.valor, i.km) for i in sol.itens.all()], [(0, None), (0, None)])
@@ -146,6 +172,7 @@ class ValoresTest(BaseReembolso):
         casos = {
             "Item 2: valor inválido.": [self.item(0), self.item(1, valor="1e3")],
             "Item 1: km inválido.": [self.carro(km="abc")],
+            "Item 1: informe os quilômetros. No rascunho ficou zero.": [self.carro(km="", valor="50,00")],
             "O valor total do pedido é grande demais.": [self.item(n, valor="9.999.999.999,99") for n in range(2)],
         }
         for aviso, itens in casos.items():

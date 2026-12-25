@@ -36,9 +36,9 @@ def _coletar_indices_itens_post(request):
     return sorted(indices, key=lambda x: int(x))
 
 
-def _ler_decimal(texto, nome, maior):
+def _ler_decimal(texto, nome, maior, casas_com_ponto="{1,2}"):
     """Número com duas casas. "1.234" é recusado: pode ser milhar ou decimal, e a máscara da tela sempre manda vírgula."""
-    if not re.fullmatch(r"([0-9]+|[0-9]{1,3}(\.[0-9]{3})+),[0-9]+|[0-9]+(\.[0-9]{1,2})?", texto):
+    if not re.fullmatch(rf"([0-9]+|[0-9]{{1,3}}(\.[0-9]{{3}})+),[0-9]+|[0-9]+(\.[0-9]{casas_com_ponto})?", texto):
         raise ValueError(f"{nome} inválido. Use o formato 1.234,56.")
     if "," in texto:
         texto = texto.replace(".", "").replace(",", ".")
@@ -58,14 +58,17 @@ def _duas_casas(numero):
 def _ler_valor_e_km(request, idx, tipo, rascunho):
     """Valor e km do item. No tipo que usa km, o valor é calculado aqui e o que veio da tela é ignorado."""
     usa_km = _tipo_exige_km(tipo)
-    texto = request.POST.get(f"km_{idx}" if usa_km else f"valor_{idx}", "").strip()
+    valor_da_tela = request.POST.get(f"valor_{idx}", "").strip()
+    texto = request.POST.get(f"km_{idx}", "").strip() if usa_km else valor_da_tela
     if not texto:
-        if rascunho:
+        # Valor sem km: o tipo passou a usar km com a tela aberta. O valor não é guardado, e a pessoa é avisada.
+        if rascunho and not (usa_km and re.search("[1-9]", valor_da_tela)):
             return ZERO, None
         raise ValueError("informe os quilômetros." if usa_km else "informe o valor.")
     if not usa_km:
         return _ler_decimal(texto, "valor", MAIOR_VALOR), None
-    km = _ler_decimal(texto, "km", MAIOR_KM)
+    # Quem escreve o km é o script, sempre com ponto decimal e, numa página antiga, com mais de duas casas.
+    km = _ler_decimal(texto, "km", MAIOR_KM, casas_com_ponto="+")
     return _duas_casas(km * FATOR_REEMBOLSO_KM), km
 
 

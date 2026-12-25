@@ -69,7 +69,5 @@ def _voltar_para_origem(request, default_name="intra:ultimos_reembolsos"):
             and destino.startswith(("/", "http://", "https://"))
             and url_has_allowed_host_and_scheme(destino, allowed_hosts={request.get_host()})
         ):
-            if "ultimos-reembolsos" in destino:
-                break
             return redirect(destino)
     return redirect(default_name)

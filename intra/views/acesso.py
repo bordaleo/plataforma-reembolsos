@@ -225,14 +225,12 @@ def completar_cadastro_view(request):
 @login_required
 def home(request):
     """Página inicial com sidebar."""
-    papel = "admin" if _is_gestor(request.user) else "gestor" if _is_gestor_simples(request.user) else "solicitante"
     return render(
         request,
         "intra/home.html",
         {
             "para_assinar": assinaturas.pendentes_de(request.user),
-            "teto_em": tentativas.teto_cheio_em() if papel == "admin" else None,
-            "tela": {"chaveDoTour": f"tour_completo_{request.user.pk}_{papel}"},
+            "teto_em": tentativas.teto_cheio_em() if _is_gestor(request.user) else None,
         },
     )
 

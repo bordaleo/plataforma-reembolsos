@@ -1,8 +1,9 @@
 """Dashboard do financeiro."""
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import F, Sum
-from django.http import HttpResponse, JsonResponse
+from django.http import JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.timezone import localtime
@@ -31,7 +32,7 @@ def _primeira(areas, campo):
 def dashboard_gestor(request):
     """Números de reembolso para o financeiro."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
 
     filtros = Filtros.de(request.GET)
     dados = painel.calcular(filtros)

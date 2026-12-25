@@ -3,7 +3,8 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
-from django.http import FileResponse, HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -75,7 +76,7 @@ def cancelar_exclusao(request):
 def cadastro_dados(request, user_id):
     """O financeiro baixa, exclui ou recusa a exclusão dos dados de uma pessoa."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito ao financeiro.", status=403)
+        raise PermissionDenied("Acesso restrito ao financeiro.")
     pessoa = get_object_or_404(User, pk=user_id)
     if privacidade.foi_excluida(pessoa):
         messages.error(request, "Esta pessoa já foi excluída.")

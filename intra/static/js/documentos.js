@@ -53,3 +53,8 @@ function documentoValido(valor) {
 }
 
 const DOCUMENTO_INVALIDO = 'CPF ou CNPJ inválido. Confira os números.';
+
+// Agência e conta: só números, e o X que alguns bancos usam como último dígito.
+function digitosDoBanco(valor, maximo) {
+    return valor.toUpperCase().replace(/[^0-9X]/g, '').replace(/X(?=.)/g, '').substring(0, maximo);
+}

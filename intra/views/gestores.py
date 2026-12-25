@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxLengthValidator, validate_email
-from django.http import HttpResponse
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
@@ -18,7 +18,7 @@ def _so_financeiro(view):
     @login_required
     def protegida(request):
         if not tem_papel(request.user, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO):
-            return HttpResponse("Acesso restrito ao financeiro.", status=403)
+            raise PermissionDenied("Acesso restrito ao financeiro.")
         return view(request)
 
     return protegida

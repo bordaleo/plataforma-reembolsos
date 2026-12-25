@@ -327,6 +327,16 @@
         optionOutro.textContent = valor ? valor : 'Outro';
     });
 
+    // Liga cada rótulo ao campo dele, para o leitor de tela e para o clique.
+    function ligarRotulos(linha) {
+        linha.querySelectorAll('label:not([for])').forEach(function(rotulo) {
+            var campo = rotulo.parentElement.querySelector('input, select');
+            campo.id = campo.id || 'campo-' + campo.name;
+            rotulo.htmlFor = campo.id;
+        });
+    }
+    document.querySelectorAll('.linha-despesa').forEach(ligarRotulos);
+
     function novaLinha() {
         var div = document.createElement('div');
         div.className = 'linha-despesa';
@@ -346,7 +356,7 @@
         div.innerHTML =
             '<div class="form-group"><label>Data da despesa <span class="required">*</span></label><input type="date" name="data_despesa_' + count + '" required class="form-control" max="' + dataMaxima + '"></div>' +
             '<div class="form-group"><label>Tipo de despesa <span class="required">*</span></label><select name="tipo_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsTipo + '</select></div>' +
-            '<div class="form-group"><label>Código no orçamento <span class="required">*</span></label><select name="cod_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsCod + '<option value="Outro">Outro</option></select><input type="text" name="cod_despesa_outro_' + count + '" class="form-control" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;"></div>' +
+            '<div class="form-group"><label>Código no orçamento <span class="required">*</span></label><select name="cod_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsCod + '<option value="Outro">Outro</option></select><input type="text" name="cod_despesa_outro_' + count + '" class="form-control" aria-label="Outro código no orçamento" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;"></div>' +
             '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Anexo <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Clique para selecionar um arquivo</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
             '<div class="acoes-linha-container"><button type="button" class="btn btn-small btn-danger btn-remover">Remover item</button></div>';
         // Adicionar listener para tornar anexo opcional quando for Passagens de Ônibus
@@ -377,6 +387,7 @@
             setTimeout(function() { if (typeof atualizarTotal === 'function') atualizarTotal(); }, 0);
         });
         container.appendChild(div);
+        ligarRotulos(div);
         // Atualizar data máxima após adicionar nova linha
         atualizarDataMaxima();
         count++;
@@ -829,31 +840,15 @@
         var agenciaInput = document.getElementById('transf_agencia');
         var contaInput = document.getElementById('transf_conta_numero');
 
-        function aplicarMascaraAgencia(value) {
-            var numeros = value.replace(/\D/g, '');
-            if (numeros.length > 5) {
-                numeros = numeros.substring(0, 5);
-            }
-            return numeros;
-        }
-
-        function aplicarMascaraConta(value) {
-            var numeros = value.replace(/\D/g, '');
-            if (numeros.length > 13) {
-                numeros = numeros.substring(0, 13);
-            }
-            return numeros;
-        }
-
         if (agenciaInput) {
             agenciaInput.addEventListener('input', function(e) {
-                e.target.value = aplicarMascaraAgencia(e.target.value);
+                e.target.value = digitosDoBanco(e.target.value, 5);
             });
         }
 
         if (contaInput) {
             contaInput.addEventListener('input', function(e) {
-                e.target.value = aplicarMascaraConta(e.target.value);
+                e.target.value = digitosDoBanco(e.target.value, 13);
             });
         }
     })();
@@ -1011,7 +1006,7 @@
                     return false;
                 } else {
                     // Validar formato da agência: 4 a 5 dígitos (com ou sem hífen)
-                    var agenciaNumeros = transfAgencia.value.replace(/\D/g, '');
+                    var agenciaNumeros = digitosDoBanco(transfAgencia.value);
                     if (agenciaNumeros.length < 4 || agenciaNumeros.length > 5) {
                         alert('Agência deve ter 4 a 5 dígitos.');
                         if (transfAgencia) transfAgencia.focus();
@@ -1031,7 +1026,7 @@
                     return false;
                 } else {
                     // Validar formato da conta: 5 a 13 dígitos (com ou sem hífen)
-                    var contaNumeros = transfContaNumero.value.replace(/\D/g, '');
+                    var contaNumeros = digitosDoBanco(transfContaNumero.value);
                     if (contaNumeros.length < 5 || contaNumeros.length > 13) {
                         alert('Conta deve ter 5 a 13 dígitos.');
                         if (transfContaNumero) transfContaNumero.focus();
@@ -1381,28 +1376,100 @@
             });
         }
 
+        // Sem internet ou sem sessão, o envio trocaria de página e o que foi preenchido se perderia.
+        async function podeEnviar() {
+            var espera = new AbortController();
+            var relogio = setTimeout(function() { espera.abort(); }, 15000);
+            try {
+                var resposta = await fetch(form.dataset.sessao, { cache: 'no-store', signal: espera.signal });
+                if (!resposta.ok) throw new Error(resposta.status);
+                var sessao = await resposta.json();
+            } catch (erro) {
+                showError('Sem conexão com a plataforma. O que você preencheu continua aqui: tente de novo daqui a pouco.');
+                return false;
+            } finally {
+                clearTimeout(relogio);
+            }
+            if (String(sessao.pessoa) !== document.body.dataset.pessoa) {
+                showError(sessao.pessoa
+                    ? 'Outra pessoa entrou neste navegador. Para enviar, entre com a sua conta em outra aba e volte aqui.'
+                    : 'Sua sessão terminou. Entre de novo em outra aba e volte aqui para enviar: o que você preencheu continua nesta tela.');
+                return false;
+            }
+            form.csrfmiddlewaretoken.value = sessao.csrf;
+            return true;
+        }
+
+        var conferindo = false;
+        var liberado = false;
+        var enviado = false;
+        var textoDoRascunho = '';
+        // O financeiro, em Modificar, não acha em Meus reembolsos o pedido de outra pessoa.
+        var ONDE_CONFERIR = document.getElementById('btn-salvar-rascunho')
+            ? 'Antes de enviar de novo, veja em Meus reembolsos se ele está lá.'
+            : 'Antes de salvar de novo, abra o pedido outra vez e veja se a mudança está lá.';
+
+        function soltarRascunho() {
+            var botao = document.getElementById('btn-salvar-rascunho');
+            if (!botao || !textoDoRascunho) return;
+            botao.disabled = false;
+            botao.textContent = textoDoRascunho;
+        }
+
+        // Navegador antigo não tem requestSubmit nem diz qual botão foi usado.
+        function enviarAgora(botao) {
+            var acaoEl = document.getElementById('acao-reembolso');
+            botao = botao || document.getElementById(acaoEl && acaoEl.value === 'rascunho' ? 'btn-salvar-rascunho' : 'btn-enviar-solicitacao')
+                || form.querySelector('[type="submit"]');
+            liberado = true;
+            if (form.requestSubmit) form.requestSubmit(botao);
+            else botao.click();
+            liberado = false;
+        }
+
+        // Por último, com o envio já conferido. A marca fica nesta tela do histórico, para quem voltar a ela.
+        window.addEventListener('submit', function(e) {
+            if (e.target !== form || e.defaultPrevented) return;
+            enviado = true;
+            setTimeout(function() { // o servidor desiste antes disso: a pessoa parou o envio ou a rede caiu
+                enviado = false;
+                hideLoading();
+                soltarRascunho();
+                showInfo('A página não respondeu, mas o pedido pode ter sido gravado. ' + ONDE_CONFERIR);
+            }, 90000);
+            history.replaceState(Object.assign({}, history.state, { pedidoEnviado: true }), '');
+        });
+
         // Usar capture phase e invalid event para interceptar antes da validação
         form.addEventListener('submit', function(e) {
+            if (!liberado) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (conferindo || enviado) return;
+                conferindo = true;
+                showLoading('Enviando...');
+                var botao = e.submitter;
+                podeEnviar().then(function(pode) {
+                    conferindo = false;
+                    if (pode) enviarAgora(botao);
+                    if (!enviado) hideLoading();
+                });
+                return;
+            }
             sincronizarStatusAdmin();
             var submitter = e.submitter;
             var acao = obterAcaoSubmit(submitter);
             var salvarRascunho = acao === 'rascunho';
 
             if (salvarRascunho) {
-                form.querySelectorAll('[required]').forEach(function(el) {
-                    el.removeAttribute('required');
-                });
-                window.reembolsoEnviandoSolicitacao = false;
-                window.reembolsoSalvandoRascunho = true;
                 var btnRascunho = document.getElementById('btn-salvar-rascunho');
                 if (btnRascunho) {
                     btnRascunho.disabled = true;
+                    textoDoRascunho = btnRascunho.textContent;
                     btnRascunho.textContent = 'Salvando rascunho';
                 }
                 return true;
             }
-
-            window.reembolsoEnviandoSolicitacao = true;
 
             function itemTemAnexo(linha) {
                 var tipoSel = linha.querySelector('select[name^="tipo_despesa_"]');
@@ -1458,7 +1525,6 @@
                 } else {
                     e.stopPropagation();
                 }
-                window.reembolsoEnviandoSolicitacao = false;
                 if (typeof hideLoading === 'function') hideLoading();
                 return false;
             }
@@ -1501,6 +1567,19 @@
                 }
             });
         }, true); // Usar capture phase para executar antes da validação do navegador
+
+        // O botão Voltar traz a tela preenchida como antes do envio: enviar de novo criaria outro pedido.
+        window.addEventListener('pageshow', function(e) {
+            enviado = false;
+            if (!history.state || !history.state.pedidoEnviado) return;
+            var abertura = performance.getEntriesByType('navigation')[0];
+            if (!e.persisted && abertura && abertura.type !== 'back_forward') { // aberta de novo, em branco
+                history.replaceState(Object.assign({}, history.state, { pedidoEnviado: false }), '');
+                return;
+            }
+            soltarRascunho();
+            showInfo('Você voltou para um formulário que pode já ter sido gravado. ' + ONDE_CONFERIR);
+        });
 
         // Também interceptar o evento invalid para prevenir o erro
         form.addEventListener('invalid', function(e) {

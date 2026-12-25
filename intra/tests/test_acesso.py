@@ -76,6 +76,9 @@ class AcessoASolicitacaoTest(BaseReembolso):
 
 class EnderecosPermitidosTest(SimpleTestCase):
     def hosts(self, **ambiente):
+        return self.configuracao("*s.ALLOWED_HOSTS", **ambiente)
+
+    def configuracao(self, valor, **ambiente):
         import os
         import subprocess
         import sys
@@ -86,7 +89,7 @@ class EnderecosPermitidosTest(SimpleTestCase):
             if not k.startswith(("DJANGO_", "RENDER_"))
         }
         return subprocess.run(
-            [sys.executable, "-c", "from base import settings as s; print(*s.ALLOWED_HOSTS)"],
+            [sys.executable, "-c", f"from base import settings as s; print({valor})"],
             env={**limpo, "DJANGO_DEBUG": "True", **ambiente},
             capture_output=True,
             text=True,
@@ -104,3 +107,20 @@ class EnderecosPermitidosTest(SimpleTestCase):
             local + ["a.example.test", ".b.test", "app.onrender.com"],
         )
         self.assertEqual(self.hosts(DJANGO_ALLOWED_HOSTS="x.test"), ["x.test"])
+
+    def test_formulario_e_aceito_nos_enderecos_do_sistema(self):
+        def origens(**ambiente):
+            return self.configuracao("*s.CSRF_TRUSTED_ORIGINS", **ambiente)
+
+        self.assertEqual(origens(), [])
+        self.assertEqual(
+            origens(DJANGO_ALLOWED_HOSTS="x.test, .y.test,*", RENDER_EXTERNAL_HOSTNAME="app.onrender.com"),
+            ["https://x.test", "https://*.y.test", "https://app.onrender.com"],
+        )
+        self.assertEqual(
+            origens(DJANGO_CSRF_TRUSTED_ORIGINS="https://a.test", DJANGO_ALLOWED_HOSTS="x.test"), ["https://a.test"]
+        )
+
+    def test_porta_do_email_vazia_usa_a_padrao(self):
+        self.assertEqual(self.configuracao("s.EMAIL_PORT", EMAIL_PORT=" "), ["587"])
+        self.assertEqual(self.configuracao("s.EMAIL_PORT", EMAIL_PORT="2525"), ["2525"])

@@ -3,9 +3,9 @@ from functools import reduce
 from operator import or_
 
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Case, F, Q, When
-from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils.timezone import localtime
 
@@ -148,7 +148,7 @@ def _listar(request, pedidos_por_aba):
 def ultimos_reembolsos(request):
     """Pedidos que passaram pelo financeiro."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
 
     processar_pagamentos_programados(request)
     return _listar(
@@ -161,7 +161,7 @@ def ultimos_reembolsos(request):
 def ultimos_reembolsos_gestor(request):
     """Pedidos decididos por este gestor."""
     if not _is_gestor_simples(request.user):
-        return HttpResponse("Acesso restrito a Gestores.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores.")
 
     # A correção que o dono ainda não enviou não é para o gestor ver.
     meus = Q(aprovado_por_gestor=request.user) & ~Q(status=SolicitacaoReembolso.STATUS_RASCUNHO)

@@ -121,7 +121,12 @@
     )));
 
     // Gráficos. Verde, azul e vermelho são as cores das situações no resto da plataforma.
-    if (typeof Chart === 'undefined') return;
+    if (typeof Chart === 'undefined') {
+        document.querySelectorAll('.chart-container').forEach(quadro => {
+            quadro.innerHTML = '<p class="vazio">O gráfico não carregou. Os números da tela e a planilha estão certos.</p>';
+        });
+        return;
+    }
     const COR = { concluido: '#2f855a', processo: '#3a74c0', rejeitado: '#c2453a' };
     const MARCA = getComputedStyle(document.documentElement).getPropertyValue('--marca').trim();
     const TIPOS = ['#3a74c0', '#2f855a', '#d08a1d', '#7a5bb5', '#c2453a', '#2a9d9a', '#b0588f', '#7d8b99'];

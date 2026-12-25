@@ -228,6 +228,8 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
 
 Para voltar só à versão anterior ao registro de trocas de senha e e-mail, rode antes `python manage.py migrate intra 0036`: isso apaga esse registro. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
 
+Para voltar à versão em que o pedido devolvido pelo financeiro sempre passa de novo pelo gestor, tire o sistema do ar e rode antes `python manage.py migrate intra 0037`. Não volte só o código: ao publicar de novo a versão atual, uma aprovação guardada poderia valer para outro valor. O comando apaga essas aprovações.
+
 #### Trazer os dados de um sistema anterior
 
 Antes de abrir o sistema às pessoas, entre com a conta do financeiro, abra **Gestores** e confira a lista. Quem estiver nela aprova pedidos: remova quem não deve aprovar. A lista não se corrige sozinha.

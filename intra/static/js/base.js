@@ -13,7 +13,8 @@ function abrirJanela(id) {
     const janela = document.getElementById(id);
     if (!janela.classList.contains('aberto')) janela.voltarPara = document.activeElement;
     janela.classList.add('aberto');
-    janela.querySelector('input:not([type="hidden"]), textarea, select, button')?.focus({ preventScroll: true });
+    const campos = [...janela.querySelectorAll('input:not([type="hidden"]), textarea, select')].filter(c => c.offsetParent);
+    (campos[0] || janela.querySelector('button'))?.focus({ preventScroll: true });
 }
 
 function fecharJanela(janela) {
@@ -100,4 +101,9 @@ window.addEventListener('load', () => {
     };
     botao.addEventListener('click', () => mudar(!menu.classList.contains('active')));
     fundo.addEventListener('click', () => mudar(false));
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' || !menu.classList.contains('active')) return;
+        mudar(false);
+        botao.focus();
+    });
 })();

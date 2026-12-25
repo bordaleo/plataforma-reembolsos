@@ -4,6 +4,7 @@ from functools import wraps
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 
@@ -27,7 +28,7 @@ def _so_com_personalizacao(view):
 @login_required
 def configuracao(request):
     if not tem_papel(request.user, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO):
-        return HttpResponse("Acesso restrito ao financeiro.", status=403)
+        raise PermissionDenied("Acesso restrito ao financeiro.")
     form = ConfiguracaoForm(request.POST or None, request.FILES or None, instance=empresa.atual())
     if request.method == "POST" and form.is_valid():
         form.save()

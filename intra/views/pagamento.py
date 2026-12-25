@@ -4,8 +4,8 @@ from datetime import datetime
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 
 from .. import assinaturas, consultas, decisoes
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 def reembolso_marcar_pago(request, pk):
     """Marca uma solicitação como paga e pede as assinaturas."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
     get_object_or_404(SolicitacaoReembolso, pk=pk)
     if request.method != "POST":
         return redirect("intra:ultimos_reembolsos")
@@ -39,7 +39,7 @@ def reembolso_marcar_pago(request, pk):
 def reembolso_enviar_docusign(request, pk):
     """Pede de novo as assinaturas que faltam. No DocuSign, cria o envelope que faltou."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
     if request.method != "POST":
         return redirect("intra:ultimos_reembolsos")
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
@@ -48,7 +48,7 @@ def reembolso_enviar_docusign(request, pk):
             request,
             "Só é possível pedir assinatura depois que a solicitação estiver marcada como paga.",
         )
-        return redirect("intra:ultimos_reembolsos")
+        return _voltar_para_origem(request)
     if (sol.status_docusign or "").lower() in ("declined", "voided"):
         # Recusado ou cancelado não anda mais: sai o envelope antigo e vai um novo.
         with transaction.atomic():
@@ -71,7 +71,7 @@ def reembolso_enviar_docusign(request, pk):
         )
     else:
         messages.error(request, f"Não foi possível pedir as assinaturas: {extra}.")
-    return redirect("intra:ultimos_reembolsos")
+    return _voltar_para_origem(request)
 
 
 @login_required
@@ -104,7 +104,7 @@ def reembolso_assinar(request, pk):
 def reembolso_reenviar_docusign(request, pk):
     """Reenvia notificação DocuSign (envelope já existente, ainda em andamento). Gestor administrativo apenas."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
     if request.method != "POST":
         return redirect("intra:ultimos_reembolsos")
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
@@ -113,14 +113,14 @@ def reembolso_reenviar_docusign(request, pk):
             request,
             "Só é possível reenviar ao DocuSign quando a solicitação está paga e já possui envelope.",
         )
-        return redirect("intra:ultimos_reembolsos")
+        return _voltar_para_origem(request)
     st = (sol.status_docusign or "").lower()
     if st in ("completed", "signed", "voided", "declined"):
         messages.warning(
             request,
             "Este envelope não permite reenvio (já concluído, cancelado ou recusado no DocuSign).",
         )
-        return redirect("intra:ultimos_reembolsos")
+        return _voltar_para_origem(request)
     try:
         reenviar_envelope_docusign(sol.envelope_id_docusign)
         messages.success(
@@ -130,23 +130,14 @@ def reembolso_reenviar_docusign(request, pk):
     except Exception as e:
         logger.error("reembolso_reenviar_docusign pk=%s: %s", pk, e)
         messages.error(request, f"Não foi possível reenviar ao DocuSign: {e}")
-    return redirect("intra:ultimos_reembolsos")
-
-
-def _voltar_para_a_lista(request):
-    origem = request.GET.get("next") or request.META.get("HTTP_REFERER", "")
-    if "/ultimos-reembolsos-gestor/" in origem:
-        return redirect("intra:ultimos_reembolsos_gestor")
-    if "/ultimos-reembolsos/" in origem:
-        return redirect("intra:ultimos_reembolsos")
-    return redirect("intra:aprovar_reembolsos")
+    return _voltar_para_origem(request)
 
 
 @login_required
 def reembolso_programar_pagamento(request, pk):
     """Aprova, se faltar, e programa o pagamento ou marca como pago na hora."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
     if request.method != "POST":
         # Abrir o endereço não aprova nem avisa ninguém.
         return redirect("intra:aprovar_reembolsos")
@@ -157,12 +148,12 @@ def reembolso_programar_pagamento(request, pk):
         texto = request.POST.get("data_pagamento", "").strip()
         if not texto:
             messages.error(request, "Por favor, informe uma data de pagamento ou marque como pago.")
-            return _voltar_para_a_lista(request)
+            return _voltar_para_origem(request, "intra:aprovar_reembolsos")
         try:
             data = datetime.strptime(texto, "%Y-%m-%d").date()
         except ValueError:
             messages.error(request, "Data de pagamento inválida.")
-            return _voltar_para_a_lista(request)
+            return _voltar_para_origem(request, "intra:aprovar_reembolsos")
 
     try:
         agendou, assinatura = decisoes.pagar_ou_agendar(
@@ -170,7 +161,7 @@ def reembolso_programar_pagamento(request, pk):
         )
     except decisoes.NaoPermitido as erro:
         messages.error(request, str(erro))
-        return redirect("intra:aprovar_reembolsos")
+        return _voltar_para_origem(request, "intra:aprovar_reembolsos")
     if agendou:
         messages.success(request, f"Data de pagamento programada para {data:%d/%m/%Y}.")
     else:
@@ -178,14 +169,14 @@ def reembolso_programar_pagamento(request, pk):
             "Como a data de pagamento é hoje, não foi preciso agendar. " if data else ""
         )
         _avisar_pagamento(request, assinatura, inicio)
-    return _voltar_para_a_lista(request)
+    return _voltar_para_origem(request, "intra:aprovar_reembolsos")
 
 
 @login_required
 def reembolso_concluir(request, pk):
     """Conclui uma solicitação aprovada, paga e assinada por todas as partes."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
     if request.method != "POST":
         return redirect("intra:ultimos_reembolsos")
     get_object_or_404(SolicitacaoReembolso, pk=pk)

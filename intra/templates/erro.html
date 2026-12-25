@@ -1,0 +1,22 @@
+{# Não usa banco, marca nem arquivo de estilo: precisa abrir mesmo quando eles são o problema. #}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block titulo %}{% endblock %}</title>
+    <style>
+        body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #f4f6f8; color: #2c3e50; font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+        main { max-width: 460px; margin: 1rem; padding: 2rem; background: #fff; border: 1px solid #dde3e8; border-radius: 8px; }
+        h1 { margin: 0 0 .5rem; font-size: 1.4rem; }
+        a { color: #2c3e50; font-weight: 600; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>{% block nome %}{% endblock %}</h1>
+        <p>{% block texto %}{% endblock %}</p>
+        <a href="/">Ir para o início</a>
+    </main>
+</body>
+</html>

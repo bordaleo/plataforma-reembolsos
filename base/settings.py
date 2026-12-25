@@ -103,8 +103,13 @@ PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "tr
 _origins = os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").strip()
 if _origins:
     CSRF_TRUSTED_ORIGINS = [o.strip() for o in _origins.split(",") if o.strip()]
-elif os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
-    CSRF_TRUSTED_ORIGINS = ["https://" + os.environ["RENDER_EXTERNAL_HOSTNAME"]]
+else:
+    # Sem a variável, valem os endereços em que o sistema já responde. "*" não entra.
+    _enderecos = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")]
+    _enderecos.append(os.environ.get("RENDER_EXTERNAL_HOSTNAME", ""))
+    CSRF_TRUSTED_ORIGINS = [
+        "https://" + ("*" + h if h.startswith(".") else h) for h in _enderecos if h and h != "*"
+    ]
 
 # Endereços em que o sistema responde. Os links enviados por e-mail usam este endereço,
 # então "*" permitiria gerar link de senha apontando para um site falso.
@@ -213,7 +218,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/5.1/topics/i18n/
 
-LANGUAGE_CODE = "en-us"
+LANGUAGE_CODE = "pt-br"
 
 TIME_ZONE = "America/Sao_Paulo"
 
@@ -294,6 +299,8 @@ CACHES = {
     }
 }
 
+CSRF_FAILURE_VIEW = "intra.views.erros.formulario_vencido"
+
 # Login / Logout
 LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "/"
@@ -316,7 +323,7 @@ EMAIL_BACKEND = (
 )
 EMAIL_TIMEOUT = 5
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
-EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "").strip() or 587)
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() == "true"
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")

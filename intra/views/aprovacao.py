@@ -1,12 +1,14 @@
 """Aprovar e rejeitar, um a um ou em lote."""
 import logging
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import HttpResponse
+from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -63,9 +65,12 @@ def _papel_da_tela(user, escolhido):
 
 
 def _voltar(request, como_gestor):
-    dois = _is_gestor_simples(request.user) and _is_gestor(request.user)
-    fila = f"?como={'gestor' if como_gestor else 'financeiro'}" if dois else ""
-    return redirect(reverse("intra:aprovar_reembolsos") + fila)
+    """A mesma fila, com a busca e a página de antes. Só o que vem depois do "?" é aproveitado do endereço de origem."""
+    fila, origem = reverse("intra:aprovar_reembolsos"), urlsplit(request.META.get("HTTP_REFERER", ""))
+    filtros = QueryDict(origem.query if origem.path == fila else "", mutable=True)
+    if _is_gestor_simples(request.user) and _is_gestor(request.user):
+        filtros["como"] = "gestor" if como_gestor else "financeiro"
+    return redirect(fila + (f"?{filtros.urlencode()}" if filtros else ""))
 
 
 @login_required
@@ -73,7 +78,7 @@ def aprovar_reembolsos(request):
     """Pedidos que esperam a decisão desta pessoa."""
     eh_gestor, eh_financeiro, como_gestor = _papel_da_tela(request.user, request.GET.get("como"))
     if not eh_gestor and not eh_financeiro:
-        return HttpResponse("Acesso restrito a Gestores ou Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores ou Gestores Administrativos.")
     if eh_financeiro:
         decisoes.processar_pagamentos_programados(request)
 
@@ -130,7 +135,7 @@ def reembolso_decidir(request, pk):
     """Aprova ou rejeita uma solicitação (gestor ou gestor administrativo)."""
     eh_gestor, eh_financeiro, como_gestor = _papel_da_tela(request.user, request.POST.get("como"))
     if not eh_gestor and not eh_financeiro:
-        return HttpResponse("Acesso restrito a Gestores ou Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores ou Gestores Administrativos.")
     get_object_or_404(S, pk=pk)
 
     acao = request.POST.get("acao")
@@ -240,7 +245,7 @@ def reembolso_decidir_lote(request):
     """Aprova ou rejeita as solicitações marcadas."""
     eh_gestor, eh_financeiro, como_gestor = _papel_da_tela(request.user, request.POST.get("como"))
     if not eh_gestor and not eh_financeiro:
-        return HttpResponse("Acesso restrito a Gestores ou Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores ou Gestores Administrativos.")
     if request.method != "POST":
         return _voltar(request, como_gestor)
     acao = (request.POST.get("acao") or "aprovar").strip().lower()

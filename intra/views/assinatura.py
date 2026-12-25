@@ -1,5 +1,5 @@
 from django.contrib import messages
-from django.http import HttpResponse
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 
 from .. import assinaturas
@@ -10,7 +10,7 @@ def assinar_no_sistema(request, sol, voltar):
     """Tela de leitura e assinatura. Chamada por `reembolso_assinar`."""
     papel = assinaturas.papel_de(request.user, sol)
     if not papel:
-        return HttpResponse("Você não é parte deste documento.", status=403)
+        raise PermissionDenied("Você não é parte deste documento.")
     if not sol.pago or sol.concluido:
         messages.error(request, assinaturas.NAO_AGUARDA)
         return redirect(voltar)

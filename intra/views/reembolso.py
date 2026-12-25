@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -133,7 +134,7 @@ def _mostrar_edicao(request, sol, next_url, versao, erros=(), centro_custo="", i
 def reembolso_admin_editar(request, pk):
     """Permite ao gestor administrativo modificar qualquer campo da solicitação."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
     get_object_or_404(SolicitacaoReembolso, pk=pk)
     next_url = _safe_next_url(
         request.POST.get("next") or request.GET.get("next") or "",
@@ -350,7 +351,7 @@ def _salvar_edicao(request, pk, next_url):
 def reembolso_admin_excluir(request, pk):
     """Exclui permanentemente uma solicitação que nunca foi paga (apenas gestor administrativo)."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito a Gestores Administrativos.", status=403)
+        raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
     if request.method != "POST":
         return HttpResponse("Método não permitido.", status=405)
 

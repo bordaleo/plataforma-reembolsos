@@ -2,6 +2,7 @@
 import logging
 
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -30,7 +31,7 @@ def reembolso_pdf(request, pk):
     """PDF do pedido: o assinado, se houver, ou o gerado na hora."""
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
     if not pode_ler_documento(request.user, sol):
-        return HttpResponse("Não autorizado.", status=403)
+        raise PermissionDenied("Não autorizado.")
     if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return HttpResponse("Rascunhos não possuem PDF.", status=404)
 

@@ -18,7 +18,7 @@
 <p class="page-intro">Informe as despesas e anexe os comprovantes. Seu gestor recebe o pedido por e-mail.</p>
 {% endif %}
 
-<form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso">
+<form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso" data-sessao="{% url 'intra:sessao' %}">
     {% csrf_token %}
     <input type="hidden" name="acao" id="acao-reembolso" value="">
     {% if eh_edicao_admin and next_url %}
@@ -105,7 +105,7 @@
                         {% endfor %}
                         <option value="Outro">Outro</option>
                     </select>
-                    <input type="text" name="cod_despesa_outro_0" id="cod_despesa_outro_0" class="form-control" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;">
+                    <input type="text" name="cod_despesa_outro_0" id="cod_despesa_outro_0" class="form-control" aria-label="Outro código no orçamento" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;">
                 </div>
                 <div class="form-group-desc-valor-linha">
                     <div class="desc-valor-campos">

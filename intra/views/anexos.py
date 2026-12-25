@@ -4,6 +4,7 @@ import mimetypes
 import os
 
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -25,7 +26,7 @@ def url_do_anexo(item):
 def item_anexo(request, pk):
     item = get_object_or_404(ItemReembolso.objects.select_related("solicitacao"), pk=pk)
     if not pode_ler_documento(request.user, item.solicitacao):
-        return HttpResponse("Você não tem acesso a este comprovante.", status=403)
+        raise PermissionDenied("Você não tem acesso a este comprovante.")
     if not item.anexo:
         raise Http404
     try:

@@ -500,6 +500,14 @@ class RascunhoDoRejeitadoTest(Itens, BaseReembolso):
                     self.mandar(sol, "enviar", **campos)
                     self.assertEqual((self.situacao_de(sol), sol.aprovado_por_gestor), ("aguardando_gestor", None))
 
+    def test_segundo_rascunho_mudado_tambem_volta_a_ele(self):
+        sol = self.rejeitada()
+        for valor, guardada in (("10,00", True), ("50,00", False), ("10,00", False)):
+            self.mandar(sol, "rascunho", valor_0=valor)
+            self.assertEqual(sol.aprovacao_guardada, guardada)
+        self.mandar(sol, "enviar")
+        self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
+
     def test_mudar_e_desfazer_no_rascunho_tambem_volta_a_ele(self):
         sol = self.rejeitada()
         self.mandar(sol, "rascunho", valor_0="50,00")

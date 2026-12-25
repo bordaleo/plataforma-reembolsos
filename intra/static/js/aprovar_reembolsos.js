@@ -31,7 +31,7 @@
             return;
         }
         const form = document.getElementById('form-aprovar');
-        if (ids.length === 1) form.action = `/reembolso/${ids[0]}/decidir/`;
+        form.action = ids.length === 1 ? `/reembolso/${ids[0]}/decidir/` : TELA.urlLote;
         form.ids_csv.value = ids.join(',');
         form.versoes.value = versoes(ids);
         showLoading('Aprovando...');

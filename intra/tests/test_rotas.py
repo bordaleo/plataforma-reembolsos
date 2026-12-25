@@ -26,6 +26,7 @@ ROTAS = {
     "meus_dados": SO_LOGIN,
     "configuracao": DESLIGADA,
     "marca_logo": DESLIGADA,
+    "sessao": PUBLICA,
     "esqueceu_acesso": PUBLICA,
     "login": (200, 302, 302, 302, 302),
     "aprovar_reembolsos": (302, 403, 403, 200, 200),

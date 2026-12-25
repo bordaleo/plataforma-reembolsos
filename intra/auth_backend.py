@@ -14,7 +14,7 @@ class EmailAuthBackend(ModelBackend):
         email = kwargs.get("email") or username
         if not email or not password:
             return None
-        if tentativas.bloqueado(tentativas.SENHA, email):
+        if tentativas.bloqueado(tentativas.SENHA, email, por_nome=not kwargs.get("email")):
             raise PermissionDenied  # interrompe também os outros backends
         # Antes de conferir a senha, para a resposta não dizer se ela está certa.
         if tentativas.senha_bloqueada(password):

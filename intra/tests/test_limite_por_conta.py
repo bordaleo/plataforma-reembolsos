@@ -65,31 +65,51 @@ class LimitePorContaTest(BaseReembolso):
         self.assertFalse(self.entrou())
 
     def test_resposta_igual_para_conta_que_existe_e_que_nao_existe(self):
-        def respostas(email, grafia):
+        def respostas(tentar, ordem):
             telas = []
-            for n in range(12):
-                corpo = self.login(grafia if n % 3 == 2 else email, f"errada-{n}").content.decode()
-                corpo = re.sub(r"csrfmiddlewaretoken.*?>", "", corpo)
-                telas.append(corpo.replace(grafia, "").replace(email, ""))
+            for n, texto in enumerate(ordem):
+                corpo = re.sub(r"csrfmiddlewaretoken.*?>", "", tentar(texto, f"errada-{n}").content.decode())
+                for parte in set(ordem):
+                    corpo = corpo.replace(parte, "")
+                telas.append(corpo)
             return telas
 
-        existe = respostas(EMAIL, "sıs@example.test")
-        nao_existe = respostas("sip@example.test", "sıp@example.test")
-        self.assertEqual(existe, nao_existe)
-        self.assertNotEqual(existe[0], existe[-1])
+        User.objects.filter(pk=self.dono.pk).update(email="ana@straße.test")
+        pares = (
+            (self.login, (EMAIL, "sıs@example.test"), ("sip@example.test", "sıp@example.test")),
+            (self.login, ("ana@straße.test", "ana@strasse.test"), ("bia@straße.test", "bia@strasse.test")),
+            (self.painel, ("raizadm", "RAIZADM"), ("raizabc", "RAIZABC")),
+        )
+        for tentar, existe, inexistente in pares:
+            for vezes in ((10, 2), (5, 7)):
+                with self.subTest(existe, vezes=vezes):
+                    com, sem = (
+                        respostas(tentar, [par[0]] * vezes[0] + [par[1]] * vezes[1]) for par in (existe, inexistente)
+                    )
+                    self.assertEqual(com, sem)
+                    self.assertNotEqual(com[8], com[-1])
+                    TentativaAcesso.objects.all().delete()
 
     def test_mesmo_numero_de_consultas_com_e_sem_conta(self):
         for email in (EMAIL, "ninguem@example.test"):
-            with self.subTest(email), self.assertNumQueries(2):
-                tentativas.bloqueado(tentativas.SENHA, email)
+            for por_nome in (False, True):
+                with self.subTest(email, por_nome=por_nome), self.assertNumQueries(2):
+                    tentativas.bloqueado(tentativas.SENHA, email, por_nome)
 
     def test_texto_digitado_nao_vira_a_chave_de_outra_conta(self):
         for _ in range(10):
             self.painel(f"CONTA:{self.raiz.pk}")
         self.assertEqual(self.painel("raizadm", SENHA).status_code, 302)
 
-    def test_nome_de_usuario_igual_ao_email_de_outra_conta_conta_nas_duas(self):
+    def test_nome_de_usuario_igual_ao_email_de_outra_conta(self):
+        """No painel o texto alcança as duas contas. No login, só a do e-mail."""
         User.objects.filter(pk=self.raiz.pk).update(username=self.dono.email)
+        for n in range(12):
+            self.login(EMAIL)
+            self.login(self.dono.email)
+            self.assertEqual(self.login(self.dono.email, SENHA).status_code, 302)
+            self.client.logout()
+        TentativaAcesso.objects.all().delete()
         for _ in range(10):
             self.painel(self.dono.email)
         self.assertContains(self.login(EMAIL, SENHA), "Muitas tentativas")

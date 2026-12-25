@@ -16,7 +16,7 @@ from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .. import consultas, privacidade, protecao
+from .. import assinaturas, consultas, privacidade, protecao
 from ..models import ConsultaDados as C, PerfilSolicitante, SolicitacaoReembolso
 from .base import SENHA, S, BaseReembolso
 
@@ -97,6 +97,24 @@ class TrocarChaveTest(BaseReembolso):
             self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "PIX-SECRETA")
             self.assertEqual(PerfilSolicitante.objects.get(user=self.dono).cpf_pix, "000")
 
+    def test_definir_a_chave_depois_de_ja_ter_dados(self):
+        """O banco foi usado com a chave de reserva: sem ela na lista, erro claro; com ela, abre."""
+        sol = self.solicitacao()
+        with override_settings(DADOS_CHAVES_SECRETAS=[NOVA]), self.assertRaisesMessage(
+            protecao.ChaveErrada, "Confira DADOS_CHAVE"
+        ):
+            S.objects.get(pk=sol.pk)
+        with override_settings(DADOS_CHAVES_SECRETAS=[NOVA, ANTIGA]):
+            self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "PIX-SECRETA")
+
+    def test_trocar_a_chave_nao_invalida_a_assinatura(self):
+        sol = self.solicitacao()
+        antes = assinaturas.retrato(sol)
+        self.assertIn("PIX-SECRETA", antes[0])
+        self.trocar(NOVA, ANTIGA)
+        with override_settings(DADOS_CHAVES_SECRETAS=[NOVA]):
+            self.assertEqual(assinaturas.retrato(sol), antes)
+
     def test_sem_a_antiga_nada_muda(self):
         # O primeiro lote abre com a chave nova e o segundo não: a troca inteira volta atrás.
         sol = self.solicitacao()
@@ -161,15 +179,15 @@ class MigracaoTest(TransactionTestCase):
 
 class ChaveNoAmbienteTest(SimpleTestCase):
     def ler(self, **ambiente):
-        limpo = {c: v for c, v in os.environ.items() if not c.startswith(("DADOS_", "DJANGO_", "DEMO"))}
+        limpo = {c: v for c, v in os.environ.items() if not c.startswith(("DADOS_", "DJANGO_", "DEMO", "DATABASE_"))}
         return subprocess.run(
             [sys.executable, "-c", "from base import settings as s; print(len(s.DADOS_CHAVES_SECRETAS))"],
-            env={**limpo, "DJANGO_SECRET_KEY": "x" * 40, **ambiente},
+            env={**limpo, **ambiente},
             cwd=settings.BASE_DIR, capture_output=True, text=True,
         )
 
     def test_producao_exige_chave_longa(self):
-        real = {"DJANGO_DEBUG": "False"}
+        real = {"DJANGO_DEBUG": "False", "DJANGO_SECRET_KEY": "x" * 40}
         for chave in ("", " , ", "curta"):
             with self.subTest(chave):
                 resposta = self.ler(**real, DADOS_CHAVE=chave)
@@ -177,6 +195,25 @@ class ChaveNoAmbienteTest(SimpleTestCase):
                 self.assertIn("DADOS_CHAVE", resposta.stderr)
         self.assertEqual(self.ler(**real, DADOS_CHAVE=f"{'a' * 40}, {'b' * 40}").stdout.strip(), "2")
         self.assertEqual(self.ler(**real, DEMO="True").stdout.strip(), "1")
+
+    def test_chave_padrao_so_vale_num_banco_desta_maquina(self):
+        longe, perto = "postgres://u@banco.example/r", "postgres://u@127.0.0.1/r"
+        recusa = (
+            {},  # servidor sem nenhuma variável
+            {"DEMO": "True"},
+            {"DJANGO_DEBUG": "sim"},
+            {"DJANGO_DEBUG": "True", "DATABASE_URL": longe},
+            {"DJANGO_SECRET_KEY": "x" * 40, "DEMO": "True", "DATABASE_URL": longe},
+            {"DJANGO_DEBUG": "True", "DATABASE_URL": "postgres:///r?host=/nuvem/banco"},
+        )
+        for ambiente in recusa:
+            with self.subTest(ambiente):
+                resposta = self.ler(**ambiente)
+                self.assertNotEqual(resposta.returncode, 0)
+                self.assertIn("ImproperlyConfigured", resposta.stderr)
+        for ambiente in ({}, {"DATABASE_URL": perto}, {"DATABASE_URL": "sqlite:///x.sqlite3"}):
+            with self.subTest(ambiente):
+                self.assertEqual(self.ler(DJANGO_DEBUG="True", **ambiente).stdout.strip(), "1")
 
 
 class RegistroTest(BaseReembolso):

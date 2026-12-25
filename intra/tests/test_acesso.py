@@ -87,7 +87,7 @@ class EnderecosPermitidosTest(SimpleTestCase):
         }
         return subprocess.run(
             [sys.executable, "-c", "from base import settings as s; print(*s.ALLOWED_HOSTS)"],
-            env={**limpo, **ambiente},
+            env={**limpo, "DJANGO_DEBUG": "True", **ambiente},
             capture_output=True,
             text=True,
             check=True,

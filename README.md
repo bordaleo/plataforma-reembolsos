@@ -154,9 +154,10 @@ venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Configure o arquivo `.env` a partir do `.env.example` e execute:
+No seu computador, basta `DJANGO_DEBUG=True` no terminal. Sem ela, o sistema se comporta como publicado e exige as chaves. As outras variáveis estão no `.env.example`; o arquivo `.env` não é lido sozinho.
 
 ```bash
+set DJANGO_DEBUG=True
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py runserver

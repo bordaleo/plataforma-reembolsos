@@ -29,10 +29,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "django-insecure-local-development-key")
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get("DJANGO_DEBUG", "True").lower() == "true"
+# Sem a variável, vale como publicado: um servidor mal configurado não sobe com chaves conhecidas.
+DEBUG = os.environ.get("DJANGO_DEBUG", "").strip().lower() == "true"
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 if not DEBUG:
     if not os.environ.get("DJANGO_SECRET_KEY"):
-        raise ImproperlyConfigured("Defina DJANGO_SECRET_KEY para publicar.")
+        raise ImproperlyConfigured(
+            "Defina DJANGO_SECRET_KEY para publicar. No seu computador, defina DJANGO_DEBUG=True."
+        )
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
@@ -45,11 +49,16 @@ DADOS_CHAVES_SECRETAS = [c.strip() for c in os.environ.get("DADOS_CHAVE", "").sp
 if any(len(c) < 32 for c in DADOS_CHAVES_SECRETAS):
     raise ImproperlyConfigured("Cada chave de DADOS_CHAVE precisa ter pelo menos 32 caracteres.")
 if not DADOS_CHAVES_SECRETAS:
-    if not (DEBUG or DEMO):
+    # A chave padrão está no código. Só serve para dados de teste, num banco desta máquina.
+    banco_local = not DATABASE_URL or DATABASE_URL.startswith("sqlite") or (
+        urlsplit(DATABASE_URL).hostname in ("localhost", "127.0.0.1", "::1")
+    )
+    if not ((DEBUG or DEMO) and banco_local):
         raise ImproperlyConfigured(
             "Defina DADOS_CHAVE para publicar. Para gerar: "
             'python -c "import secrets; print(secrets.token_urlsafe(48))". '
-            "Guarde uma cópia fora do servidor: sem ela, CPF, PIX e contas não voltam."
+            "Guarde uma cópia fora do servidor: sem ela, CPF, PIX e contas não voltam. Se este "
+            "banco já foi usado sem ela, ponha também DJANGO_SECRET_KEY no fim da lista."
         )
     DADOS_CHAVES_SECRETAS = [SECRET_KEY]
 
@@ -145,7 +154,6 @@ DATABASES = {
         "NAME": BASE_DIR / "db.sqlite3",
     }
 }
-DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 if DATABASE_URL:
     DATABASES["default"] = dj_database_url.parse(DATABASE_URL)
 

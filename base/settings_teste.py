@@ -6,7 +6,10 @@ tenha DATABASE_URL ou chaves de produção.
 import os
 import tempfile
 
-from .settings import *  # noqa: F401,F403
+# Antes de ler o settings: os testes não dependem do que está no ambiente.
+os.environ.update(DJANGO_DEBUG="True", DADOS_CHAVE="", DATABASE_URL="")
+
+from .settings import *  # noqa: E402,F401,F403
 
 DATABASES = {
     "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}

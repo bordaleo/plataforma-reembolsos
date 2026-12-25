@@ -10,7 +10,7 @@ from django.test import Client, RequestFactory, TransactionTestCase, override_se
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import assinaturas, decisoes, privacidade, situacao
+from intra import assinaturas, decisoes, pedido_assinatura, privacidade, situacao
 from intra.models import Configuracao, DocumentoAssinatura, RegraUsuario
 from intra.pedido_assinatura import _guardar_status_docusign
 
@@ -661,6 +661,59 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         self.assertEqual(self.durante_a_edicao(sol, uma, lambda: cliente.post(self.url(sol), outra)), [])
         self.assertEqual(f"{sol.valor_total} {sol.itens.get().valor}", "4.06 4.06")
         self.assertEqual(sol.historico.count(), 1)
+
+    @override_settings(ASSINATURA_PROVEDOR="docusign")
+    def test_dois_envios_juntos_ao_docusign_guardam_um_envelope(self):
+        sol = self.aprovada(pago=True, status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS)
+        numeros = iter(("env-1", "env-2"))
+
+        def enviar():
+            pedido_assinatura._enviar_docusign_para_solicitacao(S.objects.get(pk=sol.pk))
+
+        with patch("intra.assinaturas.cancelar_envelope", return_value=True) as cancelar, patch(
+            "intra.pedido_assinatura.enviar_documento_para_assinatura",
+            side_effect=lambda **_: {"envelopeId": next(numeros), "status": "sent"},
+        ):
+            # O retrato é lido de novo com o pedido travado: ali chega o segundo envio.
+            retrato, vezes = assinaturas.retrato, []
+
+            def ao_conferir(atual):
+                vezes.append(atual.pk)
+                if len(vezes) == 2:
+                    linha.start()
+                    linha.join(2)
+                    self.assertTrue(linha.is_alive(), "O segundo envio não esperou.")
+                return retrato(atual)
+
+            def outra():
+                try:
+                    enviar()
+                finally:
+                    connections.close_all()
+
+            linha = threading.Thread(target=outra)
+            with patch.object(assinaturas, "retrato", ao_conferir):
+                enviar()
+                linha.join(20)
+        sol.refresh_from_db()
+        cancelar.assert_called_once()
+        self.assertEqual({sol.envelope_id_docusign, cancelar.call_args.args[0]}, {"env-1", "env-2"})
+
+    def test_exclusao_em_lote_no_painel_espera_o_pagamento(self):
+        sol, outro = self.aprovada(), self.solicitacao()
+        raiz = self.cliente(User.objects.create_superuser("raiz", "raiz@example.test", "x"))
+        apagar = {"action": "delete_selected", "_selected_action": [sol.pk, outro.pk], "post": "yes"}
+        status = []
+        erros = self.durante(
+            lambda: self.cliente(self.financeiro).post(
+                reverse("intra:reembolso_marcar_pago", args=[sol.pk]), {"versoes": BaseReembolso.versoes(self, sol)}
+            ),
+            lambda: status.append(raiz.post(reverse("admin:intra_solicitacaoreembolso_changelist"), apagar).status_code),
+            sol, (decisoes.assinaturas, "descartar"),
+        )
+        self.assertEqual((erros, status), ([], [302]))
+        self.assertEqual(list(S.objects.all()), [sol])
+        self.assertTrue(sol.pago)
 
     def test_pagamento_espera_a_edicao_e_nao_paga_valor_que_a_tela_nao_mostrava(self):
         sol = self.aprovada()

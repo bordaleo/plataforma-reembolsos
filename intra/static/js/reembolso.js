@@ -10,6 +10,23 @@
     var emailUsuarioLogado = TELA.email;
     var count = 1;
 
+    // Contas em centavos inteiros, como no servidor, que refaz todas elas no envio.
+    var CENTAVOS_POR_KM = 110;
+    function centesimos(texto) {
+        texto = String(texto).trim();
+        if (texto.indexOf(',') !== -1) texto = texto.replace(/\./g, '').replace(',', '.');
+        return Math.round(parseFloat(texto) * 100);
+    }
+    function centavosDoKm(kmCentesimos) {
+        return Math.round(kmCentesimos * CENTAVOS_POR_KM / 100);
+    }
+    function formatarCentavos(centavos) {
+        return (centavos / 100).toLocaleString('pt-BR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+    }
+
     function tipoExigeKm(codigo) {
         if (Object.prototype.hasOwnProperty.call(tiposDespesaFlags, codigo)) {
             return !!tiposDespesaFlags[codigo].exige_km;
@@ -219,20 +236,16 @@
     });
 
     btnModalConfirmar.addEventListener('click', function() {
-        var km = parseFloat(inputKm.value.replace(',', '.'), 10);
+        var km = centesimos(inputKm.value);
         if (isNaN(km) || km < 0) {
             inputKm.focus();
             return;
         }
-        var valor = Math.round(km * 1.10 * 100) / 100;
         if (kmInputRef) {
-            kmInputRef.value = km;
+            kmInputRef.value = (km / 100).toFixed(2);
         }
         if (valorInputRef) {
-            valorInputRef.value = valor.toLocaleString('pt-BR', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2
-            });
+            valorInputRef.value = formatarCentavos(centavosDoKm(km));
             valorInputRef.readOnly = true;
         }
         tipoDespesaRef = null;
@@ -522,16 +535,8 @@
                 return;
             }
 
-            // Converte para número e divide por 100 para ter centavos
-            var valorNumerico = parseInt(valor, 10) / 100;
-
-            // Formata com ponto para milhares e vírgula para decimais
-            var valorFormatado = valorNumerico.toLocaleString('pt-BR', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2
-            });
-
-            e.target.value = valorFormatado;
+            // Os dígitos são os centavos; formata com ponto para milhares e vírgula para decimais
+            e.target.value = formatarCentavos(parseInt(valor, 10));
             atualizarTotal();
         });
 
@@ -553,23 +558,10 @@
     function atualizarTotal() {
         var total = 0;
         container.querySelectorAll('input[name^="valor_"]').forEach(function(input) {
-            var valorTexto = (input.value || '').trim();
-            var valorLimpo = '';
-            if (valorTexto.indexOf(',') !== -1) {
-                // Formato pt-BR: 1.234,56
-                valorLimpo = valorTexto.replace(/\./g, '').replace(',', '.');
-            } else {
-                // Formato com ponto decimal: 1234.56
-                valorLimpo = valorTexto;
-            }
-            var v = parseFloat(valorLimpo) || 0;
-            total += v;
+            total += centesimos(input.value) || 0;
         });
         var el = document.getElementById('valor-total');
-        if (el) el.textContent = 'R$ ' + total.toLocaleString('pt-BR', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-        });
+        if (el) el.textContent = 'R$ ' + formatarCentavos(total);
     }
 
     var form = document.getElementById('form-reembolso');
@@ -1446,29 +1438,23 @@
             setTimeout(function() {
                 var valorEl = linha.querySelector('input[name="valor_' + index + '"]');
                 var kmEl = linha.querySelector('input[name="km_' + index + '"]');
-                var valorNum = parseFloat(item.valor);
-                if (valorEl && !isNaN(valorNum) && valorNum > 0) {
-                    valorEl.value = valorNum.toLocaleString('pt-BR', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
-                    });
+                var valorCentavos = centesimos(item.valor);
+                if (tipoExigeKm(item.tipo_despesa)) {
+                    // Pedidos antigos não guardavam o km: ele sai do valor.
+                    var km = item.km !== null
+                        ? centesimos(item.km)
+                        : Math.round(valorCentavos * 100 / CENTAVOS_POR_KM);
+                    if (kmEl && km > 0) kmEl.value = (km / 100).toFixed(2);
+                    if (valorEl) valorEl.readOnly = true;
+                    if (!TELA.mantemValor) valorCentavos = centavosDoKm(km);
+                }
+                if (valorEl && valorCentavos > 0) {
+                    valorEl.value = formatarCentavos(valorCentavos);
                     setTimeout(function() {
                         if (typeof atualizarTotal === 'function') {
                             atualizarTotal();
                         }
                     }, 50);
-                }
-                var kmNum = (item.km !== null && item.km !== undefined && item.km !== '')
-                    ? parseFloat(item.km)
-                    : NaN;
-                if (isNaN(kmNum) && tipoExigeKm(item.tipo_despesa) && !isNaN(valorNum) && valorNum > 0) {
-                    kmNum = Math.round((valorNum / 1.10) * 100) / 100;
-                }
-                if (kmEl && !isNaN(kmNum)) {
-                    kmEl.value = kmNum;
-                }
-                if (tipoExigeKm(item.tipo_despesa) && valorEl) {
-                    valorEl.readOnly = true;
                 }
             }, 100);
 

@@ -21,9 +21,13 @@ from ..formulario import (
     _build_contexto_formulario_reembolso,
     _capturar_dados_pagamento_post,
     _erros_do_pedido,
+    _erros_dos_valores,
+    _manter_valor_sem_mudanca,
     _parse_itens_reembolso_post,
     _pode_editar_solicitacao_reembolso,
     _salvar_itens_reembolso,
+    MAIOR_VALOR,
+    ZERO,
 )
 from ..models import HistoricoReembolso, SolicitacaoReembolso
 from ..situacao import _aplicar_status_admin, _get_status_descritivo, STATUS_ADMIN_LABELS
@@ -35,7 +39,7 @@ def _ler_formulario(request, rascunho=False):
     return (
         request.POST.get("centro_custo", "").strip(),
         itens,
-        round(valor_total, 2),
+        valor_total,
         _capturar_dados_pagamento_post(request),
     )
 
@@ -78,7 +82,7 @@ def _alteracoes_do_financeiro(sol, request, centro_custo, itens, valor_total, da
     alteracoes = []
     if sol.centro_custo != centro_custo:
         alteracoes.append(f"Centro de custo: '{sol.centro_custo}' → '{centro_custo}'")
-    if float(sol.valor_total) != valor_total:
+    if sol.valor_total != valor_total:
         alteracoes.append(f"Valor total: R$ {sol.valor_total:.2f} → R$ {valor_total:.2f}")
     if (sol.nome_gestor or "") != dados_pagamento["nome_gestor"]:
         alteracoes.append(de_para("Gestor", sol.nome_gestor, dados_pagamento["nome_gestor"]))
@@ -111,7 +115,8 @@ def reembolso_admin_editar(request, pk):
     if request.method != "POST":
         return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(request, **contexto))
 
-    centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request)
+    centro_custo, itens, _, dados_pagamento = _ler_formulario(request)
+    valor_total = _manter_valor_sem_mudanca(itens, sol)
     nome_gestor = dados_pagamento["nome_gestor"]
     anexos = _anexos_atuais(sol)
     erros = _erros_do_pedido(
@@ -191,7 +196,7 @@ def _alteracoes_do_reenvio(sol, centro_custo, itens, valor_total, dados_pagament
     alteracoes = []
     if sol.centro_custo != centro_custo:
         alteracoes.append(f"Centro de custo alterado de '{sol.centro_custo}' para '{centro_custo}'")
-    if float(sol.valor_total) != valor_total:
+    if sol.valor_total != valor_total:
         alteracoes.append(f"Valor total alterado de R$ {sol.valor_total:.2f} para R$ {valor_total:.2f}")
     if (sol.nome_gestor or "") != nome_gestor:
         alteracoes.append(f"Nome do gestor alterado de '{sol.nome_gestor or '—'}' para '{nome_gestor or '—'}'")
@@ -207,7 +212,7 @@ def _alteracoes_do_reenvio(sol, centro_custo, itens, valor_total, dados_pagament
 
 def _itens_iguais(sol, itens):
     def resumo(tipo, codigo, data, descricao, valor):
-        return tipo, codigo, data, descricao or "", round(float(valor or 0), 2)
+        return tipo, codigo, data, descricao or "", valor
 
     antes = [resumo(i.tipo_despesa, i.cod_despesa, i.data_despesa, i.descricao, i.valor) for i in sol.itens.all()]
     depois = [
@@ -264,11 +269,16 @@ def _avisar_quem_decide(request, sol, volta_ao_financeiro):
 
 def _salvar_rascunho(request, sol):
     centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, rascunho=True)
+    erros = _erros_dos_valores(itens)
+    if valor_total > MAIOR_VALOR:
+        valor_total = ZERO  # não cabe no banco; a conta é refeita no envio
     anexos = _anexos_atuais(sol) if sol else {}
     sol = sol or SolicitacaoReembolso(user=request.user)
     sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
     with transaction.atomic():
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
+    for erro in erros:
+        messages.warning(request, f"{erro} No rascunho ficou zero.")
     messages.success(
         request,
         f"Rascunho #{sol.pk} salvo! Você pode continuar depois em Meus Reembolsos, clicando em Continuar.",

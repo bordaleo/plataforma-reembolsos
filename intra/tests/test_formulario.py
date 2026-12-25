@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 
@@ -91,7 +93,7 @@ class FormularioTest(BaseReembolso):
     def test_guarda_os_quilometros(self):
         TipoDespesa.objects.update_or_create(codigo="DESLOCAMENTO", defaults={"nome": "Carro", "exige_km": True})
         self.enviar(tipo_despesa_0="DESLOCAMENTO", km_0="12,5")
-        self.assertEqual(float(S.objects.get().itens.get().km), 12.5)
+        self.assertEqual(S.objects.get().itens.get().km, Decimal("12.50"))
 
     def test_tipo_com_comprovante_opcional(self):
         TipoDespesa.objects.create(codigo="GORJETA", nome="Gorjeta", anexo_opcional=True)

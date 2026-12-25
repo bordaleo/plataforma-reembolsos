@@ -12,11 +12,11 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
 from . import empresa
+from .catalogo import FATOR_REEMBOLSO_KM
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
 from .models import CentroCusto, TipoDespesa
 from .pessoas import gestor_indicado, nome_de
 
-FATOR_REEMBOLSO_KM = Decimal("1.10")
 LARGURA, ALTURA = A4
 MARGEM = 20 * mm
 SEM_DOCUMENTO = "XXX.XXX.XXX-XX"

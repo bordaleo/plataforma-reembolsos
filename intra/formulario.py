@@ -1,5 +1,7 @@
 """Leitura e gravação do formulário de reembolso."""
 import re
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -17,6 +19,11 @@ from .catalogo import (
 from .models import CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso
 from .situacao import _get_status_descritivo, STATUS_ADMIN_CHOICES
 
+ZERO = Decimal("0.00")
+# O que cabe nas colunas do banco.
+MAIOR_VALOR = Decimal("9999999999.99")
+MAIOR_KM = Decimal("99999999.99")
+
 
 def _coletar_indices_itens_post(request):
     indices = set()
@@ -24,101 +31,109 @@ def _coletar_indices_itens_post(request):
         for prefix in ("valor_", "tipo_despesa_", "descricao_", "data_despesa_", "cod_despesa_", "anexo_", "km_"):
             if key.startswith(prefix):
                 suffix = key[len(prefix):]
-                if suffix.isdigit():
+                if suffix.isdecimal():
                     indices.add(suffix)
     return sorted(indices, key=lambda x: int(x))
 
 
-def _parse_valor_reembolso(valor_texto):
-    valor_texto = str(valor_texto or "").strip()
-    if not valor_texto:
-        return 0
-    if "," in valor_texto:
-        valor_limpo = valor_texto.replace(".", "").replace(",", ".")
-    else:
-        valor_limpo = valor_texto
-    return float(valor_limpo)
-
-
-def _extrair_km_item(request, idx, tipo, valor):
-    tipo_norm = (tipo or "").strip().upper()
-    if not _tipo_exige_km(tipo_norm):
-        return None
-    km_texto = request.POST.get(f"km_{idx}", "").strip()
-    if km_texto:
-        try:
-            return _parse_valor_reembolso(km_texto)
-        except (ValueError, TypeError):
-            pass
-    if valor:
-        return round(float(valor) / FATOR_REEMBOLSO_KM, 2)
-    return None
-
-
-def _parse_item_reembolso_post(request, idx, rascunho=False):
-    tipo = request.POST.get(f"tipo_despesa_{idx}", "").strip()
-    cod_despesa = request.POST.get(f"cod_despesa_{idx}", "").strip()
-    if cod_despesa == "Outro":
-        cod_despesa_outro = request.POST.get(f"cod_despesa_outro_{idx}", "").strip()
-        if cod_despesa_outro:
-            cod_despesa = cod_despesa_outro[:50]
-    desc = request.POST.get(f"descricao_{idx}", "").strip()
-    data_despesa_str = request.POST.get(f"data_despesa_{idx}", "").strip()
-    valor_texto = request.POST.get(f"valor_{idx}", "").strip()
-    data_despesa = None
-    if data_despesa_str:
-        from datetime import datetime
-        try:
-            data_despesa = datetime.strptime(data_despesa_str, "%Y-%m-%d").date()
-        except (ValueError, TypeError):
-            pass
-
-    if rascunho:
-        tem_dados = any([tipo, cod_despesa, desc, data_despesa_str, valor_texto]) or f"anexo_{idx}" in request.FILES
-        if not tem_dados:
-            return None
-        try:
-            valor = _parse_valor_reembolso(valor_texto)
-        except (ValueError, TypeError):
-            valor = 0
-        return {
-            "idx": idx,
-            "tipo_despesa": tipo,
-            "cod_despesa": cod_despesa,
-            "data_despesa": data_despesa,
-            "descricao": desc,
-            "valor": valor,
-            "km": _extrair_km_item(request, idx, tipo, valor),
-        }
-
-    if not valor_texto:
-        return None
+def _ler_decimal(texto, nome, maior):
+    """Número com duas casas. "1.234" é recusado: pode ser milhar ou decimal, e a máscara da tela sempre manda vírgula."""
+    if not re.fullmatch(r"([0-9]+|[0-9]{1,3}(\.[0-9]{3})+),[0-9]+|[0-9]+(\.[0-9]{1,2})?", texto):
+        raise ValueError(f"{nome} inválido. Use o formato 1.234,56.")
+    if "," in texto:
+        texto = texto.replace(".", "").replace(",", ".")
     try:
-        valor = _parse_valor_reembolso(valor_texto)
-    except (ValueError, TypeError):
+        numero = _duas_casas(Decimal(texto))
+    except InvalidOperation:  # dígitos demais
+        numero = None
+    if numero is None or numero > maior:
+        raise ValueError(f"{nome} grande demais.")
+    return numero
+
+
+def _duas_casas(numero):
+    return numero.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _ler_valor_e_km(request, idx, tipo, rascunho):
+    """Valor e km do item. No tipo que usa km, o valor é calculado aqui e o que veio da tela é ignorado."""
+    usa_km = _tipo_exige_km(tipo)
+    texto = request.POST.get(f"km_{idx}" if usa_km else f"valor_{idx}", "").strip()
+    if not texto:
+        if rascunho:
+            return ZERO, None
+        raise ValueError("informe os quilômetros." if usa_km else "informe o valor.")
+    if not usa_km:
+        return _ler_decimal(texto, "valor", MAIOR_VALOR), None
+    km = _ler_decimal(texto, "km", MAIOR_KM)
+    return _duas_casas(km * FATOR_REEMBOLSO_KM), km
+
+
+def _parse_item_reembolso_post(request, idx, numero, rascunho=False):
+    """O item como foi enviado, com o `erro` de tipo, valor ou km. None se a linha está vazia."""
+    campos = ("tipo_despesa", "cod_despesa", "descricao", "data_despesa", "valor", "km")
+    textos = {campo: request.POST.get(f"{campo}_{idx}", "").strip() for campo in campos}
+    if not any(textos.values()) and f"anexo_{idx}" not in request.FILES:
         return None
-    if not tipo:
-        return None
+
+    tipo, cod_despesa = textos["tipo_despesa"], textos["cod_despesa"]
+    if cod_despesa == "Outro":
+        cod_despesa = request.POST.get(f"cod_despesa_outro_{idx}", "").strip()[:50] or cod_despesa
+    try:
+        data_despesa = datetime.strptime(textos["data_despesa"], "%Y-%m-%d").date()
+    except ValueError:
+        data_despesa = None
+
+    valor, km, erro = ZERO, None, ""
+    try:
+        if not tipo and not rascunho:
+            raise ValueError("escolha o tipo de despesa.")
+        valor, km = _ler_valor_e_km(request, idx, tipo, rascunho)
+    except ValueError as e:
+        erro = f"Item {numero}: {e}"
     return {
         "idx": idx,
         "tipo_despesa": tipo,
         "cod_despesa": cod_despesa,
         "data_despesa": data_despesa,
-        "descricao": desc,
+        "descricao": textos["descricao"],
         "valor": valor,
-        "km": _extrair_km_item(request, idx, tipo, valor),
+        "km": km,
+        "erro": erro,
     }
 
 
 def _parse_itens_reembolso_post(request, rascunho=False):
-    itens_dados = []
-    valor_total = 0
-    for idx in _coletar_indices_itens_post(request):
-        item = _parse_item_reembolso_post(request, idx, rascunho=rascunho)
-        if item:
-            valor_total += item["valor"]
-            itens_dados.append(item)
-    return itens_dados, valor_total
+    linhas = [
+        _parse_item_reembolso_post(request, idx, numero, rascunho=rascunho)
+        for numero, idx in enumerate(_coletar_indices_itens_post(request), 1)
+    ]
+    itens_dados = [item for item in linhas if item]
+    return itens_dados, sum((item["valor"] for item in itens_dados), ZERO)
+
+
+def _manter_valor_sem_mudanca(itens, sol):
+    """Na edição pelo financeiro, km igual mantém o valor já aprovado, mesmo calculado por outra regra."""
+    guardados = dict(enumerate(sol.itens.all()))
+    for item in itens:
+        antes = guardados.get(int(item["idx"]))
+        if item["km"] is None or not antes or antes.tipo_despesa != item["tipo_despesa"]:
+            continue
+        if item["km"] == _km_guardado(antes):
+            item["valor"] = antes.valor
+    return sum((item["valor"] for item in itens), ZERO)
+
+
+def _km_guardado(item):
+    """Pedidos antigos não guardavam o km: ele sai do valor, como na tela."""
+    return item.km if item.km is not None else _duas_casas(item.valor / FATOR_REEMBOLSO_KM)
+
+
+def _erros_dos_valores(itens):
+    erros = [item["erro"] for item in itens if item["erro"]]
+    if sum(item["valor"] for item in itens) > MAIOR_VALOR:
+        erros.append("O valor total do pedido é grande demais.")
+    return erros
 
 
 def _capturar_dados_pagamento_post(request):
@@ -210,6 +225,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         erros.append("Informe o centro de custo.")
     if not itens:
         erros.append("Informe ao menos um item de despesa.")
+    erros += _erros_dos_valores(itens)
 
     gestor = dados_pagamento["nome_gestor"]
     if gestor:
@@ -242,7 +258,7 @@ def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
             cod_despesa=item["cod_despesa"],
             data_despesa=item["data_despesa"],
             descricao=item["descricao"],
-            valor=item["valor"] or 0,
+            valor=item["valor"],
             km=item["km"],
             anexo=anexo,
         )
@@ -367,6 +383,7 @@ def _build_contexto_formulario_reembolso(
             "codigosPorPrograma": codigos_por_programa,
             "email": request.user.email,
             "podeDeixarIncompleto": eh_rascunho or eh_edicao_admin,
+            "mantemValor": eh_edicao_admin,
             "perfil": _dados_do_perfil(perfil),
             "dadosPost": _textos(dados_post.get, ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO])
             if dados_post

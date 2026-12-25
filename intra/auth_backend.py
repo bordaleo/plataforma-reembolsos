@@ -27,13 +27,20 @@ class EmailAuthBackend(ModelBackend):
         # Antes de conferir a senha, para a resposta não dizer se ela está certa.
         if tentativas.senha_bloqueada(password):
             raise PermissionDenied
+        contada = []
         if request is not None:
+            # Antes de conferir: muitas ao mesmo tempo não passam do limite.
+            request.tentativa_contada = True
+            contada = tentativas.registrar(tentativas.SENHA, email, por_nome=not kwargs.get("email"))
+            if not contada:
+                raise PermissionDenied
             # Só conta se nenhum backend aceitar: veja `_login_errado`.
             request.marca_do_par = tentativas.marca_do_par(password, email)
         # O painel já deixou duas contas com o mesmo e-mail: entra a que tiver esta senha.
         contas = list(User.objects.filter(email__iexact=email).order_by("-is_active", "pk"))
         for user in contas:
             if tentativas.senha_confere(user, password) and self.user_can_authenticate(user):
+                tentativas.desfazer(contada)
                 return user
         # As senhas conferidas são sempre as mesmas em número: com conta, sem conta e com o e-mail repetido.
         # Senão, a demora diria quem tem conta.

@@ -314,6 +314,26 @@ class MigracaoTest(TransactionTestCase):
         self.assertEqual([gravado(S, "pix_chave", pk) for pk in pks], ["a", "b"])
         self.assertEqual(gravado(S, "pix_cpf", pks[0]), "52998224725")
 
+    def test_pedido_antigo_fica_so_com_a_forma_de_pagamento_escolhida(self):
+        antigo = self.migrar(("intra", "0042_aviso_do_novo_gestor"))
+        user = antigo.get_model("auth", "User").objects.create(username="antiga")
+        campos = ("pix_chave", "pix_banco", "pix_cpf", "transf_banco", "transf_agencia", "transf_conta_tipo",
+                  "transf_conta_numero", "transf_cpf")
+        cheio = dict(zip(campos, ("chave", "BancoP", "1", "BancoT", "2", "CORRENTE", "3", "4")))
+        Pedido = antigo.get_model("intra", "SolicitacaoReembolso")
+        criar = lambda **c: Pedido.objects.create(user=user, cod_despesa="1", **{**cheio, **c}).pk
+        pix, banco, carteira, sem_forma = (
+            criar(forma_pagamento="PIX"), criar(forma_pagamento="TRANSFERENCIA"),
+            criar(forma_pagamento="TRANSFERENCIA", transf_banco="Carteira Digital"), criar(forma_pagamento=None),
+        )
+        self.migrar(("intra", "0043_uma_forma_de_pagamento"))
+        ficou = {pk: {c for c in campos if getattr(S.objects.get(pk=pk), c)} for pk in (pix, banco, carteira, sem_forma)}
+        self.assertEqual(ficou, {
+            pix: set(campos[:3]), banco: set(campos[3:]),
+            carteira: {"transf_banco", "transf_conta_numero", "transf_cpf"}, sem_forma: set(campos),
+        })
+        self.assertEqual(S.objects.get(pk=pix).pix_chave, "chave")
+
     def test_volta_com_a_chave_errada_nao_muda_nada(self):
         pks = self.pedidos_antigos("a", "b")
         self.migrar(("intra", "0036_cifrar_dados_antigos"))
@@ -348,6 +368,17 @@ class ChaveNoAmbienteTest(SimpleTestCase):
         for teto in ("0", "-1", "dez", "100000"):
             with self.subTest(teto):
                 self.assertIn("CADASTROS_POR_HORA precisa ser", self.ler(**local, CADASTROS_POR_HORA=teto).stderr)
+
+    def test_conexao_segura_obrigatoria_quando_publicado(self):
+        real = {"DJANGO_DEBUG": "False", "DJANGO_SECRET_KEY": "x" * 40, "DADOS_CHAVE": "a" * 40, "ATRAS_DE_PROXY": "",
+                "RENDER_EXTERNAL_HOSTNAME": "", "HSTS_SEGUNDOS": "", "mostrar": "s.SECURE_HSTS_SECONDS"}
+        for valor, vale in (("", "2592000"), ("60", "60"), ("0", "0")):
+            self.assertEqual(self.ler(**{**real, "HSTS_SEGUNDOS": valor}).stdout.strip(), vale)
+        self.assertIn("HSTS_SEGUNDOS precisa ser", self.ler(**{**real, "HSTS_SEGUNDOS": "-1"}).stderr)
+        real["mostrar"] = "getattr(s, 'SECURE_PROXY_SSL_HEADER', None)"
+        self.assertEqual(self.ler(**real).stdout.strip(), "None")  # sem servidor à frente, quem acessa escreveria
+        for ambiente in ({"ATRAS_DE_PROXY": "True"}, {"RENDER_EXTERNAL_HOSTNAME": "sistema.example"}):
+            self.assertIn("HTTP_X_FORWARDED_PROTO", self.ler(**{**real, **ambiente}).stdout)
 
     def test_producao_exige_chave_longa(self):
         real = {"DJANGO_DEBUG": "False", "DJANGO_SECRET_KEY": "x" * 40}

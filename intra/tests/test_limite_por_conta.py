@@ -48,6 +48,54 @@ class LimitePorContaTest(BaseReembolso):
         self.assertEqual(self.painel("raizadm", SENHA).status_code, 302)
         self.assertFalse(TentativaAcesso.objects.filter(tipo=tentativas.SENHA).exists())
 
+    def test_a_tentativa_conta_antes_de_a_senha_ser_conferida(self):
+        """Dez que chegam juntas: enquanto a senha de uma é conferida, as outras já a veem contada."""
+        vistas, original = [], User.check_password
+
+        def conferir(conta, senha):
+            vistas.append(TentativaAcesso.objects.filter(
+                tipo=tentativas.SENHA, chave=tentativas._chave_da_conta(self.raiz)).count())
+            return original(conta, senha)
+
+        self.client.force_login(self.raiz)
+        with mock.patch.object(User, "check_password", conferir):
+            self.login_novo(EMAIL)
+            self.painel_novo("raizadm")
+            tentativas.erro_na_senha(self.raiz, "errada")
+        self.assertEqual(sorted(set(vistas)), [1, 2, 3])
+        self.assertEqual(TentativaAcesso.objects.filter(chave=tentativas._chave_da_conta(self.raiz)).count(), 3)
+
+    def login_novo(self, email, senha="errada"):
+        return self.client_class().post("/login/", {"email": email, "password": senha})
+
+    def painel_novo(self, nome, senha="errada"):
+        return self.client_class().post("/admin/login/", {"username": nome, "password": senha})
+
+    def test_a_que_passa_do_limite_e_recusada_sem_conferir_a_senha(self):
+        """Todas viram nove antes de gravar a sua: o que vale é a conta depois de gravar."""
+        for tipo in (tentativas.SENHA, tentativas.LINK):
+            TentativaAcesso.objects.bulk_create(
+                TentativaAcesso(tipo=tipo, chave=tentativas._chave(EMAIL)) for _ in range(tentativas.LIMITES[tipo])
+            )
+        cheio = tentativas._algum_cheio
+        with mock.patch.object(tentativas, "_algum_cheio", lambda t, c, sobra=0: bool(sobra) and cheio(t, c, sobra)):
+            with mock.patch.object(User, "check_password") as conferir:
+                self.login(EMAIL, SENHA)
+                self.painel(EMAIL, SENHA)
+            conferir.assert_not_called()
+            self.client.post("/esqueceu-acesso/", {"email": EMAIL})
+        self.assertFalse(self.entrou())
+        self.assertEqual(mail.outbox, [])
+        self.assertEqual(
+            TentativaAcesso.objects.exclude(tipo=tentativas.REPETIDA).count(),
+            tentativas.LIMITES[tentativas.SENHA] + tentativas.LIMITES[tentativas.LINK],
+        )
+
+    def test_senha_certa_na_porta_errada_nao_conta(self):
+        for _ in range(12):
+            self.painel(self.dono.email, SENHA)  # não é do painel
+        self.assertEqual(self.login(self.dono.email, SENHA).status_code, 302)
+
     def test_todas_as_grafias_somam_dez(self):
         conferidas = []
         original = User.check_password

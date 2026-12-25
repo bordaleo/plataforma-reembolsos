@@ -77,9 +77,9 @@ def _recentes(tipo):
     )
 
 
-def _algum_cheio(tipo, chaves):
+def _algum_cheio(tipo, chaves, sobra=0):
     contagem = _recentes(tipo).filter(chave__in=chaves).order_by().values("chave").annotate(vezes=Count("pk"))
-    return contagem.filter(vezes__gte=LIMITES[tipo]).exists()
+    return contagem.filter(vezes__gte=LIMITES[tipo] + sobra).exists()
 
 
 def bloqueado(tipo, quem, por_nome=False):
@@ -95,13 +95,18 @@ def _apagar_velhas():
 
 
 def registrar(tipo, quem, por_nome=False):
-    """Devolve o que foi gravado, para quem chama poder desfazer."""
+    """Conta a tentativa antes de ela acontecer. Devolve o que gravou, para poder desfazer, ou nada, se passou do limite."""
     # Quem já está bloqueado não soma, para o bloqueio terminar mesmo sob ataque.
     chaves = _alvos(quem, por_nome)
     if not chaves or _algum_cheio(tipo, chaves):
         return []
     _apagar_velhas()
-    return TentativaAcesso.objects.bulk_create(TentativaAcesso(tipo=tipo, chave=chave) for chave in chaves)
+    gravadas = TentativaAcesso.objects.bulk_create(TentativaAcesso(tipo=tipo, chave=chave) for chave in chaves)
+    # Conta de novo com a própria já gravada: de várias que chegaram juntas, só passam as que cabem no limite.
+    if _algum_cheio(tipo, chaves, sobra=1):
+        desfazer(gravadas)
+        return []
+    return gravadas
 
 
 def _marca(sal, texto):
@@ -182,8 +187,9 @@ def erro_na_senha(user, senha):
     """
     if bloqueado(SENHA, user):
         return AVISO
+    if not registrar(SENHA, user):
+        return AVISO
     if not senha_confere(user, senha):
-        registrar(SENHA, user)
         return "Senha incorreta."
     limpar(user)
     return ""
@@ -192,7 +198,8 @@ def erro_na_senha(user, senha):
 @receiver(user_login_failed)
 def _login_errado(sender, credentials, request=None, **kwargs):
     email = credentials.get("email")
-    registrar(SENHA, email or credentials.get("username"), por_nome=not email)
+    if not getattr(request, "tentativa_contada", False):  # veja `auth_backend.py`
+        registrar(SENHA, email or credentials.get("username"), por_nome=not email)
     # O Django esconde a senha neste aviso; a marca vem de `auth_backend.py`.
     par = getattr(request, "marca_do_par", None)
     if par:

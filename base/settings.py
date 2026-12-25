@@ -41,6 +41,16 @@ if not DEBUG:
         )
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    # O navegador que já entrou por HTTPS só volta por HTTPS, por este tempo. 0 desliga, e quem já recebeu
+    # o aviso continua com ele até vencer: comece com pouco se o endereço ainda pode perder o HTTPS.
+    HSTS_SEGUNDOS = os.environ.get("HSTS_SEGUNDOS", "").strip() or str(60 * 60 * 24 * 30)
+    if not re.fullmatch(r"[0-9]{1,9}", HSTS_SEGUNDOS):
+        raise ImproperlyConfigured("HSTS_SEGUNDOS precisa ser um número inteiro de segundos. 0 desliga.")
+    SECURE_HSTS_SECONDS = int(HSTS_SEGUNDOS)
+    if os.environ.get("RENDER_EXTERNAL_HOSTNAME") or os.environ.get("ATRAS_DE_PROXY", "").lower() == "true":
+        # O HTTPS termina no servidor da frente, que escreve este cabeçalho. Sem um servidor assim, quem
+        # acessa poderia escrevê-lo: por isso só vale onde se sabe que ele existe.
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Demonstração: dados fictícios, sem cadastro e sem envio de e-mail.
 DEMO = os.environ.get("DEMO", "").lower() == "true"

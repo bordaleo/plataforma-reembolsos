@@ -159,6 +159,7 @@ Os documentos de reembolso são gerados dinamicamente em PDF, permitindo padroni
 * Credenciais da integração com DocuSign não versionadas
 * Chaves privadas mantidas fora do código-fonte
 * Separação das configurações de desenvolvimento e produção
+* Conexão segura obrigatória no navegador (HSTS, 30 dias; `HSTS_SEGUNDOS` muda ou desliga). Fora do Render, com o HTTPS num servidor à frente, defina `ATRAS_DE_PROXY=True`
 
 ## Execução local
 

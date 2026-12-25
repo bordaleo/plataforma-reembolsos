@@ -161,8 +161,8 @@ def esqueceu_acesso_view(request):
         return redirect("intra:login")
     form = EsqueceuAcessoForm(request.POST or None)
     email = form.cleaned_data["email"].strip().lower() if form.is_valid() else ""
-    if email and not tentativas.bloqueado(tentativas.LINK, email):
-        segundo_plano.depois(_mandar_acesso, request, email, tentativas.registrar(tentativas.LINK, email))
+    if email and (gravadas := tentativas.registrar(tentativas.LINK, email)):
+        segundo_plano.depois(_mandar_acesso, request, email, gravadas)
     return render(request, "intra/esqueceu_acesso.html", {"form": form, "pedido": bool(email)})
 
 

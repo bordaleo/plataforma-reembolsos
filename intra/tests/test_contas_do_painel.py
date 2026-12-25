@@ -1,6 +1,7 @@
 """Quem troca senha e e-mail de quem, o registro da troca e o aviso à dona da conta."""
 import re
 import threading
+import time
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
@@ -14,7 +15,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import privacidade
+from intra import admin, privacidade
 from intra.models import MudancaAcesso, PerfilSolicitante, RegraUsuario
 
 from .base import SENHA, BaseReembolso
@@ -187,7 +188,7 @@ class ContasDoPainelTest(BaseReembolso):
             self.skipTest("O SQLite não trava linhas.")
         with CaptureQueriesContext(connection) as consultas:
             self.trocar_senha(self.dono)
-        self.assertTrue(any("FOR UPDATE" in c["sql"] and "auth_user" in c["sql"] for c in consultas))
+        self.assertTrue(any("FOR NO KEY UPDATE" in c["sql"] and "auth_user" in c["sql"] for c in consultas))
 
     def test_email_igual_ao_usuario_de_outra_conta_e_recusado(self):
         User.objects.filter(pk=self.raiz.pk).update(username="raiz@example.org", email="")
@@ -449,6 +450,46 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
                 linha.join(20)
         self.assertEqual(respostas, [302, 302])
         self.assertEqual(User.objects.filter(first_name="Salva").count(), 2)
+
+    def test_dois_administradores_apagam_a_conta_um_do_outro(self):
+        """Uma das duas sai, e quem perdeu a conta não vê erro do sistema."""
+        for em_lote in (False, True):
+            with self.subTest(em_lote=em_lote):
+                User.objects.filter(is_superuser=True).delete()
+                um, dois = (User.objects.create_superuser(f"adm{n}", f"adm{n}@example.test", SENHA) for n in (1, 2))
+                juntos, respostas = threading.Barrier(2, timeout=10), []
+
+                def apagar(cliente, conta):
+                    try:
+                        juntos.wait()
+                        if em_lote:
+                            resposta = cliente.post(reverse("admin:auth_user_changelist"), {
+                                "action": "delete_selected", "_selected_action": [conta.pk], "post": "yes"})
+                        else:
+                            resposta = cliente.post(reverse("admin:auth_user_delete", args=[conta.pk]), {"post": "yes"})
+                        respostas.append(resposta.status_code)
+                    finally:
+                        connections.close_all()
+
+                linhas = []
+                for quem, conta in ((um, dois), (dois, um)):
+                    cliente = Client(raise_request_exception=False)
+                    cliente.force_login(quem)
+                    linhas.append(threading.Thread(target=apagar, args=(cliente, conta)))
+                certo = admin._segurar_para_apagar
+
+                def demorado(quem, pks):
+                    contas = certo(quem, pks)
+                    time.sleep(0.5)  # com a conta segura, o outro já chegou
+                    return contas
+
+                with patch.object(admin, "_segurar_para_apagar", demorado):
+                    for linha in linhas:
+                        linha.start()
+                    for linha in linhas:
+                        linha.join(20)
+                self.assertEqual(respostas, [302, 302])
+                self.assertEqual(User.objects.filter(is_superuser=True).count(), 1)
 
     def test_salvar_no_painel_mantem_a_senha_nova(self):
         self.durante_a_troca(reverse("admin:auth_user_change", args=[self.dono.pk]), {

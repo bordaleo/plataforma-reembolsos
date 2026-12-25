@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm
 from django.contrib.auth.views import PasswordChangeView
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.urls import reverse
 
@@ -102,6 +102,17 @@ class RegraUsuarioInline(admin.TabularInline):
         return super().get_queryset(request).exclude(role=RegraUsuario.ROLE_GESTOR)
 
 
+def _segurar_para_apagar(quem, pks):
+    """Segura a própria conta junto com as que vão sair, sempre na mesma ordem.
+
+    Dois administradores que apagam um ao outro não ficam se esperando: o segundo descobre que já não tem conta.
+    """
+    contas = {c.pk: c for c in User.objects.select_for_update().filter(pk__in=[quem.pk, *pks]).order_by("pk")}
+    if quem.pk not in contas:
+        raise PermissionDenied("Esta conta foi excluída.")
+    return contas
+
+
 # Estende o User admin para incluir a seção "Regras de usuários"
 class UserAdminComRegras(BaseUserAdmin):
     """Trava a conta ao salvar ou apagar, para não desfazer uma troca de senha em andamento."""
@@ -116,6 +127,8 @@ class UserAdminComRegras(BaseUserAdmin):
     def get_object(self, request, object_id, from_field=None):
         obj = super().get_object(request, object_id, from_field)
         if obj and request.method == "POST" and connection.in_atomic_block:
+            if request.resolver_match.url_name == "auth_user_delete":
+                return _segurar_para_apagar(request.user, [obj.pk]).get(obj.pk)
             # no_key: o registro de ações aponta para a conta de quem salva, e dois administradores
             # podem salvar a conta um do outro. Ainda espera a troca feita pelo financeiro.
             if "email" in request.POST:  # a lista de gestores e os pedidos vêm antes da conta
@@ -132,9 +145,9 @@ class UserAdminComRegras(BaseUserAdmin):
 
     def delete_queryset(self, request, queryset):
         with transaction.atomic():
-            contas = User.objects.filter(pk__in=list(queryset.values_list("pk", flat=True)))
-            list(contas.select_for_update().order_by("pk"))
-            contas.delete()
+            pks = list(queryset.values_list("pk", flat=True))
+            _segurar_para_apagar(request.user, pks)
+            User.objects.filter(pk__in=pks).delete()
 
 
 # Só registra se o User ainda estiver com o admin padrão (evita duplicar)

@@ -9,6 +9,9 @@ import re
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import get_user_model, logout
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
+from django.db import IntegrityError
 from django.http import UnreadablePostError
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
@@ -84,6 +87,24 @@ class SessaoTerminadaMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
 
+    def process_exception(self, request, exception):
+        """A conta foi excluída enquanto a pessoa salvava, e o que ela gravava apontava para a conta."""
+        if not isinstance(exception, (IntegrityError, ObjectDoesNotExist, PermissionDenied)) or not request.user.is_authenticated:
+            return None
+        if get_user_model().objects.filter(pk=request.user.pk, is_active=True).exists():
+            return None
+        return self._sair(request)
+
+    def _sair(self, request):
+        ativa = get_user_model().objects.filter(pk=request.user.pk, is_active=True).exists()
+        logout(request)
+        messages.error(
+            request,
+            "Sua sessão terminou enquanto a tela salvava. Entre de novo e confira se a mudança foi gravada."
+            if ativa else "Esta conta não está mais ativa.",
+        )
+        return redirect(resolve_url(settings.LOGIN_URL))
+
     def __call__(self, request):
         anonimo = request.method == "POST" and not request.user.is_authenticated
         resposta = self.get_response(request)
@@ -91,6 +112,9 @@ class SessaoTerminadaMiddleware:
         if anonimo and resposta.status_code == 302 and resposta["Location"].startswith(f"{login}?next="):
             messages.error(request, "Sua sessão terminou, e o que você enviou não foi gravado. Entre de novo.")
             return redirect(login)
+        sessao = request.session
+        if sessao.session_key and sessao.modified and not sessao.exists(sessao.session_key):
+            return self._sair(request)  # a sessão acabou no meio: gravá-la daria erro
         return resposta
 
 

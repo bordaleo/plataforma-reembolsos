@@ -42,7 +42,13 @@
         <div class="acoes acoes-fim"><button type="submit" class="btn btn-primary">Trocar senha</button></div>
     </form>
     {% else %}
-    <p>Conta de administrador ou do financeiro: a senha só muda no painel de administração.</p>
+    <p>Conta de administrador ou do financeiro: a senha não pode ser trocada por aqui. A própria pessoa troca em Meu perfil, ou o administrador, no painel de administração.</p>
+    {% endif %}
+    {% if mudancas %}
+    <div class="detalhe-parte">
+        <h3>Trocas feitas pelo financeiro</h3>
+        <ul>{% for m in mudancas %}<li>{{ m.criado_em|date:"d/m/Y H:i" }}: {{ m.get_o_que_display }}, por {% if m.quem %}{% firstof m.quem.perfil_solicitante.nome_solicitante m.quem.email %}{% else %}conta excluída{% endif %}</li>{% endfor %}</ul>
+    </div>
     {% endif %}
 </section>
 

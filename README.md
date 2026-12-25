@@ -107,7 +107,9 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 
 ### Contas de administrador e do financeiro
 
-O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Os de administradores e de outras pessoas do financeiro só mudam no painel (`/admin/`).
+O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Nas contas de administradores e de outras pessoas do financeiro, não: a própria pessoa troca a senha em Meu perfil, e o administrador troca a senha ou o e-mail no painel (`/admin/`).
+
+Cada troca feita pelo financeiro na conta de outra pessoa fica registrada (quem, de quem e quando, sem a senha), e a dona da conta recebe um e-mail. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
 
 ### Dados pessoais (LGPD)
 

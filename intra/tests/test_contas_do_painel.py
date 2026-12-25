@@ -1,8 +1,18 @@
-"""Senha e e-mail de administradores e do financeiro só mudam no painel."""
-from django.contrib.auth import get_user_model
-from django.urls import reverse
+"""Quem troca senha e e-mail de quem, o registro da troca e o aviso à dona da conta."""
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import patch
 
-from intra.models import RegraUsuario
+from django.contrib.auth import get_user_model
+from django.core import mail
+from django.core.management import call_command
+from django.db import connection
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from intra.models import MudancaAcesso, RegraUsuario
 
 from .base import SENHA, BaseReembolso
 
@@ -45,7 +55,7 @@ class ContasDoPainelTest(BaseReembolso):
                 self.assertNotEqual(pessoa.perfil_solicitante.nome_solicitante, "Nome Novo")
                 tela = self.client.get(reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]))
                 self.assertNotContains(tela, 'name="alterar_senha"')
-                self.assertContains(tela, "a senha só muda no painel de administração")
+                self.assertContains(tela, "a senha não pode ser trocada por aqui")
 
     def test_nome_da_conta_do_painel_ainda_muda(self):
         """O campo de e-mail fica desligado na tela, e o navegador não o envia."""
@@ -73,3 +83,111 @@ class ContasDoPainelTest(BaseReembolso):
         RegraUsuario.objects.create(user=self.chefe, role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
         self.trocar_senha(self.chefe)
         self.assertTrue(User.objects.get(pk=self.chefe.pk).check_password(SENHA))
+
+    def test_troca_fica_registrada_sem_a_senha_e_a_pessoa_e_avisada(self):
+        for pessoa in (self.dono, self.chefe):
+            with self.subTest(pessoa.email):
+                mail.outbox.clear()
+                self.trocar_senha(pessoa)
+                troca = MudancaAcesso.objects.get(pessoa=pessoa)
+                self.assertEqual((troca.quem, troca.o_que), (self.financeiro, MudancaAcesso.SENHA))
+                self.assertLess(timezone.now() - troca.criado_em, timedelta(minutes=1))
+                self.assertEqual([m.to for m in mail.outbox], [[pessoa.email]])
+                self.assertIn("trocou a senha da sua conta", mail.outbox[0].body)
+                self.assertNotIn(NOVA, mail.outbox[0].subject + mail.outbox[0].body)
+                tela = self.client.get(reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]))
+                self.assertContains(tela, "Trocas feitas pelo financeiro")
+                self.assertNotContains(tela, NOVA)
+
+    def test_troca_de_email_avisa_o_endereco_antigo(self):
+        antigo = self.dono.email
+        self.dados_de_acesso(self.dono, email="novo@example.test")
+        self.assertEqual(MudancaAcesso.objects.get().o_que, MudancaAcesso.EMAIL)
+        self.assertEqual(mail.outbox[0].to, [antigo])
+        self.assertIn("novo@example.test", mail.outbox[0].body)
+
+    def test_sem_troca_nao_ha_registro_nem_aviso(self):
+        self.dados_de_acesso(self.dono, email=self.dono.email.upper())
+        self.mandar(self.dono, alterar_senha="1", nova_senha=NOVA, confirmar_senha="diferente")
+        self.trocar_senha(self.outra)
+        self.trocar_senha(self.financeiro)
+        self.assertFalse(MudancaAcesso.objects.exists())
+        self.assertEqual(mail.outbox, [])
+
+    def test_email_que_falha_nao_desfaz_a_troca(self):
+        with patch("intra.emails.send_mail", side_effect=OSError("sem rede")), self.assertLogs("intra.emails", "ERROR"):
+            resposta = self.client.post(
+                reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]),
+                {"alterar_senha": "1", "nova_senha": NOVA, "confirmar_senha": NOVA}, follow=True,
+            )
+        self.assertContains(resposta, "O aviso por e-mail não saiu")
+        self.assertTrue(User.objects.get(pk=self.dono.pk).check_password(NOVA))
+        self.assertTrue(MudancaAcesso.objects.filter(pessoa=self.dono).exists())
+
+    def test_senha_trocada_encerra_as_sessoes_da_pessoa(self):
+        dela = Client()
+        dela.force_login(self.dono)
+        self.assertEqual(dela.get(reverse("intra:meu_perfil")).status_code, 200)
+        self.trocar_senha(self.dono)
+        self.assertRedirects(
+            dela.get(reverse("intra:meu_perfil")), f"{reverse('intra:login')}?next={reverse('intra:meu_perfil')}"
+        )
+        self.assertEqual(self.client.get(reverse("intra:gestao_cadastros")).status_code, 200)
+
+    def test_troca_vale_para_a_conta_como_esta_na_hora_de_gravar(self):
+        """O painel pode ter mudado a conta depois que a tela foi lida."""
+        from intra.views import cadastros
+
+        travar = cadastros._travar_conta
+        casos = ({"is_staff": True, "is_superuser": True}, {"is_active": False})
+        for mudanca in casos:
+            with self.subTest(mudanca):
+                def no_meio(pk, mudanca=mudanca):
+                    User.objects.filter(pk=pk).update(**mudanca)
+                    return travar(pk)
+
+                with patch.object(cadastros, "_travar_conta", no_meio):
+                    self.trocar_senha(self.dono)
+                    self.dados_de_acesso(self.dono, email="novo@example.test")
+                conta = User.objects.get(pk=self.dono.pk)
+                for campo, valor in mudanca.items():
+                    self.assertEqual(getattr(conta, campo), valor)
+                self.assertEqual(conta.check_password(SENHA), "is_staff" in mudanca)
+                User.objects.filter(pk=self.dono.pk).update(is_staff=False, is_superuser=False)
+
+    def test_conta_e_travada_antes_da_conferencia(self):
+        if not connection.features.has_select_for_update:
+            self.skipTest("O SQLite não trava linhas.")
+        with CaptureQueriesContext(connection) as consultas:
+            self.trocar_senha(self.dono)
+        self.assertTrue(any("FOR UPDATE" in c["sql"] and "auth_user" in c["sql"] for c in consultas))
+
+    def test_email_igual_ao_usuario_de_outra_conta_e_recusado(self):
+        User.objects.filter(pk=self.raiz.pk).update(username="raiz@example.org", email="")
+        resposta = self.dados_de_acesso(self.dono, email="raiz@example.org")
+        self.assertContains(resposta, "Já existe um usuário com este e-mail.")
+
+    def test_registro_sai_no_prazo_ou_com_a_conta(self):
+        def limpar(*args):
+            saida = StringIO()
+            call_command("limpar_dados", *args, stdout=saida)
+            return saida.getvalue()
+
+        velha = MudancaAcesso.objects.create(pessoa=self.dono, quem=self.financeiro, o_que="SENHA")
+        MudancaAcesso.objects.filter(pk=velha.pk).update(criado_em=timezone.now() - timedelta(days=4000))
+        fechada = self.pessoa("fechada")
+        User.objects.filter(pk=fechada.pk).update(is_active=False, username=f"excluido-{fechada.pk}")
+        MudancaAcesso.objects.create(pessoa=fechada, quem=self.financeiro, o_que="SENHA")
+        nova = MudancaAcesso.objects.create(pessoa=self.dono, quem=self.financeiro, o_que="EMAIL")
+        for args in ((), ("--confirmar",)):
+            self.assertIn(" 2 registro(s)", limpar(*args))
+        self.assertEqual(list(MudancaAcesso.objects.all()), [nova])
+
+    def test_painel_so_consulta_o_registro(self):
+        User.objects.filter(pk=self.raiz.pk).update(is_staff=True)
+        troca = MudancaAcesso.objects.create(pessoa=self.dono, quem=self.financeiro, o_que="SENHA")
+        self.client.force_login(User.objects.get(pk=self.raiz.pk))
+        self.assertContains(self.client.get(reverse("admin:intra_mudancaacesso_changelist")), "Senha")
+        self.assertEqual(self.client.get(reverse("admin:intra_mudancaacesso_add")).status_code, 403)
+        self.client.post(reverse("admin:intra_mudancaacesso_delete", args=[troca.pk]), {"post": "yes"})
+        self.assertTrue(MudancaAcesso.objects.filter(pk=troca.pk).exists())

@@ -5,7 +5,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.core.exceptions import ValidationError
 
 from . import consultas, tentativas
-from .models import AssinaturaReembolso, ConsultaDados, GestorAutorizado, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .models import AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 
 User = get_user_model()
 
@@ -101,6 +101,12 @@ class ConsultaDadosAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         # Só sai junto com a pessoa, quando a conta dela é apagada no painel.
         return request.resolver_match.url_name in ("auth_user_delete", "auth_user_changelist")
+
+
+@admin.register(MudancaAcesso)
+class MudancaAcessoAdmin(ConsultaDadosAdmin):
+    list_display = ("criado_em", "quem", "pessoa", "o_que")
+    list_filter = ("o_que", "criado_em")
 
 
 class RegistraConsulta:

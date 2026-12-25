@@ -4,6 +4,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from .tentativas import erro_na_senha
 from . import empresa
 from .models import Configuracao, PerfilSolicitante
@@ -764,7 +765,8 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
         email = self.cleaned_data.get("email", "").strip().lower()
         if not email:
             raise forms.ValidationError("Informe o e-mail.")
-        qs = User.objects.filter(email__iexact=email)
+        # O nome de usuário acompanha o e-mail e também não se repete.
+        qs = User.objects.filter(Q(email__iexact=email) | Q(username=email[:150]))
         if self.usuario:
             qs = qs.exclude(pk=self.usuario.pk)
         if qs.exists():

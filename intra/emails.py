@@ -174,13 +174,30 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
 
 
 def _enviar_texto(assunto, texto, para):
+    """Devolve se o e-mail saiu."""
     para = [e for e in para if e]
     if not para:
-        return
+        return False
     try:
         send_mail(f"{empresa.atual().nome} - {assunto}", texto, settings.DEFAULT_FROM_EMAIL, para)
     except Exception:
         logger.exception("Falha ao enviar e-mail: %s", assunto)
+        return False
+    return True
+
+
+def avisar_acesso_trocado(quem, email, novo_email=""):
+    """Conta à dona da conta quem trocou a senha ou o e-mail dela. Vai para o e-mail que ela tinha."""
+    if novo_email:
+        assunto, mudou = "Seu e-mail de acesso mudou", f"trocou o e-mail da sua conta para {novo_email}"
+    else:
+        assunto, mudou = "Sua senha foi trocada", "trocou a senha da sua conta"
+    return _enviar_texto(
+        assunto,
+        f"Olá,\n\n{nome_de(quem)}, do financeiro, {mudou}.\n\n"
+        "Se você não pediu essa troca, avise o administrador da plataforma.",
+        [email],
+    )
 
 
 def avisar_exclusao_pedida(request, pessoa):

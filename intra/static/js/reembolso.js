@@ -77,21 +77,6 @@
         atualizarDataMaxima();
     }, 100);
 
-    // Função para habilitar/desabilitar campos de despesa
-    function toggleCamposDespesa(habilitar) {
-        var linhas = container.querySelectorAll('.linha-despesa');
-        linhas.forEach(function(linha) {
-            var campos = linha.querySelectorAll('input, select');
-            campos.forEach(function(campo) {
-                campo.disabled = !habilitar;
-            });
-        });
-        if (btnAdd) btnAdd.disabled = !habilitar;
-    }
-
-    // Inicialmente desabilitar campos
-    toggleCamposDespesa(false);
-
     // Validação básica do e-mail do aprovador.
     function emailAprovadorValido(valor) {
         var re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
@@ -108,24 +93,6 @@
         } else {
             aprovadorInput.setCustomValidity('');
         }
-    }
-
-    function podeEditarDespesa() {
-        if (TELA.podeDeixarIncompleto) return true;
-        var ccOk = !!(centroCusto && centroCusto.value);
-        var aprovadorValor = (aprovadorInput && aprovadorInput.value) ? aprovadorInput.value.trim() : '';
-        var naoEhProprioEmail = !(
-            aprovadorValor &&
-            emailUsuarioLogado &&
-            aprovadorValor.toLowerCase() === emailUsuarioLogado.toLowerCase()
-        );
-        var aprovadorOk = !!(aprovadorInput && emailAprovadorValido(aprovadorValor) && naoEhProprioEmail);
-        return ccOk && aprovadorOk;
-    }
-
-    function atualizarHabilitacaoDespesa() {
-        atualizarValidadeAprovador();
-        toggleCamposDespesa(podeEditarDespesa());
     }
 
     // Função para atualizar códigos de despesa baseado no centro de custo selecionado
@@ -176,7 +143,6 @@
     // Listener para Centro de Custo
     if (centroCusto) {
         centroCusto.addEventListener('change', function() {
-            atualizarHabilitacaoDespesa();
             atualizarCodigosDespesa(this.value || null);
         });
     }
@@ -186,31 +152,14 @@
         aprovadorInput.addEventListener('input', function() {
             // Forçar mensagem nativa do browser se o domínio for inválido
             atualizarValidadeAprovador();
-            atualizarHabilitacaoDespesa();
         });
         aprovadorInput.addEventListener('blur', function() {
-            atualizarHabilitacaoDespesa();
+            atualizarValidadeAprovador();
         });
     }
 
     // Estado inicial (preenchidos via servidor/edição)
-    atualizarHabilitacaoDespesa();
-
-    // Evita comportamento estranho ao clicar na seção de itens quando dados gerais estão inválidos.
-    if (container) {
-        container.addEventListener('mousedown', function(e) {
-            if (podeEditarDespesa()) return;
-            e.preventDefault();
-            if (centroCusto && !centroCusto.value) {
-                centroCusto.focus();
-                return;
-            }
-            if (aprovadorInput) {
-                aprovadorInput.focus();
-                aprovadorInput.reportValidity();
-            }
-        });
-    }
+    atualizarValidadeAprovador();
 
     var modal = document.getElementById('modal-deslocamento');
     var inputKm = document.getElementById('modal-km');
@@ -973,8 +922,7 @@
     }
 
     function validarCpfCnpjEmTempoReal() {
-        var form = document.getElementById('form-reembolso');
-        var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+        var submitBtn = document.getElementById('btn-enviar-solicitacao');
         var forma = formaPagamento ? formaPagamento.value : '';
         var invalido = false;
 
@@ -1149,7 +1097,7 @@
     setTimeout(function() {
         var sol = TELA.solicitacao;
 
-        // Preencher nome do gestor primeiro para o botão "Adicionar Item" habilitar junto com o centro de custo
+        // Preencher nome do gestor 
         if (sol.nome_gestor) {
             var nomeGestor = document.getElementById('nome_gestor');
             if (nomeGestor) nomeGestor.value = sol.nome_gestor;
@@ -1167,7 +1115,7 @@
             }
         }
 
-        atualizarHabilitacaoDespesa();
+        atualizarValidadeAprovador();
 
         // Preencher forma de pagamento
         if (sol.forma_pagamento && formaPagamento) {
@@ -1215,20 +1163,23 @@
                 var transfCpf = document.getElementById('transf_cpf');
                 var transfCarteiraDigital = document.getElementById('transf_carteira_digital');
 
+                var transfBancoOutro = document.getElementById('transf_banco_outro');
+                var ehCarteira = sol.transf_banco === 'Carteira Digital';
                 if (transfBanco && sol.transf_banco) {
                     transfBanco.value = sol.transf_banco;
-                    // Verificar se é Carteira Digital e atualizar campos
-                    if (sol.transf_banco === 'Carteira Digital') {
-                        atualizarCamposCarteiraDigital(true);
-                        if (transfCarteiraDigital && sol.transf_conta_numero) {
-                            transfCarteiraDigital.value = sol.transf_conta_numero;
-                        }
-                    } else {
-                        atualizarCamposCarteiraDigital(false);
-                        if (transfAgencia && sol.transf_agencia) transfAgencia.value = sol.transf_agencia;
-                        if (transfContaTipo && sol.transf_conta_tipo) transfContaTipo.value = sol.transf_conta_tipo;
-                        if (transfContaNumero && sol.transf_conta_numero) transfContaNumero.value = sol.transf_conta_numero;
+                    if (transfBanco.value !== sol.transf_banco) {
+                        transfBanco.value = 'Outro';
+                        if (transfBancoOutro) transfBancoOutro.value = sol.transf_banco;
                     }
+                    atualizarCampoOutroTransf();
+                }
+                atualizarCamposCarteiraDigital(ehCarteira);
+                if (ehCarteira) {
+                    if (transfCarteiraDigital) transfCarteiraDigital.value = sol.transf_conta_numero;
+                } else {
+                    if (transfAgencia) transfAgencia.value = sol.transf_agencia;
+                    if (transfContaTipo) transfContaTipo.value = sol.transf_conta_tipo;
+                    if (transfContaNumero) transfContaNumero.value = sol.transf_conta_numero;
                 }
                 if (transfCpf && sol.transf_cpf) transfCpf.value = sol.transf_cpf;
             }
@@ -1255,7 +1206,6 @@
                     if (typeof atualizarContadorItens === 'function') {
                         atualizarContadorItens();
                     }
-                    atualizarHabilitacaoDespesa();
                     // Capturar valores iniciais após preencher todos os campos
                     if (typeof obterValoresIniciais === 'function') {
                         valoresIniciais = obterValoresIniciais();
@@ -1269,6 +1219,15 @@
                     valoresIniciais = obterValoresIniciais();
                 }
             }, 300);
+        }
+
+        // Sem este aviso, o servidor manteria no item o comprovante que a pessoa tirou.
+        function retirarComprovante(linha, index) {
+            var campo = document.createElement('input');
+            campo.type = 'hidden';
+            campo.name = 'remover_anexo_' + index;
+            campo.value = '1';
+            linha.appendChild(campo);
         }
 
         function preencherLinha(linha, item, index) {
@@ -1337,6 +1296,8 @@
                 }
             }, 100);
 
+            if (item.anexo_removido) retirarComprovante(linha, index);
+
             // Mostrar anexo existente usando o label customizado
             if (anexoWrapper && item.anexo_url) {
                 var inputAnexo = anexoWrapper.querySelector('input[type="file"]');
@@ -1377,10 +1338,10 @@
                             if (anexoInfo) anexoInfo.classList.add('hidden');
                             customLabel.textContent = 'Clique para selecionar um arquivo';
                             customLabel.classList.remove('has-file');
-                            inputAnexo.setAttribute('required', 'required');
                             inputAnexo.removeAttribute('data-anexo-oculto');
-                            if (asteriscoAnexo) asteriscoAnexo.style.display = 'inline';
                             inputAnexo.value = '';
+                            aplicarAnexoOpcional(linha, tipoDespesa ? tipoDespesa.value : '');
+                            retirarComprovante(linha, index);
                         });
                         customLabel.appendChild(spanTexto);
                         customLabel.appendChild(btnInline);
@@ -1440,6 +1401,13 @@
         if (statusSelectInit) {
             statusSelectInit.addEventListener('change', sincronizarStatusAdmin);
             sincronizarStatusAdmin();
+        }
+
+        // Enter acionaria o primeiro botão, que salva o rascunho e sai da tela no meio do preenchimento.
+        if (document.getElementById('btn-salvar-rascunho')) {
+            form.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+            });
         }
 
         // Usar capture phase e invalid event para interceptar antes da validação

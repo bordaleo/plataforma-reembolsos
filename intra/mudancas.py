@@ -46,6 +46,8 @@ def dos_itens(sol, itens, request):
             mudancas.append(f"Item {numero}: '{_linha(antes)}' → '{_linha(depois)}'")
         if antigo and f"anexo_{item['idx']}" in request.FILES:
             mudancas.append(f"Comprovante do item {numero} {'trocado' if antigo.anexo else 'incluído'}")
+        elif antigo and antigo.anexo and f"remover_anexo_{item['idx']}" in request.POST:
+            mudancas.append(f"Comprovante do item {numero} retirado")
     for posicao, antigo in antigos.items():
         mudancas.append(f"Item {int(posicao) + 1} retirado: '{_linha(_antes(antigo, antigo.km is not None))}'")
     return mudancas

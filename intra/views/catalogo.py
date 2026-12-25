@@ -10,7 +10,12 @@ from django.urls import reverse
 
 from ..catalogo import _programas_centro_custo, _renomear_programa, _slug_codigo_tipo_despesa
 from ..comum import _is_gestor
+from ..formulario import MAIOR_CENTRO_DE_CUSTO, MAIOR_TEXTO
 from ..models import CentroCusto, ItemReembolso, Programa, SolicitacaoReembolso, TipoDespesa
+from ..textos import numero, sem_nulo
+
+MAIOR_CODIGO = MAIOR_TEXTO["cod_despesa"]
+MAIOR_ORDEM = 32767  # o que cabe na coluna
 
 
 def _redirect_gestao_despesas(request, **extra):
@@ -40,17 +45,17 @@ def _redirect_gestao_despesas(request, **extra):
     return redirect(url)
 
 
+def _ordem(request):
+    return min(numero(request.POST.get("ordem")) or 0, MAIOR_ORDEM)
+
+
 def _dados_tipo_despesa_post(request):
-    nome = (request.POST.get("nome") or "").strip()
-    rotulo_pdf = (request.POST.get("rotulo_pdf") or "").strip()
-    try:
-        ordem = int((request.POST.get("ordem") or "0").strip() or 0)
-    except (TypeError, ValueError):
-        ordem = 0
+    nome = sem_nulo(request.POST.get("nome"))
+    rotulo_pdf = sem_nulo(request.POST.get("rotulo_pdf"))
     return {
         "nome": nome[:80] if nome else "",
         "rotulo_pdf": (rotulo_pdf or nome)[:80],
-        "ordem": max(0, ordem),
+        "ordem": _ordem(request),
         "ativo": request.POST.get("ativo") == "on",
         "exige_km": request.POST.get("exige_km") == "on",
         "anexo_opcional": request.POST.get("anexo_opcional") == "on",
@@ -58,9 +63,9 @@ def _dados_tipo_despesa_post(request):
 
 
 def _dados_codigo_orcamento_post(request):
-    programa = (request.POST.get("programa") or "").strip()
-    codigo = (request.POST.get("codigo") or "").strip()
-    descricao = (request.POST.get("descricao") or "").strip()
+    programa = sem_nulo(request.POST.get("programa"))
+    codigo = sem_nulo(request.POST.get("codigo"))
+    descricao = sem_nulo(request.POST.get("descricao"))
     return programa, codigo, descricao
 
 
@@ -122,7 +127,7 @@ def _mudar_catalogo(request):
         return _redirect_gestao_despesas(request)
 
     modelo, campo, nome_de, em_uso, motivo = CATALOGO[alvo]
-    registro = get_object_or_404(modelo, pk=request.POST.get(campo))
+    registro = get_object_or_404(modelo, pk=numero(request.POST.get(campo)))
     nome, extra = nome_de(registro), {}
     if operacao == "toggle":
         registro.ativo = not registro.ativo
@@ -153,10 +158,10 @@ def gestao_despesas(request):
     if request.method == "POST":
         return _mudar_catalogo(request)
 
-    q_tipo = (request.GET.get("q_tipo") or "").strip()
-    q_codigo = (request.GET.get("q_codigo") or request.GET.get("q") or "").strip()
-    q_programa = (request.GET.get("q_programa") or "").strip()
-    programa_filtro = (request.GET.get("programa") or "").strip()
+    q_tipo = sem_nulo(request.GET.get("q_tipo") or "")
+    q_codigo = sem_nulo(request.GET.get("q_codigo") or request.GET.get("q") or "")
+    q_programa = sem_nulo(request.GET.get("q_programa") or "")
+    programa_filtro = sem_nulo(request.GET.get("programa") or "")
 
     tipos_qs = TipoDespesa.objects.all().order_by("ordem", "nome")
     if q_tipo:
@@ -277,6 +282,8 @@ def gestao_codigo_orcamento_form(request, codigo_id=None):
         registro.ativo = request.POST.get("ativo") == "on"
         if not programa or not codigo or not descricao:
             messages.error(request, "Informe programa, código e descrição.")
+        elif len(codigo) > MAIOR_CODIGO:
+            messages.error(request, f"O código pode ter até {MAIOR_CODIGO} letras.")
         else:
             duplicado = CentroCusto.objects.filter(PROGRAMA=programa, CODIGO=codigo)
             if not eh_novo:
@@ -311,18 +318,18 @@ def gestao_programa_form(request, programa_id=None):
     eh_novo = programa is None
 
     if request.method == "POST":
-        nome = (request.POST.get("nome") or "").strip()
-        try:
-            ordem = int((request.POST.get("ordem") or "0").strip() or 0)
-        except (TypeError, ValueError):
-            ordem = 0
+        nome = sem_nulo(request.POST.get("nome"))
+        ordem = _ordem(request)
         ativo = request.POST.get("ativo") == "on"
-        if not nome:
-            messages.error(request, "Informe o nome do programa.")
+        mudou = programa is None or nome != programa.nome
+        if not nome or (len(nome) > MAIOR_CENTRO_DE_CUSTO and mudou):
+            messages.error(
+                request, f"O nome pode ter até {MAIOR_CENTRO_DE_CUSTO} letras." if nome else "Informe o nome do programa."
+            )
             if programa is None:
                 programa = Programa(ordem=_proxima_ordem_programa(), ativo=True)
             programa.nome = nome
-            programa.ordem = max(0, ordem)
+            programa.ordem = ordem
             programa.ativo = ativo
         else:
             duplicado = Programa.objects.filter(nome__iexact=nome)
@@ -331,19 +338,19 @@ def gestao_programa_form(request, programa_id=None):
             if duplicado.exists():
                 messages.error(request, f'Já existe o programa "{nome}".')
                 if programa is None:
-                    programa = Programa(ordem=max(0, ordem), ativo=ativo, nome=nome)
+                    programa = Programa(ordem=ordem, ativo=ativo, nome=nome)
                 else:
                     programa.nome = nome
-                    programa.ordem = max(0, ordem)
+                    programa.ordem = ordem
                     programa.ativo = ativo
             elif eh_novo:
-                Programa.objects.create(nome=nome[:200], ordem=max(0, ordem), ativo=ativo)
+                Programa.objects.create(nome=nome[:200], ordem=ordem, ativo=ativo)
                 messages.success(request, f'Programa "{nome}" adicionado.')
                 return redirect("intra:gestao_despesas")
             else:
                 nome_antigo = programa.nome
                 programa.nome = nome[:200]
-                programa.ordem = max(0, ordem)
+                programa.ordem = ordem
                 programa.ativo = ativo
                 programa.save()
                 if nome_antigo != programa.nome:

@@ -35,20 +35,25 @@ from ..formulario import (
     _parse_itens_reembolso_post,
     _pode_editar_solicitacao_reembolso,
     _salvar_itens_reembolso,
+    ComprovanteNaoGuardado,
+    MAIOR_CENTRO_DE_CUSTO,
     MAIOR_VALOR,
     ZERO,
 )
 from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _pedir_assinaturas
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
-from ..textos import numero
+from ..textos import numero, sem_nulo
+
+
+SEM_LUGAR_PARA_ARQUIVOS = "Não foi possível guardar os comprovantes agora. Tente de novo em alguns minutos."
 
 
 def _ler_formulario(request, rascunho=False):
     """Centro de custo, itens, valor total e dados de pagamento enviados."""
     itens, valor_total = _parse_itens_reembolso_post(request, rascunho=rascunho)
     return (
-        request.POST.get("centro_custo", "").strip(),
+        sem_nulo(request.POST.get("centro_custo")),
         itens,
         valor_total,
         _capturar_dados_pagamento_post(request),
@@ -71,6 +76,14 @@ def _mostrar_erros(request, erros, centro_custo, itens, dados_pagamento, **conte
     return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(
         request, dados_post=dados_post, itens=itens, **contexto
     ))
+
+
+def _avisar_tela_velha(request, alteracoes):
+    messages.error(
+        request,
+        "O pedido mudou enquanto esta tela estava aberta, e nada foi salvo. Confira os dados atuais e refaça "
+        "a mudança." + (" Na sua tela estava diferente: " + "; ".join(alteracoes) + "." if alteracoes else ""),
+    )
 
 
 def _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos):
@@ -121,7 +134,14 @@ def reembolso_admin_editar(request, pk):
         default_name="intra:ultimos_reembolsos",
     )
     if request.method == "POST":
-        return _salvar_edicao(request, pk, next_url)
+        try:
+            return _salvar_edicao(request, pk, next_url)
+        except ComprovanteNaoGuardado:
+            centro_custo, itens, _, dados_pagamento = _ler_formulario(request)
+            return _mostrar_edicao(
+                request, SolicitacaoReembolso.objects.get(pk=pk), next_url, request.POST.get("versao", ""),
+                [SEM_LUGAR_PARA_ARQUIVOS], centro_custo, itens, dados_pagamento,
+            )
 
     # A versão vem antes dos dados: se o pedido mudar no meio, a tela já nasce velha e não salva.
     versao = situacao.versao(pk)
@@ -186,11 +206,7 @@ def _salvar_edicao(request, pk, next_url):
         alteracoes = conteudo + resto
         versao = request.POST.get("versao", "")
         if not constant_time_compare(versao, situacao.versao(pk)):
-            messages.error(
-                request,
-                "O pedido mudou enquanto esta tela estava aberta, e nada foi salvo. Confira os dados atuais e refaça "
-                "a mudança." + (" Na sua tela estava diferente: " + "; ".join(alteracoes) + "." if alteracoes else ""),
-            )
+            _avisar_tela_velha(request, alteracoes)
             return redirect(f"{reverse('intra:reembolso_admin_editar', args=[pk])}?{urlencode({'next': next_url})}")
 
         atual = _get_status_descritivo(sol)
@@ -213,9 +229,9 @@ def _salvar_edicao(request, pk, next_url):
             and motivo.split() != sol.motivo_da_rejeicao[:500].split()
         )
         muda_situacao = alvo != atual or muda_data or muda_motivo
-        anexos = _anexos_atuais(sol)
+        anexos = _anexos_atuais(sol, request)
         erros = _erros_do_pedido(
-            request, centro_custo, itens, dados_pagamento, sol.user, anexos,
+            request, centro_custo, itens, dados_pagamento, sol.user, anexos, sol=sol,
             gestor_ja_aceito=nome_gestor == (sol.nome_gestor or "") and not aumenta,
         )
         if aumenta:
@@ -385,8 +401,20 @@ def _travar_para_editar(request, editado):
     return None
 
 
+def _tela_velha(request, sol, *lidos):
+    """A pessoa editou o pedido noutra tela: a posição dos itens pode ter mudado, e com ela os comprovantes.
+
+    A tela aberta antes de existir a versão não a manda, e continua valendo.
+    """
+    if "versao" not in request.POST or constant_time_compare(request.POST["versao"], situacao.versao(sol.pk)):
+        return None
+    _avisar_tela_velha(request, sum(mudancas.do_pedido(sol, *lidos, request), []))
+    return redirect(f"{reverse('intra:reembolso')}?editar={sol.pk}")
+
+
 def _salvar_rascunho(request, sol):
     centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, rascunho=True)
+    centro_custo = centro_custo[:MAIOR_CENTRO_DE_CUSTO]
     erros = _erros_dos_valores(itens)
     if valor_total > MAIOR_VALOR:
         valor_total = ZERO  # não cabe no banco; a conta é refeita no envio
@@ -400,7 +428,10 @@ def _salvar_rascunho(request, sol):
             sol = _travar_para_editar(request, sol)
             if not sol:
                 return redirect("intra:meus_reembolsos")
-        anexos = _anexos_atuais(sol) if sol else {}
+            velha = _tela_velha(request, sol, centro_custo, itens, valor_total, dados_pagamento)
+            if velha:
+                return velha
+        anexos = _anexos_atuais(sol, request) if sol else {}
         sol = sol or SolicitacaoReembolso(user=request.user)
         alteracoes = []
         if sol.aprovado_em_gestor:  # pedido que já foi decidido: o que muda aqui também fica no histórico
@@ -439,6 +470,9 @@ def _enviar_pedido(request, editado):
             editado = _travar_para_editar(request, editado)
             if not editado:
                 return redirect("intra:meus_reembolsos")
+            velha = _tela_velha(request, editado, centro_custo, itens, valor_total, dados_pagamento)
+            if velha:
+                return velha
         eh_rascunho = bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO
         reenvio = bool(editado) and (not eh_rascunho or bool(editado.aprovado_em_gestor))
         conteudo, resto = [], []
@@ -451,17 +485,18 @@ def _enviar_pedido(request, editado):
         # O gestor já tinha aprovado, e a correção pede que ele veja de novo.
         voltou = reenvio and not volta_ao_financeiro and _gestor_ja_aprovou(editado)
         aumentou = voltou and valor_total > editado.valor_total
-        anexos = _anexos_atuais(editado) if editado else {}
+        anexos = _anexos_atuais(editado, request) if editado else {}
 
         erros = _erros_do_pedido(
-            request, centro_custo, itens, dados_pagamento, request.user, anexos,
+            request, centro_custo, itens, dados_pagamento, request.user, anexos, sol=editado,
             gestor_ja_aceito=volta_ao_financeiro,
         ) + _erro_do_limite(valor_total)
         if reenvio and not volta_ao_financeiro and not dados_pagamento["nome_gestor"]:
             erros.append("Informe o e-mail do gestor que vai aprovar.")
         if erros:
             return _mostrar_erros(
-                request, erros, centro_custo, itens, dados_pagamento, solicitacao_editar=editado, eh_rascunho=eh_rascunho
+                request, erros, centro_custo, itens, dados_pagamento, solicitacao_editar=editado,
+                eh_rascunho=eh_rascunho, versao=request.POST.get("versao", ""),
             )
 
         historico = ""
@@ -522,12 +557,20 @@ def reembolso(request):
             return redirect("intra:meus_reembolsos")
 
     if request.method == "POST":
-        if request.POST.get("acao") == "rascunho":
-            return _salvar_rascunho(request, editado)
-        return _enviar_pedido(request, editado)
+        gravar = _salvar_rascunho if request.POST.get("acao") == "rascunho" else _enviar_pedido
+        try:
+            return gravar(request, editado)
+        except ComprovanteNaoGuardado:
+            centro_custo, itens, _, dados_pagamento = _ler_formulario(request, rascunho=True)
+            return _mostrar_erros(
+                request, [SEM_LUGAR_PARA_ARQUIVOS], centro_custo, itens, dados_pagamento,
+                solicitacao_editar=editado, versao=request.POST.get("versao", ""),
+                eh_rascunho=bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO,
+            )
 
     return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(
         request,
         solicitacao_editar=editado,
         eh_rascunho=bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO,
+        versao=situacao.versao(editado.pk) if editado else "",
     ))

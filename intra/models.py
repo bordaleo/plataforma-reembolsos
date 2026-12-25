@@ -1,29 +1,26 @@
 import os
+import re
 
 from django.db import models
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.utils import timezone
 from django.utils.deconstruct import deconstructible
-from django.utils.text import get_valid_filename
 
 from .pessoas import conta_do_email
 from .protecao import CampoProtegido
 
 ANEXO_REEMBOLSO_UPLOAD_PREFIX = "reembolsos/anexos/"
-ANEXO_REEMBOLSO_MAX_PATH = 480  # margem para sufixo de unicidade do storage
+ANEXO_REEMBOLSO_MAX_NOME = 100  # o disco aceita nomes de até 255 bytes, e letra com acento ocupa dois
 
 
 def anexo_reembolso_upload_to(instance, filename):
     """Gera caminho de upload com nome seguro e limitado ao max_length do campo."""
-    filename = get_valid_filename(os.path.basename(filename))
-    name, ext = os.path.splitext(filename)
-    max_filename_len = ANEXO_REEMBOLSO_MAX_PATH - len(ANEXO_REEMBOLSO_UPLOAD_PREFIX) - 12
-    full = f"{name}{ext}"
-    if len(full) > max_filename_len:
-        name = name[: max_filename_len - len(ext)]
-        full = f"{name}{ext}"
-    return f"{ANEXO_REEMBOLSO_UPLOAD_PREFIX}{full}"
+    name, ext = os.path.splitext(os.path.basename(filename))
+    # O nome pode ter só símbolos, que o Django tira ou recusa.
+    name = re.sub(r"[^-\w.]", "", name.strip().replace(" ", "_")).strip(".")[:ANEXO_REEMBOLSO_MAX_NOME]
+    ext = re.sub(r"[^\w.]", "", ext)[:10]
+    return f"{ANEXO_REEMBOLSO_UPLOAD_PREFIX}{name or 'comprovante'}{ext}"
 
 
 def _aws_configurado():
@@ -558,6 +555,7 @@ class ItemReembolso(models.Model):
     class Meta:
         verbose_name = "Item de reembolso"
         verbose_name_plural = "Itens de reembolso"
+        ordering = ["pk"]  # a posição do item diz de quem é cada comprovante
 
 class CentroCusto(models.Model):
     PROGRAMA = models.CharField(max_length=150000, null=True, blank=True)

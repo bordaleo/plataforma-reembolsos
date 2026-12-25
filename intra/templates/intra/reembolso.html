@@ -27,8 +27,10 @@
     {% if solicitacao_editar and not eh_edicao_admin %}
     <input type="hidden" name="editar_id" value="{{ solicitacao_editar.pk }}">
     {% endif %}
-    {% if eh_edicao_admin %}
+    {% if versao %}
     <input type="hidden" name="versao" value="{{ versao }}">
+    {% endif %}
+    {% if eh_edicao_admin %}
     <input type="hidden" name="status_admin" id="status_admin_hidden" value="{{ status_admin_atual|default:'' }}">
     {% endif %}
 

@@ -30,9 +30,12 @@ def item_anexo(request, pk):
         raise Http404
     try:
         arquivo = item.anexo.open("rb")
-    except Exception as erro:
-        logger.exception("Comprovante do item #%s indisponível", item.pk)
+    except FileNotFoundError as erro:
+        logger.exception("Comprovante do item #%s não existe mais", item.pk)
         raise Http404 from erro
+    except Exception:
+        logger.exception("Comprovante do item #%s indisponível", item.pk)
+        return HttpResponse("O comprovante não pôde ser aberto agora. Tente de novo em alguns minutos.", status=503)
     nome = os.path.basename(item.anexo.name)
     tipo = mimetypes.guess_type(nome)[0]
     na_tela = tipo in ABRE_NA_TELA

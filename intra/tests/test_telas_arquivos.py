@@ -49,7 +49,6 @@ class DadosDaTelaTest(BaseReembolso):
         tela = self.dados(self.entrar(self.financeiro).get(url))
         self.assertEqual(tela["solicitacao"]["pix_chave"], TEXTO)
         self.assertEqual(tela["solicitacao"]["itens"][0]["descricao"], TEXTO)
-        self.assertTrue(tela["podeDeixarIncompleto"])
 
     def test_centro_de_custo_no_dashboard(self):
         self.aprovada(centro_custo=TEXTO)

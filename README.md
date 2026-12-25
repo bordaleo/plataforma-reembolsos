@@ -225,6 +225,10 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
 
 Para voltar só à versão anterior ao registro de trocas de senha e e-mail, rode antes `python manage.py migrate intra 0036`: isso apaga esse registro. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
 
+#### Trazer os dados de um sistema anterior
+
+Antes de abrir o sistema às pessoas, entre com a conta do financeiro, abra **Gestores** e confira a lista. Quem estiver nela aprova pedidos: remova quem não deve aprovar. A lista não se corrige sozinha.
+
 ### Manual e política em PDF
 
 Os PDFs da tela inicial saem de `intra/templates/intra/manual.html` e de `docs/modelos/politica-de-reembolso.html`. Depois de mudar um deles, rode `python docs/gerar_pdfs.py`. A política é um modelo com valores de exemplo: ajuste antes de usar.

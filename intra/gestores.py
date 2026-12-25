@@ -64,7 +64,12 @@ def eh_so_financeiro(email):
 
 def motivo_para_nao_indicar(email):
     """Texto do erro quando o e-mail não serve como aprovador; vazio quando serve."""
-    if not email or pode_aprovar(email):
+    if not email:
+        return ""
+    contas = User.objects.filter(email__iexact=normalizar(email))
+    if contas.exists() and not contas.filter(is_active=True).exists():
+        return "A conta deste gestor está desativada. Indique outra pessoa."
+    if pode_aprovar(email):
         return ""
     if eh_so_financeiro(email):
         return (

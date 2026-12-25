@@ -127,6 +127,11 @@ def versao(pk):
     return salted_hmac("versao-do-pedido", repr((estado, assinaturas.retrato(sol)))).hexdigest()
 
 
+def passou_do_gestor(descritivo):
+    """Situação em que a aprovação do gestor já vale e o pedido segue para o pagamento."""
+    return descritivo not in REJEICOES and _GRAVADO[descritivo][1] == S.STATUS_APROVADO
+
+
 def aprovador_saiu(sol):
     """Quem aprovou como gestor teve a conta excluída: não há quem assine, e outra pessoa precisa aprovar."""
     quem = sol.aprovado_por_gestor
@@ -137,6 +142,11 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
     """Por que o financeiro não pode pôr o pedido nesta situação, ou vazio."""
     if alvo == "concluido" and not sol.pago:
         return "Este pedido ainda não foi pago. Para registrar o pagamento, escolha Aguarda assinatura."
+    if sol.so_gestor_decide and alvo != _get_status_descritivo(sol) and _GRAVADO[alvo][1] != S.STATUS_PENDENTE:
+        return (
+            "O valor aumentou, e só o gestor indicado pode aprovar ou rejeitar este pedido. "
+            "Se ele não puder, indique outro gestor e deixe a situação em Aguarda gestor."
+        )
     if (
         sol.user_id == usuario.pk
         and _GRAVADO[alvo][1] == S.STATUS_APROVADO

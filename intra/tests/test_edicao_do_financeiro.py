@@ -72,12 +72,12 @@ class TelaAntigaTest(ComFinanceiro):
 
     def test_nao_desfaz_o_pagamento(self):
         sol = self.aprovada()
-        antiga = self.tela(sol, valor_0="50,00")
+        antiga = self.tela(sol, valor_0="5,00")
         self.pagar(sol)
         acoes = self.acoes(sol)
         aviso = self.salvar(sol, antiga)
         self.assertIn(self.AVISO, aviso)
-        self.assertIn("Valor total: R$ 10.00 → R$ 50.00", aviso)  # a pessoa vê o que precisa refazer
+        self.assertIn("Valor total: R$ 10.00 → R$ 5.00", aviso)  # a pessoa vê o que precisa refazer
         self.assertEqual((sol.pago, sol.valor_total, self.acoes(sol)), (True, 10, acoes))
 
     def test_qualquer_mudanca_recusa(self):
@@ -107,7 +107,7 @@ class TelaAntigaTest(ComFinanceiro):
 
     def test_tela_sem_versao_nao_salva(self):
         sol = self.aprovada()
-        dados = self.tela(sol, valor_0="50,00")
+        dados = self.tela(sol, valor_0="5,00")
         del dados["versao"]
         self.assertIn(self.AVISO, self.salvar(sol, dados))
         self.assertEqual(sol.valor_total, 10)
@@ -269,10 +269,10 @@ class SituacaoEscolhidaTest(ComFinanceiro):
                 self.pagar(sol)
                 if antes == "concluido":
                     self.salvar(sol, status_admin="concluido")
-                aviso = self.salvar(sol, status_admin="concluido", valor_0="12,00")
+                aviso = self.salvar(sol, status_admin="concluido", valor_0="8,00")
                 self.assertIn("assinado de novo", aviso)
                 self.assertEqual(self.situacao_de(sol), "pago_aguardando_assinaturas")
-                texto = sol.historico.get(acao="Modificada pelo gestor administrativo", descricao__contains="12.00").descricao
+                texto = sol.historico.get(acao="Modificada pelo gestor administrativo", descricao__contains="8.00").descricao
                 self.assertNotIn("→ 'Concluído'", texto)
                 self.assertEqual("'Concluído' → 'Aguarda assinatura'" in texto, antes == "concluido")
 
@@ -652,19 +652,26 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
 
     def test_duas_edicoes_juntas_valem_uma(self):
         sol = self.aprovada()
-        uma, outra = self.tela(sol, valor_0="40,06"), self.tela(sol, valor_0="42,00")
+        uma, outra = self.tela(sol, valor_0="4,06"), self.tela(sol, valor_0="8,00")
         cliente = self.cliente(self.financeiro)
         self.assertEqual(self.durante_a_edicao(sol, uma, lambda: cliente.post(self.url(sol), outra)), [])
-        self.assertEqual(f"{sol.valor_total} {sol.itens.get().valor}", "40.06 40.06")
+        self.assertEqual(f"{sol.valor_total} {sol.itens.get().valor}", "4.06 4.06")
         self.assertEqual(sol.historico.count(), 1)
 
     def test_pagamento_espera_a_edicao_e_paga_o_valor_novo(self):
         sol = self.aprovada()
         cliente = self.cliente(self.financeiro)
         pagar = reverse("intra:reembolso_marcar_pago", args=[sol.pk])
+        self.durante_a_edicao(sol, self.tela(sol, valor_0="8,00"), lambda: cliente.post(pagar))
+        self.assertEqual((sol.pago, f"{sol.valor_total}"), (True, "8.00"))
+        self.assertIn("8.00", sol.historico.get(acao="PAGAMENTO_REALIZADO").descricao)
+
+    def test_pagamento_espera_a_edicao_que_aumenta_e_nao_paga(self):
+        sol = self.aprovada()
+        cliente = self.cliente(self.financeiro)
+        pagar = reverse("intra:reembolso_marcar_pago", args=[sol.pk])
         self.durante_a_edicao(sol, self.tela(sol, valor_0="42,00"), lambda: cliente.post(pagar))
-        self.assertEqual((sol.pago, f"{sol.valor_total}"), (True, "42.00"))
-        self.assertIn("42.00", sol.historico.get(acao="PAGAMENTO_REALIZADO").descricao)
+        self.assertEqual((self.situacao_de(sol), sol.pago), ("aguardando_gestor", False))
 
     def test_ultima_assinatura_nao_conclui_o_documento_trocado(self):
         sol = self.aprovada()
@@ -675,7 +682,7 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         doc = assinaturas.documento_atual(sol)
         assinaturas.assinar(sol, self.dono, doc.sha256, "ip", "nav")
         erros = self.durante_a_edicao(
-            sol, self.tela(sol, valor_0="999,00"),
+            sol, self.tela(sol, valor_0="9,00"),
             lambda: assinaturas.assinar(sol, self.chefe, doc.sha256, "ip", "nav"),
         )
         self.assertEqual(len(erros), 1)

@@ -80,6 +80,7 @@ def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False):
         sol.motivo_rejeicao_gestor = "" if aprovar else motivo
         if aprovar:
             sol.status_gestor = S.STATUS_APROVADO
+            sol.so_gestor_decide = False
             texto = f"Solicitação aprovada pelo gestor{_no_lote(em_lote)}. Valor total: R$ {sol.valor_total:.2f}"
         else:
             sol.status_gestor = sol.status = S.STATUS_REJEITADO

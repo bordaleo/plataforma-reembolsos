@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, consultas, empresa, gestores, privacidade, situacao
+from .. import assinaturas, consultas, empresa, gestores, mudancas, privacidade, situacao
 from ..comum import _is_gestor, _safe_next_url
 from ..emails import (
     _moeda,
@@ -82,32 +82,7 @@ def _erro_do_limite(valor_total):
     return [f"O pedido passa do limite de {_moeda(limite)}."] if limite is not None and valor_total > limite else []
 
 
-def _tem_anexo_novo(request):
-    return any(campo.startswith("anexo_") for campo in request.FILES)
-
-
 # --- Edição pelo financeiro ---
-
-
-def _alteracoes_do_financeiro(sol, request, centro_custo, itens, valor_total, dados_pagamento):
-    """O que mudou, em texto, para o histórico."""
-    def de_para(nome, antes, depois):
-        return f"{nome}: '{antes or '—'}' → '{depois or '—'}'"
-
-    alteracoes = []
-    if sol.centro_custo != centro_custo:
-        alteracoes.append(f"Centro de custo: '{sol.centro_custo}' → '{centro_custo}'")
-    if sol.valor_total != valor_total:
-        alteracoes.append(f"Valor total: R$ {sol.valor_total:.2f} → R$ {valor_total:.2f}")
-    if (sol.nome_gestor or "") != dados_pagamento["nome_gestor"]:
-        alteracoes.append(de_para("Gestor", sol.nome_gestor, dados_pagamento["nome_gestor"]))
-    if (sol.forma_pagamento or "") != dados_pagamento["forma_pagamento"]:
-        alteracoes.append(de_para("Forma de pagamento", sol.forma_pagamento, dados_pagamento["forma_pagamento"]))
-    if sol.itens.count() != len(itens):
-        alteracoes.append(f"Quantidade de itens: {sol.itens.count()} → {len(itens)}")
-    if _tem_anexo_novo(request):
-        alteracoes.append("Anexo(s) atualizado(s)")
-    return alteracoes
 
 
 def _impedimento_da_edicao(user, sol):
@@ -202,7 +177,8 @@ def _salvar_edicao(request, pk, next_url):
             messages.error(request, impedimento)
             return redirect("intra:aprovar_reembolsos")
         valor_total = _manter_valor_sem_mudanca(request, itens, sol)
-        alteracoes = _alteracoes_do_financeiro(sol, request, centro_custo, itens, valor_total, dados_pagamento)
+        conteudo, resto = mudancas.do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request)
+        alteracoes = conteudo + resto
         versao = request.POST.get("versao", "")
         if not constant_time_compare(versao, situacao.versao(pk)):
             messages.error(
@@ -213,21 +189,33 @@ def _salvar_edicao(request, pk, next_url):
             return redirect(f"{reverse('intra:reembolso_admin_editar', args=[pk])}?{urlencode({'next': next_url})}")
 
         atual = _get_status_descritivo(sol)
+        alvo = alvo if alvo in STATUS_ADMIN_LABELS else atual
+        aumenta = valor_total > sol.valor_total
+        voltou = aumenta and alvo == atual and situacao.passou_do_gestor(atual)
+        if aumenta:
+            sol.so_gestor_decide = True
+        if voltou:
+            alvo = "aguardando_gestor"
         muda_data = alvo == "pagamento_agendado" and data and data != sol.data_pagamento_programada
         # Comparado sem espaços e quebras de linha: o navegador os muda ao devolver o texto.
         muda_motivo = (
             alvo in situacao.REJEICOES and alvo == atual and "motivo_rejeicao" in request.POST
             and motivo.split() != sol.motivo_da_rejeicao[:500].split()
         )
-        muda_situacao = alvo in STATUS_ADMIN_LABELS and (alvo != atual or muda_data or muda_motivo)
+        muda_situacao = alvo != atual or muda_data or muda_motivo
         anexos = _anexos_atuais(sol)
         erros = _erros_do_pedido(
             request, centro_custo, itens, dados_pagamento, sol.user, anexos,
-            gestor_ja_aceito=nome_gestor == (sol.nome_gestor or ""),
+            gestor_ja_aceito=nome_gestor == (sol.nome_gestor or "") and not aumenta,
         )
-        if valor_total > sol.valor_total:
+        if aumenta:
             erros += _erro_do_limite(valor_total)
-        erro = situacao.erro_da_mudanca(sol, alvo, request.user, motivo, data) if muda_situacao else ""
+            if not nome_gestor:
+                erros.append("O valor aumentou: indique o gestor que vai aprovar.")
+        if aumenta and (sol.pago or sol.concluido):
+            erro = "Este pedido já foi pago, e o valor não pode aumentar. Desfaça o pagamento antes de mudar o valor."
+        else:
+            erro = situacao.erro_da_mudanca(sol, alvo, request.user, motivo, data) if muda_situacao else ""
         if erro:
             erros.append(erro)
         if erros:
@@ -245,6 +233,8 @@ def _salvar_edicao(request, pk, next_url):
         if (muda_situacao or nao_concluiu) and final != atual:
             alteracoes.append(f"Status: '{STATUS_ADMIN_LABELS[atual]}' → '{STATUS_ADMIN_LABELS[final]}'")
         descricao = "Solicitação modificada pelo gestor administrativo."
+        if voltou:
+            descricao += " O valor aumentou, e o pedido voltou ao gestor."
         if alteracoes:
             descricao += " Alterações: " + "; ".join(alteracoes)
         HistoricoReembolso.objects.create(
@@ -267,6 +257,10 @@ def _salvar_edicao(request, pk, next_url):
         if not gestores.pode_aprovar(nome_gestor):
             gestores.pedir_confirmacao(request, sol)
             aviso_gestor = f" Falta confirmar {nome_gestor} em Gestores para o pedido seguir."
+        elif voltou:
+            _enviar_email_nova_solicitacao_gestor(sol, request, nome_gestor, voltou=True)
+    if voltou:
+        messages.warning(request, "O valor aumentou: o pedido voltou ao gestor e só segue quando ele aprovar.")
     messages.success(request, f"Solicitação #{sol.pk} modificada com sucesso.{aviso_gestor}")
     return redirect(next_url)
 
@@ -302,40 +296,8 @@ def reembolso_admin_excluir(request, pk):
 # --- Pedido de quem gastou ---
 
 
-def _alteracoes_do_reenvio(sol, centro_custo, itens, valor_total, dados_pagamento):
-    """O que mudou num pedido rejeitado, em texto, para o histórico."""
-    nome_gestor, forma = dados_pagamento["nome_gestor"], dados_pagamento["forma_pagamento"]
-    alteracoes = []
-    if sol.centro_custo != centro_custo:
-        alteracoes.append(f"Centro de custo alterado de '{sol.centro_custo}' para '{centro_custo}'")
-    if sol.valor_total != valor_total:
-        alteracoes.append(f"Valor total alterado de R$ {sol.valor_total:.2f} para R$ {valor_total:.2f}")
-    if (sol.nome_gestor or "") != nome_gestor:
-        alteracoes.append(f"Nome do gestor alterado de '{sol.nome_gestor or '—'}' para '{nome_gestor or '—'}'")
-    if (sol.forma_pagamento or "") != forma:
-        alteracoes.append(f"Forma de pagamento alterada de '{sol.forma_pagamento or '—'}' para '{forma or '—'}'")
-    antes, depois = sol.itens.count(), len(itens)
-    if antes != depois:
-        alteracoes.append(f"Número de itens alterado de {antes} para {depois}")
-        acao = "adicionado" if depois > antes else "removido"
-        alteracoes.append(f"Item(ns) {acao}(s): {abs(depois - antes)}")
-    return alteracoes
-
-
-def _itens_iguais(sol, itens):
-    def resumo(tipo, codigo, data, descricao, valor):
-        return tipo, codigo, data, descricao or "", valor
-
-    antes = [resumo(i.tipo_despesa, i.cod_despesa, i.data_despesa, i.descricao, i.valor) for i in sol.itens.all()]
-    depois = [
-        resumo(i["tipo_despesa"], i["cod_despesa"], i["data_despesa"], i["descricao"], i["valor"]) for i in itens
-    ]
-    return antes == depois
-
-
-def _reabrir(sol):
-    """Volta o pedido para a fila. Se quem rejeitou foi o financeiro, a aprovação do gestor continua valendo."""
-    so_financeiro = _volta_ao_financeiro(sol)
+def _reabrir(sol, so_financeiro):
+    """Volta o pedido para a fila do gestor, ou do financeiro se a aprovação do gestor continua valendo."""
     sol.status = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_PENDENTE
     if so_financeiro:
         sol.status_gestor = SolicitacaoReembolso.STATUS_APROVADO
@@ -352,8 +314,15 @@ def _reabrir(sol):
     sol.criado_em = timezone.now()
 
 
-def _volta_ao_financeiro(sol):
-    return sol.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO and not situacao.aprovador_saiu(sol)
+def _aprovacao_do_gestor_vale(sol, conteudo, nome_gestor):
+    """Pedido rejeitado pelo financeiro que volta igual ao que o gestor aprovou, e com o mesmo gestor."""
+    return (
+        sol.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO
+        and not conteudo
+        and not sol.so_gestor_decide
+        and gestores.normalizar(nome_gestor) == gestores.normalizar(sol.nome_gestor)
+        and not situacao.aprovador_saiu(sol)
+    )
 
 
 def _motivo_da_rejeicao(sol):
@@ -362,7 +331,7 @@ def _motivo_da_rejeicao(sol):
     return f" Motivo da rejeição pelo {quem}: {motivo}." if motivo else ""
 
 
-def _avisar_quem_decide(request, sol, volta_ao_financeiro):
+def _avisar_quem_decide(request, sol, volta_ao_financeiro, voltou=False):
     """Avisa o próximo a decidir. Devolve um complemento para a mensagem da tela."""
     if volta_ao_financeiro:
         _enviar_email_nova_solicitacao_gestor_admin(sol, request)
@@ -373,7 +342,7 @@ def _avisar_quem_decide(request, sol, volta_ao_financeiro):
             "avisado e o pedido segue assim que ele confirmar."
         )
     elif sol.nome_gestor:
-        _enviar_email_nova_solicitacao_gestor(sol, request, sol.nome_gestor)
+        _enviar_email_nova_solicitacao_gestor(sol, request, sol.nome_gestor, voltou=voltou)
     return ""
 
 
@@ -426,13 +395,22 @@ def _enviar_pedido(request, editado):
                 return redirect("intra:meus_reembolsos")
         eh_rascunho = bool(editado) and editado.status == SolicitacaoReembolso.STATUS_RASCUNHO
         reenvio = bool(editado) and not eh_rascunho
-        volta_ao_financeiro = reenvio and _volta_ao_financeiro(editado)
+        conteudo, resto = [], []
+        if reenvio:
+            conteudo, resto = mudancas.do_pedido(
+                editado, centro_custo, itens, valor_total, dados_pagamento, request
+            )
+        volta_ao_financeiro = reenvio and _aprovacao_do_gestor_vale(editado, conteudo, dados_pagamento["nome_gestor"])
+        # O gestor já tinha aprovado, e a correção pede que ele veja de novo.
+        voltou = reenvio and not volta_ao_financeiro and editado.status_gestor == SolicitacaoReembolso.STATUS_APROVADO
         anexos = _anexos_atuais(editado) if editado else {}
 
         erros = _erros_do_pedido(
             request, centro_custo, itens, dados_pagamento, request.user, anexos,
             gestor_ja_aceito=volta_ao_financeiro,
         ) + _erro_do_limite(valor_total)
+        if reenvio and not volta_ao_financeiro and not dados_pagamento["nome_gestor"]:
+            erros.append("Informe o e-mail do gestor que vai aprovar.")
         if erros:
             return _mostrar_erros(
                 request, erros, centro_custo, dados_pagamento, solicitacao_editar=editado, eh_rascunho=eh_rascunho
@@ -440,15 +418,16 @@ def _enviar_pedido(request, editado):
 
         historico = ""
         if reenvio:
-            alteracoes = _alteracoes_do_reenvio(editado, centro_custo, itens, valor_total, dados_pagamento)
-            if not alteracoes and _itens_iguais(editado, itens) and not _tem_anexo_novo(request):
+            alteracoes = conteudo + resto
+            if not alteracoes:
                 messages.warning(
                     request, "Nenhuma alteração detectada. Faça alguma mudança antes de reenviar a solicitação."
                 )
                 return redirect(f"{reverse('intra:reembolso')}?editar={editado.pk}")
             historico = "Solicitação editada e reenviada após rejeição." + _motivo_da_rejeicao(editado)
-            if alteracoes:
-                historico += " Alterações realizadas: " + "; ".join(alteracoes)
+            if voltou:
+                historico += " O pedido voltou ao gestor."
+            historico += " Alterações: " + "; ".join(alteracoes)
 
         sol = editado or SolicitacaoReembolso(user=request.user)
         if sol.pago:  # só em rascunho antigo; o financeiro não edita rascunho, então recusar o prenderia
@@ -457,14 +436,16 @@ def _enviar_pedido(request, editado):
                 descricao=f"Rascunho que constava como pago foi enviado de novo. Valor: R$ {sol.valor_total:.2f}.",
             )
         if editado:
-            _reabrir(sol)
+            _reabrir(sol, volta_ao_financeiro)
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
         if historico:
             HistoricoReembolso.objects.create(
                 solicitacao=sol, acao="Solicitação editada", descricao=historico, usuario=request.user
             )
 
-    aviso = _avisar_quem_decide(request, sol, volta_ao_financeiro)
+    aviso = _avisar_quem_decide(request, sol, volta_ao_financeiro, voltou)
+    if voltou:
+        aviso = f" Como o pedido mudou, ele volta ao gestor antes do financeiro.{aviso}"
     acao = "editada e reenviada" if reenvio else "enviada"
     messages.success(
         request, f"Solicitação de reembolso {acao} com sucesso! ID da solicitação: #{sol.pk}.{aviso}"

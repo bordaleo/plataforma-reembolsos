@@ -155,7 +155,7 @@ class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
         "valor_total", "status", "status_gestor", "status_gestor_admin", "aprovado_por", "aprovado_em",
         "aprovado_por_gestor", "aprovado_em_gestor", "aprovado_por_gestor_admin", "aprovado_em_gestor_admin",
         "motivo_rejeicao_gestor", "motivo_rejeicao_gestor_admin",
-        "pago", "pago_em", "data_pagamento_programada", "concluido", "concluido_em",
+        "pago", "pago_em", "data_pagamento_programada", "concluido", "concluido_em", "so_gestor_decide",
     )
 
     def get_readonly_fields(self, request, obj=None):

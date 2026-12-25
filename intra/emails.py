@@ -139,7 +139,7 @@ def _pedir_decisao(sol, request, para, assunto, titulo, situacao, aviso):
     })
 
 
-def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor):
+def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor, voltou=False):
     """Avisa o gestor que chegou um pedido para a primeira aprovação."""
     if not email_gestor:
         return
@@ -150,7 +150,9 @@ def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor):
         "Nova Solicitação de Reembolso Aguardando sua Aprovação - " + empresa.atual().nome,
         "Novo pedido de reembolso para aprovar",
         "Pendente - Aguardando sua aprovação",
-        "Alguém indicou você como gestor. Confira os comprovantes e aprove ou rejeite.",
+        "Este pedido já tinha sido aprovado e mudou. O histórico mostra o que mudou. Confira e aprove ou rejeite."
+        if voltou
+        else "Alguém indicou você como gestor. Confira os comprovantes e aprove ou rejeite.",
     )
 
 

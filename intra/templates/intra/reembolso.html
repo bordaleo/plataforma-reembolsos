@@ -61,7 +61,7 @@
                 <option value="{{ opcao.0 }}" {% if opcao.0 == status_admin_atual %}selected{% endif %}>{{ opcao.1 }}</option>
                 {% endfor %}
             </select>
-            <p class="form-help">Rejeitar avisa por e-mail, e registrar o pagamento pede as assinaturas. As outras situações não enviam e-mail.</p>
+            <p class="form-help">Rejeitar avisa por e-mail, e registrar o pagamento pede as assinaturas. As outras situações não enviam e-mail. Aumentar o valor devolve ao gestor o pedido que ele já aprovou, com aviso por e-mail, e só ele decide.</p>
         </div>
         <div class="form-group" data-situacao="rejeitado_gestor rejeitado_gestor_admin" hidden>
             <label for="motivo_rejeicao">Motivo da rejeição <span class="required">*</span></label>

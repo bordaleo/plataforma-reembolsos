@@ -1,1 +1,1 @@
-{% if marca.logo %}<img class="marca-logo" src="{{ marca.logo }}" alt="">{% elif marca.propria %}<span class="marca-inicial" aria-hidden="true">{{ marca.nome|first|upper }}</span>{% endif %}
+{% load static %}{% if marca.logo %}<img class="marca-logo" src="{{ marca.logo }}" alt="">{% elif marca.propria %}<span class="marca-inicial" aria-hidden="true">{{ marca.nome|first|upper }}</span>{% elif no_escuro %}<img class="marca-fita" src="{% static 'marca/fita-clara.svg' %}" alt="">{% else %}<img class="marca-fita" src="{% static 'marca/fita-escura.svg' %}" alt="">{% endif %}

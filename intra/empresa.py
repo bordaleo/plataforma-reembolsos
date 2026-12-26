@@ -23,6 +23,11 @@ def atual():
     return gravada or Configuracao()
 
 
+def sem_marca_propria():
+    """Sem a personalização ligada, ou antes de a empresa gravar a sua, aparece a marca da Reeflua."""
+    return atual().pk is None
+
+
 def _contraste_com_branco(rgb):
     def linear(canal):
         canal /= 255

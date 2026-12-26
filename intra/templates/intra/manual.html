@@ -3,15 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Manual de uso - Plataforma de Reembolsos</title>
-    <link rel="stylesheet" href="{% static 'manual/manual.css' %}">
+    <title>Manual de uso - {{ marca.nome|default:"Reeflua" }}</title>
+    {% include "intra/_icone.html" %}    <link rel="stylesheet" href="{% static 'manual/manual.css' %}">
 </head>
 <body>
 <header class="topo"><div>
+    {% if not marca.propria %}<div class="marca"><img class="na-tela" src="{% static 'marca/fita-clara.svg' %}" alt=""><img class="no-papel" src="{% static 'marca/fita-escura.svg' %}" alt="">Reeflua</div>{% endif %}
     <h1>Manual de uso</h1>
     <p>Como pedir, aprovar e pagar reembolsos na plataforma.</p>
     <a href="{% url 'intra:home' %}">Ir para a plataforma</a>
-    <a href="{% static 'pdfs/manual-de-uso.pdf' %}">Abrir em PDF</a>
+    {% if not marca.propria %}<a href="{% static 'pdfs/manual-de-uso.pdf' %}">Abrir em PDF</a>{% endif %}
 </div></header>
 <main>
     <nav class="indice" aria-labelledby="t-indice">

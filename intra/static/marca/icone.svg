@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<rect width="64" height="64" rx="14" fill="#2c3e50"/>
+<g transform="translate(4.4 7.2) scale(.77)"><mask id="corte" maskUnits="userSpaceOnUse" x="0" y="8" width="74" height="48"><path fill="#fff" d="M0 8h74v48H0z"/><path stroke="#000" stroke-width="12.2" d="M15.88 33.8L0.6 41.25M50.53 33.8L35.25 41.25"/></mask>
+<g fill="none" stroke="#a8ebcb" stroke-width="7" stroke-linejoin="round"><g mask="url(#corte)"><path stroke-linecap="round" d="M23.07 30.29A7 7 0 0 0 20 17A15 15 0 0 0 5 32A15 15 0 0 0 26.58 45.48L57.72 30.29A7 7 0 0 0 54.65 17A15 15 0 0 0 39.65 32A15 15 0 0 0 61.23 45.48L67.52 42.41"/></g>
+<path stroke-linecap="round" d="M23.07 30.29L5.54 38.84"/><path d="M52.33 32.92L33.45 42.13"/></g></g>
+</svg>

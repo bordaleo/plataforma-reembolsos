@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Início{% endblock %} - {{ marca.nome }}</title>
-    <link rel="stylesheet" href="{% static 'css/base.css' %}">
+    {% include "intra/_icone.html" %}    <link rel="stylesheet" href="{% static 'css/base.css' %}">
     {% block extra_css %}{% endblock %}
 </head>
 <body data-csrf="{{ csrf_token }}" data-pessoa="{{ user.pk }}">
@@ -33,7 +33,7 @@
 
     <div class="layout">
         <aside class="sidebar" id="sidebar">
-            <div class="sidebar-brand">{% include "intra/_marca.html" %}{{ marca.nome }}</div>
+            <div class="sidebar-brand{% if not marca.propria %} marca-padrao{% endif %}">{% include "intra/_marca.html" with no_escuro=True %}{{ marca.nome }}</div>
             <ul class="sidebar-nav">
                 <li><a href="{% url 'intra:home' %}" {% if tela_atual == 'home' %}class="active"{% endif %}>Início</a></li>
                 {% if is_gestor_admin %}

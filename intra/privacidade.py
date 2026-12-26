@@ -5,6 +5,7 @@ O que se apaga e o que fica:
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
 - Pedidos pagos, ou que já estiveram pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
   empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
+- Rejeitado nunca pago: o mesmo comando o apaga um ano depois da rejeição ou do último registro no histórico.
 - Rascunho nunca pago e parado há um ano: o mesmo comando o apaga, 30 dias depois do aviso a quem o fez
   (`lembretes.py`). Sem aviso que tenha saído, ele fica.
 - Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando, ou
@@ -439,6 +440,14 @@ def apaga_em(sol):
 def _regras():
     """Cada prazo: como se chama e quais pedidos venceram."""
     avisados = rascunhos_parados(UM_ANO).filter(aviso_apagar_em__lt=timezone.now() - AVISO_ANTES)
+    ha_um_ano = timezone.now() - UM_ANO
+    rejeitados = S.objects.annotate(
+        do_gestor=Coalesce("aprovado_em_gestor", "criado_em"),
+        do_financeiro=Coalesce("aprovado_em_gestor_admin", "criado_em"),
+    ).filter(
+        ~PAGO, _sem_registro_desde(ha_um_ano), status=S.STATUS_REJEITADO,
+        criado_em__lt=ha_um_ano, do_gestor__lt=ha_um_ano, do_financeiro__lt=ha_um_ano,
+    )
     return (
         # O que já esteve pago e terminou rejeitado não tem data de conclusão: vale a do último registro no histórico.
         (
@@ -447,6 +456,7 @@ def _regras():
             | Q(PAGO, ENCERRADO, _sem_registro_desde(_limite()), concluido=False),
         ),
         ("Rascunhos nunca pagos, parados há mais de 1 ano e avisados", Q(pk__in=avisados.values("pk"))),
+        ("Rejeitados nunca pagos, há mais de 1 ano", Q(pk__in=rejeitados.values("pk"))),
     )
 
 

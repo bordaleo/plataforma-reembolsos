@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import admin as admin_do_sistema, assinaturas, lembretes, pdf_folha, privacidade, situacao
-from intra.models import CentroCusto, ExclusaoPedido, RegraUsuario
+from intra.models import CentroCusto, ExclusaoPedido, HistoricoReembolso, RegraUsuario
 
 from .base import PDF, S, SENHA, BaseReembolso, User
 from .test_edicao_do_financeiro import ComFinanceiro
@@ -255,6 +255,42 @@ class PrazosTest(BaseReembolso):
         with self.captureOnCommitCallbacks(execute=True):
             call_command("limpar_dados", *args, stdout=saida)
         return saida.getvalue()
+
+    def rejeitado(self, dias, **campos):
+        return self.antigo(dias, status=REJEITADO, status_gestor=REJEITADO, aprovado_em_gestor=ha(dias), **campos)
+
+    def test_rejeitado_nunca_pago_vence_em_um_ano(self):
+        velho = self.rejeitado(370)
+        self.rejeitado(360)
+        self.antigo(370)  # ainda espera o gestor
+        self.assertEqual(self.vencidos(), {velho.pk})
+        for campo in ("aprovado_em_gestor", "aprovado_em_gestor_admin"):  # vale a decisão mais recente
+            S.objects.filter(pk=velho.pk).update(**{campo: ha(10)})
+            self.assertEqual(self.vencidos(), set())
+            S.objects.filter(pk=velho.pk).update(**{campo: ha(370)})
+        HistoricoReembolso.objects.create(solicitacao=velho, acao="Modificada")
+        self.assertEqual(self.vencidos(), set())
+
+    def test_rejeitado_que_ja_foi_pago_segue_o_prazo_da_empresa(self):
+        sol = self.rejeitado(400)
+        HistoricoReembolso.objects.create(solicitacao=sol, acao="PAGAMENTO_DESFEITO")
+        for dias, vence in ((400, False), (365 * 5 + 10, True)):
+            HistoricoReembolso.objects.update(criado_em=ha(dias))
+            self.assertEqual(self.vencidos(), {sol.pk} if vence else set())
+
+    def test_reenviado_ou_reaberto_nao_vence_como_rejeitado(self):
+        for status in (PENDENTE, RASCUNHO):
+            sol = self.rejeitado(400)
+            self.assertIn(sol.pk, self.vencidos())
+            S.objects.filter(pk=sol.pk).update(status=status, status_gestor=status)
+            self.assertNotIn(sol.pk, self.vencidos())
+
+    def test_comando_mostra_o_rejeitado_antes_de_apagar(self):
+        sol = self.rejeitado(400)
+        self.assertIn(f"Rejeitados nunca pagos, há mais de 1 ano: #{sol.pk}\n", self.limpar())
+        self.assertTrue(S.objects.exists())
+        self.limpar("--confirmar")
+        self.assertFalse(S.objects.exists())
 
     def test_rascunho_ja_pago_ou_com_registro_recente_nao_vence_em_um_ano(self):
         sol = self.antigo(500, status=RASCUNHO, rascunho_em=ha(500), aviso_apagar_em=ha(60))

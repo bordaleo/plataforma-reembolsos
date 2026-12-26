@@ -124,9 +124,22 @@ def q_em_processo(prefixo=""):
 
 
 def q_status(status, prefixo=""):
-    if status == AGUARDA_FINANCEIRO:
-        return Q(**{f"{prefixo}status_gestor": S.STATUS_APROVADO, f"{prefixo}status_gestor_admin": S.STATUS_PENDENTE})
-    return Q(**{f"{prefixo}status": status})
+    """As etapas de "Em processo" seguem `_get_status_descritivo`: o status de um pedido antigo pode estar atrasado."""
+    if status == S.STATUS_CONCLUIDO:
+        return q_concluido(prefixo)
+    if status not in STATUS_EM_PROCESSO:
+        return Q(**{f"{prefixo}status": status})
+    pago = Q(**{f"{prefixo}pago": True})
+    pelo_financeiro = Q(**{f"{prefixo}status_gestor_admin": S.STATUS_APROVADO})
+    agendado = Q(**{f"{prefixo}status": S.STATUS_PAGAMENTO_AGENDADO})
+    return {
+        S.STATUS_PAGO_AGUARDANDO_ASSINATURAS: pago,
+        S.STATUS_PAGAMENTO_AGENDADO: agendado & ~pago,
+        S.STATUS_AGUARDANDO_PAGAMENTO: pelo_financeiro & ~pago & ~agendado,
+        AGUARDA_FINANCEIRO: (
+            Q(**{f"{prefixo}status_gestor": S.STATUS_APROVADO}) & ~pelo_financeiro & ~pago & ~agendado
+        ),
+    }[status]
 
 
 def situacoes(status="", prefixo=""):

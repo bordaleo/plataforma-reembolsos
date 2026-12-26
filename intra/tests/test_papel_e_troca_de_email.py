@@ -373,6 +373,25 @@ class TrocaTest(Painel, ComFinanceiro):
             [(self.chefe.pk, NOVO), (self.outro_gestor.pk, antes)],
         )
 
+    def test_duas_gestoras_o_pedido_sem_conta_ligada_fica_com_a_que_nao_trocou(self):
+        antes = self.chefe.email
+        User.objects.filter(pk=self.outro_gestor.pk).update(email=antes)
+        solto, da_outra = self.solicitacao(), self.solicitacao(user=self.outro_gestor)
+        S.objects.update(gestor=None)
+        self.trocar(self.chefe, NOVO)
+        solto.refresh_from_db()
+        da_outra.refresh_from_db()
+        self.assertEqual((solto.gestor, solto.nome_gestor), (self.outro_gestor, antes))
+        self.assertEqual((da_outra.gestor, da_outra.nome_gestor), (self.chefe, NOVO))  # ninguém aprova o próprio
+
+    def test_duas_gestoras_com_a_outra_parada_o_pedido_vai_com_quem_trocou(self):
+        User.objects.filter(pk=self.outro_gestor.pk).update(email=self.chefe.email, is_active=False)
+        solto = self.solicitacao()
+        S.objects.update(gestor=None)
+        self.trocar(self.chefe, NOVO)
+        solto.refresh_from_db()
+        self.assertEqual((solto.gestor, solto.nome_gestor), (self.chefe, NOVO))
+
     def test_pagamento_desfeito_de_quem_trocou_de_email_e_deixou_de_ser_gestor(self):
         antes = self.chefe.email
         sol = self.aprovada(aprovado_por_gestor=self.chefe)

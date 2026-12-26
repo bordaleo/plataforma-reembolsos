@@ -1,5 +1,7 @@
 """Assinatura no próprio sistema: quem assina, o quê, e o que fica registrado."""
-from datetime import date
+import hashlib
+import re
+from datetime import date, timedelta
 from io import BytesIO
 from unittest.mock import patch
 
@@ -7,9 +9,13 @@ from django.core import mail
 from django.core.files.base import ContentFile
 from django.test import RequestFactory, override_settings
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.timezone import localtime
 from pypdf import PdfReader
+from reportlab.lib.units import mm
+from reportlab.pdfbase.pdfmetrics import stringWidth
 
-from intra import assinaturas, situacao
+from intra import assinaturas, lembretes, situacao
 from intra.models import AssinaturaReembolso, DocumentoAssinatura
 
 from .base import SENHA, S, BaseReembolso
@@ -35,6 +41,11 @@ class BaseAssinatura(BaseReembolso):
         resposta = self.client.post(self.url(sol), corpo)
         sol.refresh_from_db()
         return resposta
+
+    def codigo_impresso(self, sol):
+        """O que a página de comprovante manda acrescentar ao endereço."""
+        paginas = PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").content)).pages
+        return re.search(r"\?original=(\w+)", paginas[-1].extract_text())[1]
 
     def total(self):
         return AssinaturaReembolso.objects.count()
@@ -93,6 +104,91 @@ class AssinarTest(BaseAssinatura):
         self.assertIn(self.dono.email, texto)
         self.assertIn("Aguardando", texto)
         self.assertIn(assinaturas.documento_atual(sol).sha256[:32], texto.replace("\n", ""))
+
+    def folha(self, sol, **dados):
+        """O texto da página das assinaturas, sem os comprovantes nem a página final."""
+        paginas = PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/", dados).content)).pages
+        return next(texto for texto in (p.extract_text() for p in paginas) if "Assinatura — " in texto)
+
+    def test_o_nome_de_quem_assinou_aparece_na_linha(self):
+        sol = self.pagar()
+        self.assertNotIn("Assinado eletronicamente", self.folha(sol))
+        self.assinar(sol, self.dono)
+        folha = self.folha(sol)
+        self.assertEqual((folha.count("Dono"), folha.count("Chefe")), (3, 1))  # o nome, o rótulo e agora a linha
+        self.assertEqual(folha.count("Assinado eletronicamente em"), 1)
+        self.assinar(sol, self.chefe)
+        feita = assinaturas.documento_atual(sol).assinaturas.get(papel="GESTOR")
+        folha = self.folha(sol)
+        self.assertEqual((folha.count("Chefe"), folha.count("Assinado eletronicamente em")), (2, 2))
+        self.assertIn(f"{localtime(feita.assinado_em):%d/%m/%Y às %H:%M}", folha)
+
+    def test_vale_o_nome_do_dia_da_assinatura(self):
+        sol = self.pagar()
+        self.assinar(sol, self.dono)
+        self.dono.perfil_solicitante.nome_solicitante = "Nome Novo"
+        self.dono.perfil_solicitante.save()
+        self.assertNotIn("Nome Novo", self.folha(sol))
+
+    def test_o_original_guardado_nao_muda_e_pode_ser_conferido(self):
+        sol = self.pagar()
+        self.assinar(sol, self.dono)
+        self.assinar(sol, self.chefe)
+        url, doc = f"/reembolso/{sol.pk}/pdf/", assinaturas.documento_atual(sol)
+        self.client.get(url)
+        codigo = self.codigo_impresso(sol)
+        original = self.client.get(url, {"original": codigo}).content
+        self.assertEqual(hashlib.sha256(original).hexdigest(), doc.sha256)
+        self.assertNotIn("Assinado eletronicamente", self.folha(sol, original=codigo))
+        for errado in ("1", "", codigo[:-1], "0" * 16, codigo + "%"):
+            self.assertEqual(self.client.get(url, {"original": errado}).status_code, 404, errado)
+        self.assertEqual(self.entrar(self.colega).get(url, {"original": codigo}).status_code, 403)
+
+    def test_marca_digitada_na_descricao_nao_leva_o_nome(self):
+        """Muitos itens: a assinatura cai em outra página, e o texto da marca aparece antes dela."""
+        sol = self.aprovada(aprovado_por_gestor=self.chefe)
+        for _ in range(70):
+            sol.itens.create(tipo_despesa="REFEICAO", descricao="[[SIG_SOL]]", valor=1, data_despesa=date(2026, 1, 1))
+        self.entrar(self.financeiro).post(f"/reembolso/{sol.pk}/marcar-pago/", {"versoes": self.versoes(sol)})
+        sol.refresh_from_db()
+        self.assinar(sol, self.dono)
+        paginas = [p.extract_text() for p in PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").content)).pages]
+        com_nome = [n for n, texto in enumerate(paginas) if "Assinado eletronicamente em" in texto]
+        self.assertGreater(com_nome[0], 0)
+        self.assertEqual(com_nome, [n for n, texto in enumerate(paginas) if "Assinatura — " in texto])
+
+    def test_nome_comprido_fica_na_coluna_dele(self):
+        nome = ("MARIA WAGNER " * 16)[:200].strip()
+        self.dono.perfil_solicitante.nome_solicitante = nome
+        self.dono.perfil_solicitante.save()
+        sol = self.pagar()
+        self.assinar(sol, self.dono)
+        self.assertEqual(" ".join(self.folha(sol).split()).count("Assinado eletronicamente em"), 1)
+        linhas, lista = [], []
+
+        def ver(texto, cm, tm, fonte, tamanho):
+            if "MARIA" in texto and fonte["/BaseFont"] == "/Helvetica-Bold":
+                linhas.append((stringWidth(texto.strip(), "Helvetica-Bold", tamanho), tm[5] + tamanho))
+            elif "DESLOCAMENTO KM" in texto:
+                lista.append(tm[5])
+
+        PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").content)).pages[0].extract_text(visitor_text=ver)
+        self.assertGreater(len(linhas), 1)
+        self.assertLessEqual(max(largura for largura, _ in linhas), 65 * mm)
+        self.assertLess(max(topo for _, topo in linhas), min(lista))  # abaixo da lista de classificações
+
+    def test_rascunho_antigo_marcado_como_pago_nao_pede_assinatura(self):
+        sol = self.pagar()
+        self.assertEqual(assinaturas.pendentes_de(self.chefe), [sol])
+        muito = timezone.now() - timedelta(days=30)
+        S.objects.filter(pk=sol.pk).update(status=S.STATUS_RASCUNHO, pago_em=muito, assinatura_pedida_em=muito)
+        self.assertEqual(assinaturas.pendentes_de(self.chefe), [])
+        self.assertFalse(lembretes._sem_assinar().exists())
+        sol.refresh_from_db()
+        with self.assertRaises(assinaturas.ErroAssinatura):
+            assinaturas.preparar(sol)
+        self.assinar(sol, self.dono)
+        self.assertEqual(self.total(), 0)
 
     def test_recusa_sem_senha_certa_sem_aceite_ou_com_documento_trocado(self):
         sol = self.pagar()
@@ -201,6 +297,21 @@ class EdicaoTest(BaseAssinatura):
         self.assertEqual(novo.assinaturas.count(), 0)
         self.assertEqual(doc.assinaturas.count(), 2)  # as antigas ficam guardadas
         self.assertEqual(self.destinos(), [self.chefe.email, self.dono.email])
+
+    def test_o_codigo_impresso_abre_sempre_o_mesmo_documento(self):
+        """Quem tem o PDF antigo na mão confere o antigo, e não o que o substituiu."""
+        sol, doc = self.assinada()
+        url, antigo = f"/reembolso/{sol.pk}/pdf/", self.codigo_impresso(sol)
+        self.editar(sol, descricao_0="outra coisa")
+        self.assinar(sol, self.dono)
+        novo = self.codigo_impresso(sol)
+        self.assertNotEqual(antigo, novo)
+        for codigo, dono in ((antigo, doc), (novo, assinaturas.documento_atual(sol))):
+            conteudo = self.client.get(url, {"original": codigo}).content
+            self.assertEqual(hashlib.sha256(conteudo).hexdigest(), dono.sha256)
+        outro = self.aprovada()
+        self.assertEqual(self.client.get(f"/reembolso/{outro.pk}/pdf/", {"original": antigo}).status_code, 404)
+        self.assertEqual(self.entrar(self.colega).get(url, {"original": antigo}).status_code, 403)
 
     def test_salvar_sem_mudar_mantem_as_assinaturas(self):
         sol, doc = self.assinada()

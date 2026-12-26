@@ -45,7 +45,7 @@ function avisarNoCanto(mensagem, ms) {
     aviso.relogio = setTimeout(() => { aviso.hidden = true; aviso.textContent = ''; }, ms);
 }
 const showSuccess = (mensagem, ms = 7000) => avisarNoCanto(mensagem, Math.max(ms, 7000));
-const showInfo = mensagem => avisar('info', 'Aviso', mensagem, 8000);
+const showInfo = (mensagem, fecharEm = 8000) => avisar('info', 'Aviso', mensagem, fecharEm); // 0 fica até a pessoa fechar
 const showError = mensagem => avisar('error', 'Não deu certo', mensagem);
 
 document.addEventListener('click', e => {

@@ -90,11 +90,12 @@ def _avisar_tela_velha(request, alteracoes):
     )
 
 
-def _chegou_pela_metade(request):
+def _chegou_pela_metade(request, novo=False):
     """A internet caiu ou a pessoa parou o envio: gravar o que chegou tiraria do pedido os itens que faltam."""
     pela_metade = "inicio" in request.POST and "fim" not in request.POST
     if pela_metade:
-        messages.error(request, "O envio parou no meio, e nada foi gravado. Abra o pedido e tente de novo.")
+        fazer = "Preencha e envie de novo." if novo else "Abra o pedido e tente de novo."
+        messages.error(request, f"O envio parou no meio, e nada foi gravado. {fazer}")
     return pela_metade
 
 
@@ -666,7 +667,7 @@ def reembolso(request):
             return redirect("intra:meus_reembolsos")
 
     if request.method == "POST":
-        if _chegou_pela_metade(request):
+        if _chegou_pela_metade(request, novo=not editado):
             return redirect("intra:meus_reembolsos")
         gravar = _salvar_rascunho if request.POST.get("acao") == "rascunho" else _enviar_pedido
         try:

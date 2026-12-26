@@ -19,6 +19,7 @@ from .emails import (
     _enviar_email_nova_solicitacao_gestor_admin,
     _moeda,
 )
+from .filtros import q_concluido
 from .models import HistoricoReembolso, SolicitacaoReembolso as S
 from .pedido_assinatura import _pedir_assinaturas
 from .permissao import pode_decidir_como_gestor
@@ -61,10 +62,19 @@ def travar(pk, user=None):
     return sol
 
 
+def _abertos(**campos):
+    """Nem pagos nem concluídos: um registro antigo pode já estar pago e ainda ter decisão pendente."""
+    return S.objects.filter(pago=False, **campos).exclude(q_concluido())
+
+
+def _concluido(sol):
+    return sol.concluido or sol.status == S.STATUS_CONCLUIDO
+
+
 def fila_do_gestor(user):
     """Pedidos que esperam a primeira aprovação desta pessoa, menos os dela mesma."""
     return (
-        S.objects.filter(gestor=user, status_gestor=S.STATUS_PENDENTE)
+        _abertos(gestor=user, status_gestor=S.STATUS_PENDENTE)
         .exclude(status=S.STATUS_RASCUNHO)
         .exclude(user=user)
     )
@@ -72,7 +82,7 @@ def fila_do_gestor(user):
 
 def fila_do_financeiro(user):
     """Pedidos aprovados pelo gestor que esperam a segunda aprovação desta pessoa."""
-    fila = S.objects.filter(
+    fila = _abertos(
         status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_PENDENTE
     ).exclude(status=S.STATUS_RASCUNHO)
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
@@ -80,8 +90,8 @@ def fila_do_financeiro(user):
 
 def fila_de_pagamento(user):
     """Pedidos que o financeiro já aprovou e ainda não pagou nem agendou."""
-    fila = S.objects.filter(
-        status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_APROVADO, pago=False, concluido=False
+    fila = _abertos(
+        status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_APROVADO
     ).exclude(status__in=(S.STATUS_RASCUNHO, S.STATUS_PAGAMENTO_AGENDADO))
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
 
@@ -107,7 +117,7 @@ def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False, ve
         raise NaoPermitido(FALTA_MOTIVO)
     with transaction.atomic():
         sol = travar(pk, user)
-        if sol.status == S.STATUS_RASCUNHO or sol.status_gestor != S.STATUS_PENDENTE:
+        if sol.status == S.STATUS_RASCUNHO or sol.status_gestor != S.STATUS_PENDENTE or sol.pago or _concluido(sol):
             raise NaoPermitido("Esta solicitação já foi processada pelo gestor.")
         if sol.user_id == user.pk:
             raise NaoPermitido("Você não pode aprovar o próprio pedido.")
@@ -136,7 +146,7 @@ def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False, ve
 def _conferir_vez_do_financeiro(sol, user):
     if sol.status_gestor != S.STATUS_APROVADO:
         raise NaoPermitido("Esta solicitação ainda não foi aprovada pelo gestor.")
-    if sol.status_gestor_admin != S.STATUS_PENDENTE:
+    if sol.status_gestor_admin != S.STATUS_PENDENTE or sol.pago or _concluido(sol):
         raise NaoPermitido("Esta solicitação já foi processada pelo gestor administrativo.")
     if empresa.bloqueia_proprio_pedido(user, sol):
         raise NaoPermitido("Outra pessoa do financeiro precisa decidir o seu pedido.")
@@ -191,7 +201,7 @@ def rejeitar_no_financeiro(pk, user, motivo, em_lote=False):
 def _conferir_pagamento(sol, user):
     if sol.pago:
         raise NaoPermitido("Esta solicitação já foi paga.")
-    if sol.concluido:
+    if _concluido(sol):
         raise NaoPermitido("Esta solicitação já foi concluída.")
     if not sol.status_gestor == sol.status_gestor_admin == S.STATUS_APROVADO:
         raise NaoPermitido("Esta solicitação não pode ser marcada como paga.")

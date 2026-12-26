@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import detalhe, painel
-from intra.filtros import Filtros
+from intra.filtros import STATUS_EM_PROCESSO, Filtros, q_em_processo, q_status
 from intra.models import Configuracao, GestorAutorizado
 from intra.situacao import _get_status_descritivo
 
@@ -127,9 +127,47 @@ class EtapasTest(BaseReembolso):
         self.aprovada(status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS, pago=True)
         self.aprovada(status=S.STATUS_PENDENTE)  # registro antigo: aprovado, com a situação por atualizar
         self.aprovada(status=S.STATUS_CONCLUIDO, concluido=True, pago=True)
+        # Mais antigos: a data ficou, mas já foi pago; e agendado sem as decisões gravadas.
+        self.aprovada(status=S.STATUS_PAGAMENTO_AGENDADO, pago=True)
+        self.solicitacao(status=S.STATUS_PAGAMENTO_AGENDADO)
         for escolha in ({}, {"tipo_despesa": "X"}, {"status": S.STATUS_AGUARDANDO_PAGAMENTO}, {"status": "concluido"}):
             with self.subTest(escolha):
                 dados = painel.calcular(Filtros.de(escolha))
                 self.assertEqual(sum(e["count"] for e in dados["etapas"]), dados["numeros"]["count_em_processo"])
                 self.assertEqual(sum(e["total"] for e in dados["etapas"]), dados["numeros"]["total_em_processo"])
-        self.assertEqual([e["count"] for e in painel.calcular(Filtros())["etapas"]], [1, 1, 1, 1, 1])
+        self.assertEqual([e["count"] for e in painel.calcular(Filtros())["etapas"]], [1, 2, 2, 2])
+
+    def test_a_etapa_e_a_da_etiqueta(self):
+        """O dashboard e a lista filtrada dizem o mesmo que a etiqueta do pedido, em qualquer combinação antiga."""
+        decisoes = (S.STATUS_PENDENTE, S.STATUS_APROVADO)
+        for status in (S.STATUS_PENDENTE, S.STATUS_AGUARDANDO_PAGAMENTO, S.STATUS_PAGAMENTO_AGENDADO,
+                       S.STATUS_PAGO_AGUARDANDO_ASSINATURAS, S.STATUS_REJEITADO):
+            for gestor in decisoes:
+                for financeiro in decisoes:
+                    for pago in (False, True):
+                        self.solicitacao(status=status, status_gestor=gestor, status_gestor_admin=financeiro, pago=pago)
+        self.solicitacao(status_gestor=S.STATUS_APROVADO, status_gestor_admin="OUTRA")
+        em_processo = S.objects.filter(q_em_processo())
+        achados = {status: set(em_processo.filter(q_status(status))) for status in STATUS_EM_PROCESSO}
+        self.assertEqual(sum(map(len, achados.values())), em_processo.count())
+        for status, pedidos in achados.items():
+            self.assertTrue(pedidos)
+            self.assertEqual({_get_status_descritivo(sol).upper() for sol in pedidos}, {status})
+        # A lista do gestor traz também o que ainda espera a decisão dele, que não é etapa nenhuma destas.
+        S.objects.update(aprovado_por_gestor=self.chefe)
+        self.entrar(self.chefe)
+        vistos = 0
+        for status in STATUS_EM_PROCESSO:
+            pagina = self.client.get("/ultimos-reembolsos-gestor/", {"status": status}).context["pagina"]
+            pedidos = pagina.paginator.object_list
+            self.assertEqual({_get_status_descritivo(sol).upper() for sol in pedidos}, {status})
+            vistos += len(pedidos)
+        todos = self.client.get("/ultimos-reembolsos-gestor/").context["pagina"].paginator.object_list
+        self.assertEqual(vistos, sum(_get_status_descritivo(sol) != "aguardando_gestor" for sol in todos))
+
+    def test_concluido_antigo_aparece_no_filtro_da_lista(self):
+        sol = self.aprovada(status=S.STATUS_PENDENTE, concluido=True, pago=True)
+        resposta = self.entrar(self.financeiro).get(
+            "/ultimos-reembolsos/", {"tabela_atual": "concluidos", "status": S.STATUS_CONCLUIDO}
+        )
+        self.assertEqual(resposta.context["pedidos"], [sol])

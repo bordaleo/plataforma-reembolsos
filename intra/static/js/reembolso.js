@@ -1406,9 +1406,12 @@
         var liberado = false;
         var enviado = false;
         var textoDoRascunho = '';
+        var botaoUsado = null;
         // O financeiro, em Modificar, não acha em Meus reembolsos o pedido de outra pessoa.
         var ONDE_CONFERIR = document.getElementById('btn-salvar-rascunho')
-            ? 'Antes de enviar de novo, veja em Meus reembolsos se ele está lá.'
+            ? 'Antes de enviar de novo, ' + (form.editar_id
+                ? 'abra o pedido em Meus reembolsos e veja se a mudança está lá.'
+                : 'veja em Meus reembolsos se ele está lá.')
             : 'Antes de salvar de novo, abra o pedido outra vez e veja se a mudança está lá.';
 
         function soltarRascunho() {
@@ -1423,11 +1426,27 @@
             var acaoEl = document.getElementById('acao-reembolso');
             botao = botao || document.getElementById(acaoEl && acaoEl.value === 'rascunho' ? 'btn-salvar-rascunho' : 'btn-enviar-solicitacao')
                 || form.querySelector('[type="submit"]');
+            botaoUsado = botao;
             liberado = true;
             if (form.requestSubmit) form.requestSubmit(botao);
             else botao.click();
             liberado = false;
         }
+
+        function envioParado() {
+            if (!enviado) return;
+            enviado = false;
+            esquecerDemora();
+            hideLoading();
+            soltarRascunho();
+            botaoUsado.focus({ preventScroll: true }); // ao fechar o aviso, volta aqui
+            showInfo('O envio parou, mas o pedido pode ter sido gravado. ' + ONDE_CONFERIR, 0);
+        }
+        // Quem para pelo próprio navegador. Os mais antigos não avisam: neles fica o botão da espera.
+        // Só vale a parada deste envio, e não a de outra tela que estivesse abrindo.
+        if (window.navigation) window.navigation.addEventListener('navigate', function(e) {
+            if (enviado && e.formData) e.signal.addEventListener('abort', envioParado);
+        });
 
         function avisarDemora() {
             var caixa = document.querySelector('#loading-overlay .loading-box');
@@ -1439,12 +1458,7 @@
             parar.textContent = 'Parar o envio';
             parar.addEventListener('click', function() {
                 window.stop(); // sem isto o envio continuaria, e um segundo clique faria outro pedido
-                enviado = false;
-                esquecerDemora();
-                hideLoading();
-                soltarRascunho();
-                document.getElementById('btn-enviar-solicitacao').focus({ preventScroll: true }); // ao fechar o aviso, volta aqui
-                showInfo('Você parou o envio, mas o pedido pode ter sido gravado. ' + ONDE_CONFERIR);
+                envioParado();
             });
             caixa.appendChild(parar);
             // O próximo Tab chega ao botão, e um Enter sem querer não para nada.
@@ -1462,11 +1476,12 @@
         var demora = null;
         window.addEventListener('submit', function(e) {
             if (e.target !== form || e.defaultPrevented) return;
+            // Antes de tudo: isto encerra o que ainda estivesse carregando, como um clique em Sair.
+            history.replaceState(Object.assign({}, history.state, { pedidoEnviado: true }), '');
             enviado = true;
             // Comprovante grande em rede lenta leva minutos, e daqui não dá para saber se ainda está subindo.
             clearTimeout(demora);
             demora = setTimeout(avisarDemora, 60000);
-            history.replaceState(Object.assign({}, history.state, { pedidoEnviado: true }), '');
         });
 
         // Usar capture phase e invalid event para interceptar antes da validação
@@ -1608,7 +1623,7 @@
                 return;
             }
             soltarRascunho();
-            showInfo('Você voltou para um formulário que pode já ter sido gravado. ' + ONDE_CONFERIR);
+            showInfo('Você voltou para um formulário que pode já ter sido gravado. ' + ONDE_CONFERIR, 0);
         });
 
         // Também interceptar o evento invalid para prevenir o erro

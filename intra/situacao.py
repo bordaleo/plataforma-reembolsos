@@ -144,6 +144,10 @@ def passou_do_gestor(descritivo):
     return descritivo not in REJEICOES and _GRAVADO[descritivo][1] == S.STATUS_APROVADO
 
 
+def deixa_de_ser_pago(alvo):
+    return alvo in _GRAVADO and not _GRAVADO[alvo][3]
+
+
 def aprovador_saiu(sol, alvo=""):
     """Quem aprovou como gestor teve a conta excluída: não há quem assine, e outra pessoa precisa aprovar.
 

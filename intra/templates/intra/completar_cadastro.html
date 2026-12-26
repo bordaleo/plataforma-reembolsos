@@ -7,6 +7,7 @@
 {% block content %}
 <form method="post" action="{% url 'intra:completar_cadastro' %}">
     {% csrf_token %}
+    {% if gestor %}<p class="form-help">Você é gestor e já pode decidir: <a href="{% url 'intra:aprovar_reembolsos' %}">Aprovar reembolsos</a>. Estes dados são para pedir reembolso e para assinar.</p>{% endif %}
     <h2 class="section-title">Seus dados</h2>
     {% include "intra/_campos_pessoa.html" %}
     <h2 class="section-title">Como você quer receber</h2>

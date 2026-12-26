@@ -75,10 +75,12 @@ class ComEmail:
         email = (self.cleaned_data.get("email") or "").strip().lower()
         if self._como_estava(email):
             return self.initial["email"]
+        if email and not self.instance.pk:  # conta nova: a existente já foi segurada ao abrir
+            gestores.travar(email)
         outras = User.objects.exclude(pk=self.instance.pk)
         if email and outras.filter(email__iexact=email).exists():
             raise ValidationError("Já existe um usuário com este e-mail.")
-        if self.instance.pk and email and (erro := gestores.erro_na_troca(self.instance.email, email)):
+        if self.instance.pk and email and (erro := gestores.erro_na_troca(self.instance, email)):
             raise ValidationError(erro)
         return email
 
@@ -125,8 +127,28 @@ def _segurar_para_apagar(quem, pks):
     return contas
 
 
+class ExcluiEmLote:
+    """Em lote, o Django registra e anuncia tudo o que foi marcado, antes de saber o que saiu. Aqui, só o que saiu."""
+
+    def log_deletions(self, request, queryset):
+        if not request.resolver_match.url_name.endswith("_changelist"):
+            super().log_deletions(request, queryset)
+
+    def registrar(self, request, obj):
+        super().log_deletions(request, [obj])
+
+    def contar(self, request, quantos):
+        request.excluidos_em_lote = True
+        if quantos:
+            super().message_user(request, f"{quantos} excluído(s).", messages.SUCCESS)
+
+    def message_user(self, request, message, level=messages.INFO, *args, **kwargs):
+        if not (level == messages.SUCCESS and getattr(request, "excluidos_em_lote", False)):
+            super().message_user(request, message, level, *args, **kwargs)
+
+
 # Estende o User admin para incluir a seção "Regras de usuários"
-class UserAdminComRegras(BaseUserAdmin):
+class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
     """Trava a conta ao salvar ou apagar, para não desfazer uma troca de senha em andamento."""
 
     form = ContaForm
@@ -151,27 +173,34 @@ class UserAdminComRegras(BaseUserAdmin):
     def save_model(self, request, obj, form, change):
         antes = User.objects.values_list("email", flat=True).get(pk=obj.pk) if change else ""
         super().save_model(request, obj, form, change)
-        if change and antes and gestores.normalizar(antes) != gestores.normalizar(obj.email):
+        if change and gestores.normalizar(antes) != gestores.normalizar(obj.email):
             for sol in gestores.trocar_email(obj, antes):
                 transaction.on_commit(partial(_enviar_email_nova_solicitacao_gestor, sol, request, obj.email))
+            if aviso := gestores.aviso_dos_proprios(obj):
+                messages.warning(request, aviso)
 
     def delete_queryset(self, request, queryset):
         with transaction.atomic():
             pks = list(queryset.values_list("pk", flat=True))
             contas = _segurar_para_apagar(request.user, pks)
-            pagos = []
+            pagos, apagadas = [], 0
             for conta in (contas[pk] for pk in pks if pk in contas):
                 if any(privacidade.ja_foi_pago(sol) for sol in conta.solicitacoes_reembolso.all()):
                     pagos.append(conta.get_username())
                 else:
+                    self.registrar(request, conta)
                     self.delete_model(request, conta)
+                    apagadas += 1
+        self.contar(request, apagadas)
         if pagos:
             messages.warning(request, f"Têm pedido pago agora há pouco e continuam: {', '.join(pagos)}.")
 
     def delete_model(self, request, obj):
-        """Os pedidos saem um a um, com os arquivos de cada um."""
+        """Os pedidos saem um a um, com os arquivos de cada um. A autorização de gestor sai junto."""
         for sol in obj.solicitacoes_reembolso.order_by("pk"):
             privacidade.apagar_pedido(sol)
+        if email := gestores.normalizar(obj.email):
+            GestorAutorizado.objects.filter(email=email).delete()
         obj.delete()
 
 
@@ -282,7 +311,7 @@ class PerfilSolicitanteAdmin(RegistraConsulta, admin.ModelAdmin):
 
 
 @admin.register(SolicitacaoReembolso)
-class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
+class SolicitacaoReembolsoAdmin(ExcluiEmLote, RegistraConsulta, admin.ModelAdmin):
     list_display = ("user", "centro_custo", "cod_despesa", "valor_total", "status", "criado_em")
     list_filter = ("status", "criado_em")
     search_fields = ("user__email", "centro_custo", "cod_despesa")
@@ -309,12 +338,15 @@ class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
         """Em lote, o Django apaga sem travar: um pedido pago nesse meio-tempo sairia, ou a tela daria erro."""
         with transaction.atomic():
             escolhidos = SolicitacaoReembolso.objects.filter(pk__in=list(queryset.values_list("pk", flat=True)))
-            pagos = []
+            pagos, apagados = [], 0
             for sol in escolhidos.select_for_update().order_by("pk"):
                 if privacidade.ja_foi_pago(sol):
                     pagos.append(f"#{sol.pk}")
                 else:
+                    self.registrar(request, sol)
                     privacidade.apagar_pedido(sol)
+                    apagados += 1
+        self.contar(request, apagados)
         if pagos:
             messages.warning(request, f"Pagos agora há pouco, continuam guardados: {', '.join(pagos)}.")
 

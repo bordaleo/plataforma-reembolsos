@@ -42,7 +42,7 @@
     <table class="tabela tabela-cartoes"><tbody>
         {% for g in autorizados %}
         <tr>
-            <td><strong>{{ g.nome|default:g.email }}</strong><small>{% if g.nome %}{{ g.email }} · {% endif %}{% if g.tem_conta %}{{ g.aguardando }} pedido{{ g.aguardando|pluralize }} para aprovar{% if g.desativada %} · conta desativada: não aprova nem pode ser indicada{% endif %}{% else %}ainda não fez o primeiro acesso{% endif %}</small></td>
+            <td><strong>{{ g.nome|default:g.email }}</strong><small>{% if g.nome %}{{ g.email }} · {% endif %}{% if g.tem_conta %}{{ g.aguardando }} pedido{{ g.aguardando|pluralize }} para aprovar{% if g.desativada %} · conta desativada: não aprova nem pode ser indicada{% elif g.do_financeiro %} · é do financeiro: não aprova como gestor{% endif %}{% else %}ainda não fez o primeiro acesso{% endif %}</small></td>
             <td class="col-acoes"><form method="post" action="{% url 'intra:gestores_decidir' %}" class="acoes" data-confirmar="Remover {{ g.email }} dos gestores?{% if g.aguardando %} {{ g.aguardando }} pedido(s) voltarão para quem fez.{% endif %}">{% csrf_token %}
                 <input type="hidden" name="email" value="{{ g.email }}">
                 <button class="btn btn-small btn-danger" name="acao" value="recusar">Remover</button>

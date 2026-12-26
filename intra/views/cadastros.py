@@ -160,6 +160,8 @@ def _editar_acesso(request, user_id):
     for sol in esperavam:
         _enviar_email_nova_solicitacao_gestor(sol, request, pessoa.email)
     aviso = _aviso_enviado(avisar_troca(request.user, antes, MudancaAcesso.EMAIL, pessoa.email)) if mudou else ""
+    if mudou and (falta := gestores.aviso_dos_proprios(pessoa)):
+        aviso += f" {falta}"
     messages.success(request, "Dados de acesso atualizados com sucesso." + aviso)
     return None
 

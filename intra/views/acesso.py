@@ -131,6 +131,8 @@ def _conta_do_primeiro_acesso(email):
     try:
         with transaction.atomic():
             gestores.travar(email, pedidos=True)
+            if user := busca.first():  # o e-mail passou a ser de outra conta enquanto esta esperava
+                return user, False
             user = User.objects.create_user(username=email[:150], email=email)
             PerfilSolicitante.objects.get_or_create(user=user)
             gestores.conceder_se_autorizado(user)
@@ -215,7 +217,9 @@ def completar_cadastro_view(request):
         messages.success(request, "Cadastro concluído. Você já pode usar a plataforma.")
         next_url = request.POST.get("next") or request.GET.get("next")
         return redirect(_safe_next_url(next_url, default_name="intra:home"))
-    return render(request, "intra/completar_cadastro.html", {"form": form})
+    return render(request, "intra/completar_cadastro.html", {
+        "form": form, "gestor": _is_gestor_simples(request.user),
+    })
 
 
 @login_required

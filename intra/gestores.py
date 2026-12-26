@@ -12,7 +12,7 @@ import logging
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
@@ -53,21 +53,24 @@ def _tem_papel(email, papel):
     ).exists()
 
 
+def _autorizado(email):
+    return GestorAutorizado.objects.filter(email=normalizar(email), situacao=GestorAutorizado.AUTORIZADO).exists()
+
+
 def pode_aprovar(email):
-    """O e-mail já é de um gestor ou está na lista do financeiro."""
-    email = normalizar(email)
-    return (
-        _tem_papel(email, RegraUsuario.ROLE_GESTOR)
-        or GestorAutorizado.objects.filter(
-            email=email, situacao=GestorAutorizado.AUTORIZADO
-        ).exists()
-    )
+    """O e-mail já é de um gestor ou está na lista do financeiro. Só pela lista, quem é do financeiro não aprova."""
+    return _tem_papel(email, RegraUsuario.ROLE_GESTOR) or (_autorizado(email) and not eh_so_financeiro(email))
 
 
 def eh_so_financeiro(email):
     return _tem_papel(email, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO) and not _tem_papel(
         email, RegraUsuario.ROLE_GESTOR
     )
+
+
+def _conta_so_do_financeiro(user):
+    papeis = set(user.regras_usuario.values_list("role", flat=True))
+    return RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO in papeis and RegraUsuario.ROLE_GESTOR not in papeis
 
 
 def motivo_para_nao_indicar(email):
@@ -100,6 +103,10 @@ def travar(*emails, pedidos=False):
     registros = {}
     emails = sorted({normalizar(e) for e in emails} - {""})
     for email in emails:
+        if connection.vendor == "postgresql":
+            # O e-mail pode ainda não estar na lista nem ter conta: aí não há linha para segurar.
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [email])
         if _tem_papel(email, RegraUsuario.ROLE_GESTOR):
             # Gestor antigo, de antes da lista: sem registro não haveria o que segurar.
             novo, criou = GestorAutorizado.objects.get_or_create(
@@ -121,19 +128,39 @@ def travar(*emails, pedidos=False):
 
 
 def conceder_se_autorizado(user):
-    """No cadastro: quem está na lista já entra como gestor."""
-    if GestorAutorizado.objects.filter(
-        email=normalizar(user.email), situacao=GestorAutorizado.AUTORIZADO
-    ).exists():
+    """Quem está na lista já entra como gestor, menos quem é só do financeiro."""
+    if normalizar(user.email) and _autorizado(user.email) and not _conta_so_do_financeiro(user):
         RegraUsuario.objects.get_or_create(user=user, role=RegraUsuario.ROLE_GESTOR)
 
 
 def ligar_pedidos(user):
-    """Conta nova: assume os pedidos que já indicavam este e-mail."""
+    """A conta assume os pedidos que já indicavam este e-mail, menos os dela: ninguém aprova o próprio."""
     if user.email:
         SolicitacaoReembolso.objects.filter(
             gestor=None, nome_gestor__iexact=user.email.strip()
-        ).update(gestor=user)
+        ).exclude(user=user).update(gestor=user)
+
+
+def proprios_sem_gestor(user):
+    """Pedidos abertos da pessoa que indicam o e-mail dela mesma. Acontece quando ela troca de e-mail."""
+    S = SolicitacaoReembolso
+    return list(S.objects.filter(
+        user=user, gestor=None, nome_gestor__iexact=normalizar(user.email) or None, status_gestor=S.STATUS_PENDENTE
+    ).order_by("pk").values_list("pk", flat=True)) if user.email else []
+
+
+def aviso_dos_proprios(user):
+    """O que dizer a quem trocou o e-mail, ou vazio."""
+    pedidos = ", ".join(f"#{pk}" for pk in proprios_sem_gestor(user))
+    return f"Falta outro gestor em {pedidos}: o e-mail indicado agora é o de quem pediu. Troque em Modificar." if pedidos else ""
+
+
+def email_de_hoje(pk, email):
+    """O pedido pago guarda o e-mail que o gestor tinha. Ao desfazer o pagamento, vale o que ele usa agora."""
+    atual = SolicitacaoReembolso.objects.filter(
+        pk=pk, nome_gestor__iexact=email, gestor__is_active=True
+    ).values_list("gestor__email", flat=True).first() if email else ""
+    return atual or email
 
 
 def pedidos_aguardando(email):
@@ -206,8 +233,16 @@ def recusar(email, financeiro):
     return devolvidos
 
 
-def erro_na_troca(antes, novo):
+def erro_na_troca(user, novo):
     """Por que o e-mail desta pessoa não pode mudar para o novo, ou vazio. Com a lista já travada."""
+    antes = user.email
+    if normalizar(antes) == normalizar(novo):
+        return ""
+    if _autorizado(novo) and _conta_so_do_financeiro(user):
+        return (
+            "Este e-mail está autorizado como gestor, e quem é do financeiro já faz a segunda aprovação. "
+            "Remova-o em Gestores antes de trocar."
+        )
     situacoes = dict(
         GestorAutorizado.objects.filter(email__in=(normalizar(antes), normalizar(novo))).values_list("email", "situacao")
     )
@@ -222,16 +257,18 @@ def trocar_email(user, antes):
     """A autorização e os pedidos abertos acompanham a pessoa. Devolve os que passaram a esperar por ela.
 
     Com a lista e os pedidos dos dois e-mails travados. O e-mail antigo sai da lista: quem abrisse uma conta
-    com ele entraria como gestor.
+    com ele entraria como gestor. Conta de administrador pode ficar sem e-mail, e vazio não entra na lista.
     """
     antes, novo = normalizar(antes), normalizar(user.email)
-    antigo = GestorAutorizado.objects.filter(email=antes).first()
+    antigo = GestorAutorizado.objects.filter(email=antes).first() if antes else None
     if antigo and (antigo.situacao == GestorAutorizado.PENDENTE or (
         antigo.situacao == GestorAutorizado.AUTORIZADO
         and user.regras_usuario.filter(role=RegraUsuario.ROLE_GESTOR).exists()
     )):
         atual = GestorAutorizado.objects.filter(email=novo).first()
-        if not atual:
+        if not novo:
+            antigo.delete()
+        elif not atual:
             antigo.email = novo
             antigo.save(update_fields=["email"])
         else:
@@ -240,11 +277,14 @@ def trocar_email(user, antes):
                 atual.decidido_por, atual.decidido_em = antigo.decidido_por, antigo.decidido_em
                 atual.save()
             antigo.delete()
+    if not novo:
+        return []
     S = SolicitacaoReembolso
-    S.objects.filter(Q(gestor=user) | Q(gestor=None), nome_gestor__iexact=antes, pago=False, concluido=False).update(
-        nome_gestor=novo
-    )
-    sem_conta = list(pedidos_aguardando(novo).filter(gestor=None).values_list("pk", flat=True))
+    if antes:
+        S.objects.filter(
+            Q(gestor=user) | Q(gestor=None), nome_gestor__iexact=antes, pago=False, concluido=False
+        ).update(nome_gestor=novo)
+    sem_conta = list(pedidos_aguardando(novo).filter(gestor=None).exclude(user=user).values_list("pk", flat=True))
     conceder_se_autorizado(user)
     ligar_pedidos(user)
     return list(S.objects.filter(pk__in=sem_conta).select_related("user")) if pode_aprovar(novo) else []
@@ -328,6 +368,7 @@ def listar():
         conta = contas.get(r.email)
         r.tem_conta = conta is not None
         r.desativada = conta is not None and not conta.is_active
+        r.do_financeiro = conta is not None and conta.is_active and eh_so_financeiro(r.email)
         r.nome = getattr(
             getattr(conta, "perfil_solicitante", None), "nome_solicitante", ""
         )

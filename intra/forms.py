@@ -785,7 +785,7 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
             qs = qs.exclude(pk=self.usuario.pk)
         if qs.exists():
             raise forms.ValidationError("Já existe um usuário com este e-mail.")
-        if self.usuario and (erro := erro_na_troca(self.usuario.email, email)):
+        if self.usuario and (erro := erro_na_troca(self.usuario, email)):
             raise forms.ValidationError(erro)
         return email
 

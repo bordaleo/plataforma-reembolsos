@@ -216,6 +216,8 @@ def _salvar_edicao(request, pk, next_url):
     nome_gestor = dados_pagamento["nome_gestor"]
     motivo, data = request.POST.get("motivo_rejeicao", "").strip()[:500], _data_do_pagamento(request)
     alvo = (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
+    if situacao.deixa_de_ser_pago(alvo):
+        nome_gestor = dados_pagamento["nome_gestor"] = gestores.email_de_hoje(pk, nome_gestor)
 
     with transaction.atomic():
         gestores.travar(nome_gestor)

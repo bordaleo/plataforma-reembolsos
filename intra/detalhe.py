@@ -81,6 +81,45 @@ def _historico(sol):
     ]
 
 
+# Em que etapa o pedido parou. Quem manda é a situação, a mesma da etiqueta: registro antigo pode não ter as decisões.
+POSICAO = {
+    "aguardando_gestor": 1, "rejeitado_gestor": 1,
+    "aguardando_gestor_admin": 2, "rejeitado_gestor_admin": 2,
+    "aguardando_pagamento": 3, "pagamento_agendado": 3,
+    "pago_aguardando_assinaturas": 4,
+    "concluido": 5,
+}
+
+
+def caminho(sol, situacao):
+    """As etapas do pedido, da entrega à conclusão, para a linha que mostra onde ele está."""
+    if situacao == "rascunho":
+        return []
+    posicao = POSICAO.get(situacao, 1)
+    agendado = sol.data_pagamento_programada if situacao == "pagamento_agendado" else None
+    # Corrigido sem perder a aprovação do gestor: a data do envio é a do último.
+    voltou = sol.aprovado_em_gestor and sol.criado_em and sol.aprovado_em_gestor < sol.criado_em
+    etapas = [
+        ("Reenviado" if voltou else "Enviado", _quando(sol.criado_em)),
+        ("Gestor", _quando(sol.aprovado_em_gestor)),
+        ("Financeiro", _quando(sol.aprovado_em_gestor_admin)),
+        ("Pagamento", _quando(sol.pago_em) or (f"para {agendado:%d/%m/%Y}" if agendado else "")),
+        # O financeiro pode concluir sem todas as assinaturas.
+        ("Concluído" if posicao == 5 else "Assinaturas", _quando(sol.concluido_em)),
+    ]
+    linha = []
+    for i, (nome, quando) in enumerate(etapas):
+        estado = "feita" if i < posicao else "espera"
+        if i == posicao:
+            estado = "recusada" if situacao.startswith("rejeitado") else "agora"
+        if estado == "recusada":
+            quando = f"rejeitado em {quando}" if quando else "rejeitado"
+        elif estado == "agora" and nome != "Pagamento":
+            quando = ""  # data de uma passagem anterior
+        linha.append({"nome": nome, "estado": estado, "quando": "" if estado == "espera" else quando})
+    return linha
+
+
 def _motivo_rejeicao(sol):
     if sol.status_gestor == S.STATUS_REJEITADO:
         return sol.motivo_rejeicao_gestor or ""
@@ -110,6 +149,7 @@ def _comum(sol):
         "itens": _itens(itens, codigos),
         "nome_gestor": sol.nome_gestor or "",
         "historico": _historico(sol),
+        "caminho": caminho(sol, situacao),
         **{campo: getattr(sol, campo) or "" for campo in CAMPOS_DE_PAGAMENTO},
     }
     return dados, codigos
@@ -157,6 +197,9 @@ def para_quem_decide(sol, user, eh_financeiro):
         sol.motivo_rejeicao_gestor_admin,
     )
     programada = sol.data_pagamento_programada if eh_financeiro else None
+    if not eh_financeiro:
+        for etapa in dados["caminho"][3:]:
+            etapa["quando"] = ""
     dados.update({
         "cod_despesa": list(codigos),
         "cod_despesa_com_descricao": list(codigos.values()),

@@ -1,9 +1,45 @@
-.quick-actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
-.action-card { padding: 1.25rem; background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); color: var(--texto); text-decoration: none; }
-.action-card:hover { border-color: var(--marca); }
-.action-card h2 { margin: 0 0 0.3rem; font-size: 1.05rem; font-weight: 600; }
+/* Início: o que espera a pessoa vem primeiro, depois os caminhos, um por linha. */
+.quick-actions { margin-bottom: 1.5rem; background: var(--papel); border-radius: var(--raio); overflow: hidden; }
+.action-card { display: grid; grid-template-columns: minmax(180px, 17rem) minmax(0, 1fr) auto; align-items: center; gap: 0 1.5rem; padding: 1rem 1.6rem; background: var(--papel); color: var(--texto); text-decoration: none; transition: background-color 150ms; }
+.action-card + .action-card { border-top: 1px solid var(--linha); }
+.action-card::after { content: ''; width: 9px; height: 9px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.action-card:hover { background: var(--fundo); }
+.action-card h2 { margin: 0; font-size: 1.1rem; font-weight: 700; letter-spacing: -0.01em; }
 .action-card p { margin: 0; color: var(--texto-suave); }
-/* O cartão explicado fica por cima do fundo escuro, e a janela embaixo, sem cobri-lo. */
+.action-card:first-child { padding-block: 1.7rem; background: var(--marca); color: #fff; }
+.action-card:first-child:hover { background: var(--marca-forte); }
+.action-card:first-child h2 { font-size: 1.5rem; }
+.action-card:first-child p { color: inherit; }
+.action-card:focus-visible { outline-offset: -5px; }
+.action-card:first-child:focus-visible { outline-color: #fff; }
+
+.espera { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.7rem 1.5rem; margin-bottom: 1rem; padding: 1.1rem 1.6rem; background: var(--papel); border-radius: var(--raio); }
+.espera h2 { margin: 0; font-size: 1.25rem; letter-spacing: -0.01em; }
+.inicio-topo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0 2rem; }
+/* O pedido de assinatura fica junto do sino, à direita do título */
+.lembrete { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; margin-bottom: 1.25rem; padding: 0.7rem 0.7rem 0.7rem 1.1rem; border-radius: var(--raio); background: var(--ambar-fundo); box-shadow: var(--sombra); color: #5f3c00; text-decoration: none; animation: surgir var(--entrada); }
+.lembrete strong, .lembrete small { display: block; }
+.lembrete small { font-size: 0.94rem; }
+.lembrete-acao { padding: 0.5rem 1rem; border-radius: var(--raio-botao); background: var(--marca); color: #fff; font-weight: 600; }
+.lembrete:hover .lembrete-acao { background: var(--marca-forte); }
+.espera + .quick-actions { margin-top: 1.5rem; }
+
+.ajuda { background: none; padding: 0; }
+.ajuda .btn { background: transparent; }
+.ajuda .btn:hover { background: var(--papel); }
+
+/* A linha explicada fica por cima do fundo escuro, e a janela embaixo, sem cobri-la. */
 #janela-tour { align-items: flex-end; }
 #tour-passo { margin-right: auto; align-self: center; }
 .action-card.em-destaque { position: relative; z-index: 1001; pointer-events: none; }
+
+@media (max-width: 768px) {
+    .action-card { grid-template-columns: minmax(0, 1fr) auto; padding: 0.95rem 1rem; }
+    .action-card p { grid-row: 2; }
+    .action-card::after { grid-row: 1 / 3; grid-column: 2; }
+    .action-card:first-child { padding-block: 1.3rem; }
+    .action-card:first-child h2 { font-size: 1.35rem; }
+    .espera { padding: 1rem; }
+    .lembrete { width: 100%; order: -1; gap: 1rem; }
+    .lembrete::before { content: ''; position: absolute; right: 86px; bottom: 100%; border: 9px solid transparent; border-top: 0; border-bottom-color: var(--ambar-fundo); }
+}

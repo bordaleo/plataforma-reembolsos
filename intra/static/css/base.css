@@ -38,6 +38,7 @@ a { color: var(--azul); }
 /* Estrutura */
 .layout { display: flex; min-height: 100vh; }
 .main { flex: 1; min-width: 0; padding: 1.25rem 2rem 3rem; }
+.topo-marca, .detalhe-total { display: none; } /* só no estilo novo, em recibo.css */
 .topo { display: flex; justify-content: flex-end; margin-bottom: 0.5rem; }
 
 .sidebar { width: 232px; flex-shrink: 0; background: var(--marca); color: #fff; }

@@ -1,0 +1,29 @@
+{% extends "intra/base.html" %}
+{% load static currency_filters %}
+{% block title %}Pedido #{{ pedido.pk }} enviado{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/enviado.css' %}">{% endblock %}
+{% block mensagens %}{% endblock %}
+{% block content %}
+<div class="enviado">
+    <div class="enviado-texto">
+        <h1 class="page-title">Pedido enviado</h1>
+        {% for recado in messages %}<p class="{% if 'warning' in recado.tags or 'error' in recado.tags %}aviso aviso-ambar{% else %}page-intro{% endif %}" role="status">{{ recado }}</p>{% empty %}<p class="page-intro">Este é o recibo do pedido #{{ pedido.pk }}.</p>{% endfor %}
+        <ol class="caminho caminho-em-pe">{% for e in caminho %}<li class="{{ e.estado }}"{% if e.estado == 'agora' %} aria-current="step"{% endif %}><strong>{{ e.nome }}</strong> <small>{% if e.quando %}{{ e.quando }}{% elif e.estado == 'agora' %}está aqui{% elif e.estado == 'espera' %}ainda não{% endif %}</small></li>{% endfor %}</ol>
+        <div class="acoes">
+            <a class="btn btn-primary" href="{% url 'intra:meus_reembolsos' %}">Acompanhar em Meus reembolsos</a>
+            <a class="btn" href="{% url 'intra:reembolso' %}">Pedir outro reembolso</a>
+        </div>
+    </div>
+    <section class="recibo" aria-label="Recibo do pedido #{{ pedido.pk }}"><div class="recibo-papel">
+        <div class="recibo-topo">
+            {% if not marca.propria %}{% include "intra/_marca.html" %}{% endif %}
+            <h2>Pedido #{{ pedido.pk }}</h2>
+            <p>{{ user_display_name }}</p>
+            <p>{{ pedido.centro_custo }}, {{ pedido.criado_em|date:"d/m/Y" }}</p>
+        </div>
+        <ul class="recibo-linhas">{% for d in despesas %}<li><span class="nome" title="{{ d.nome }}">{{ d.nome }}</span><span class="preco">{{ d.valor|currency_br }}</span></li>{% endfor %}</ul>
+        <p class="recibo-total"><span>Total</span> <strong>R$ {{ pedido.valor_total|currency_br }}</strong></p>
+        <p class="enviado-pdf"><a href="{% url 'intra:reembolso_pdf' pedido.pk %}" target="_blank" rel="noopener">Abrir em PDF</a></p>
+    </div></section>
+</div>
+{% endblock %}

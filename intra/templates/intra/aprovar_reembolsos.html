@@ -42,7 +42,7 @@
             <tbody>
                 {% for s in solicitacoes %}
                 <tr>
-                    <td class="col-check">{% if s.pode_decidir %}<input type="checkbox" class="check-item" value="{{ s.pk }}" data-label="#{{ s.pk }} — {{ s.nome_solicitante|default:s.user.get_full_name|default:s.email_solicitante }}" aria-label="Marcar o pedido #{{ s.pk }}">{% endif %}</td>
+                    <td class="col-check">{% if s.pode_decidir %}<input type="checkbox" class="check-item" value="{{ s.pk }}" data-label="#{{ s.pk }}, {{ s.nome_solicitante|default:s.user.get_full_name|default:s.email_solicitante }}" aria-label="Marcar o pedido #{{ s.pk }}">{% endif %}</td>
                     <td>{% include "intra/_pedido.html" with data=s.criado_em_brasilia %}</td>
                     <td data-label="Valor" class="valor">R$ {{ s.valor_total|currency_br }}</td>
                     <td data-label="Situação"><div>{% include "intra/_situacao.html" %}</div></td>
@@ -65,11 +65,14 @@
     </div>
     {% include "intra/_paginacao.html" with pagina=page_obj %}
     {% else %}
-    <p class="vazio">{% if busca %}Nenhuma solicitação encontrada para "{{ busca }}".{% else %}Nenhum pedido esperando você.{% endif %}</p>
+    <div class="vazio">
+        {% if busca %}<strong>Nada encontrado para "{{ busca }}"</strong><p>Confira o número ou o nome. A busca só olha os pedidos que esperam você.</p>
+        {% else %}{% if not marca.propria %}{% include "intra/_marca.html" %}{% endif %}<strong>Tudo em dia</strong><p>Nenhum pedido esperando você.</p>{% endif %}
+    </div>
     {% endif %}
 </div>
 
-{% include "intra/_janela_detalhe.html" %}
+{% include "intra/_janela_detalhe.html" with decidir=True %}
 {% if como == "financeiro" %}{% include "intra/_janela_pagamento.html" %}{% endif %}
 
 <form method="post" action="{% url 'intra:reembolso_decidir_lote' %}" id="form-aprovar" hidden>
@@ -91,7 +94,7 @@
             <input type="hidden" name="acao" value="rejeitar">
             <input type="hidden" name="como" value="{{ como }}">
             <input type="hidden" name="ids_csv">
-            <p>O motivo é enviado por e-mail a quem fez o pedido.</p>
+            <p>Quem fez o pedido recebe o motivo por e-mail. Diga o que precisa mudar.</p>
             <div id="rejeitar-motivos"></div>
             <div class="modal-acoes">
                 <button type="button" class="btn" data-fechar>Cancelar</button>

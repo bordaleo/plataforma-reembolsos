@@ -3,7 +3,7 @@
 {% block title %}Meus reembolsos{% endblock %}
 {% block content %}
 <h1 class="page-title">Meus reembolsos</h1>
-<p class="page-intro">Seus pedidos e em que ponto cada um está.</p>
+<p class="page-intro">Seus pedidos e com quem cada um está agora.</p>
 
 <div class="card">
     {% if pedidos %}
@@ -31,7 +31,8 @@
     {% include "intra/_paginacao.html" with pagina=page_obj %}
     {% else %}
     <div class="vazio">
-        <p>Você ainda não fez nenhum pedido.</p>
+        {% if not marca.propria %}{% include "intra/_marca.html" %}{% endif %}<strong>Nenhum pedido ainda</strong>
+        <p>Junte os comprovantes das suas despesas e faça o primeiro.</p>
         <a class="btn btn-primary" href="{% url 'intra:reembolso' %}">Pedir reembolso</a>
     </div>
     {% endif %}

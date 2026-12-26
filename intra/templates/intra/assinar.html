@@ -6,16 +6,16 @@
 <h1 class="page-title">Assinar pedido #{{ sol.pk }}</h1>
 <p class="page-intro">Leia o documento e assine com a senha que você usa para entrar aqui.</p>
 <section class="card">
-    <div class="card-header"><h2>1. Leia o documento</h2><a class="btn btn-small" href="{% url 'intra:reembolso_pdf' sol.pk %}" target="_blank" rel="noopener">Abrir em outra aba</a></div>
+    <div class="card-header"><h2>Leia o documento</h2><a class="btn btn-small" href="{% url 'intra:reembolso_pdf' sol.pk %}" target="_blank" rel="noopener">Abrir em outra aba</a></div>
     <iframe class="documento" src="{% url 'intra:reembolso_pdf' sol.pk %}" title="Documento do pedido #{{ sol.pk }}"></iframe>
 </section>
 <section class="card">
     {% if ja_assinou %}
     <div class="card-header"><h2>Você já assinou</h2></div>
-    <p>O pedido será concluído quando a outra parte assinar.</p>
+    <p>Agora falta a outra parte. Quando ela assinar, o pedido fica concluído.</p>
     <a class="btn" href="{{ voltar }}">Voltar</a>
     {% else %}
-    <div class="card-header"><h2>2. Assine com sua senha</h2></div>
+    <div class="card-header"><h2>Assine com sua senha</h2></div>
     {% if erro %}<p class="aviso aviso-vermelho" role="alert">{{ erro }}</p>{% endif %}
     <form method="post" action="?next={{ voltar|urlencode }}">{% csrf_token %}
         <input type="hidden" name="documento" value="{{ documento.sha256 }}">

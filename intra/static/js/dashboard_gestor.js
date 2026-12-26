@@ -7,7 +7,7 @@
     // Listas de pedidos, abertas pelos quatro números do topo
     const conteudo = document.getElementById('lista-conteudo');
     const TITULOS = { total: 'Todos os pedidos', concluidos: 'Concluídos', em_processo: 'Em processo', rejeitados: 'Rejeitados' };
-    let listaAtual = '';
+    let listaAtual = null;
 
     function linha(s) {
         return `<tr>
@@ -17,40 +17,41 @@
             <td data-label="Situação">${etiqueta(s.situacao)}</td></tr>`;
     }
 
-    function lista(d) {
+    function tabela(d) {
         if (!d.solicitacoes.length) return '<p class="vazio">Nenhum pedido.</p>';
         const pagina = (numero, nome) => `<button type="button" class="btn btn-small" data-pagina="${numero}">${nome}</button>`;
-        return `<table class="tabela tabela-cartoes">
+        return `<div class="tabela-wrapper"><table class="tabela tabela-cartoes">
             <thead><tr><th>Pedido</th><th class="valor">Valor</th><th>Situação</th></tr></thead>
-            <tbody>${d.solicitacoes.map(linha).join('')}</tbody></table>
+            <tbody>${d.solicitacoes.map(linha).join('')}</tbody></table></div>
             <div class="paginacao"><span>${pedidos(d.total)}</span>
             <div class="acoes">${d.has_previous ? pagina(d.previous_page_number, 'Anterior') : ''}
             <span>Página ${d.page} de ${d.num_pages}</span>
             ${d.has_next ? pagina(d.next_page_number, 'Próxima') : ''}</div></div>`;
     }
 
-    async function abrirLista(tipo, pagina = 1) {
-        listaAtual = tipo;
-        document.getElementById('lista-titulo').textContent = TITULOS[tipo];
+    async function abrirLista(lista, pagina = 1) {
+        const { tipo, status, titulo } = listaAtual = lista;
+        document.getElementById('lista-titulo').textContent = titulo || TITULOS[tipo];
         conteudo.innerHTML = '<p class="vazio">Carregando...</p>';
         abrirJanela('janela-lista');
         const busca = new URLSearchParams(location.search);
         busca.set('status_type', tipo);
+        if (status) busca.set('status', status);
         busca.set('page', pagina);
         let html;
         try {
             const resposta = await fetch(`${TELA.urlSolicitacoesJson}?${busca}`);
             if (!resposta.ok) throw new Error(resposta.status);
-            html = lista(await resposta.json());
+            html = tabela(await resposta.json());
         } catch (erro) {
             console.error(erro);
             html = '<p class="aviso aviso-vermelho">Não foi possível abrir a lista. Tente de novo.</p>';
         }
-        if (listaAtual === tipo) conteudo.innerHTML = html;
+        if (listaAtual === lista) conteudo.innerHTML = html;
     }
 
     document.querySelectorAll('[data-lista]').forEach(botao => {
-        botao.addEventListener('click', () => abrirLista(botao.dataset.lista));
+        botao.addEventListener('click', () => abrirLista({ tipo: botao.dataset.lista, status: botao.dataset.status, titulo: botao.dataset.titulo }));
     });
     conteudo.addEventListener('click', e => {
         const pagina = e.target.closest('[data-pagina]')?.dataset.pagina;
@@ -120,7 +121,7 @@
         baixar(TELA.urlExportExcel, { filtros: TELA.filtros }, 'dashboard_reembolsos.xlsx')
     )));
 
-    // Gráficos. Verde, azul e vermelho são as cores das situações no resto da plataforma.
+    // Gráficos. As cores são as das situações, iguais às do topo desta tela (dashboard_gestor.css).
     if (typeof Chart === 'undefined') {
         document.querySelectorAll('.chart-container').forEach(quadro => {
             quadro.innerHTML = '<p class="vazio">O gráfico não carregou. Os números da tela e a planilha estão certos.</p>';
@@ -128,8 +129,12 @@
         return;
     }
     const COR = { concluido: '#2f855a', processo: '#3a74c0', rejeitado: '#c2453a' };
+    const COR_DA_ETAPA = {
+        AGUARDANDO_GESTOR_ADMIN: '#d08a1d', AGUARDANDO_PAGAMENTO: '#4a97d6', PAGAMENTO_AGENDADO: '#1f4e96',
+        PAGO_AGUARDANDO_ASSINATURAS: '#8a5fc4',
+    };
     const MARCA = getComputedStyle(document.documentElement).getPropertyValue('--marca').trim();
-    const TIPOS = ['#3a74c0', '#2f855a', '#d08a1d', '#7a5bb5', '#c2453a', '#2a9d9a', '#b0588f', '#7d8b99'];
+    const TIPOS = ['#4d63c9', '#14a3a8', '#a3478c', '#8a9a1f', '#5a3fa0', '#e07b4f', '#2f7fb0', '#d77fb0']; // nenhuma é cor de situação
 
     Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
     Chart.defaults.color = '#566573';
@@ -171,9 +176,14 @@
         opcoes: { cutout: '62%' },
     });
 
-    desenhar('statusGeralChart', 'doughnut', ['Concluídos', 'Em processo', 'Rejeitados'], [{
-        data: [TELA.numeros.count_concluido, TELA.numeros.count_em_processo, TELA.numeros.count_rejeitado],
-        backgroundColor: [COR.concluido, COR.processo, COR.rejeitado],
+    const partes = [
+        ...TELA.etapas.map(e => ({ nome: e.nome, total: e.count, cor: COR_DA_ETAPA[e.status] || '#7d8b99' })),
+        { nome: 'Concluído', total: TELA.numeros.count_concluido, cor: COR.concluido },
+        { nome: 'Rejeitado', total: TELA.numeros.count_rejeitado, cor: COR.rejeitado },
+    ].filter(p => p.total);
+    desenhar('statusGeralChart', 'doughnut', partes.map(p => `${p.nome} (${p.total})`), [{
+        data: partes.map(p => p.total),
+        backgroundColor: partes.map(p => p.cor),
     }], { texto: c => ` ${pedidos(c.parsed)} (${parte(c)})`, opcoes: { cutout: '62%' } });
 
     const serie = (label, data, cor) => ({ label, data, borderColor: cor, backgroundColor: cor, borderWidth: 2, tension: 0.25 });
@@ -192,6 +202,7 @@
     // As dez maiores áreas em cada medida, em barras deitadas para o nome caber.
     function dezMaiores(id, itens, cor, texto, eixo) {
         const maiores = itens.filter(i => i.valor > 0).sort((a, b) => b.valor - a.valor).slice(0, 10);
+        if (!maiores.length) campo(id)?.parentElement.replaceChildren(Object.assign(document.createElement('p'), { className: 'vazio', textContent: 'Nada para mostrar: todas as áreas estão em zero.' }));
         desenhar(id, 'bar', maiores.map(i => i.nome), [barras('', maiores.map(i => i.valor), cor)], {
             texto: c => ` ${texto(c.parsed.x)}`, eixo, opcoes: { indexAxis: 'y' },
         });

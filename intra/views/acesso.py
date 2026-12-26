@@ -18,7 +18,7 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from .. import assinaturas, cadastro, empresa, gestores, lembretes, segundo_plano, tentativas
+from .. import assinaturas, cadastro, decisoes, empresa, gestores, lembretes, segundo_plano, tentativas
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url, medir_tempo
 from ..enderecos import url_publica
 from ..forms import (
@@ -226,12 +226,15 @@ def completar_cadastro_view(request):
 def home(request):
     """Página inicial com sidebar."""
     lembretes.conferir(request)
+    financeiro = _is_gestor(request.user)
     return render(
         request,
         "intra/home.html",
         {
+            "para_decidir": decisoes.quantos_esperam(request.user, _is_gestor_simples(request.user), financeiro),
+            "para_pagar": decisoes.fila_de_pagamento(request.user).count() if financeiro else 0,
             "para_assinar": assinaturas.pendentes_de(request.user),
-            "teto_em": tentativas.teto_cheio_em() if _is_gestor(request.user) else None,
+            "teto_em": tentativas.teto_cheio_em() if financeiro else None,
         },
     )
 

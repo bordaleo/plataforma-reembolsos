@@ -21,7 +21,7 @@ def _formatar_acao_historico(acao):
         "CONCLUSAO_DESFEITA": "Conclusão Desfeita",
         "CONCLUSAO": "Conclusão",
     }
-    return acoes_formatadas.get(acao, acao.replace("_", " ").title())
+    return acoes_formatadas.get(acao) or (acao if " " in acao else acao.replace("_", " ").title())
 
 
 def _get_status_descritivo(solicitacao):
@@ -82,7 +82,7 @@ SITUACOES = {
     "aguardando_gestor_admin": ("Aguarda financeiro", "ambar"),
     "aguardando_pagamento": ("Aguarda pagamento", "azul"),
     "pagamento_agendado": ("Pagamento agendado", "azul"),
-    "pago_aguardando_assinaturas": ("Aguarda assinatura", "azul"),
+    "pago_aguardando_assinaturas": ("Aguarda assinatura", "roxo"),
     "rejeitado_gestor": ("Rejeitado pelo gestor", "vermelho"),
     "rejeitado_gestor_admin": ("Rejeitado pelo financeiro", "vermelho"),
     "concluido": ("Concluído", "verde"),

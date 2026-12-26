@@ -30,7 +30,7 @@
         <h2>Entrar pela primeira vez ou trocar a senha</h2>
         <h3>1. Peça o link de acesso</h3>
         <p>Na tela de login, clique em <strong>Primeiro acesso ou esqueceu a senha?</strong> e informe seu e-mail de trabalho.</p>
-        <figure><img src="{% static 'manual/acesso.webp' %}" width="640" alt="Tela que pede o e-mail para enviar o link de acesso" loading="lazy"></figure>
+        <figure><img src="{% static 'manual/acesso.webp' %}" width="420" alt="Tela que pede o e-mail para enviar o link de acesso" loading="lazy"></figure>
         <h3>2. Crie sua senha</h3>
         <p>Abra o link que chegou no seu e-mail e escolha uma senha. O link vale por 24 horas e só funciona uma vez. Se não encontrar a mensagem, veja a caixa de spam.</p>
         <h3>3. Complete seu cadastro</h3>
@@ -42,16 +42,17 @@
         <p>No menu, clique em <strong>Pedir reembolso</strong>.</p>
         <h3>1. Informe o centro de custo e o gestor</h3>
         <p>Digite o e-mail do gestor que vai aprovar. Não pode ser o seu.</p>
-        <figure><img src="{% static 'manual/dados.webp' %}" width="820" alt="Campos Centro de custo e E-mail do gestor preenchidos" loading="lazy"></figure>
+        <figure><img src="{% static 'manual/dados.webp' %}" width="620" alt="Campos Centro de custo e E-mail do gestor preenchidos" loading="lazy"></figure>
         <p class="nota">Se essa pessoa ainda não for gestora na plataforma, o financeiro recebe um aviso para confirmar. Seu pedido segue assim que ele confirmar; você não precisa enviar de novo.</p>
         <h3>2. Preencha as despesas</h3>
         <p>Para cada despesa, informe data, tipo, código no orçamento, descrição e valor, e anexe o comprovante em PDF ou foto (JPG, PNG, WEBP, GIF, BMP ou TIFF), sem senha e com até 20 MB. Para incluir outra, clique em <strong>Adicionar outra despesa</strong>.</p>
-        <figure><img src="{% static 'manual/itens.webp' %}" width="820" alt="Item de despesa preenchido, com comprovante anexado e total calculado" loading="lazy"></figure>
+        <figure><img src="{% static 'manual/itens.webp' %}" width="620" alt="Despesa preenchida, com o comprovante anexado" loading="lazy"></figure>
         <h3>3. Escolha como receber e envie</h3>
         <p><strong>Usar dados do perfil</strong> preenche os campos com o que está no seu cadastro. Confira e clique em <strong>Enviar pedido</strong>. Se ainda faltar algo, use <strong>Salvar rascunho</strong>.</p>
+        <p>Depois de enviar, aparece o recibo do pedido, com as etapas que faltam.</p>
         <p>Um pedido rejeitado que nunca foi pago pode ser apagado um ano depois. Corrija e reenvie antes disso.</p>
         <p>Um rascunho parado há um ano pode ser apagado, 30 dias depois de um aviso por e-mail. Para guardar, abra e salve de novo.</p>
-        <figure><img src="{% static 'manual/pagamento.webp' %}" width="820" alt="Forma de pagamento por PIX preenchida com dados do perfil" loading="lazy"></figure>
+        <figure><img src="{% static 'manual/pagamento.webp' %}" width="620" alt="Forma de pagamento por PIX preenchida com dados do perfil" loading="lazy"></figure>
     </section>
 
     <section id="acompanhar">
@@ -69,7 +70,7 @@
             </tbody>
         </table></div>
         <h3>Assinar depois do pagamento</h3>
-        <p>Quem pediu e o gestor que aprovou recebem um e-mail com o link. A tela inicial também avisa. Leia o documento, marque que concorda e confirme com sua senha da plataforma.</p>
+        <p>Quem pediu e o gestor que aprovou recebem um e-mail com o link. A tela inicial e o sino no alto da tela também avisam. Leia o documento, marque que concorda e confirme com sua senha da plataforma.</p>
         <figure><img src="{% static 'manual/assinar.webp' %}" width="820" alt="Campos para concordar e assinar com a senha" loading="lazy"></figure>
         <p>Quando os dois assinam, o pedido é concluído e o PDF ganha uma página com o comprovante das assinaturas.</p>
     </section>

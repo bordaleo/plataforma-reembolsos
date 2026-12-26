@@ -5,11 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}{% endblock %} - {{ marca.nome }}</title>
     {% include "intra/_icone.html" %}    <link rel="stylesheet" href="{% static 'css/base.css' %}">
+    <link rel="stylesheet" href="{% static 'css/recibo.css' %}">
     <link rel="stylesheet" href="{% static 'css/acesso.css' %}">
     {% block extra_css %}{% endblock %}
 </head>
 <body>
     {% if tela %}{{ tela|json_script:"dados-da-tela" }}{% endif %}
+    {% block ao_lado %}<header class="entrar-marca">{% include "intra/_marca.html" %}<p class="entrar-nome">{{ marca.nome }}</p></header>{% endblock %}
     <main class="box{% block largura %}{% endblock %}">
         {% block marca %}{% endblock %}
         {% if messages %}<ul class="messages">{% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}</ul>{% endif %}

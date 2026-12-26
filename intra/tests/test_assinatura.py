@@ -144,7 +144,8 @@ class AssinarTest(BaseAssinatura):
     def test_tela_inicial_avisa_so_quem_falta(self):
         sol = self.pagar()
         self.assinar(sol, self.dono)
-        for user, avisa in ((self.chefe, 1), (self.dono, 0), (self.outro_gestor, 0)):
+        # Duas vezes: no aviso do alto da tela e no sino.
+        for user, avisa in ((self.chefe, 2), (self.dono, 0), (self.outro_gestor, 0)):
             with self.subTest(user.email):
                 html = self.entrar(user).get("/").content.decode()
                 self.assertEqual(html.count(self.url(sol)), avisa)

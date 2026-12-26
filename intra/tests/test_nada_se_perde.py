@@ -142,11 +142,11 @@ class ComprovanteRetiradoTest(ComRascunho):
     def test_retirar_e_salvar_deixa_a_despesa_sem_comprovante(self):
         self.enviar(remover_anexo_1="1")
         self.assertFalse(self.sol.itens.last().anexo)
-        self.assertIn("precisa de um anexo", self.avisos(self.enviar("enviar")))
+        self.assertIn("precisa de um comprovante", self.avisos(self.enviar("enviar")))
 
     def test_enviar_sem_o_comprovante_retirado_e_recusado_e_a_tela_lembra(self):
         resposta = self.enviar("enviar", remover_anexo_1="1")
-        self.assertIn("precisa de um anexo", self.avisos(resposta))
+        self.assertIn("precisa de um comprovante", self.avisos(resposta))
         item = resposta.context["tela"]["solicitacao"]["itens"][1]
         self.assertEqual((item["anexo_url"], item["anexo_removido"]), (None, True))
         self.assertTrue(self.sol.itens.last().anexo)
@@ -265,7 +265,7 @@ class ItemConferidoTest(ComRascunho):
             with self.subTest(data):
                 self.assertIn("data da despesa", self.avisos(self.enviar("enviar", data_despesa_0=data)))
         amanha = hoje + timedelta(days=1)  # o computador da pessoa pode estar um dia à frente
-        self.assertIn("com sucesso", self.avisos(self.enviar("enviar", data_despesa_0=amanha.isoformat())))
+        self.assertIn("enviado.", self.avisos(self.enviar("enviar", data_despesa_0=amanha.isoformat())))
 
     def test_data_estranha_do_rascunho_e_conferida_no_envio(self):
         self.enviar(data_despesa_0="1998-01-10")

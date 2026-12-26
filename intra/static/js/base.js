@@ -34,7 +34,17 @@ function avisar(tipo, titulo, mensagem, fecharEm) {
     if (fecharEm) popup.relogio = setTimeout(() => fecharJanela(popup), fecharEm);
 }
 
-const showSuccess = (mensagem, ms = 6000) => avisar('success', 'Pronto', mensagem, ms);
+// O que deu certo aparece num canto: não prende o teclado nem espera um OK.
+function avisarNoCanto(mensagem, ms) {
+    const aviso = document.getElementById('aviso-rapido');
+    aviso.hidden = false;
+    aviso.onclick = () => { aviso.hidden = true; };
+    // O texto entra depois de o elemento aparecer, para o leitor de tela anunciar.
+    setTimeout(() => { aviso.textContent = mensagem; }, 50);
+    clearTimeout(aviso.relogio);
+    aviso.relogio = setTimeout(() => { aviso.hidden = true; aviso.textContent = ''; }, ms);
+}
+const showSuccess = (mensagem, ms = 7000) => avisarNoCanto(mensagem, Math.max(ms, 7000));
 const showInfo = mensagem => avisar('info', 'Aviso', mensagem, 8000);
 const showError = mensagem => avisar('error', 'Não deu certo', mensagem);
 
@@ -42,8 +52,9 @@ document.addEventListener('click', e => {
     const janela = e.target.closest('.modal-overlay');
     if (janela && (e.target === janela || e.target.closest('[data-fechar]'))) fecharJanela(janela);
 
-    const menuDaPessoa = document.getElementById('user-indicator');
-    if (menuDaPessoa && !menuDaPessoa.contains(e.target)) menuDaPessoa.open = false;
+    document.querySelectorAll('.topo details[open]').forEach(menu => {
+        if (!menu.contains(e.target)) menu.open = false;
+    });
 
     const link = e.target.closest('a[href]');
     const sai = link && !link.target && !link.hasAttribute('download') && !('noLoading' in link.dataset)
@@ -55,6 +66,11 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
     const abertas = [...document.querySelectorAll('.modal-overlay.aberto')];
     const janela = document.querySelector('#aviso-popup.aberto') || abertas.at(-1);
+    const menu = document.querySelector('.topo details[open]');
+    if (!janela && menu && e.key === 'Escape') {
+        menu.open = false;
+        menu.querySelector('summary').focus();
+    }
     if (!janela) return;
     if (e.key === 'Escape') fecharJanela(janela);
     if (e.key !== 'Tab') return;

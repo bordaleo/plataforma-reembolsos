@@ -280,5 +280,5 @@ def _avisar_pagamento(request, resultado, inicio=""):
     else:
         messages.success(
             request,
-            f"{inicio}Solicitação marcada como paga. Quem precisa assinar foi avisado por e-mail.",
+            f"{inicio}Pedido marcado como pago. Quem precisa assinar foi avisado por e-mail.",
         )

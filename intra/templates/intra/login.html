@@ -1,8 +1,15 @@
 {% extends "intra/_acesso.html" %}
+{% load static %}
 {% block title %}Entrar{% endblock %}
+{% block ao_lado %}
+<header class="entrar-marca">
+    {% include "intra/_marca.html" %}
+    <h1 class="entrar-nome">{{ marca.nome }}</h1>
+    <p>Do comprovante ao dinheiro na conta.</p>
+</header>
+{% endblock %}
 {% block marca %}
-{% if marca.propria %}{% include "intra/_marca.html" %}<h1>{{ marca.nome }}</h1>{% else %}<h1 class="marca-padrao">{% include "intra/_marca.html" %}{{ marca.nome }}</h1>{% endif %}
-<p class="subtitle">Entre com seu e-mail e senha.</p>
+<h2 class="titulo">Entrar</h2>
 {% if DEMO %}<p class="aviso aviso-ambar">Demonstração com dados fictícios. Use a conta e a senha que você recebeu.</p>{% endif %}
 {% endblock %}
 {% block content %}
@@ -14,8 +21,8 @@
     <button type="submit" class="btn btn-primary">Entrar</button>
 </form>
 <div class="box-links">
-    <a href="{% url 'intra:esqueceu_acesso' %}">Primeiro acesso ou esqueceu a senha?</a><br>
-    <a href="{% url 'intra:manual' %}">Como usar a plataforma</a><br>
+    <a href="{% url 'intra:esqueceu_acesso' %}">Primeiro acesso ou esqueceu a senha?</a>
+    <a href="{% url 'intra:manual' %}">Como usar a plataforma</a>
     <a href="{% url 'intra:privacidade' %}">Aviso de privacidade</a>
 </div>
 {% endblock %}

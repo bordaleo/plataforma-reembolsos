@@ -1,20 +1,21 @@
 /* Formulário de reembolso. */
 .dados-gerais-grid, .campos-pagamento { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
 .campo-outro { margin-top: 0.75rem; }
-.linha-despesa { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; padding: 1rem; background: var(--fundo); border: 1px solid var(--linha); border-radius: var(--raio-botao); }
+.linha-despesa { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; padding: 1rem; border: 1px solid var(--linha-campo); border-radius: var(--raio); }
+.linha-despesa:focus-within { border-color: var(--marca); box-shadow: 0 0 0 1px var(--marca); }
 .linha-despesa .form-group { margin: 0; }
 .linha-despesa select + input { margin-top: 0.5rem; }
 .form-group-desc-valor-linha, .acoes-linha-container { grid-column: 1 / -1; }
 .acoes-linha-container { display: flex; justify-content: flex-end; }
 .desc-valor-campos { display: grid; grid-template-columns: minmax(0, 2fr) minmax(120px, 1fr) minmax(0, 1.4fr); gap: 1rem; }
-.desc-valor-campos label:not(.custom-file-label) { display: block; margin-bottom: 0.3rem; font-size: 0.88rem; font-weight: 600; }
-.char-counter { margin-top: 0.3rem; color: var(--texto-suave); font-size: 0.82rem; }
+.desc-valor-campos label:not(.custom-file-label) { display: block; margin-bottom: 0.3rem; font-size: 0.94rem; font-weight: 600; }
+.char-counter { margin-top: 0.3rem; color: var(--texto-suave); font-size: 0.9rem; }
 
 .anexo-wrapper { position: relative; }
 .anexo-wrapper input[type="file"] { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; }
-.custom-file-label { display: flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 42px; padding: 0.2rem 0.6rem; border: 1px dashed var(--linha-campo); border-radius: var(--raio-botao); background: #fff; font-size: 0.9rem; cursor: pointer; }
+.custom-file-label { display: flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 44px; padding: 0.2rem 0.6rem; border: 1px dashed var(--linha-campo); border-radius: var(--raio-botao); background: #fff; font-size: 0.9rem; cursor: pointer; }
 .custom-file-label:hover { border-color: var(--marca); }
-.anexo-wrapper input:focus-visible + .custom-file-label { outline: 3px solid color-mix(in srgb, var(--marca) 45%, #fff); }
+.anexo-wrapper input:focus-visible + .custom-file-label { outline: 3px solid var(--marca); }
 .custom-file-label.has-file { justify-content: space-between; border-style: solid; border-color: var(--verde); color: var(--verde); }
 .custom-file-label.anexo-erro { border-color: var(--perigo); color: var(--perigo); }
 .custom-file-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -22,14 +23,77 @@
 .anexo-erro-msg, .cpf-cnpj-erro { margin-top: 0.35rem; color: var(--perigo); font-size: 0.88rem; }
 .form-group .cpf-cnpj-invalido { border-color: var(--perigo) !important; }
 
-.rodape-itens { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
-.valor-total { font-size: 1.15rem; }
 .forma-e-perfil { display: flex; gap: 0.75rem; }
 .forma-e-perfil .btn { flex: none; }
-.card-submit { position: sticky; bottom: 0; z-index: 10; display: flex; justify-content: flex-end; gap: 0.75rem; }
+
+/* Formulário de um lado, recibo do outro */
+.form-pedido { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 2rem; align-items: start; }
+.pedido-folha { background: var(--papel); border-radius: var(--raio); }
+.pedido-folha > .card { margin: 0; background: none; }
+.pedido-folha > .card + .card { border-top: 1px solid var(--linha); border-radius: 0; }
+.recibo { position: sticky; top: 1rem; }
+.recibo-linhas { max-height: max(8rem, calc(100vh - 31rem)); overflow-y: auto; }
+.recibo-acoes p:not(.recibo-total) { margin: 0 0 0.9rem; font-size: 0.94rem; overflow-wrap: anywhere; }
+#recibo-falta { color: var(--perigo); font-weight: 600; }
+.recibo-acoes { display: flex; flex-direction: column; }
+#btn-enviar-solicitacao { min-height: 48px; order: 1; }
+#btn-salvar-rascunho { order: 2; margin-top: 0.5rem; border-color: transparent; }
 
 @media (max-width: 768px) {
-    .dados-gerais-grid, .campos-pagamento, .linha-despesa, .desc-valor-campos { grid-template-columns: minmax(0, 1fr); }
+    .dados-gerais-grid, .campos-pagamento, .linha-despesa { grid-template-columns: minmax(0, 1fr); }
     .forma-e-perfil { flex-direction: column; }
-    .card-submit .btn { flex: 1; }
+}
+
+.recibo-linhas.tem-mais { -webkit-mask-image: linear-gradient(#000 calc(100% - 3rem), #0003); mask-image: linear-gradient(#000 calc(100% - 3rem), #0003); }
+.recibo-total-celular { display: none; }
+#recibo-falta .btn-link { color: inherit; text-decoration: underline; }
+#recibo-falta:empty { display: none; }
+#form-excluir-admin { margin-top: 1.5rem; }
+
+@media (max-height: 720px) {
+    .recibo-topo .marca-fita, #recibo-destino { display: none; }
+    .recibo-papel { padding-top: 1rem; }
+    .recibo-linhas { max-height: max(8rem, calc(100vh - 22rem)); }
+}
+
+@media (max-width: 1320px) {
+    .form-pedido { grid-template-columns: minmax(0, 1fr) 264px; gap: 1.25rem; }
+    .recibo-papel { padding-inline: 1.2rem; }
+    .recibo-total strong { font-size: 1.6rem; }
+    /* O contador fica junto da descrição, antes do valor e do comprovante */
+    .form-group-desc-valor-linha { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 1rem; }
+    .desc-valor-campos { display: contents; }
+    .campo-desc-inner, .char-counter-desc { grid-column: 1 / -1; }
+    .char-counter-desc { margin-bottom: 0.8rem; }
+    .campo-valor-inner, .campo-anexo-inner { order: 1; }
+}
+@media (min-width: 769px) and (max-width: 1320px) {
+    .linha-despesa { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .linha-despesa > .form-group:nth-child(3) { grid-column: 1 / -1; }
+}
+@media (max-width: 768px) {
+    .form-group-desc-valor-linha { grid-template-columns: minmax(0, 1fr); }
+    .campo-anexo-inner { margin-top: 1rem; }
+}
+
+/* Sem largura para os dois lados, o recibo vem depois do formulário e o total fica à mão embaixo */
+@media (max-width: 1000px) {
+    .form-pedido { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .recibo, .recibo > .recibo-papel { display: contents; }
+    .recibo-topo, .recibo-linhas, .recibo-total-celular { background: var(--papel); }
+    .recibo-topo { margin-top: 1.25rem; padding: 1.4rem 1.25rem 1rem; }
+    .recibo-topo .marca-fita { display: inline; }
+    .recibo-linhas { max-height: none; margin: 0; padding: 0.8rem 1.25rem; }
+    .recibo-total-celular { display: flex; margin: 0 0 1.5rem; padding: 0.9rem 1.25rem 1.7rem; -webkit-mask: var(--picote); mask: var(--picote); }
+    .recibo-acoes { position: sticky; bottom: 0; z-index: 10; display: grid; reading-flow: grid-order; grid-template-columns: 1fr 1fr; gap: 0 0.6rem; margin: 0 -1rem -2.5rem; padding: 0.6rem 1rem 0.8rem; background: var(--papel); border-top: 1px solid var(--linha); }
+    .form-pedido:has(+ #form-excluir-admin) .recibo-acoes { margin-bottom: 0; }
+    .recibo-acoes p { grid-column: 1 / -1; }
+    #btn-enviar-solicitacao:only-of-type { grid-column: 1 / -1; }
+    .recibo-acoes .recibo-total { margin: 0 0 0.4rem; }
+    .recibo-acoes .recibo-total strong { font-size: 1.4rem; }
+    #recibo-destino { display: none; }
+    .recibo-acoes #recibo-falta { margin-bottom: 0.4rem; }
+    #btn-salvar-rascunho { order: 0; margin: 0; min-height: 48px; border-color: var(--linha-campo); }
+    /* Enquanto a pessoa digita, a barra sai de cima do campo */
+    .form-pedido:has(.pedido-folha :is(input, select, textarea):focus) .recibo-acoes { position: static; }
 }

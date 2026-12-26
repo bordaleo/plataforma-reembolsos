@@ -48,6 +48,7 @@ ROTAS = {
     "reembolso_pdf": (302, 403, 200, 200, 200),
     "item_anexo": (302, 403, 200, 200, 200),
     "reembolso_anexos_json": (302, 403, 200, 200, 200),
+    "reembolso_enviado": (302, 404, 200, 404, 404),
     "reembolso_detalhe_json": (302, 403, 200, 403, 403),
     "reembolso_detalhe_gestor_json": (302, 403, 200, 200, 200),
 }

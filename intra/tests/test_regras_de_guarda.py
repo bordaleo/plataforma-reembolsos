@@ -49,7 +49,7 @@ class ValorTest(ComFinanceiro):
     def test_pedido_de_zero_nao_e_enviado(self):
         self.assertIn("não pode ser R$ 0,00", self.enviar("0,00"))
         self.assertFalse(S.objects.exists())
-        self.assertIn("sucesso", self.enviar("0,01"))
+        self.assertIn("enviado.", self.enviar("0,01"))
         self.assertEqual(S.objects.get().valor_total.as_tuple().digits, (1,))
 
     def test_rascunho_ainda_pode_ficar_zerado(self):

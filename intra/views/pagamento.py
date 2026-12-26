@@ -163,7 +163,7 @@ def reembolso_programar_pagamento(request, pk):
         messages.error(request, str(erro))
         return _voltar_para_origem(request, "intra:aprovar_reembolsos")
     if agendou:
-        messages.success(request, f"Data de pagamento programada para {data:%d/%m/%Y}.")
+        messages.success(request, f"Pagamento agendado para {data:%d/%m/%Y}.")
     else:
         inicio = (
             "Como a data de pagamento é hoje, não foi preciso agendar. " if data else ""
@@ -185,5 +185,5 @@ def reembolso_concluir(request, pk):
     except decisoes.NaoPermitido as erro:
         messages.error(request, str(erro))
     else:
-        messages.success(request, f"Solicitação #{pk} concluída com sucesso!")
+        messages.success(request, f"Pedido #{pk} concluído.")
     return _voltar_para_origem(request)

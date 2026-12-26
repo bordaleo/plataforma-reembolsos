@@ -537,6 +537,8 @@
         }
     });
     atualizarTotal();
+    // O botão Voltar devolve os valores sem avisar os campos.
+    window.addEventListener('pageshow', atualizarTotal);
 
     // Controle de forma de pagamento
     var formaPagamento = document.getElementById('forma_pagamento');

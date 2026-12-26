@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from .. import assinaturas, decisoes, empresa, situacao
+from .. import assinaturas, decisoes, situacao
 from ..comum import _is_gestor, _is_gestor_simples, _versoes_da_tela
 from ..models import ItemReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _consulta_docusign_sem_cache, _get_status_assinatura_docusign_parallel
@@ -91,12 +91,7 @@ def aprovar_reembolsos(request):
         aprovaveis = pedidos = decisoes.fila_do_gestor(request.user)
     else:
         aprovaveis = decisoes.fila_do_financeiro(request.user)
-        # O financeiro também vê o que já aprovou e ainda não pagou nem agendou.
-        pedidos = aprovaveis | S.objects.filter(
-            status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_APROVADO, pago=False, concluido=False
-        ).exclude(status__in=(S.STATUS_RASCUNHO, S.STATUS_PAGAMENTO_AGENDADO))
-        if not empresa.atual().financeiro_aprova_proprio:
-            pedidos = pedidos.exclude(user=request.user)
+        pedidos = aprovaveis | decisoes.fila_de_pagamento(request.user)
     pedidos = _buscar(pedidos, busca).select_related("user").prefetch_related("user__perfil_solicitante")
     ids_aprovaveis = list(_buscar(aprovaveis, busca).order_by("-criado_em").values_list("pk", flat=True))
 

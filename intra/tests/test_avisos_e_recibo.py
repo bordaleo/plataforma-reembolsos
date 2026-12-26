@@ -1,12 +1,13 @@
 """O sino do topo, o recibo depois do envio, o caminho do pedido e as etapas do dashboard."""
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.urls import reverse
 from django.utils import timezone
 
 from intra import detalhe, painel
 from intra.filtros import Filtros
-from intra.models import GestorAutorizado
+from intra.models import Configuracao, GestorAutorizado
 from intra.situacao import _get_status_descritivo
 
 from .base import S, BaseReembolso
@@ -28,6 +29,24 @@ class SinoTest(BaseReembolso):
                 self.assertEqual(self.avisos(self.financeiro, url), ["1 pedido esperando sua aprovação"])
                 self.assertEqual(self.avisos(self.colega, url), [])
         self.assertEqual(_get_status_descritivo(nova), "aguardando_gestor")
+
+    def test_sino_e_tela_de_aprovar_contam_os_mesmos_pedidos(self):
+        amanha = timezone.localdate() + timedelta(days=1)
+        self.aprovada()
+        self.aprovada(status=S.STATUS_PAGAMENTO_AGENDADO, data_pagamento_programada=amanha)
+        self.aprovada(pago=True)
+        proprio = self.aprovada(user=self.financeiro)
+        for aprova_proprio, para_pagar in ((False, 1), (True, 2)):
+            with patch("intra.empresa.atual", return_value=Configuracao(financeiro_aprova_proprio=aprova_proprio)):
+                esperado = f"{para_pagar} pedido{'s' if para_pagar > 1 else ''} esperando o pagamento"
+                for url in ("/", reverse("intra:meu_perfil")):
+                    with self.subTest(url, aprova_proprio=aprova_proprio):
+                        self.assertEqual(self.avisos(self.financeiro, url), [esperado])
+                tela = self.client.get(reverse("intra:aprovar_reembolsos"))
+                self.assertEqual(tela.context["page_obj"].paginator.count, para_pagar)
+        self.assertEqual(_get_status_descritivo(proprio), "aguardando_pagamento")
+        self.solicitacao(status_gestor=S.STATUS_APROVADO)
+        self.assertContains(self.entrar(self.financeiro).get("/"), "1 pedido esperando sua aprovação e 2 esperando o pagamento")
 
     def test_financeiro_ve_o_gestor_por_confirmar(self):
         GestorAutorizado.objects.create(email="novo@example.test", situacao=GestorAutorizado.PENDENTE)

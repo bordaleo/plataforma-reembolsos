@@ -1,5 +1,5 @@
 /* As cores das situações. Os gráficos usam as mesmas, em dashboard_gestor.js. */
-.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
+.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
 .kpi-card { display: grid; gap: 0.15rem; padding: 1.1rem 1.35rem 1.2rem; border: 0; border-radius: var(--raio); background: var(--papel); color: var(--texto); font: inherit; text-align: left; cursor: pointer; transition: box-shadow 150ms; }
 .kpi-card:hover { box-shadow: inset 0 0 0 2px currentColor; }
 .kpi-card strong { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; font-variant-numeric: tabular-nums; }
@@ -38,9 +38,10 @@
 .escolha-graficos input { flex: none; }
 /* O pedido abre por cima da lista. */
 #janela-detalhe { z-index: 1100; }
+@media (max-width: 1150px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .charts-section { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) {
-    .kpi-grid { gap: 0.6rem; }
+    .kpi-grid { grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
     .kpi-card { grid-template-columns: 1fr auto; align-items: baseline; padding: 0.9rem 1rem; }
     .kpi-card strong { grid-row: 1; grid-column: 2; font-size: 1.35rem; }
     .kpi-card .texto-suave { grid-column: 1 / -1; }

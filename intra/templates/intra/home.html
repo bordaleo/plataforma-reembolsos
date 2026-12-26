@@ -18,10 +18,10 @@
 </div>
 
 {% include "intra/_aviso_teto.html" %}
-{% if para_decidir %}
+{% if para_decidir or para_pagar %}
 <section class="espera">
-    <h2>{{ para_decidir }} pedido{{ para_decidir|pluralize }} esperando sua aprovação</h2>
-    <a class="btn btn-primary" href="{% url 'intra:aprovar_reembolsos' %}">Ver pedidos</a>
+    <h2>{% if para_decidir %}{{ para_decidir }} pedido{{ para_decidir|pluralize }} esperando sua aprovação{% if para_pagar %} e {{ para_pagar }} esperando o pagamento{% endif %}{% else %}{{ para_pagar }} pedido{{ para_pagar|pluralize }} esperando o pagamento{% endif %}</h2>
+    <a class="btn btn-primary" href="{% url 'intra:aprovar_reembolsos' %}{% if not para_decidir %}?como=financeiro{% endif %}">Ver pedidos</a>
 </section>
 {% endif %}
 

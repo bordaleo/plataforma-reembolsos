@@ -78,6 +78,14 @@ def fila_do_financeiro(user):
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
 
 
+def fila_de_pagamento(user):
+    """Pedidos que o financeiro já aprovou e ainda não pagou nem agendou."""
+    fila = S.objects.filter(
+        status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_APROVADO, pago=False, concluido=False
+    ).exclude(status__in=(S.STATUS_RASCUNHO, S.STATUS_PAGAMENTO_AGENDADO))
+    return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
+
+
 def quantos_esperam(user, como_gestor, como_financeiro):
     """Quantos pedidos esperam a decisão desta pessoa, nos papéis que ela tem."""
     papeis = ((como_gestor, fila_do_gestor), (como_financeiro, fila_do_financeiro))

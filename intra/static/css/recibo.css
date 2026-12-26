@@ -110,7 +110,16 @@ body { background: var(--mesa); font-family: var(--letra); font-size: 1rem; }
     .tabela-grupo td:nth-child(3) { width: 16rem; }
     .tabela-grupo td:last-child { width: 7rem; }
 }
-@media (min-width: 769px) and (max-width: 920px) { .tabela-cartoes td:has(> small) { min-width: 10rem; } }
+@media (min-width: 769px) { .tabela-cartoes td:has(> small) { min-width: 10rem; } }
+/* Janela estreita: os botões descem, para nenhum ficar escondido à direita */
+@media (min-width: 769px) and (max-width: 1000px) {
+    .tabela-cartoes .col-acoes .acoes { flex-direction: column; align-items: stretch; }
+    .tabela-cartoes .col-acoes .btn { width: 100%; white-space: nowrap; }
+}
+@media (min-width: 769px) and (max-width: 1092px) {
+    .tabela-cartoes:has(td.data) :is(td, th) { padding-inline: 0.42rem; }
+    .tabela-cartoes td.data { min-width: 6.2rem; white-space: normal; }
+}
 .tabela .btn-danger { border-color: transparent; background: transparent; }
 .tabela .btn-danger:hover { border-color: var(--perigo); }
 

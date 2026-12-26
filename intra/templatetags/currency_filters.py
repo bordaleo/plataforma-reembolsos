@@ -88,6 +88,16 @@ def avisos_do_topo(context):
             "titulo": f"{para_decidir} pedido{'s' if para_decidir > 1 else ''} esperando sua aprovação",
             "texto": "Ver a lista.", "url": reverse("intra:aprovar_reembolsos"),
         })
+    if "para_pagar" in context:
+        para_pagar = context["para_pagar"]
+    else:
+        para_pagar = decisoes.fila_de_pagamento(user).count() if context.get("is_gestor_admin") else 0
+    if para_pagar:
+        # Quem tem os dois papéis cai na fila do financeiro, onde está o botão Pagar.
+        avisos.append({
+            "titulo": f"{para_pagar} pedido{'s' if para_pagar > 1 else ''} esperando o pagamento",
+            "texto": "Ver a lista.", "url": f"{reverse('intra:aprovar_reembolsos')}?como=financeiro",
+        })
     if context.get("gestores_pendentes"):
         avisos.append({
             "titulo": "Gestor novo para confirmar", "texto": "Alguém indicou um gestor que ainda não está na lista.",

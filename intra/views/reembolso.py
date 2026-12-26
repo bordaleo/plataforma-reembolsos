@@ -14,7 +14,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
 from .. import assinaturas, consultas, empresa, gestores, mudancas, privacidade, situacao
-from ..comum import _is_gestor, _safe_next_url
+from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url
 from ..emails import (
     _moeda,
     _enviar_email_aprovacao_final,
@@ -88,6 +88,14 @@ def _avisar_tela_velha(request, alteracoes):
     )
 
 
+def _chegou_pela_metade(request):
+    """A internet caiu ou a pessoa parou o envio: gravar o que chegou tiraria do pedido os itens que faltam."""
+    pela_metade = "inicio" in request.POST and "fim" not in request.POST
+    if pela_metade:
+        messages.error(request, "O envio parou no meio, e nada foi gravado. Abra o pedido e tente de novo.")
+    return pela_metade
+
+
 def _conta_parada(request):
     messages.error(request, CONTA_PARADA)
     return redirect("intra:login")
@@ -141,6 +149,8 @@ def reembolso_admin_editar(request, pk):
         default_name="intra:ultimos_reembolsos",
     )
     if request.method == "POST":
+        if _chegou_pela_metade(request):
+            return redirect("intra:ultimos_reembolsos")  # o endereço de volta também pode ter vindo cortado
         try:
             return _salvar_edicao(request, pk, next_url)
         except ComprovanteNaoGuardado:
@@ -303,7 +313,10 @@ def _salvar_edicao(request, pk, next_url):
             descricao=descricao,
             usuario=request.user,
         )
-        if sol.status_gestor not in (gestor_antes, sol.STATUS_PENDENTE) and sol.gestor_id == request.user.pk:
+        if (
+            sol.status_gestor not in (gestor_antes, sol.STATUS_PENDENTE)
+            and sol.gestor_id == request.user.pk and _is_gestor_simples(request.user)
+        ):
             foi_o_gestor = True
             HistoricoReembolso.objects.create(
                 solicitacao=sol,
@@ -622,6 +635,8 @@ def reembolso(request):
             return redirect("intra:meus_reembolsos")
 
     if request.method == "POST":
+        if _chegou_pela_metade(request):
+            return redirect("intra:meus_reembolsos")
         gravar = _salvar_rascunho if request.POST.get("acao") == "rascunho" else _enviar_pedido
         try:
             return gravar(request, editado)

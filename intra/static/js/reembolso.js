@@ -1427,16 +1427,43 @@
             liberado = false;
         }
 
+        function avisarDemora() {
+            var caixa = document.querySelector('#loading-overlay .loading-box');
+            showLoading('Ainda enviando. Comprovantes grandes demoram. Não feche nem recarregue esta página.');
+            var parar = document.createElement('button');
+            parar.type = 'button';
+            parar.id = 'parar-envio';
+            parar.className = 'btn';
+            parar.textContent = 'Parar o envio';
+            parar.addEventListener('click', function() {
+                window.stop(); // sem isto o envio continuaria, e um segundo clique faria outro pedido
+                enviado = false;
+                esquecerDemora();
+                hideLoading();
+                soltarRascunho();
+                document.getElementById('btn-enviar-solicitacao').focus({ preventScroll: true }); // ao fechar o aviso, volta aqui
+                showInfo('Você parou o envio, mas o pedido pode ter sido gravado. ' + ONDE_CONFERIR);
+            });
+            caixa.appendChild(parar);
+            // O próximo Tab chega ao botão, e um Enter sem querer não para nada.
+            caixa.tabIndex = -1;
+            caixa.focus();
+        }
+
+        function esquecerDemora() {
+            clearTimeout(demora);
+            var parar = document.getElementById('parar-envio');
+            if (parar) parar.remove();
+        }
+
         // Por último, com o envio já conferido. A marca fica nesta tela do histórico, para quem voltar a ela.
+        var demora = null;
         window.addEventListener('submit', function(e) {
             if (e.target !== form || e.defaultPrevented) return;
             enviado = true;
-            setTimeout(function() { // o servidor desiste antes disso: a pessoa parou o envio ou a rede caiu
-                enviado = false;
-                hideLoading();
-                soltarRascunho();
-                showInfo('A página não respondeu, mas o pedido pode ter sido gravado. ' + ONDE_CONFERIR);
-            }, 90000);
+            // Comprovante grande em rede lenta leva minutos, e daqui não dá para saber se ainda está subindo.
+            clearTimeout(demora);
+            demora = setTimeout(avisarDemora, 60000);
             history.replaceState(Object.assign({}, history.state, { pedidoEnviado: true }), '');
         });
 
@@ -1571,6 +1598,7 @@
         // O botão Voltar traz a tela preenchida como antes do envio: enviar de novo criaria outro pedido.
         window.addEventListener('pageshow', function(e) {
             enviado = false;
+            esquecerDemora();
             if (!history.state || !history.state.pedidoEnviado) return;
             var abertura = performance.getEntriesByType('navigation')[0];
             if (!e.persisted && abertura && abertura.type !== 'back_forward') { // aberta de novo, em branco

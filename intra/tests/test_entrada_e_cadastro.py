@@ -22,6 +22,7 @@ from intra.models import (
     GestorAutorizado, HistoricoReembolso, MudancaAcesso, PedidoExclusao, PerfilSolicitante, RegraUsuario, TentativaAcesso,
 )
 from intra.textos import nome_visivel
+from intra.views import acesso
 
 from .base import SENHA, BaseReembolso, S, User
 
@@ -368,6 +369,28 @@ class PagamentoDoCadastroTest(BaseReembolso):
         self.mandar(self.dono, cpf_pix="000.000.000-00")
         self.assertEqual((MudancaAcesso.objects.count(), mail.outbox), (1, []))
 
+    def test_documento_sem_numero_nenhum_e_recusado(self):
+        """O cadastro não tinha documento: um traço não pode passar por igual ao que estava lá."""
+        perfil = self.dono.perfil_solicitante
+        PerfilSolicitante.objects.filter(pk=perfil.pk).update(cpf_pix="")
+        for texto in ("---", "é"):
+            with self.subTest(texto):
+                self.assertContains(self.mandar(self.dono, cpf_pix=texto), documentos.ERRO)
+                perfil.refresh_from_db()
+                self.assertEqual(perfil.cpf_pix, "")
+
+    def test_documento_antigo_da_conta_tambem_nao_impede(self):
+        perfil = self.dono.perfil_solicitante
+        PerfilSolicitante.objects.filter(pk=perfil.pk).update(forma_pagamento="TRANSFERENCIA", cpf_transferencia="000")
+        conta = {
+            "forma_pagamento": "TRANSFERENCIA", "banco_transf_select": "Nubank", "banco": "Nubank", "agencia": "0001",
+            "conta_tipo": "CORRENTE", "conta_numero": "77",
+        }
+        self.mandar(self.dono, **conta, cpf_transferencia="0-0-0")
+        perfil.refresh_from_db()
+        self.assertEqual(perfil.conta_numero, "77")
+        self.assertContains(self.mandar(self.dono, **conta, cpf_transferencia="111"), documentos.ERRO)
+
     def test_documento_antigo_invalido_nao_impede_de_corrigir_o_resto(self):
         """O cadastro do teste tem o CPF "000", de antes da conferência."""
         self.mandar(self.dono, cpf_pix="0-0-0")
@@ -658,10 +681,20 @@ class AoMesmoTempoTest(TransactionTestCase):
 
     @override_settings(TAREFAS_NA_HORA=False)
     def test_o_link_sai_em_segundo_plano(self):
-        with mock.patch.object(segundo_plano, "_fila", ThreadPoolExecutor(1)) as fila:
+        onde, mandar = [], acesso._mandar_acesso
+
+        def anotar(*args):
+            onde.append(threading.current_thread().name)
+            mandar(*args)
+
+        with (
+            mock.patch.object(segundo_plano, "_fila", ThreadPoolExecutor(1, thread_name_prefix="segundo-plano")) as fila,
+            mock.patch.object(acesso, "_mandar_acesso", anotar),
+        ):
             self.assertEqual(Client().post("/esqueceu-acesso/", {"email": "nova@example.test"}).status_code, 200)
             fila.shutdown(wait=True)
         self.assertEqual([m.to for m in mail.outbox], [["nova@example.test"]])
+        self.assertEqual([nome.startswith("segundo-plano") for nome in onde], [True])  # e não em quem atende a tela
 
     def test_papel_novo_espera_a_troca_de_senha(self):
         """O financeiro troca a senha da pessoa enquanto o administrador a promove."""

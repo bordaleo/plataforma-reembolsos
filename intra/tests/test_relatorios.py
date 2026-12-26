@@ -19,6 +19,7 @@ from pptx import Presentation
 from pypdf import PdfReader
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfgen.canvas import Canvas
 
 from intra import assinaturas, comprovantes, painel, privacidade
 from intra.filtros import Filtros
@@ -107,10 +108,12 @@ class NumerosTest(Relatorios):
         antigo = self.concluido(centro_custo="Projeto encerrado")
         self.concluido(centro_custo="Escola Aberta")
         self.concluido(centro_custo="")
+        self.solicitacao(centro_custo="Só no rascunho", status=S.STATUS_RASCUNHO)
         for url in ("/dashboard/", "/ultimos-reembolsos/"):
             with self.subTest(url):
                 opcoes = self.entrar(self.financeiro).get(url).context["centros_custo"]
                 self.assertIn("Ainda sem pedido", opcoes)
+                self.assertNotIn("Só no rascunho", opcoes)
                 self.assertEqual([o for o in opcoes if o in ("Escola Aberta", "Projeto encerrado", "")],
                                  ["Escola Aberta", "Projeto encerrado"])
         tela = self.client.get("/dashboard/", {"centro_custo": "Projeto encerrado"})
@@ -608,11 +611,18 @@ class FolhaTest(Relatorios):
     def test_nome_comprido_cabe_no_bloco_do_deposito(self):
         nome = " ".join(["Associação"] * 14)
         PerfilSolicitante.objects.filter(user=self.dono).update(nome_solicitante=nome, tipo_pessoa="PJ", cnpj="1")
-        achados = []
-        pagina = PdfReader(BytesIO(gerar_folha(self.decidido(pix_chave="chave")))).pages[0]
-        pagina.extract_text(visitor_text=lambda t, cm, tm, fonte, tamanho: achados.append((t.strip(), tm[4], tm[5])))
-        linhas = [a for a in achados if a[0].startswith(("Razão Social", "Associação", "CNPJ:", "PIX:"))][:4]
-        for (texto, x, _), (_, _, abaixo), (_, _, y) in zip(linhas, linhas[1:], linhas):
+        achados, escrever = [], Canvas.drawString
+
+        def anotar(c, x, y, texto, *args, **kwargs):
+            achados.append((texto, x, y))
+            return escrever(c, x, y, texto, *args, **kwargs)
+
+        with mock.patch.object(Canvas, "drawString", anotar):
+            gerar_folha(S.objects.get(pk=self.decidido(pix_chave="chave").pk))  # relido: o cadastro mudou agora
+        comeco = next(n for n, a in enumerate(achados) if a[0].startswith("Razão Social"))
+        linhas = achados[comeco:comeco + 4]
+        self.assertEqual([a[0].split()[0] for a in linhas], ["Razão", "Associação", "CNPJ:", "PIX:"])
+        for (texto, x, y), (_, _, abaixo) in zip(linhas, linhas[1:]):
             self.assertLessEqual(x + stringWidth(texto, "Helvetica", 9), 190 * mm + 1, texto)
             self.assertAlmostEqual(y - abaixo, 5 * mm, 1)
         self.assertIn(nome, " ".join(self.texto(S.objects.first()).split()))

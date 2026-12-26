@@ -66,7 +66,11 @@ def _papel_da_tela(user, escolhido):
 
 def _voltar(request, como_gestor):
     """A mesma fila, com a busca e a página de antes. Só o que vem depois do "?" é aproveitado do endereço de origem."""
-    fila, origem = reverse("intra:aprovar_reembolsos"), urlsplit(request.META.get("HTTP_REFERER", ""))
+    fila = reverse("intra:aprovar_reembolsos")
+    try:
+        origem = urlsplit(request.META.get("HTTP_REFERER", ""))
+    except ValueError:  # endereço malformado: a decisão já está gravada, e a pessoa volta à fila sem os filtros
+        origem = urlsplit("")
     filtros = QueryDict(origem.query if origem.path == fila else "", mutable=True)
     if _is_gestor_simples(request.user) and _is_gestor(request.user):
         filtros["como"] = "gestor" if como_gestor else "financeiro"

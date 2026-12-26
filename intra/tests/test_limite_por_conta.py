@@ -207,6 +207,13 @@ class LimitePorContaTest(BaseReembolso):
             self.assertEqual(tentativas.erro_na_senha(self.raiz, "errada"), "Senha incorreta.")
         self.assertEqual(tentativas.erro_na_senha(self.raiz, SENHA), tentativas.AVISO)
 
+    def test_limite_dentro_da_plataforma_vale_para_envios_ao_mesmo_tempo(self):
+        """Vários pedidos passam pela primeira conferência juntos: quem conta é a gravação."""
+        with mock.patch.object(tentativas, "bloqueado", return_value=False):
+            for _ in range(10):
+                self.assertEqual(tentativas.erro_na_senha(self.raiz, "errada"), "Senha incorreta.")
+            self.assertEqual(tentativas.erro_na_senha(self.raiz, SENHA), tentativas.AVISO)
+
     def test_pedidos_de_link_continuam_cinco_quando_o_primeiro_cria_a_conta(self):
         for _ in range(8):
             self.client.post("/esqueceu-acesso/", {"email": "novo@example.test"})

@@ -26,11 +26,12 @@ def nome_de(user):
 
 
 def conta_do_email(email):
-    """Conta ativa com este e-mail, ou nada."""
+    """Conta ativa com este e-mail, ou nada. Com o e-mail repetido, vale a de quem é gestor."""
     email = (email or "").strip()
     if not email:
         return None
-    return get_user_model().objects.filter(email__iexact=email, is_active=True).order_by("pk").first()
+    contas = get_user_model().objects.filter(email__iexact=email, is_active=True).order_by("pk")
+    return contas.filter(regras_usuario__role="gestor").first() or contas.first()
 
 
 def travar_contas(*pks, no_key=True):

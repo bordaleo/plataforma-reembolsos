@@ -3,11 +3,12 @@ from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
 from django.core import mail
+from django.core.files.base import ContentFile
 from django.db import connections
 from django.test import skipUnlessDBFeature
 from django.urls import reverse
 
-from intra import cadastro, decisoes, gestores
+from intra import cadastro, decisoes, gestores, privacidade
 from intra.admin import UserAdminComRegras
 from intra.models import GestorAutorizado, RegraUsuario
 
@@ -119,6 +120,18 @@ class ContaApagadaNoPainelTest(Painel, BaseReembolso):
                 self.assertEqual(papeis(User.objects.get(email=pessoa.email)), set())
                 self.entrar(self.raiz)
 
+    def test_arquivos_dos_pedidos_saem_com_a_conta(self):
+        for lote in (False, True):
+            with self.subTest(lote=lote):
+                pessoa = self.pessoa(f"anexou{int(lote)}")
+                item = self.solicitacao(user=pessoa).itens.get()
+                item.anexo.save("recibo.pdf", ContentFile(b"%PDF-recibo"))
+                guardado = item.anexo
+                with self.captureOnCommitCallbacks(execute=True):
+                    self.apagar_conta(pessoa, lote=lote)
+                self.assertFalse(User.objects.filter(pk=pessoa.pk).exists())
+                self.assertFalse(guardado.storage.exists(guardado.name))
+
     def test_lote_com_a_propria_conta(self):
         outras = [self.pessoa("z1"), self.pessoa("z2")]
         self.apagar_conta(self.raiz, *outras, lote=True)
@@ -134,6 +147,45 @@ class ContaApagadaNoPainelTest(Painel, BaseReembolso):
                 self.assertEqual(lista()[pessoa.email], PENDENTE)
                 self.assertEqual({g.email: g.aguardando for g in gestores.listar()}[pessoa.email], 1)
                 self.assertEqual([p.pk for p in gestores.recusar(pessoa.email, self.financeiro)], [sol.pk])
+
+    def test_apagar_a_conta_repetida_nao_mexe_na_da_gestora(self):
+        for lote in (False, True):
+            with self.subTest(lote=lote):
+                gestora, repetida = self.pessoa(f"fica{int(lote)}", GESTOR), self.pessoa(f"sai{int(lote)}")
+                User.objects.filter(pk=repetida.pk).update(email=gestora.email)
+                GestorAutorizado.objects.create(email=gestora.email, situacao=AUTORIZADO)
+                sol, na_repetida = (self.solicitacao(nome_gestor=gestora.email) for _ in range(2))
+                S.objects.filter(pk=sol.pk).update(gestor=gestora)
+                S.objects.filter(pk=na_repetida.pk).update(gestor=repetida)
+                self.assertNotContains(self.apagar_conta(repetida, lote=lote), "Resolva em Gestores")
+                self.assertFalse(User.objects.filter(pk=repetida.pk).exists())
+                self.assertEqual((lista()[gestora.email], papeis(gestora)), (AUTORIZADO, {GESTOR}))
+                self.assertEqual({*S.objects.filter(nome_gestor=gestora.email).values_list("gestor", flat=True)}, {gestora.pk})
+
+    def test_apagar_uma_gestora_avisa_o_que_ficou_sem_ninguem(self):
+        """A outra conta com o e-mail está desativada, ou é de quem fez o pedido."""
+        for motivo in ("desativada", "autora", "terceira"):
+            with self.subTest(motivo):
+                sai, fica = self.pessoa(f"sai-{motivo}", GESTOR), self.pessoa(f"fica-{motivo}", GESTOR)
+                contas, terceira = [fica.pk], None
+                if motivo == "terceira":
+                    terceira = self.pessoa("terceira", GESTOR)
+                    contas.append(terceira.pk)
+                User.objects.filter(pk__in=contas).update(email=sai.email, is_active=motivo != "desativada")
+                GestorAutorizado.objects.create(email=sai.email, situacao=AUTORIZADO)
+                sol = self.solicitacao(user=self.dono if motivo == "desativada" else fica, nome_gestor=sai.email)
+                S.objects.filter(pk=sol.pk).update(gestor=sai)
+                aviso = f"1 pedido(s) esperam a aprovação de {sai.email}. Resolva em Gestores."
+                (self.assertNotContains if terceira else self.assertContains)(self.apagar_conta(sai), aviso)
+                sol.refresh_from_db()
+                self.assertEqual(sol.gestor, terceira)
+
+    def test_excluir_a_pessoa_do_email_repetido_mantem_a_autorizacao(self):
+        User.objects.filter(pk=self.colega.pk).update(email=self.chefe.email)
+        GestorAutorizado.objects.create(email=self.chefe.email, situacao=AUTORIZADO)
+        self.colega.refresh_from_db()
+        privacidade.excluir(self.colega, self.financeiro)
+        self.assertEqual((lista(), papeis(self.chefe)), ({self.chefe.email: AUTORIZADO}, {GESTOR}))
 
     def test_lote_conta_e_registra_so_o_que_saiu(self):
         # O pedido foi pago depois de a tela conferir e antes de travar.
@@ -159,10 +211,13 @@ class SemEmailTest(Painel, BaseReembolso):
         self.painel()
         RegraUsuario.objects.create(user=self.raiz, role=GESTOR)
         GestorAutorizado.objects.create(email=self.raiz.email, situacao=AUTORIZADO)
-        sem_gestor = self.solicitacao(nome_gestor="")
+        sem_gestor, dela = self.solicitacao(nome_gestor=""), self.solicitacao(nome_gestor=self.raiz.email)
+        S.objects.filter(pk=dela.pk).update(gestor=self.raiz)
         self.salvar_conta(self.raiz, "")
         self.raiz.refresh_from_db()
+        dela.refresh_from_db()
         self.assertEqual((self.raiz.email, lista()), ("", {}))
+        self.assertEqual((dela.gestor, dela.nome_gestor), (self.raiz, "raiz@example.test"))
         GestorAutorizado.objects.create(email="", situacao=AUTORIZADO)
         outra = User.objects.create_superuser("raiz2", "", SENHA)
         gestores.conceder_se_autorizado(outra)
@@ -256,6 +311,67 @@ class TrocaTest(Painel, ComFinanceiro):
         nova = User.objects.create_user("nova", "errado@example.test", SENHA)
         self.salvar_conta(nova, NOVO)
         self.assertEqual((lista(), papeis(nova)), ({NOVO: AUTORIZADO}, {GESTOR}))
+
+    def test_email_repetido_a_autorizacao_fica_com_quem_e_gestor(self):
+        """Contas antigas podem ter o mesmo e-mail."""
+        self.painel()
+        for no_painel in (False, True):
+            for registro in (False, True):
+                with self.subTest(no_painel=no_painel, registro=registro):
+                    nome = f"dupla{int(no_painel)}{int(registro)}"
+                    gestora, colega = self.pessoa(nome, GESTOR), self.pessoa(f"{nome}b")
+                    User.objects.filter(pk=colega.pk).update(email=gestora.email)
+                    novo = f"novo-{nome}@example.test"
+                    if registro:
+                        GestorAutorizado.objects.create(email=gestora.email, situacao=AUTORIZADO)
+                    ligado, solto, na_colega = (self.solicitacao(nome_gestor=gestora.email) for _ in range(3))
+                    S.objects.filter(pk=solto.pk).update(gestor=None)
+                    S.objects.filter(pk=ligado.pk).update(gestor=gestora)
+                    S.objects.filter(pk=na_colega.pk).update(gestor=colega)
+                    self.entrar(self.raiz if no_painel else self.financeiro)
+                    (self.salvar_conta if no_painel else self.trocar)(colega, novo)
+                    colega.refresh_from_db()
+                    self.assertEqual((colega.email, papeis(colega), papeis(gestora)), (novo, set(), {GESTOR}))
+                    self.assertEqual((lista().get(gestora.email), novo in lista()), (AUTORIZADO, False))
+                    for sol in (ligado, solto, na_colega):
+                        sol.refresh_from_db()
+                        self.assertEqual(sol.nome_gestor, gestora.email)
+                    self.assertEqual((ligado.gestor, na_colega.gestor), (gestora, gestora))
+
+    def test_email_repetido_a_gestora_leva_a_autorizacao(self):
+        antes = self.chefe.email
+        User.objects.filter(pk=self.colega.pk).update(email=antes)
+        sol = self.solicitacao()
+        self.trocar(self.chefe, NOVO)
+        sol.refresh_from_db()
+        self.assertEqual((lista(), papeis(self.chefe), papeis(self.colega)), ({NOVO: AUTORIZADO}, {GESTOR}, set()))
+        self.assertEqual((sol.gestor, sol.nome_gestor), (self.chefe, NOVO))
+
+    def test_email_repetido_o_pedido_vai_para_quem_e_gestor(self):
+        """A conta repetida é a mais antiga."""
+        gestora = self.pessoa("nova-gestora", GESTOR)
+        User.objects.filter(pk=gestora.pk).update(email=self.colega.email)
+        novo, preso = self.solicitacao(nome_gestor=self.colega.email), self.solicitacao(nome_gestor=self.colega.email)
+        self.assertEqual(novo.gestor, gestora)
+        S.objects.filter(pk=preso.pk).update(gestor=self.colega)
+        gestora.refresh_from_db()
+        self.trocar(gestora, NOVO)
+        for sol in (novo, preso):
+            sol.refresh_from_db()
+            self.assertEqual((sol.gestor, sol.nome_gestor), (gestora, NOVO))
+
+    def test_email_repetido_de_duas_gestoras_vale_para_as_duas(self):
+        antes = self.chefe.email
+        User.objects.filter(pk=self.outro_gestor.pk).update(email=antes)
+        dela, da_outra = self.solicitacao(), self.solicitacao()
+        S.objects.filter(pk=dela.pk).update(gestor=self.chefe)
+        S.objects.filter(pk=da_outra.pk).update(gestor=self.outro_gestor)
+        self.trocar(self.chefe, NOVO)
+        self.assertEqual(lista(), {antes: AUTORIZADO, NOVO: AUTORIZADO})
+        self.assertEqual(
+            list(S.objects.order_by("pk").values_list("gestor", "nome_gestor")),
+            [(self.chefe.pk, NOVO), (self.outro_gestor.pk, antes)],
+        )
 
     def test_pagamento_desfeito_de_quem_trocou_de_email_e_deixou_de_ser_gestor(self):
         antes = self.chefe.email

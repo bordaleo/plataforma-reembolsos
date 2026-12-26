@@ -367,7 +367,7 @@ def excluir(user, por):
         PedidoExclusao.objects.filter(user=user, situacao=PedidoExclusao.ABERTO).update(
             situacao=PedidoExclusao.ATENDIDO, decidido_por=por, decidido_em=timezone.now()
         )
-        if email:
+        if email and not gestores.lista_e_de_outra(user, email):
             GestorAutorizado.objects.filter(email=email).delete()
         TentativaAcesso.objects.filter(chave__in=tentativas.chaves_da_conta(user)).delete()
         LogEntry.objects.filter(

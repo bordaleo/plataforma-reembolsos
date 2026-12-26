@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from django.core import mail
 from django.core.files.base import ContentFile
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.urls import reverse
 from pypdf import PdfReader
 
@@ -51,6 +51,12 @@ class AssinarTest(BaseAssinatura):
         self.assertEqual(sol.status, S.STATUS_PAGO_AGUARDANDO_ASSINATURAS)
         self.assertEqual(self.destinos(), [self.chefe.email, self.dono.email])
         self.assertIn(self.url(sol), mail.outbox[0].body)
+
+    def test_conta_desativada_nao_recebe_o_pedido_de_assinatura(self):
+        type(self.chefe).objects.filter(pk=self.chefe.pk).update(is_active=False)
+        sol = self.pagar()
+        self.assertEqual(self.destinos(), [self.dono.email])
+        self.assertEqual(assinaturas.avisar(sol, RequestFactory().get("/")), ["Chefe"])
 
     def test_pagamento_programado_tambem_pede(self):
         sol = self.aprovada(

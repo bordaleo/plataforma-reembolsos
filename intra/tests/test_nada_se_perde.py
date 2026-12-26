@@ -1,9 +1,11 @@
 """O que a pessoa digitou e anexou não se perde, e cada comprovante continua na despesa dele."""
+import re
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.urls import reverse
 from django.utils import timezone
 
@@ -93,6 +95,47 @@ class TelaVelhaTest(ComRascunho):
                 self.assertIn("nada foi salvo", aviso)
                 self.assertIn("nova", aviso)
                 self.assertEqual((self.itens()[0][0], self.sol.status), ("recibo", S.STATUS_RASCUNHO))
+
+
+class EnvioInterrompidoTest(ComRascunho):
+    """A internet cai, ou a pessoa para o envio, e o servidor recebe só o começo do formulário."""
+
+    def mandar(self, url, inteiro, **campos):
+        dados = self.tela(self.sol, inicio="1", editar_id=self.sol.pk, **campos)
+        dados.update({
+            "anexo_0": arquivo("primeiro.pdf"), "tipo_despesa_1": "REFEICAO", "cod_despesa_1": "2",
+            "data_despesa_1": "2026-01-11", "descricao_1": "almoço", "valor_1": "20,00", "fim": "1",
+        })
+        corpo = encode_multipart(BOUNDARY, dados)
+        corte = len(corpo) if inteiro else corpo.index(b"%PDF") + 50
+        return self.client.get(self.client.generic("POST", url, corpo[:corte], MULTIPART_CONTENT)["Location"])
+
+    def test_o_que_chegou_pela_metade_nao_e_gravado(self):
+        for nome in ("rascunho", "financeiro"):
+            with self.subTest(nome):
+                url, campos = "/reembolso/", {"acao": "rascunho"}
+                if nome == "financeiro":
+                    S.objects.filter(pk=self.sol.pk).update(
+                        status=S.STATUS_PENDENTE, status_gestor=S.STATUS_PENDENTE, status_gestor_admin=S.STATUS_PENDENTE
+                    )
+                    self.sol.refresh_from_db()
+                    self.entrar(self.financeiro)
+                    url, campos = self.url(self.sol), {}
+                antes = situacao.versao(self.sol.pk)
+                resposta = self.mandar(url, inteiro=False, **campos)
+                self.assertIn("nada foi gravado", self.avisos(resposta))
+                self.assertEqual((situacao.versao(self.sol.pk), len(self.itens())), (antes, 2))
+                self.mandar(url, inteiro=True, **campos)
+                self.assertNotEqual(situacao.versao(self.sol.pk), antes)
+                self.assertEqual(len(self.itens()), 2)
+
+    def test_a_marca_do_fim_e_o_ultimo_campo_da_tela(self):
+        telas = [self.client.get("/reembolso/"), self.client.get("/reembolso/", {"editar": self.sol.pk})]
+        telas.append(self.entrar(self.financeiro).get(self.url(self.solicitacao())))
+        for tela in telas:
+            formulario = tela.content.decode().split('id="form-reembolso"')[1].split("</form>")[0]
+            campos = re.findall(r'<(?:input|select|textarea)[^>]*? name="([^"]+)"', formulario)
+            self.assertEqual((campos[1], campos[-1]), ("inicio", "fim"))
 
 
 class ComprovanteRetiradoTest(ComRascunho):

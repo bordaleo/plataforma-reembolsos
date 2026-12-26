@@ -26,7 +26,8 @@ def _validar_documento_por_tipo(valor, tipo_pessoa):
 
 def _validar_se_mudou(valor, tipo_pessoa, gravado):
     """O documento antigo e inválido que já estava no cadastro não impede de corrigir o resto."""
-    if documentos.comparavel(valor) != documentos.comparavel(gravado):
+    antes = documentos.comparavel(gravado)
+    if documentos.comparavel(valor) != antes or not antes and valor.strip() != (gravado or "").strip():
         _validar_documento_por_tipo(valor, tipo_pessoa)
 
 

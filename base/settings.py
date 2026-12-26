@@ -47,13 +47,16 @@ if not DEBUG:
     if not re.fullmatch(r"[0-9]{1,9}", HSTS_SEGUNDOS):
         raise ImproperlyConfigured("HSTS_SEGUNDOS precisa ser um número inteiro de segundos. 0 desliga.")
     SECURE_HSTS_SECONDS = int(HSTS_SEGUNDOS)
-    if os.environ.get("RENDER_EXTERNAL_HOSTNAME") or os.environ.get("ATRAS_DE_PROXY", "").lower() == "true":
+    ATRAS_DE_PROXY = os.environ.get("ATRAS_DE_PROXY", "").strip().lower()
+    if ATRAS_DE_PROXY not in ("", "true", "false"):
+        raise ImproperlyConfigured("ATRAS_DE_PROXY precisa ser True ou False.")
+    if os.environ.get("RENDER_EXTERNAL_HOSTNAME") or ATRAS_DE_PROXY == "true":
         # O HTTPS termina no servidor da frente, que escreve este cabeçalho. Sem um servidor assim, quem
         # acessa poderia escrevê-lo: por isso só vale onde se sabe que ele existe.
         SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Demonstração: dados fictícios, sem cadastro e sem envio de e-mail.
-DEMO = os.environ.get("DEMO", "").lower() == "true"
+DEMO = os.environ.get("DEMO", "").strip().lower() == "true"
 
 # Chaves que cifram CPF, PIX, agência e conta (`intra/protecao.py`), separadas por vírgula.
 # A primeira cifra e todas decifram. "SECRETAS" no nome faz o Django esconder o valor nas telas de erro.
@@ -95,7 +98,7 @@ CADASTROS_POR_HORA = int(CADASTROS_POR_HORA)
 TAREFAS_NA_HORA = False  # os testes rodam na hora o que aqui vai para segundo plano: veja intra/segundo_plano.py
 
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
-PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"
+PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").strip().lower() == "true"
 
 
 # POST em HTTPS (Render, etc.): informe a URL pública com esquema, separada por vírgula se houver mais de uma.
@@ -324,7 +327,7 @@ EMAIL_BACKEND = (
 EMAIL_TIMEOUT = 5
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "").strip() or 587)
-EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() == "true"
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").strip().lower() == "true"
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)

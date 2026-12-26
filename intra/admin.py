@@ -205,9 +205,9 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         """Os pedidos saem um a um, com os arquivos de cada um. A autorização de gestor sai junto."""
         for sol in obj.solicitacoes_reembolso.order_by("pk"):
             privacidade.apagar_pedido(sol)
-        if email := gestores.normalizar(obj.email):
-            if esperam := gestores.tirar_da_lista(email):
-                messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
+        if esperam := gestores.tirar_da_lista(obj):
+            email = gestores.normalizar(obj.email)
+            messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
         obj.delete()
 
 

@@ -20,6 +20,7 @@
 
 <form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso" data-sessao="{% url 'intra:sessao' %}">
     {% csrf_token %}
+    <input type="hidden" name="inicio" value="1">{# com o "fim", diz se o envio chegou inteiro #}
     <input type="hidden" name="acao" id="acao-reembolso" value="">
     {% if eh_edicao_admin and next_url %}
     <input type="hidden" name="next" value="{{ next_url }}">
@@ -252,6 +253,7 @@
         </button>
         {% endif %}
     </div>
+    <input type="hidden" name="fim" value="1">{# precisa ser o último campo #}
 </form>
 
 {% if pode_excluir %}

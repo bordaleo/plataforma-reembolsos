@@ -377,7 +377,10 @@ class ChaveNoAmbienteTest(SimpleTestCase):
         self.assertIn("HSTS_SEGUNDOS precisa ser", self.ler(**{**real, "HSTS_SEGUNDOS": "-1"}).stderr)
         real["mostrar"] = "getattr(s, 'SECURE_PROXY_SSL_HEADER', None)"
         self.assertEqual(self.ler(**real).stdout.strip(), "None")  # sem servidor à frente, quem acessa escreveria
-        for ambiente in ({"ATRAS_DE_PROXY": "True"}, {"RENDER_EXTERNAL_HOSTNAME": "sistema.example"}):
+        for texto in ("False", " false ", ""):
+            self.assertEqual(self.ler(**{**real, "ATRAS_DE_PROXY": texto}).stdout.strip(), "None")
+        self.assertIn("ATRAS_DE_PROXY precisa ser", self.ler(**{**real, "ATRAS_DE_PROXY": "sim"}).stderr)
+        for ambiente in ({"ATRAS_DE_PROXY": "True"}, {"ATRAS_DE_PROXY": "True "}, {"RENDER_EXTERNAL_HOSTNAME": "sistema.example"}):
             self.assertIn("HTTP_X_FORWARDED_PROTO", self.ler(**{**real, **ambiente}).stdout)
 
     def test_producao_exige_chave_longa(self):

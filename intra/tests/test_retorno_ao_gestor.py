@@ -222,6 +222,17 @@ class TelaDeAprovarAntigaTest(Itens, BaseReembolso):
                 self.mandar(quem, rota, [sol], self.versoes(sol), **dados)
                 self.assertNotEqual((self.situacao_de(sol), self.acoes(sol)), (antes, []))
 
+    def test_endereco_de_origem_malformado_volta_a_fila(self):
+        for rota in ("reembolso_decidir", "reembolso_decidir_lote"):
+            with self.subTest(rota):
+                sol = self.solicitacao()
+                r = self.entrar(self.chefe).post(
+                    reverse(f"intra:{rota}", args=[] if rota.endswith("lote") else [sol.pk]),
+                    {"acao": "aprovar", "ids_csv": sol.pk, "versoes": self.versoes(sol)}, HTTP_REFERER="http://[x/?page=2",
+                )
+                self.assertRedirects(r, reverse("intra:aprovar_reembolsos"), fetch_redirect_response=False)
+                self.assertEqual(self.situacao_de(sol), "aguardando_gestor_admin")
+
     def test_no_lote_so_fica_de_fora_o_que_mudou(self):
         igual, mudou = self.solicitacao(), self.solicitacao()
         versoes = self.versoes(igual, mudou)
@@ -584,6 +595,32 @@ class QuemRejeitaTest(Itens, ComFinanceiro):
                 self.assertEqual((self.situacao_de(sol), sol.aprovado_por_gestor), (antes, self.chefe))
                 self.salvar(sol, status_admin="rejeitado_gestor_admin", motivo_rejeicao="não")
                 self.assertEqual((self.situacao_de(sol), sol.aprovado_por_gestor), ("rejeitado_gestor_admin", self.chefe))
+
+    def test_quem_so_e_do_financeiro_nao_aprova_como_gestor(self):
+        """O pedido indica quem foi gestor e hoje é só do financeiro."""
+        for papel, acao in ((False, []), (True, ["Aprovada pelo gestor"])):
+            with self.subTest(papel=papel):
+                if papel:
+                    RegraUsuario.objects.create(user=self.financeiro, role=RegraUsuario.ROLE_GESTOR)
+                sol = self.solicitacao(nome_gestor=self.financeiro.email)
+                S.objects.filter(pk=sol.pk).update(gestor=self.financeiro)
+                self.salvar(sol, status_admin="aguardando_gestor_admin", nome_gestor=self.financeiro.email)
+                self.assertEqual(self.situacao_de(sol), "aguardando_gestor_admin")
+                self.assertEqual(self.acoes(sol), [situacao.MODIFICADA, *acao])
+
+    def test_so_a_decisao_atual_diz_quem_rejeitou(self):
+        """O gestor rejeitou antes do reenvio; agora quem rejeita, e corrige o motivo, é o financeiro."""
+        sol = self.solicitacao()
+        decisoes.decidir_como_gestor(sol.pk, self.chefe, False, None, motivo="do gestor")
+        sol.refresh_from_db()
+        self.assertTrue(situacao.gestor_decidiu(sol))
+        S.objects.filter(pk=sol.pk).update(status=PENDENTE, status_gestor=PENDENTE, motivo_rejeicao_gestor="")
+        self.salvar(sol, status_admin="rejeitado_gestor", motivo_rejeicao="do financeiro")
+        self.assertFalse(situacao.gestor_decidiu(sol))
+        mail.outbox.clear()
+        self.salvar(sol, motivo_rejeicao="corrigido")
+        self.assertEqual(sol.motivo_rejeicao_gestor, "corrigido")
+        self.assertFalse(situacao.gestor_decidiu(sol))
 
     def test_antes_do_gestor_o_financeiro_pode_rejeitar_por_ele(self):
         sol = self.solicitacao()

@@ -69,6 +69,7 @@ plataforma-reembolsos/
 │   ├── permissao.py            # Quem pode ver e decidir
 │   ├── situacao.py             # Situação de cada pedido
 │   ├── filtros.py              # Filtros do dashboard, das listas e da exportação
+│   ├── painel.py               # Números do dashboard, usados na tela e nas exportações
 │   ├── formulario.py           # Leitura e gravação do formulário de reembolso
 │   ├── catalogo.py             # Programas, tipos de despesa e códigos
 │   ├── empresa.py              # Nome, logo, cor e regras da empresa
@@ -77,6 +78,7 @@ plataforma-reembolsos/
 │   ├── forms.py                # Formulários e validações
 │   ├── assinaturas.py          # Assinatura no próprio sistema
 │   ├── docusign_integration.py # Integração com DocuSign
+│   ├── comprovantes.py         # Quais arquivos são aceitos e como entram no documento
 │   ├── pdf_reembolso.py        # Geração de documentos
 │   └── templates/              # Interface
 ├── api_docu.py                 # Utilitário de autenticação DocuSign
@@ -93,7 +95,7 @@ Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tel
 
 ### Assinatura eletrônica
 
-Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo.
+Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo. Isso vale também no DocuSign: o envelope antigo é cancelado e vai outro.
 
 Para usar o DocuSign, defina `ASSINATURA_PROVEDOR=docusign`. Essa integração usa autenticação JWT e assinatura RS256.
 
@@ -105,11 +107,23 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 * A mesma senha errada em dez contas diferentes, em 24 horas: ninguém mais entra com essa senha até completar o prazo. Solicitantes e gestores criam outra pelo link do e-mail. O financeiro pede ao administrador. Se o próprio administrador ficar de fora, troque a senha dele no servidor: `python manage.py changepassword usuario`.
 * Na demonstração vale só o primeiro limite, porque todas as contas têm a mesma senha.
 
+### Primeiro acesso
+
+Qualquer e-mail pode criar conta, e ela começa como solicitante. Para ninguém usar a tela para mandar e-mail a estranhos, há um teto de contas novas sem senha por hora (`CADASTROS_POR_HORA`, padrão 100). Acima dele, nada é enviado, o log registra e o financeiro vê um aviso no Início e em Gestão de cadastros por um dia. Recuperar a senha de quem já tem conta não entra no teto, nem o primeiro acesso de quem já está autorizado em Gestores. Antes de convidar mais de 100 pessoas de uma vez, aumente o número.
+
+A tela responde na hora e com o mesmo texto para todos, sem dizer se o e-mail saiu: a busca da conta e o envio vêm depois, em segundo plano (`intra/segundo_plano.py`). Se o correio falhar, o erro vai para o log e a tentativa não conta no limite.
+
 ### Contas de administrador e do financeiro
 
-O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Nas contas de administradores e de outras pessoas do financeiro, não: a própria pessoa troca a senha em Meu perfil, e o administrador troca a senha ou o e-mail no painel (`/admin/`).
+O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de cadastros. Nas contas de administradores e de outras pessoas do financeiro, não: a própria pessoa troca a senha em Meu perfil, e o administrador troca a senha ou o e-mail no painel (`/admin/`). Para trocar o próprio e-mail, a pessoa do financeiro confirma com a senha atual. Quem é administrador e não é do financeiro também pode criar senha nova pelo link do e-mail; quem é do financeiro, não.
 
-Cada troca feita pelo financeiro na conta de outra pessoa fica registrada (quem, de quem e quando, sem a senha), e a plataforma avisa a dona da conta por e-mail. Se o e-mail não sair, a tela diz ao financeiro para contar à pessoa. Na demonstração, o aviso não é enviado. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
+O papel de gestor é tirado na tela Gestores, que também cancela a autorização do e-mail e devolve os pedidos. O painel não o tira. Quando o e-mail de um gestor muda, em Gestão de cadastros ou no painel, a autorização e os pedidos ainda não pagos passam para o e-mail novo, e o antigo deixa de valer. Se o novo já foi recusado em Gestores, a troca pede que ele seja autorizado antes. Quem é só do financeiro não troca para um e-mail autorizado como gestor. Apagar a conta, na plataforma ou no painel, tira a autorização do e-mail.
+
+Quem é só do financeiro não pode ser autorizado como gestor. Quem tem os dois papéis vê duas filas em Aprovar reembolsos, uma para cada papel. O gestor decide mesmo sem ter preenchido os dados bancários; para pedir reembolso e para assinar, a plataforma pede o cadastro completo.
+
+Para quem mexer no código: as telas, a exclusão de dados e o painel, ao apagar uma conta ou mudar o e-mail, travam na mesma ordem, primeiro a lista de gestores (`gestores.travar`), depois o pedido e por último as contas (`pessoas.segurar`). Em outra ordem, duas pessoas podem ficar esperando uma pela outra.
+
+Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta de outra pessoa, e a do próprio e-mail, fica registrada (quem, de quem e quando, sem os valores), e a plataforma avisa a dona da conta por e-mail. Se o e-mail não sair, a tela diz ao financeiro para contar à pessoa. Na demonstração, o aviso não é enviado. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
 
 ### Dados pessoais (LGPD)
 
@@ -117,7 +131,7 @@ Cada troca feita pelo financeiro na conta de outra pessoa fica registrada (quem,
 * **Registro de consultas**: quando alguém abre esses dados de outra pessoa dentro da plataforma, ela guarda quem, onde e quando. O financeiro vê o registro no cadastro da pessoa. Quem abre o documento pelo e-mail do DocuSign aparece só no histórico do DocuSign, e comprovantes enviados não entram no registro.
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
-* **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos ficam até o fim do prazo de guarda.
+* **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos, ou que já estiveram pagos, ficam até o fim do prazo de guarda.
 * **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade). `python manage.py limpar_dados` mostra o que venceu, e `--confirmar` apaga. Nada é apagado sozinho.
 
 Cópias no DocuSign e nos backups do banco não são apagadas por aqui.
@@ -145,6 +159,7 @@ Os documentos de reembolso são gerados dinamicamente em PDF, permitindo padroni
 * Credenciais da integração com DocuSign não versionadas
 * Chaves privadas mantidas fora do código-fonte
 * Separação das configurações de desenvolvimento e produção
+* Conexão segura obrigatória no navegador (HSTS, 30 dias; `HSTS_SEGUNDOS` muda ou desliga). Fora do Render, com o HTTPS num servidor à frente, defina `ATRAS_DE_PROXY=True`
 
 ## Execução local
 
@@ -212,6 +227,12 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
    Se o passo 2 parar com `value too long`, alguém salvou um pedido durante o comando, e repetir não resolve. Com o sistema fora do ar, rode `python manage.py migrate intra 0036` e depois, de novo, `python manage.py migrate intra 0034`.
 
 Para voltar só à versão anterior ao registro de trocas de senha e e-mail, rode antes `python manage.py migrate intra 0036`: isso apaga esse registro. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
+
+Para voltar à versão em que o pedido devolvido pelo financeiro sempre passa de novo pelo gestor, tire o sistema do ar e rode antes `python manage.py migrate intra 0037`. Não volte só o código: ao publicar de novo a versão atual, uma aprovação guardada poderia valer para outro valor. O comando apaga essas aprovações.
+
+#### Trazer os dados de um sistema anterior
+
+Antes de abrir o sistema às pessoas, entre com a conta do financeiro, abra **Gestores** e confira a lista. Quem estiver nela aprova pedidos: remova quem não deve aprovar. A lista não se corrige sozinha.
 
 ### Manual e política em PDF
 

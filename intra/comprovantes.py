@@ -1,0 +1,178 @@
+"""O comprovante enviado: o que é aceito e como vira página do documento.
+
+Vale o conteúdo, não o nome do arquivo. Só entra o que o documento consegue mostrar: quem assina
+precisa ver o comprovante, e não só saber que ele existe.
+"""
+from io import BytesIO
+
+from PIL import Image, ImageOps
+from pypdf import PdfReader, PdfWriter
+from reportlab import rl_config
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
+
+from .textos import imprimivel
+
+FORMATOS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF")
+ACEITOS = "PDF, JPG, PNG, WEBP, GIF, BMP ou TIFF"
+MAIOR_ARQUIVO_MB = 20
+# Em pontos. A foto JPEG abre já reduzida; os outros formatos abrem inteiros e ocupam a memória do servidor.
+MAIOR_FOTO = 100_000_000
+MAIOR_WEBP = 16_000_000  # foto de celular tem 12 milhões
+MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões
+MAIS_PAGINAS = 20  # de um TIFF
+COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
+GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou um PDF."
+LADO_NO_DOCUMENTO = 2500  # 300 pontos por polegada numa folha A4
+QUALIDADE = 85
+rl_config.useA85 = 0  # escreve a imagem como ela é: em texto, o documento cresce um quarto e demora mais
+
+
+class Recusado(Exception):
+    """Por que o arquivo não serve, para mostrar à pessoa."""
+
+
+def _eh_pdf(conteudo):
+    return b"%PDF-" in conteudo[:1024]
+
+
+def _paginas_do_pdf(conteudo):
+    try:
+        leitor = PdfReader(BytesIO(conteudo))
+        com_senha = leitor.is_encrypted and not leitor.decrypt("")
+        saida = PdfWriter()
+        # A lista é lida inteira antes, para não entrar só metade de um arquivo com defeito.
+        for pagina in [] if com_senha else list(leitor.pages):
+            saida.add_page(pagina)
+        final = BytesIO()
+        saida.write(final)
+    except Exception as erro:
+        raise Recusado("o PDF está com defeito e não abre. Gere o arquivo de novo.") from erro
+    if com_senha:
+        raise Recusado("o PDF pede senha para abrir. Envie uma cópia sem senha.")
+    if not saida.pages:
+        raise Recusado("o PDF não tem nenhuma página.")
+    return final.getvalue()
+
+
+def _abrir_imagem(conteudo):
+    try:
+        imagem = Image.open(BytesIO(conteudo), formats=FORMATOS)
+    except Image.DecompressionBombError as erro:
+        raise Recusado(GRANDE_DEMAIS) from erro
+    except Exception as erro:
+        raise Recusado(f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}.") from erro
+    _conferir_tamanho(imagem)
+    return imagem
+
+
+def _conferir_tamanho(imagem):
+    # MPO: foto de celular com mais de uma imagem. JPEG abre já reduzido; WEBP ocupa o dobro da memória do PNG.
+    maior = {"JPEG": MAIOR_FOTO, "MPO": MAIOR_FOTO, "WEBP": MAIOR_WEBP}.get(imagem.format, MAIOR_IMAGEM)
+    if imagem.width * imagem.height > maior:
+        raise Recusado(GRANDE_DEMAIS)
+
+
+def _imagens(conteudo):
+    """Cada imagem do arquivo, pronta para o documento. Só o TIFF tem páginas; no GIF vale a primeira."""
+    imagem = _abrir_imagem(conteudo)
+    try:
+        quantas = getattr(imagem, "n_frames", 1) if imagem.format == "TIFF" else 1
+    except Exception as erro:
+        raise Recusado(COM_DEFEITO) from erro
+    if quantas > MAIS_PAGINAS:
+        raise Recusado(f"o arquivo tem {quantas} páginas, e o limite para TIFF é {MAIS_PAGINAS}. Envie em PDF.")
+    for numero in range(quantas):
+        if numero:
+            try:
+                imagem.seek(numero)
+            except Exception as erro:
+                raise Recusado(COM_DEFEITO) from erro
+            _conferir_tamanho(imagem)
+        yield _preparar(imagem)
+
+
+def _preparar(imagem):
+    """Em pé, no tamanho do documento e sem transparência."""
+    if imagem.mode in ("I", "F"):  # 32 bits por ponto: não se sabe qual valor é o branco
+        raise Recusado("a imagem tem 32 bits por ponto, e sairia toda branca ou toda preta. Envie em PDF ou JPG.")
+    try:
+        imagem.draft("RGB", (LADO_NO_DOCUMENTO, LADO_NO_DOCUMENTO))  # JPEG: já abre reduzido
+        imagem = ImageOps.exif_transpose(imagem)
+        imagem.thumbnail((LADO_NO_DOCUMENTO, LADO_NO_DOCUMENTO))
+        if imagem.mode.startswith("I;16"):  # digitalização em cinza de 16 bits
+            imagem = imagem.point(lambda tom: tom / 256).convert("L")
+        if imagem.has_transparency_data:  # transparente sairia preto
+            imagem = imagem.convert("RGBA")
+            fundo = Image.new("RGB", imagem.size, "white")
+            fundo.paste(imagem, mask=imagem.getchannel("A"))
+        else:
+            fundo = imagem.convert("RGB")
+    except Exception as erro:
+        raise Recusado(COM_DEFEITO) from erro
+    return fundo
+
+
+def _paginas_das_imagens(conteudo, nome):
+    """Uma página A4 por imagem, com o nome do arquivo, sem aumentar nem deformar."""
+    largura, altura = A4
+    margem = 20 * mm
+    saida = BytesIO()
+    c = canvas.Canvas(saida, pagesize=A4)
+    for imagem in _imagens(conteudo):
+        escala = min((largura - 2 * margem) / imagem.width, (altura - 60 * mm) / imagem.height, 1.0)
+        w, h = imagem.width * escala, imagem.height * escala
+        # Em JPEG, a foto entra como está no arquivo. Sem isto, cada ponto seria gravado sem compressão de foto.
+        foto = BytesIO()
+        imagem.save(foto, "JPEG", quality=QUALIDADE)
+        foto.seek(0)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(margem, altura - 20 * mm, imprimivel(f"Anexo: {nome}"))
+        c.drawImage(ImageReader(foto), (largura - w) / 2, altura - 30 * mm - h, width=w, height=h)
+        c.showPage()
+    c.save()
+    return saida.getvalue()
+
+
+def em_pdf(conteudo, nome):
+    """O comprovante como páginas do documento. Levanta `Recusado` se não dá para mostrar."""
+    return _paginas_do_pdf(conteudo) if _eh_pdf(conteudo) else _paginas_das_imagens(conteudo, nome)
+
+
+def erro_do_arquivo(arquivo):
+    """Por que o arquivo enviado não serve, ou vazio. Abre tudo o que o documento vai usar, sem montar a página."""
+    if not arquivo.size:
+        return "o arquivo está vazio. Escolha o arquivo de novo."
+    if arquivo.size > MAIOR_ARQUIVO_MB * 1024 * 1024:
+        return f"o arquivo passa de {MAIOR_ARQUIVO_MB} MB. Envie uma versão menor."
+    arquivo.seek(0)
+    conteudo = arquivo.read()
+    try:
+        if _eh_pdf(conteudo):
+            _paginas_do_pdf(conteudo)
+        else:
+            for _ in _imagens(conteudo):
+                pass
+    except Recusado as erro:
+        return str(erro)
+    finally:
+        arquivo.seek(0)
+    return ""
+
+
+def aviso_em_pdf(nome, motivo):
+    """Página no lugar de um comprovante antigo que não dá para mostrar."""
+    largura, altura = A4
+    saida = BytesIO()
+    c = canvas.Canvas(saida, pagesize=A4)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(20 * mm, altura - 20 * mm, imprimivel(f"Anexo: {nome}"))
+    c.setFont("Helvetica", 10)
+    c.drawString(20 * mm, altura - 30 * mm, "Este comprovante não aparece aqui. O arquivo continua guardado na plataforma.")
+    c.setFont("Helvetica", 8)
+    c.drawString(20 * mm, altura - 36 * mm, f"Motivo: {motivo}")
+    c.showPage()
+    c.save()
+    return saida.getvalue()

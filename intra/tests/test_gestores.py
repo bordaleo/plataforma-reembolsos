@@ -3,9 +3,10 @@ from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
+from intra import situacao
 from intra.models import GestorAutorizado, RegraUsuario
 
-from .base import S, BaseReembolso, User
+from .base import BaseReembolso, PDF, S, User
 
 NOVO = "novo.gestor@example.test"
 
@@ -38,7 +39,7 @@ class BaseGestores(BaseReembolso):
                 "data_despesa_0": "2026-01-10",
                 "descricao_0": "almoço",
                 "valor_0": "10,00",
-                "anexo_0": SimpleUploadedFile("r.pdf", b"%PDF-1.4"),
+                "anexo_0": SimpleUploadedFile("r.pdf", PDF),
                 "nome_gestor": gestor,
                 "forma_pagamento": "PIX",
                 "pix_chave": "chave",
@@ -141,7 +142,7 @@ class IndicacaoTest(BaseGestores):
         _, sol = self.pedir(self.chefe.email)
         self.assertEqual(sol.nome_gestor, self.chefe.email)
         self.assertEqual(self.destinos(), [self.chefe.email])
-        self.assertEqual(GestorAutorizado.objects.count(), 0)
+        self.assertFalse(GestorAutorizado.objects.exclude(situacao=GestorAutorizado.AUTORIZADO).exists())
 
     def test_indicado_novo_espera_o_financeiro(self):
         resposta, sol = self.pedir(NOVO)
@@ -149,7 +150,7 @@ class IndicacaoTest(BaseGestores):
         self.assertEqual(self.destinos(), [self.financeiro.email])
         [mensagem] = resposta.context["messages"]
         self.assertEqual(mensagem.level_tag, "success")  # a janela só mostra sucesso
-        self.assertIn("o financeiro foi avisado", str(mensagem))
+        self.assertIn("assim que o financeiro confirmar", str(mensagem))
         registro = GestorAutorizado.objects.get()
         self.assertEqual(registro.situacao, GestorAutorizado.PENDENTE)
         self.assertEqual(registro.indicado_por, self.dono)
@@ -162,7 +163,7 @@ class IndicacaoTest(BaseGestores):
     def test_segundo_email_nao_aprova_antes_da_confirmacao(self):
         _, sol = self.pedir(self.colega.email)
         self.entrar(self.colega)
-        self.client.post(f"/reembolso/{sol.pk}/decidir/", {"acao": "aprovar"})
+        self.client.post(f"/reembolso/{sol.pk}/decidir/", {"acao": "aprovar", "versoes": self.versoes(sol)})
         sol.refresh_from_db()
         self.assertEqual(sol.status_gestor, S.STATUS_PENDENTE)
 
@@ -172,7 +173,7 @@ class IndicacaoTest(BaseGestores):
         self.decidir(self.colega.email, "autorizar")
         self.assertEqual(self.destinos(), [self.colega.email])
         self.entrar(self.colega)
-        self.client.post(f"/reembolso/{sol.pk}/decidir/", {"acao": "aprovar"})
+        self.client.post(f"/reembolso/{sol.pk}/decidir/", {"acao": "aprovar", "versoes": self.versoes(sol)})
         sol.refresh_from_db()
         self.assertEqual(sol.status_gestor, S.STATUS_APROVADO)
 
@@ -226,6 +227,7 @@ class IndicacaoTest(BaseGestores):
         resposta = self.client.post(
             reverse("intra:reembolso_admin_editar", args=[sol.pk]),
             {
+                "versao": situacao.versao(sol.pk),
                 "centro_custo": "Área",
                 "tipo_despesa_0": "PASSAGENS",
                 "cod_despesa_0": "1",

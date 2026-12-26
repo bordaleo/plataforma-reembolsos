@@ -1,0 +1,4 @@
+{% extends "erro.html" %}
+{% block titulo %}Não foi possível abrir{% endblock %}
+{% block nome %}Não foi possível abrir{% endblock %}
+{% block texto %}{% firstof exception "Sua conta não tem acesso a esta página. Se precisa dela, fale com o financeiro." %}{% endblock %}

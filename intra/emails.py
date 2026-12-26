@@ -12,10 +12,11 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.timezone import localtime
 
-from . import empresa
+from . import correio, empresa
 from .enderecos import url_publica
-from .models import RegraUsuario
+from .models import MudancaAcesso, RegraUsuario
 from .pessoas import gestor_indicado, nome_de
+from .situacao import gestor_decidiu
 
 logger = logging.getLogger(__name__)
 ASSINATURA = "Atenciosamente,\nFinanceiro"
@@ -53,9 +54,10 @@ def _enviar(sol, assunto, para, texto, modelo, contexto):
             logo.add_header("Content-Disposition", "inline", filename="logo.png")
             email.mixed_subtype = "related"
             email.attach(logo)
-        email.send(fail_silently=True)
+        email.send()
     except Exception:
         logger.exception("Erro ao enviar e-mail da solicitação #%s: %s", sol.pk, assunto)
+        correio.nao_saiu()
 
 
 def _avisar_decisao(sol, para, assunto, titulo, aprovado, rotulo_data, data, motivo, fecho):
@@ -82,20 +84,22 @@ def _avisar_decisao(sol, para, assunto, titulo, aprovado, rotulo_data, data, mot
     })
 
 
-def _enviar_email_aprovacao_gestor(solicitacao, aprovado=True):
-    """Avisa quem pediu que o gestor aprovou ou rejeitou."""
+def _enviar_email_aprovacao_gestor(solicitacao, aprovado=True, pelo_financeiro=False):
+    """Avisa quem pediu da primeira decisão. `pelo_financeiro`: ela foi tomada em Modificar, no lugar do gestor."""
     if not solicitacao.user.email:
         return
+    no_lugar = ", no lugar do gestor" if pelo_financeiro else ""
     _avisar_decisao(
         solicitacao,
         [solicitacao.user.email],
-        f"Solicitação de Reembolso {'Aprovada' if aprovado else 'Rejeitada'} pelo Gestor",
-        f"Seu pedido foi {'aprovado' if aprovado else 'rejeitado'} pelo gestor",
+        f"Solicitação de Reembolso {'Aprovada' if aprovado else 'Rejeitada'} pelo {'Financeiro' if no_lugar else 'Gestor'}",
+        f"Seu pedido foi {'aprovado' if aprovado else 'rejeitado'} pelo {'financeiro' if no_lugar else 'gestor'}{no_lugar}",
         aprovado,
-        "Data da aprovação pelo gestor" if aprovado else "Data da rejeição",
+        ("Data da aprovação" if no_lugar else "Data da aprovação pelo gestor") if aprovado else "Data da rejeição",
         solicitacao.aprovado_em_gestor,
         solicitacao.motivo_rejeicao_gestor,
-        "A solicitação agora aguarda aprovação do gestor administrativo." if aprovado else "gestor",
+        "A solicitação agora aguarda aprovação do gestor administrativo." if aprovado
+        else "financeiro" if no_lugar else "gestor",
     )
 
 
@@ -130,7 +134,7 @@ def _pedir_decisao(sol, request, para, assunto, titulo, situacao, aviso):
         ("Data da solicitação", _quando(sol.criado_em)),
         ("Status", situacao),
     ]
-    texto = _texto("Olá", titulo, linhas, f"Para visualizar e processar a solicitação, acesse:\n{url}")
+    texto = _texto("Olá", titulo, linhas, f"{aviso}\n\nPara visualizar e processar a solicitação, acesse:\n{url}")
     _enviar(sol, assunto, para, texto, "pedir_decisao", {
         "titulo": titulo,
         "aviso": aviso,
@@ -139,7 +143,7 @@ def _pedir_decisao(sol, request, para, assunto, titulo, situacao, aviso):
     })
 
 
-def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor):
+def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor, voltou=False):
     """Avisa o gestor que chegou um pedido para a primeira aprovação."""
     if not email_gestor:
         return
@@ -150,7 +154,9 @@ def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor):
         "Nova Solicitação de Reembolso Aguardando sua Aprovação - " + empresa.atual().nome,
         "Novo pedido de reembolso para aprovar",
         "Pendente - Aguardando sua aprovação",
-        "Alguém indicou você como gestor. Confira os comprovantes e aprove ou rejeite.",
+        "Este pedido já tinha sido aprovado e mudou. O histórico mostra o que mudou. Confira e aprove ou rejeite."
+        if voltou
+        else "Alguém indicou você como gestor. Confira os comprovantes e aprove ou rejeite.",
     )
 
 
@@ -162,19 +168,23 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
     para = [email for email in financeiro.distinct().values_list("email", flat=True) if email]
     if not para:
         return
+    if gestor_decidiu(solicitacao):
+        assunto, titulo, estado = "Aprovada pelo Gestor", "Pedido aprovado pelo gestor", "Aprovada pelo Gestor"
+    else:
+        assunto, titulo, estado = "com a Primeira Aprovação", "Pedido com a primeira aprovação", "Primeira aprovação feita"
     _pedir_decisao(
         solicitacao,
         request,
         para,
-        "Nova Solicitação de Reembolso Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
-        "Pedido aprovado pelo gestor, falta sua aprovação",
-        "Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
-        "O gestor já aprovou. Confira e aprove para programar o pagamento, ou rejeite.",
+        f"Nova Solicitação de Reembolso {assunto} - Aguardando Aprovação Administrativa",
+        f"{titulo}, falta sua aprovação",
+        f"{estado} - Aguardando Aprovação Administrativa",
+        "A primeira aprovação já foi feita. Confira e aprove para programar o pagamento, ou rejeite.",
     )
 
 
 def _enviar_texto(assunto, texto, para):
-    """Devolve se o e-mail saiu."""
+    """Devolve se o e-mail saiu. Quem chama conta à pessoa quando não saiu."""
     para = [e for e in para if e]
     if not para:
         return False
@@ -186,18 +196,21 @@ def _enviar_texto(assunto, texto, para):
     return True
 
 
-def avisar_acesso_trocado(quem, email, novo_email=""):
-    """Conta à dona da conta quem trocou a senha ou o e-mail dela. Vai para o e-mail que ela tinha."""
-    if novo_email:
-        assunto, mudou = "Seu e-mail de acesso mudou", f"trocou o e-mail da sua conta para {novo_email}"
-    else:
-        assunto, mudou = "Sua senha foi trocada", "trocou a senha da sua conta"
-    # O nome é digitado pela própria pessoa: numa linha só e com o e-mail, para não se passar por outra.
+def avisar_troca(quem, email, o_que, novo_email=""):
+    """Conta à dona da conta o que mudou no cadastro dela. Vai para o e-mail que ela tinha."""
+    assunto, mudou = {
+        MudancaAcesso.SENHA: ("Sua senha foi trocada", "trocou a senha da sua conta"),
+        MudancaAcesso.EMAIL: ("Seu e-mail de acesso mudou", f"trocou o e-mail da sua conta para {novo_email}"),
+        MudancaAcesso.PAGAMENTO: (
+            "Seus dados de pagamento mudaram",
+            "trocou o PIX ou a conta do seu cadastro. Confira em Meu perfil antes do próximo pedido",
+        ),
+    }[o_que]
+    # O nome é digitado pela própria pessoa: vai com o e-mail, para não se passar por outra.
     conta = quem.email or quem.get_username()
-    nome = " ".join(nome_de(quem).split()) or conta
     return _enviar_texto(
         assunto,
-        f"Olá,\n\n{nome} ({conta}), do financeiro, {mudou}.\n\n"
+        f"Olá,\n\n{nome_de(quem) or conta} ({conta}), do financeiro, {mudou}.\n\n"
         "Se você não pediu essa troca, avise o administrador da plataforma.",
         [email],
     )
@@ -206,7 +219,7 @@ def avisar_acesso_trocado(quem, email, novo_email=""):
 def avisar_exclusao_pedida(request, pessoa):
     """Avisa o financeiro que alguém pediu a exclusão dos dados."""
     link = url_publica(request, reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]))
-    _enviar_texto(
+    saiu = _enviar_texto(
         "Pedido de exclusão de dados",
         f"Olá,\n\n{nome_de(pessoa)} pediu a exclusão dos dados pessoais.\n\n"
         f"Veja o que será apagado e responda em:\n{link}",
@@ -214,9 +227,11 @@ def avisar_exclusao_pedida(request, pessoa):
             is_active=True, regras_usuario__role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
         ).values_list("email", flat=True),
     )
+    if not saiu:
+        correio.nao_saiu()
 
 
-def avisar_exclusao_respondida(request, email, motivo="", guardados=0):
+def avisar_exclusao_respondida(request, email, motivo="", guardados=0, decididos=0):
     """Resposta a quem pediu. Vai para o e-mail que a conta tinha."""
     aviso = url_publica(request, reverse("intra:privacidade"))
     if motivo:
@@ -225,7 +240,19 @@ def avisar_exclusao_respondida(request, email, motivo="", guardados=0):
         texto = "Sua conta e seus dados pessoais foram excluídos."
         if guardados:
             texto += (
-                f"\n\n{guardados} pedido(s) pago(s) continuam guardados, com seu nome e os dados do "
-                f"pagamento, por até {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão."
+                f"\n\n{guardados} pedido(s) que estão ou já estiveram pagos continuam guardados, com seu nome e "
+                f"os dados do pagamento, por {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão ou, se terminou "
+                "rejeitado ou como rascunho, do último registro no histórico."
             )
-    _enviar_texto("Exclusão de dados", f"Olá,\n\n{texto}\n\nAviso de privacidade:\n{aviso}", [email])
+        if decididos:
+            texto += (
+                f"\n\nSeu nome continua em {decididos} pedido(s) de colegas que você decidiu ou assinou, enquanto "
+                "esses pedidos existirem. Nos que você assinou, ficam também o e-mail, o endereço IP e o navegador "
+                "usados na assinatura."
+            )
+        texto += (
+            "\n\nSe você já usou outro e-mail na plataforma, ele pode continuar escrito no histórico de pedidos "
+            "de colegas. Para tirá-lo, diga ao financeiro qual era."
+        )
+    if not _enviar_texto("Exclusão de dados", f"Olá,\n\n{texto}\n\nAviso de privacidade:\n{aviso}", [email]):
+        correio.nao_saiu()

@@ -6,16 +6,6 @@ from decimal import Decimal
 from .models import CentroCusto, Programa, SolicitacaoReembolso, TipoDespesa
 
 
-# Dados mockados para o formulário de reembolso
-CENTROS_CUSTO = [
-    ("CC001", "Administrativo"),
-    ("CC002", "Comercial"),
-    ("CC003", "Marketing"),
-    ("CC004", "TI / Tecnologia"),
-    ("CC005", "Operações"),
-]
-
-
 TIPOS_DESPESA = [
     ("DESLOCAMENTO", "Deslocamento"),
     ("LOCOMACAO", "Locomoção"),
@@ -33,7 +23,7 @@ def _tipos_despesa_choices(ativos_apenas=True):
         if ativos_apenas:
             qs = qs.filter(ativo=True)
         choices = [(t.codigo, t.nome) for t in qs.order_by("ordem", "nome")]
-        if choices:
+        if choices or TipoDespesa.objects.exists():  # inativar todos não traz a lista inicial de volta
             return choices
     except Exception:
         pass
@@ -146,7 +136,7 @@ def _programas_centro_custo(ativos_apenas=False):
         if ativos_apenas:
             qs = qs.filter(ativo=True)
         nomes = list(qs.order_by("ordem", "nome").values_list("nome", flat=True))
-        if nomes:
+        if nomes or Programa.objects.exists():
             return nomes
     except Exception:
         pass

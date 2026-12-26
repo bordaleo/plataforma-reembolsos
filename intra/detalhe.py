@@ -1,6 +1,7 @@
 """Dados de um pedido para as janelas de detalhe. Cada tela recebe só o que pode ver."""
 from django.utils.timezone import localtime
 
+from . import empresa
 from .catalogo import _tipos_despesa_labels
 from .models import CentroCusto, SolicitacaoReembolso as S
 from .pedido_assinatura import _get_status_assinatura_docusign
@@ -144,7 +145,7 @@ def para_quem_pediu(sol):
     return dados
 
 
-def para_quem_decide(sol, eh_financeiro):
+def para_quem_decide(sol, user, eh_financeiro):
     dados, codigos = _comum(sol)
     gestor = _decisao(
         sol.status_gestor, sol.aprovado_por_gestor, sol.aprovado_em_gestor, sol.motivo_rejeicao_gestor
@@ -168,5 +169,8 @@ def para_quem_decide(sol, eh_financeiro):
         "aprovacao_gestor_admin": financeiro,
         "data_pagamento_programada": programada.strftime("%d/%m/%Y") if programada else None,
         "is_gestor_admin": eh_financeiro,
+        # O gestor vê o histórico enquanto decide: o pedido pode ter mudado e voltado para ele. Depois, não.
+        "historico": dados["historico"] if eh_financeiro or sol.status_gestor == S.STATUS_PENDENTE else [],
+        "pode_modificar": eh_financeiro and not empresa.bloqueia_proprio_pedido(user, sol),
     })
     return dados

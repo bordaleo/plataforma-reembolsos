@@ -2,6 +2,7 @@
 import logging
 
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -11,7 +12,7 @@ from ..comum import _is_gestor
 from ..docusign_integration import baixar_pdf_assinado
 from ..models import ConsultaDados, SolicitacaoReembolso
 from ..pdf_reembolso import gerar_pdf
-from ..permissao import pode_ver_solicitacao
+from ..permissao import pode_ler_documento, pode_ver_solicitacao
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +30,8 @@ def _pdf(request, sol, conteudo, nome):
 def reembolso_pdf(request, pk):
     """PDF do pedido: o assinado, se houver, ou o gerado na hora."""
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
-    if not pode_ver_solicitacao(request.user, sol):
-        return HttpResponse("Não autorizado.", status=403)
+    if not pode_ler_documento(request.user, sol):
+        raise PermissionDenied("Não autorizado.")
     if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return HttpResponse("Rascunhos não possuem PDF.", status=404)
 
@@ -59,7 +60,7 @@ def reembolso_detalhe_gestor_json(request, pk):
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
     if not pode_ver_solicitacao(request.user, sol):
         return JsonResponse({"error": "Você não tem acesso a esta solicitação."}, status=403)
-    dados = detalhe.para_quem_decide(sol, _is_gestor(request.user))
+    dados = detalhe.para_quem_decide(sol, request.user, _is_gestor(request.user))
     consultas.registrar_pedido(request.user, sol, ConsultaDados.DETALHE)
     return JsonResponse(dados)
 
@@ -68,7 +69,7 @@ def reembolso_detalhe_gestor_json(request, pk):
 def reembolso_anexos_json(request, pk):
     """Comprovantes do pedido, para quem decide."""
     sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
-    if not pode_ver_solicitacao(request.user, sol):
+    if not pode_ler_documento(request.user, sol):
         return JsonResponse({"error": "Você não tem acesso a esta solicitação."}, status=403)
     return JsonResponse({"anexos": detalhe.anexos(sol)})
 

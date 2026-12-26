@@ -156,6 +156,7 @@ class DecisoesTest(BaseReembolso):
 class LoteTest(BaseReembolso):
     def lote(self, user, **dados):
         self.entrar(user)
+        dados.setdefault("versoes", self.versoes(*S.objects.all()))
         resposta = self.client.post(LOTE, dados, follow=True)
         return " ".join(str(m) for m in resposta.context["messages"])
 
@@ -170,7 +171,7 @@ class LoteTest(BaseReembolso):
     def test_financeiro_agenda(self):
         sol = self.solicitacao(status_gestor=S.STATUS_APROVADO)
         quando = timezone.localdate() + timedelta(days=3)
-        aviso = self.lote(self.financeiro, acao="aprovar", aprovar_todos="1", data_pagamento=quando.isoformat())
+        aviso = self.lote(self.financeiro, acao="aprovar", ids=[sol.pk], data_pagamento=quando.isoformat())
         sol.refresh_from_db()
         self.assertEqual(sol.data_pagamento_programada, quando)
         self.assertIn(f"programado para {quando:%d/%m/%Y}", aviso)
@@ -185,7 +186,7 @@ class LoteTest(BaseReembolso):
 
     def test_nao_alcanca_pedido_de_outro_gestor(self):
         sol = self.solicitacao(nome_gestor=self.outro_gestor.email)
-        self.assertIn("Nenhuma solicitação pendente", self.lote(self.chefe, acao="aprovar", ids=[sol.pk]))
+        self.assertIn(f"Nada foi aprovado. Não esperam mais a sua decisão: #{sol.pk}.", self.lote(self.chefe, acao="aprovar", ids=[sol.pk]))
         self.assertIn("Seleção inválida", self.lote(self.chefe, acao="aprovar", ids_csv="1,x"))
 
     def test_um_erro_nao_impede_os_outros(self):
@@ -200,7 +201,7 @@ class LoteTest(BaseReembolso):
         with mock.patch("intra.decisoes.decidir_como_gestor", side_effect=falha_no_primeiro):
             aviso = self.lote(self.chefe, acao="aprovar", ids=[p.pk for p in pedidos])
         self.assertIn("1 solicitação aprovada", aviso)
-        self.assertIn("1 solicitação(ões) não puderam", aviso)
+        self.assertIn(f"Não foi possível aprovar: #{pedidos[0].pk}.", aviso)
 
 
 @skipUnless(connection.features.has_select_for_update, "só o PostgreSQL trava linhas")

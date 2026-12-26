@@ -1,8 +1,10 @@
 """Situação de um pedido: o que mostrar e como o financeiro a altera."""
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from . import assinaturas
 from .models import SolicitacaoReembolso
+from .pessoas import foi_excluida
 
 
 def _formatar_acao_historico(acao):
@@ -15,6 +17,8 @@ def _formatar_acao_historico(acao):
         "APROVACAO_GESTOR_ADMIN": "Aprovação pelo Gestor Administrativo",
         "REJEICAO_GESTOR_ADMIN": "Rejeição pelo Gestor Administrativo",
         "PAGAMENTO_REALIZADO": "Pagamento Realizado",
+        "PAGAMENTO_DESFEITO": "Pagamento Desfeito",
+        "CONCLUSAO_DESFEITA": "Conclusão Desfeita",
         "CONCLUSAO": "Conclusão",
     }
     return acoes_formatadas.get(acao, acao.replace("_", " ").title())
@@ -42,9 +46,7 @@ def _get_status_descritivo(solicitacao):
         return 'rejeitado_gestor_admin'
     
     # Se foi pago e está aguardando assinaturas
-    if solicitacao.pago and (
-        solicitacao.envelope_id_docusign or assinaturas.interna(solicitacao)
-    ):
+    if solicitacao.pago:
         # Verificar status do DocuSign
         status_docusign = solicitacao.status_docusign or ''
         if status_docusign.lower() in ['completed', 'signed']:
@@ -101,98 +103,130 @@ STATUS_ADMIN_CHOICES = [(chave, nome) for chave, (nome, _) in SITUACOES.items() 
 STATUS_ADMIN_LABELS = dict(STATUS_ADMIN_CHOICES)
 
 
-def _aplicar_status_admin(sol, status_alvo, usuario):
-    """Ajusta os campos internos para o status descritivo escolhido pelo gestor administrativo."""
-    if status_alvo not in STATUS_ADMIN_LABELS:
-        return
-    agora = timezone.now()
-    S = SolicitacaoReembolso
+S = SolicitacaoReembolso
+# O que fica gravado em cada situação: status, decisão do gestor, decisão do financeiro e pago.
+_GRAVADO = {
+    "aguardando_gestor": (S.STATUS_PENDENTE, S.STATUS_PENDENTE, S.STATUS_PENDENTE, False),
+    "aguardando_gestor_admin": (S.STATUS_PENDENTE, S.STATUS_APROVADO, S.STATUS_PENDENTE, False),
+    "aguardando_pagamento": (S.STATUS_AGUARDANDO_PAGAMENTO, S.STATUS_APROVADO, S.STATUS_APROVADO, False),
+    "pagamento_agendado": (S.STATUS_PAGAMENTO_AGENDADO, S.STATUS_APROVADO, S.STATUS_APROVADO, False),
+    "pago_aguardando_assinaturas": (S.STATUS_PAGO_AGUARDANDO_ASSINATURAS, S.STATUS_APROVADO, S.STATUS_APROVADO, True),
+    "rejeitado_gestor": (S.STATUS_REJEITADO, S.STATUS_REJEITADO, S.STATUS_PENDENTE, False),
+    "rejeitado_gestor_admin": (S.STATUS_REJEITADO, S.STATUS_APROVADO, S.STATUS_REJEITADO, False),
+    "concluido": (S.STATUS_CONCLUIDO, S.STATUS_APROVADO, S.STATUS_APROVADO, True),
+}
+REJEICOES = ("rejeitado_gestor", "rejeitado_gestor_admin")
 
-    if status_alvo == "aguardando_gestor":
-        sol.status = S.STATUS_PENDENTE
-        sol.status_gestor = S.STATUS_PENDENTE
-        sol.status_gestor_admin = S.STATUS_PENDENTE
-        sol.pago = False
-        sol.concluido = False
-    elif status_alvo == "aguardando_gestor_admin":
-        sol.status = S.STATUS_PENDENTE
-        sol.status_gestor = S.STATUS_APROVADO
-        sol.status_gestor_admin = S.STATUS_PENDENTE
-        sol.pago = False
-        sol.concluido = False
-        if not sol.aprovado_em_gestor:
-            sol.aprovado_em_gestor = agora
-            sol.aprovado_por_gestor = usuario
-    elif status_alvo == "aguardando_pagamento":
-        sol.status = S.STATUS_AGUARDANDO_PAGAMENTO
-        sol.status_gestor = S.STATUS_APROVADO
-        sol.status_gestor_admin = S.STATUS_APROVADO
-        sol.pago = False
-        sol.concluido = False
-        sol.data_pagamento_programada = None
-        if not sol.aprovado_em_gestor:
-            sol.aprovado_em_gestor = agora
-            sol.aprovado_por_gestor = usuario
-        if not sol.aprovado_em_gestor_admin:
-            sol.aprovado_em_gestor_admin = agora
-            sol.aprovado_por_gestor_admin = usuario
-    elif status_alvo == "pagamento_agendado":
-        sol.status = S.STATUS_PAGAMENTO_AGENDADO
-        sol.status_gestor = S.STATUS_APROVADO
-        sol.status_gestor_admin = S.STATUS_APROVADO
-        sol.pago = False
-        sol.concluido = False
-        if not sol.aprovado_em_gestor:
-            sol.aprovado_em_gestor = agora
-            sol.aprovado_por_gestor = usuario
-        if not sol.aprovado_em_gestor_admin:
-            sol.aprovado_em_gestor_admin = agora
-            sol.aprovado_por_gestor_admin = usuario
-    elif status_alvo == "pago_aguardando_assinaturas":
-        sol.status = S.STATUS_PAGO_AGUARDANDO_ASSINATURAS
-        sol.status_gestor = S.STATUS_APROVADO
-        sol.status_gestor_admin = S.STATUS_APROVADO
-        sol.pago = True
-        sol.concluido = False
-        if not sol.pago_em:
-            sol.pago_em = agora
-        if not sol.aprovado_em_gestor:
-            sol.aprovado_em_gestor = agora
-            sol.aprovado_por_gestor = usuario
-        if not sol.aprovado_em_gestor_admin:
-            sol.aprovado_em_gestor_admin = agora
-            sol.aprovado_por_gestor_admin = usuario
-    elif status_alvo == "rejeitado_gestor":
-        sol.status = S.STATUS_REJEITADO
-        sol.status_gestor = S.STATUS_REJEITADO
-        sol.status_gestor_admin = S.STATUS_PENDENTE
-        sol.pago = False
-        sol.concluido = False
-        if not sol.aprovado_em_gestor:
-            sol.aprovado_em_gestor = agora
-            sol.aprovado_por_gestor = usuario
-    elif status_alvo == "rejeitado_gestor_admin":
-        sol.status = S.STATUS_REJEITADO
-        sol.status_gestor = S.STATUS_APROVADO
-        sol.status_gestor_admin = S.STATUS_REJEITADO
-        sol.pago = False
-        sol.concluido = False
-        if not sol.aprovado_em_gestor:
-            sol.aprovado_em_gestor = agora
-            sol.aprovado_por_gestor = usuario
-        if not sol.aprovado_em_gestor_admin:
-            sol.aprovado_em_gestor_admin = agora
-            sol.aprovado_por_gestor_admin = usuario
-    elif status_alvo == "concluido":
-        sol.status = S.STATUS_CONCLUIDO
-        sol.status_gestor = S.STATUS_APROVADO
-        sol.status_gestor_admin = S.STATUS_APROVADO
-        sol.concluido = True
-        if not sol.concluido_em:
-            sol.concluido_em = agora
-        if not sol.aprovado_em_gestor:
-            sol.aprovado_em_gestor = agora
-            sol.aprovado_por_gestor = usuario
-        if not sol.aprovado_em_gestor_admin:
-            sol.aprovado_em_gestor_admin = agora
-            sol.aprovado_por_gestor_admin = usuario
+
+def versao(pk):
+    """Resumo do pedido como está gravado. A tela de edição o devolve, e se ele mudou a tela ficou velha."""
+    sol = S.objects.get(pk=pk)
+    estado = [sol.status, sol.status_gestor, sol.status_gestor_admin, sol.pago, sol.pago_em, sol.concluido,
+              sol.data_pagamento_programada, sol.motivo_rejeicao_gestor, sol.motivo_rejeicao_gestor_admin,
+              # Do DocuSign conta o que muda a situação. "Enviado" virar "entregue" não envelhece a tela.
+              sol.envelope_id_docusign or "", _get_status_descritivo(sol)]
+    return salted_hmac("versao-do-pedido", repr((estado, assinaturas.retrato(sol)))).hexdigest()
+
+
+def versoes(pks):
+    """A versão de cada pedido da lista, para a tela devolver ao decidir. Ler antes dos dados mostrados."""
+    achadas = {}
+    for pk in pks:
+        try:
+            achadas[pk] = versao(pk)
+        except S.DoesNotExist:
+            pass  # excluído agora; sem versão, a decisão é recusada
+    return achadas
+
+
+MODIFICADA = "Modificada pelo gestor administrativo"
+
+
+def gestor_decidiu(sol):
+    """A primeira decisão foi do próprio gestor, e não do financeiro em Modificar.
+
+    Pelo histórico, porque o gestor do pedido pode ter mudado depois. Sem nenhum dos dois registros, vale a pessoa.
+    """
+    if not sol.aprovado_em_gestor:  # pedido antigo, sem esse registro
+        return True
+    acoes = set(sol.historico.filter(criado_em__gte=sol.aprovado_em_gestor).values_list("acao", flat=True))
+    if acoes & {"Aprovada pelo gestor", "Rejeitada pelo gestor", "APROVACAO_GESTOR", "REJEICAO_GESTOR"}:
+        return True
+    return (
+        MODIFICADA not in acoes
+        and sol.aprovado_por_gestor_id is not None and sol.aprovado_por_gestor_id == sol.gestor_id
+    )
+
+
+def passou_do_gestor(descritivo):
+    """Situação em que a aprovação do gestor já vale e o pedido segue para o pagamento."""
+    return descritivo not in REJEICOES and _GRAVADO[descritivo][1] == S.STATUS_APROVADO
+
+
+def deixa_de_ser_pago(alvo):
+    return alvo in _GRAVADO and not _GRAVADO[alvo][3]
+
+
+def aprovador_saiu(sol, alvo=""):
+    """Quem aprovou como gestor teve a conta excluída: não há quem assine, e outra pessoa precisa aprovar.
+
+    O pedido pago guarda quem aprovou, a não ser que a mudança para `alvo` desfaça o pagamento.
+    """
+    quem = sol.aprovado_por_gestor
+    continua_pago = sol.pago and (not alvo or _GRAVADO[alvo][3])
+    return bool(quem) and not continua_pago and foi_excluida(quem)
+
+
+def erro_da_mudanca(sol, alvo, usuario, motivo, data):
+    """Por que o financeiro não pode pôr o pedido nesta situação, ou vazio."""
+    if alvo == "concluido" and not sol.pago:
+        return "Este pedido ainda não foi pago. Para registrar o pagamento, escolha Aguarda assinatura."
+    if sol.so_gestor_decide and alvo != _get_status_descritivo(sol) and _GRAVADO[alvo][1] != S.STATUS_PENDENTE:
+        return (
+            "O valor deste pedido aumentou, e só o gestor indicado pode aprovar ou rejeitar. "
+            "Se ele não puder, indique outro gestor e deixe a situação em Aguarda gestor."
+        )
+    if alvo == "rejeitado_gestor_admin" and alvo != _get_status_descritivo(sol) and sol.status_gestor != S.STATUS_APROVADO:
+        # Esta situação diz que o gestor aprovou. Sem isso, o pedido corrigido voltaria sem passar por ele.
+        return "O gestor ainda não aprovou este pedido. Para rejeitar agora, escolha Rejeitado pelo gestor."
+    if alvo == "rejeitado_gestor" and alvo != _get_status_descritivo(sol) and sol.status_gestor == S.STATUS_APROVADO:
+        # Trocaria quem aprovou por quem rejeitou, e o gestor apareceria recusando o que aprovou.
+        return "Este pedido já passou pela primeira aprovação. Para rejeitar agora, escolha Rejeitado pelo financeiro."
+    if (
+        sol.user_id == usuario.pk
+        and _GRAVADO[alvo][1] == S.STATUS_APROVADO
+        and (sol.status_gestor != S.STATUS_APROVADO or aprovador_saiu(sol, alvo))
+    ):
+        return "Você não pode aprovar o próprio pedido no lugar do gestor."
+    if alvo in REJEICOES and not motivo:
+        return "É obrigatório informar o motivo da rejeição."
+    if alvo == "pagamento_agendado" and (not data or data <= timezone.localdate()):
+        return "Para agendar o pagamento, informe uma data a partir de amanhã."
+    return ""
+
+
+def _decidir(sol, sufixo, decisao, usuario, motivo, alvo=""):
+    """Grava a decisão do gestor ou do financeiro em nome de quem a tomou agora. A que já valia fica como está."""
+    outra_pessoa = sufixo == "gestor" and decisao == S.STATUS_APROVADO and aprovador_saiu(sol, alvo)
+    if getattr(sol, f"status_{sufixo}") == decisao and not outra_pessoa:
+        if decisao == S.STATUS_REJEITADO:
+            setattr(sol, f"motivo_rejeicao_{sufixo}", motivo)
+        return
+    decidiu = decisao != S.STATUS_PENDENTE
+    setattr(sol, f"status_{sufixo}", decisao)
+    setattr(sol, f"aprovado_por_{sufixo}", usuario if decidiu else None)
+    setattr(sol, f"aprovado_em_{sufixo}", timezone.now() if decidiu else None)
+    setattr(sol, f"motivo_rejeicao_{sufixo}", motivo if decisao == S.STATUS_REJEITADO else "")
+
+
+def _aplicar_status_admin(sol, alvo, usuario, motivo="", data=None):
+    """Põe o pedido na situação escolhida pelo financeiro. Quem chama já conferiu `erro_da_mudanca`."""
+    sol.status, do_gestor, do_financeiro, pago = _GRAVADO[alvo]
+    _decidir(sol, "gestor", do_gestor, usuario, motivo, alvo)
+    _decidir(sol, "gestor_admin", do_financeiro, usuario, motivo)
+    # A data só vale para o pedido agendado: se sobrasse, pagaria sozinha depois.
+    sol.data_pagamento_programada = data if alvo == "pagamento_agendado" else None
+    sol.pago = pago
+    sol.pago_em = (sol.pago_em or timezone.now()) if pago else None
+    sol.concluido = alvo == "concluido"
+    sol.concluido_em = (sol.concluido_em or timezone.now()) if sol.concluido else None

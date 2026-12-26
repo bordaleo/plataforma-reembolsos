@@ -3,9 +3,10 @@ from decimal import Decimal
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 
+from intra import situacao
 from intra.models import HistoricoReembolso, TipoDespesa
 
-from .base import S, BaseReembolso
+from .base import BaseReembolso, PDF, S
 
 URL = "/reembolso/"
 
@@ -20,9 +21,11 @@ class FormularioTest(BaseReembolso):
             "data_despesa_0": "2026-12-01",
             "descricao_0": "almoço",
             "valor_0": "1.234,56",
-            "anexo_0": SimpleUploadedFile("nota.pdf", b"%PDF-1.4"),
+            "anexo_0": SimpleUploadedFile("nota.pdf", PDF),
         }
         dados.update(campos)
+        if "editar_id" in campos:
+            dados["versao"] = situacao.versao(campos["editar_id"])
         return {campo: valor for campo, valor in dados.items() if valor is not None}
 
     def enviar(self, **campos):
@@ -64,7 +67,7 @@ class FormularioTest(BaseReembolso):
             with self.subTest(nome):
                 resposta = self.enviar(**campos)
                 self.assertEqual(resposta.status_code, 200)
-                self.assertEqual(len(list(resposta.context["messages"])), 1)
+                self.assertEqual(len([m for m in resposta.context["messages"] if m.level_tag == "error"]), 1)
                 self.assertFalse(S.objects.exists())
                 self.assertEqual(mail.outbox, [])
 

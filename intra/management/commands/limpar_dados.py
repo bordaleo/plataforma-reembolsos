@@ -19,7 +19,7 @@ class Command(BaseCommand):
         else:
             pedidos, arquivos, contas, registros = privacidade.contar_vencidos()
         self.stdout.write(
-            f"{'Apagados' if confirmar else 'Seriam apagados'}: {pedidos} pedido(s) concluído(s) há "
+            f"{'Apagados' if confirmar else 'Seriam apagados'}: {pedidos} pedido(s) encerrado(s) há "
             f"mais de {settings.PRAZO_GUARDA_ANOS} anos, {arquivos} arquivo(s) sem dono, "
             f"{contas} nome(s) sem uso, {registros} registro(s) de consulta ou de troca de acesso."
         )

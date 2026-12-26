@@ -3,8 +3,8 @@ import re
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.core.validators import validate_email
-from django.http import HttpResponse
+from django.core.validators import MaxLengthValidator, validate_email
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
@@ -18,7 +18,7 @@ def _so_financeiro(view):
     @login_required
     def protegida(request):
         if not tem_papel(request.user, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO):
-            return HttpResponse("Acesso restrito ao financeiro.", status=403)
+            raise PermissionDenied("Acesso restrito ao financeiro.")
         return view(request)
 
     return protegida
@@ -40,40 +40,44 @@ def gestores_view(request):
 
 
 def _autorizar_e_avisar(request, email):
-    for sol in gestores.autorizar(email, request.user):
+    """Devolve por que não autorizou, ou vazio."""
+    try:
+        esperavam = gestores.autorizar(email, request.user)
+    except gestores.NaoPodeAutorizar as erro:
+        return str(erro)
+    for sol in esperavam:
         _enviar_email_nova_solicitacao_gestor(sol, request, email)
+    return ""
 
 
 @_so_financeiro
 @require_POST
 def gestores_adicionar(request):
     """Autoriza um ou vários e-mails, separados por espaço, vírgula ou linha."""
-    novos, invalidos, financeiro = [], [], []
+    novos, invalidos, recusados = [], [], []
     for email in re.split(r"[\s,;]+", request.POST.get("emails", "").lower()):
         email = email.strip("<>")
         if not email or email in novos:
             continue
         try:
             validate_email(email)
+            MaxLengthValidator(GestorAutorizado._meta.get_field("email").max_length)(email)
         except ValidationError:
             invalidos.append(email)
             continue
-        if gestores.eh_so_financeiro(email):
-            financeiro.append(email)
-            continue
-        _autorizar_e_avisar(request, email)
-        novos.append(email)
+        erro = _autorizar_e_avisar(request, email)
+        if erro:
+            recusados.append(erro)
+        else:
+            novos.append(email)
     partes = []
     if novos:
         partes.append(f"{len(novos)} e-mail(s) autorizado(s) como gestor.")
     if invalidos:
-        partes.append("Não reconheci como e-mail: " + ", ".join(invalidos[:10]) + ".")
-    if financeiro:
-        partes.append(
-            "Já são do financeiro e fazem a segunda aprovação: " + ", ".join(financeiro) + "."
-        )
+        partes.append("Não reconheci como e-mail: " + ", ".join(email[:80] for email in invalidos[:10]) + ".")
+    partes += list(dict.fromkeys(recusados))
     # A janela de avisos mostra uma mensagem só, por isso vai tudo junto.
-    if invalidos or financeiro or not novos:
+    if invalidos or recusados or not novos:
         messages.error(request, " ".join(partes) or "Informe ao menos um e-mail.")
     else:
         messages.success(request, " ".join(partes))
@@ -89,10 +93,16 @@ def gestores_decidir(request):
     if email not in {r.email for r in gestores.listar()}:
         messages.error(request, "Este e-mail não está na lista.")
     elif acao == "autorizar":
-        _autorizar_e_avisar(request, email)
-        messages.success(request, f"{email} agora é gestor.")
+        if erro := _autorizar_e_avisar(request, email):
+            messages.error(request, erro)
+        else:
+            messages.success(request, f"{email} agora é gestor.")
     elif acao == "recusar":
-        devolvidos = gestores.recusar(email, request.user)
+        try:
+            devolvidos = gestores.recusar(email, request.user)
+        except gestores.NaoPodeAutorizar as erro:
+            messages.error(request, str(erro))
+            return redirect("intra:gestores")
         gestores.avisar_devolucao(request, devolvidos)
         texto = f"{email} não é gestor."
         if devolvidos:

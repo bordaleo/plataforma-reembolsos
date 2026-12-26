@@ -16,12 +16,12 @@
             {% csrf_token %}
             <div class="form-group">
                 <label for="nome">Nome <span class="required">*</span></label>
-                <input type="text" id="nome" name="nome" maxlength="200" required value="{{ programa.nome|default:'' }}" placeholder="Ex.: Administrativo">
+                <input type="text" id="nome" name="nome" maxlength="50" required value="{{ programa.nome|default:'' }}" placeholder="Ex.: Administrativo">
                 <p class="form-help">Texto exibido no campo Centro de Custo.</p>
             </div>
             <div class="form-group">
                 <label for="ordem">Ordem na lista</label>
-                <input type="number" id="ordem" name="ordem" min="0" value="{{ programa.ordem|default:0 }}">
+                <input type="number" id="ordem" name="ordem" min="0" max="32767" value="{{ programa.ordem|default:0 }}">
             </div>
                 <label class="opcao-box">
                     <input type="checkbox" name="ativo" {% if programa.ativo %}checked{% endif %}>

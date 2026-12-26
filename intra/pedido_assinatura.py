@@ -4,28 +4,33 @@ from concurrent.futures import as_completed, ThreadPoolExecutor
 
 from django.contrib import messages
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.utils import timezone
 
 from . import assinaturas
 from .docusign_integration import consultar_status_envelope, enviar_documento_para_assinatura
 from .models import HistoricoReembolso, SolicitacaoReembolso
 from .pdf_reembolso import gerar_pdf
-from .pessoas import gestor_indicado, nome_de
+from .pessoas import gestor_que_assina, nome_de
 
 logger = logging.getLogger(__name__)
 
 
 def _guardar_status_docusign(sol, status):
-    """Grava o status novo. Quando todos assinam, conclui o pedido uma vez só e registra."""
+    """Grava o status novo. Quando todos assinam, conclui o pedido pago uma vez só e registra."""
+    # A resposta demora: se o envelope foi trocado no meio, ela fala do antigo e não vale.
+    do_envelope = SolicitacaoReembolso.objects.filter(pk=sol.pk, envelope_id_docusign=sol.envelope_id_docusign)
     if status != sol.status_docusign:
         sol.status_docusign = status
-        sol.save(update_fields=["status_docusign"])
+        do_envelope.update(status_docusign=status)
     if status.lower() not in ("completed", "signed") or sol.status == SolicitacaoReembolso.STATUS_CONCLUIDO:
+        return
+    if not sol.pago:
         return
     sol.status = SolicitacaoReembolso.STATUS_CONCLUIDO
     sol.concluido = True
     sol.concluido_em = sol.concluido_em or timezone.now()
-    concluiu = SolicitacaoReembolso.objects.filter(pk=sol.pk).exclude(status=sol.status).update(
+    concluiu = do_envelope.filter(pago=True).exclude(status=sol.status).update(
         status=sol.status, concluido=True, concluido_em=sol.concluido_em
     )
     if concluiu:
@@ -131,6 +136,8 @@ def _get_status_assinatura_docusign_parallel(solicitacoes, use_cache=True):
         except Exception as e:
             logger.warning(f"Erro ao consultar DocuSign para solicitação {solicitacao.pk}: {e}")
             return solicitacao.pk, None
+        finally:
+            connection.close()  # a desta linha de execução: o Django só fecha sozinho a da página
     
     # Executar consultas em paralelo (máximo 10 threads simultâneas)
     with ThreadPoolExecutor(max_workers=10) as executor:
@@ -181,8 +188,10 @@ def _enviar_docusign_para_solicitacao(sol):
         )
         return "error", "E-mail do solicitante não encontrado"
     try:
-        pdf_bytes = gerar_pdf(sol)
-        email_gestor, nome_gestor = gestor_indicado(sol)
+        sol.refresh_from_db()
+        enviado = assinaturas.retrato(sol)
+        pdf_bytes = gerar_pdf(sol, para_assinar=True)
+        email_gestor, nome_gestor = gestor_que_assina(sol)
         resposta = enviar_documento_para_assinatura(
             pdf_bytes=pdf_bytes,
             email_solicitante=email_solicitante,
@@ -192,9 +201,13 @@ def _enviar_docusign_para_solicitacao(sol):
         )
         envelope_id = resposta.get("envelopeId")
         status_envelope = resposta.get("status", "sent")
-        sol.envelope_id_docusign = envelope_id
-        sol.status_docusign = status_envelope
-        sol.save(update_fields=["envelope_id_docusign", "status_docusign"])
+        outro = _guardar_envelope(sol, envelope_id, status_envelope, enviado)
+        if outro:
+            assinaturas.cancelar_no_docusign(sol.pk, envelope_id)
+        if outro == JA_TEM:
+            return "skipped", "já existe envelope DocuSign"
+        if outro:
+            return "error", "o pedido mudou durante o envio ao DocuSign. Peça a assinatura de novo"
         logger.info(
             "DocuSign: solicitação #%s envelope=%s status=%s",
             sol.pk,
@@ -207,27 +220,47 @@ def _enviar_docusign_para_solicitacao(sol):
         return "error", str(e)
 
 
+JA_TEM, MUDOU = "ja tem", "mudou"
+
+
+def _guardar_envelope(sol, envelope_id, status, enviado):
+    """Só vale para o pedido que foi enviado: o envio demora, e ele pode mudar no meio. Devolve por que não valeu."""
+    with transaction.atomic():
+        atual = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
+        if atual and atual.pago and atual.envelope_id_docusign:
+            return JA_TEM  # duas pessoas pediram ao mesmo tempo: vale o que já está lá, também se o pedido mudou
+        if not atual or not atual.pago or assinaturas.retrato(atual) != enviado:
+            return MUDOU
+        sol.envelope_id_docusign, sol.status_docusign = envelope_id, status
+        sol.save(update_fields=["envelope_id_docusign", "status_docusign"])
+    return ""
+
+
 def _pedir_assinaturas(sol, request):
     """
     Depois de pagar: guarda o documento e avisa quem assina, ou envia ao DocuSign.
-    Retorna o mesmo que _enviar_docusign_para_solicitacao. Falha fica no histórico.
+    Retorna o mesmo que _enviar_docusign_para_solicitacao, ou ('sem_aviso', motivo) quando o
+    documento está pronto e alguém não recebeu o e-mail. Falha fica no histórico.
     """
     if assinaturas.interna(sol):
         try:
             assinaturas.preparar(sol)
-            assinaturas.avisar(sol, request)
-            resultado = "ok", None
+            sem_aviso = assinaturas.avisar(sol, request)
+            resultado = ("sem_aviso", f"o e-mail não saiu para {' e '.join(sem_aviso)}") if sem_aviso else ("ok", None)
+        except assinaturas.ErroAssinatura as erro:
+            resultado = "error", str(erro).rstrip(".")
         except Exception:
             logger.exception("Erro ao pedir assinaturas da solicitação #%s", sol.pk)
             resultado = "error", "não foi possível gerar o documento"
     else:
         resultado = _enviar_docusign_para_solicitacao(sol)
-    if resultado[0] == "error":
+    if resultado[0] in ("error", "sem_aviso"):
+        falhou = resultado[0] == "error"
         HistoricoReembolso.objects.create(
             solicitacao=sol,
             usuario=request.user,
-            acao="Pedido de assinatura falhou",
-            descricao=f"As assinaturas não foram pedidas: {resultado[1]}"[:500],
+            acao="Pedido de assinatura falhou" if falhou else "Aviso de assinatura não enviado",
+            descricao=("As assinaturas não foram pedidas: " if falhou else "O documento está pronto, mas ") + resultado[1][:400],
         )
     return resultado
 
@@ -239,6 +272,10 @@ def _avisar_pagamento(request, resultado, inicio=""):
         messages.warning(
             request,
             f"{inicio}Solicitação marcada como paga, mas o pedido de assinatura falhou: {erro}.",
+        )
+    elif tag == "sem_aviso":
+        messages.warning(
+            request, f"{inicio}Solicitação marcada como paga, mas {erro}. Peça que entre na plataforma para assinar.",
         )
     else:
         messages.success(

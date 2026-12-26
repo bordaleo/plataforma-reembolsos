@@ -3,7 +3,7 @@
 {% block title %}Últimos reembolsos{% endblock %}
 {% block content %}
 <h1 class="page-title">Últimos reembolsos</h1>
-<p class="page-intro">{% if is_gestor_admin %}Todos os pedidos que já passaram pelo gestor.{% else %}Os pedidos que você já decidiu.{% endif %}</p>
+<p class="page-intro">{% if is_gestor_admin %}Os pedidos que o gestor aprovou. Os que ele recusou não chegam ao financeiro e não aparecem aqui.{% else %}Os pedidos que você já decidiu.{% endif %}</p>
 
 <nav class="abas" aria-label="Listas">
     {% for aba in abas %}<a href="{% endereco tabela_atual=aba.id status=None page=None %}"{% if aba.id == tabela_atual %} aria-current="page"{% endif %}>{{ aba.nome }} ({{ aba.total }})</a>{% endfor %}
@@ -26,11 +26,11 @@
                     <td class="col-acoes"><div class="acoes">
                         <button type="button" class="btn btn-small js-ver" data-pk="{{ s.pk }}">Ver</button>
                         {% if is_gestor_admin and tabela_atual == 'em-processo' %}
-                            {% if s.status_descritivo == 'pagamento_agendado' %}
-                            <button type="button" class="btn btn-small js-pagar" data-pk="{{ s.pk }}" data-data="{{ s.data_pagamento_programada|date:'Y-m-d' }}">Mudar data</button>
-                            {% elif s.status_descritivo == 'aguardando_pagamento' %}
-                            <form method="post" action="{% url 'intra:reembolso_marcar_pago' s.pk %}" data-confirmar="Marcar o pedido #{{ s.pk }} como pago?">{% csrf_token %}<button class="btn btn-primary btn-small">Marcar pago</button></form>
-                            {% elif s.pago and not s.envelope_id_docusign %}
+                            {% if s.status_descritivo == 'pagamento_agendado' and s.pode_pagar %}
+                            <button type="button" class="btn btn-small js-pagar" data-pk="{{ s.pk }}" data-versao="{{ s.versao }}" data-data="{{ s.data_pagamento_programada|date:'Y-m-d' }}">Mudar data</button>
+                            {% elif s.status_descritivo == 'aguardando_pagamento' and s.pode_pagar %}
+                            <form method="post" action="{% url 'intra:reembolso_marcar_pago' s.pk %}" data-confirmar="Marcar o pedido #{{ s.pk }} como pago?">{% csrf_token %}<input type="hidden" name="versoes" value="{{ s.pk }}:{{ s.versao }}"><button class="btn btn-primary btn-small">Marcar pago</button></form>
+                            {% elif s.pode_pedir_assinatura %}
                             <form method="post" action="{% url 'intra:reembolso_enviar_docusign' s.pk %}" data-confirmar="Pedir assinatura do pedido #{{ s.pk }}? Quem ainda não assinou recebe um e-mail com o link.">{% csrf_token %}<button class="btn btn-small">Pedir assinatura</button></form>
                             {% elif s.pode_reenviar_docusign %}
                             <form method="post" action="{% url 'intra:reembolso_reenviar_docusign' s.pk %}" data-confirmar="Reenviar o pedido de assinatura do DocuSign para quem ainda não assinou o pedido #{{ s.pk }}?">{% csrf_token %}<button class="btn btn-small">Reenviar DocuSign</button></form>

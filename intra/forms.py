@@ -6,31 +6,43 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from .tentativas import erro_na_senha
-from . import empresa
+from . import documentos, empresa
 from .models import Configuracao, PerfilSolicitante
+from .gestores import erro_na_troca
+from .textos import chave_de_pagamento, nome_visivel
 
 User = get_user_model()
 
 
 def _validar_documento_por_tipo(valor, tipo_pessoa):
-    """Valida CPF (PF) ou CNPJ (PJ) conforme o tipo de pessoa."""
-    numeros = "".join(filter(str.isdigit, valor or ""))
-    if tipo_pessoa == "PF":
-        if len(numeros) != 11:
-            raise forms.ValidationError("CPF deve ter 11 dígitos.")
-    elif tipo_pessoa == "PJ":
-        if len(numeros) != 14:
-            raise forms.ValidationError("CNPJ deve ter 14 dígitos.")
-    else:
-        if len(numeros) != 11 and len(numeros) != 14:
-            raise forms.ValidationError("CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.")
+    """A empresa informa CNPJ. Para pagar, serve CPF ou CNPJ."""
+    if tipo_pessoa == "PJ":
+        if not documentos.cnpj_valido(valor):
+            raise forms.ValidationError("CNPJ inválido. Confira os números.")
+    elif not documentos.valido(valor):
+        raise forms.ValidationError(documentos.ERRO)
     return valor
+
+
+def _validar_se_mudou(valor, tipo_pessoa, gravado):
+    """O documento antigo e inválido que já estava no cadastro não impede de corrigir o resto."""
+    antes = documentos.comparavel(gravado)
+    if documentos.comparavel(valor) != antes or not antes and valor.strip() != (gravado or "").strip():
+        _validar_documento_por_tipo(valor, tipo_pessoa)
+
+
+def _validar_nome(form, falta):
+    """O nome sai em e-mails e no documento: uma linha só e com alguma letra ou número."""
+    nome = nome_visivel(form.cleaned_data.get("nome_solicitante"))
+    if not nome:
+        raise forms.ValidationError(
+            "Informe a razão social." if form.data.get("tipo_pessoa", "").strip() == "PJ" else falta
+        )
+    return nome
 
 
 def _validar_carteira_digital(chave):
     """A chave vai para `conta_numero`, que é cifrado: o banco não confere o texto."""
-    if "\x00" in chave:
-        raise forms.ValidationError("Chave da carteira digital: há um caractere inválido. Digite de novo.")
     maximo = PerfilSolicitante._meta.get_field("conta_numero").max_length
     if len(chave) > maximo:
         raise forms.ValidationError(f"Chave da carteira digital: use até {maximo} caracteres.")
@@ -43,6 +55,7 @@ class LoginForm(forms.Form):
     )
     password = forms.CharField(
         label="Senha",
+        strip=False,  # veja `tentativas.senha_confere`
         widget=forms.PasswordInput(attrs={"placeholder": "••••••••"}),
     )
 
@@ -50,6 +63,8 @@ class LoginForm(forms.Form):
 class EsqueceuAcessoForm(forms.Form):
     email = forms.EmailField(
         label="E-mail",
+        max_length=254,  # o tamanho da coluna
+        error_messages={"max_length": "O e-mail é longo demais."},
         widget=forms.EmailInput(attrs={"placeholder": "seu@email.com", "autofocus": True}),
     )
 
@@ -160,13 +175,7 @@ class CompletarCadastroForm(forms.ModelForm):
         }
 
     def clean_nome_solicitante(self):
-        nome = self.cleaned_data.get("nome_solicitante", "").strip()
-        tipo_pessoa = self.data.get("tipo_pessoa", "").strip()
-        if not nome:
-            if tipo_pessoa == "PJ":
-                raise forms.ValidationError("Informe a razão social.")
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return nome
+        return _validar_nome(self, "Este campo é obrigatório.")
 
     def clean_tipo_pessoa(self):
         tipo = self.cleaned_data.get("tipo_pessoa", "").strip()
@@ -192,7 +201,7 @@ class CompletarCadastroForm(forms.ModelForm):
         return forma
 
     def clean_chave_pix(self):
-        chave_pix = self.cleaned_data.get("chave_pix", "").strip()
+        chave_pix = chave_de_pagamento(self.cleaned_data.get("chave_pix"))
         forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
         if forma_pagamento == "PIX" and not chave_pix:
             raise forms.ValidationError("Este campo é obrigatório.")
@@ -301,7 +310,7 @@ class CompletarCadastroForm(forms.ModelForm):
             cleaned_data["chave_pix"] = ""
             cleaned_data["cpf_pix"] = ""
             if cleaned_data["banco"] == "Carteira Digital":
-                _validar_carteira_digital(self.data.get("carteira_digital", "").strip())
+                _validar_carteira_digital(chave_de_pagamento(self.data.get("carteira_digital")))
         
         return cleaned_data
 
@@ -335,7 +344,7 @@ class CompletarCadastroForm(forms.ModelForm):
             banco_selecionado = instance.banco
 
             if banco_selecionado == "Carteira Digital":
-                carteira_digital = self.data.get("carteira_digital", "").strip()
+                carteira_digital = chave_de_pagamento(self.data.get("carteira_digital"))
                 if carteira_digital:
                     instance.conta_numero = carteira_digital
                 instance.agencia = ""
@@ -465,7 +474,7 @@ class EditarPagamentoForm(forms.ModelForm):
         return forma
 
     def clean_chave_pix(self):
-        chave_pix = self.cleaned_data.get("chave_pix", "").strip()
+        chave_pix = chave_de_pagamento(self.cleaned_data.get("chave_pix"))
         forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
         if forma_pagamento == "PIX" and not chave_pix:
             raise forms.ValidationError("Este campo é obrigatório.")
@@ -485,7 +494,7 @@ class EditarPagamentoForm(forms.ModelForm):
             if not cpf_pix:
                 raise forms.ValidationError("Este campo é obrigatório.")
             # Pagamento aceita CPF ou CNPJ, independente do tipo de pessoa
-            _validar_documento_por_tipo(cpf_pix, "")
+            _validar_se_mudou(cpf_pix, "", self.instance.cpf_pix)
         return cpf_pix
 
     def clean_banco(self):
@@ -523,7 +532,7 @@ class EditarPagamentoForm(forms.ModelForm):
             if not cpf_transferencia:
                 raise forms.ValidationError("Este campo é obrigatório.")
             # Pagamento aceita CPF ou CNPJ, independente do tipo de pessoa
-            _validar_documento_por_tipo(cpf_transferencia, "")
+            _validar_se_mudou(cpf_transferencia, "", self.instance.cpf_transferencia)
         return cpf_transferencia
 
     def clean_banco_pix_select(self):
@@ -573,7 +582,7 @@ class EditarPagamentoForm(forms.ModelForm):
             cleaned_data["chave_pix"] = ""
             cleaned_data["cpf_pix"] = ""
             if cleaned_data["banco"] == "Carteira Digital":
-                _validar_carteira_digital(self.data.get("carteira_digital", "").strip())
+                _validar_carteira_digital(chave_de_pagamento(self.data.get("carteira_digital")))
 
         return cleaned_data
 
@@ -598,7 +607,7 @@ class EditarPagamentoForm(forms.ModelForm):
             banco_selecionado = instance.banco
 
             if banco_selecionado == "Carteira Digital":
-                carteira_digital = self.data.get("carteira_digital", "").strip()
+                carteira_digital = chave_de_pagamento(self.data.get("carteira_digital"))
                 if carteira_digital:
                     instance.conta_numero = carteira_digital
                 instance.agencia = ""
@@ -652,13 +661,7 @@ class EditarDadosAcessoForm(forms.ModelForm):
         return tipo
 
     def clean_nome_solicitante(self):
-        nome = self.cleaned_data.get("nome_solicitante", "").strip()
-        tipo_pessoa = self.data.get("tipo_pessoa", "").strip()
-        if not nome:
-            if tipo_pessoa == "PJ":
-                raise forms.ValidationError("Informe a razão social.")
-            raise forms.ValidationError("Informe o nome completo.")
-        return nome
+        return _validar_nome(self, "Informe o nome completo.")
 
     def clean_cnpj(self):
         cnpj = self.cleaned_data.get("cnpj", "").strip()
@@ -666,7 +669,7 @@ class EditarDadosAcessoForm(forms.ModelForm):
         if tipo_pessoa == "PJ":
             if not cnpj:
                 raise forms.ValidationError("Informe o CNPJ da empresa.")
-            _validar_documento_por_tipo(cnpj, "PJ")
+            _validar_se_mudou(cnpj, "PJ", self.instance.cnpj)
         else:
             cnpj = ""
         return cnpj
@@ -749,13 +752,22 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
         max_length=254,
         error_messages={"max_length": "O e-mail é longo demais."},
     )
+    senha_atual = forms.CharField(
+        label="Sua senha atual, para trocar o e-mail",
+        required=False,
+        strip=False,
+        widget=forms.PasswordInput(attrs={"class": "form-control", "autocomplete": "current-password"}),
+    )
 
     def __init__(self, *args, **kwargs):
+        self.pede_senha = kwargs.pop("pede_senha", False)
         self.usuario = kwargs.pop("usuario", None)
         self.muda_email = kwargs.pop("muda_email", True)
         super().__init__(*args, **kwargs)
         if self.usuario:
             self.fields["email"].initial = self.usuario.email
+        if not self.pede_senha:
+            del self.fields["senha_atual"]
         if not self.muda_email:
             self.fields["email"].disabled = True
             self.fields["email"].required = False
@@ -774,7 +786,18 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
             qs = qs.exclude(pk=self.usuario.pk)
         if qs.exists():
             raise forms.ValidationError("Já existe um usuário com este e-mail.")
+        if self.usuario and (erro := erro_na_troca(self.usuario, email)):
+            raise forms.ValidationError(erro)
         return email
+
+    def clean(self):
+        dados = super().clean()
+        # Quem achar a sessão aberta não pode levar a conta: só a senha muda o e-mail de quem entrou.
+        if self.pede_senha and dados.get("email") and dados["email"] != self.usuario.email.lower():
+            erro = erro_na_senha(self.usuario, dados.get("senha_atual"))
+            if erro:
+                self.add_error("senha_atual", erro)
+        return dados
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -795,6 +818,7 @@ class TrocarSenhaForm(forms.Form):
 
     senha_atual = forms.CharField(
         label="Senha atual",
+        strip=False,
         widget=forms.PasswordInput(attrs={
             "placeholder": "Digite sua senha atual",
             "class": "form-control"

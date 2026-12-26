@@ -44,7 +44,8 @@
         var inputAnexo = linha.querySelector('input[name^="anexo_"]');
         var asteriscoAnexo = linha.querySelector('.anexo-required');
         if (!inputAnexo) return;
-        if (tipoAnexoOpcional(codigo)) {
+        // Com comprovante já guardado, exigir outro num campo escondido travava o envio sem avisar.
+        if (tipoAnexoOpcional(codigo) || inputAnexo.hasAttribute('data-anexo-oculto')) {
             inputAnexo.removeAttribute('required');
             if (asteriscoAnexo) asteriscoAnexo.style.display = 'none';
         } else {
@@ -76,21 +77,6 @@
         atualizarDataMaxima();
     }, 100);
 
-    // Função para habilitar/desabilitar campos de despesa
-    function toggleCamposDespesa(habilitar) {
-        var linhas = container.querySelectorAll('.linha-despesa');
-        linhas.forEach(function(linha) {
-            var campos = linha.querySelectorAll('input, select');
-            campos.forEach(function(campo) {
-                campo.disabled = !habilitar;
-            });
-        });
-        if (btnAdd) btnAdd.disabled = !habilitar;
-    }
-
-    // Inicialmente desabilitar campos
-    toggleCamposDespesa(false);
-
     // Validação básica do e-mail do aprovador.
     function emailAprovadorValido(valor) {
         var re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
@@ -107,24 +93,6 @@
         } else {
             aprovadorInput.setCustomValidity('');
         }
-    }
-
-    function podeEditarDespesa() {
-        if (TELA.podeDeixarIncompleto) return true;
-        var ccOk = !!(centroCusto && centroCusto.value);
-        var aprovadorValor = (aprovadorInput && aprovadorInput.value) ? aprovadorInput.value.trim() : '';
-        var naoEhProprioEmail = !(
-            aprovadorValor &&
-            emailUsuarioLogado &&
-            aprovadorValor.toLowerCase() === emailUsuarioLogado.toLowerCase()
-        );
-        var aprovadorOk = !!(aprovadorInput && emailAprovadorValido(aprovadorValor) && naoEhProprioEmail);
-        return ccOk && aprovadorOk;
-    }
-
-    function atualizarHabilitacaoDespesa() {
-        atualizarValidadeAprovador();
-        toggleCamposDespesa(podeEditarDespesa());
     }
 
     // Função para atualizar códigos de despesa baseado no centro de custo selecionado
@@ -175,7 +143,6 @@
     // Listener para Centro de Custo
     if (centroCusto) {
         centroCusto.addEventListener('change', function() {
-            atualizarHabilitacaoDespesa();
             atualizarCodigosDespesa(this.value || null);
         });
     }
@@ -185,31 +152,14 @@
         aprovadorInput.addEventListener('input', function() {
             // Forçar mensagem nativa do browser se o domínio for inválido
             atualizarValidadeAprovador();
-            atualizarHabilitacaoDespesa();
         });
         aprovadorInput.addEventListener('blur', function() {
-            atualizarHabilitacaoDespesa();
+            atualizarValidadeAprovador();
         });
     }
 
     // Estado inicial (preenchidos via servidor/edição)
-    atualizarHabilitacaoDespesa();
-
-    // Evita comportamento estranho ao clicar na seção de itens quando dados gerais estão inválidos.
-    if (container) {
-        container.addEventListener('mousedown', function(e) {
-            if (podeEditarDespesa()) return;
-            e.preventDefault();
-            if (centroCusto && !centroCusto.value) {
-                centroCusto.focus();
-                return;
-            }
-            if (aprovadorInput) {
-                aprovadorInput.focus();
-                aprovadorInput.reportValidity();
-            }
-        });
-    }
+    atualizarValidadeAprovador();
 
     var modal = document.getElementById('modal-deslocamento');
     var inputKm = document.getElementById('modal-km');
@@ -281,15 +231,14 @@
                         e.preventDefault();
                         e.stopPropagation();
                         inputAnexo.value = '';
-                        if (customLabel) {
-                            customLabel.textContent = 'Clique para selecionar um arquivo';
-                            customLabel.classList.remove('has-file');
-                        }
+                        atualizarExibicaoAnexo();
                     });
                     customLabel.appendChild(spanTexto);
                     customLabel.appendChild(btnInline);
                     customLabel.classList.add('has-file');
                 }
+            } else if (inputAnexo.mostrarGuardado) {
+                inputAnexo.mostrarGuardado(); // a troca foi desfeita: volta o comprovante que está no pedido
             } else {
                 if (anexoInfo) anexoInfo.classList.add('hidden'); // manter escondido
                 if (customLabel) {
@@ -378,6 +327,16 @@
         optionOutro.textContent = valor ? valor : 'Outro';
     });
 
+    // Liga cada rótulo ao campo dele, para o leitor de tela e para o clique.
+    function ligarRotulos(linha) {
+        linha.querySelectorAll('label:not([for])').forEach(function(rotulo) {
+            var campo = rotulo.parentElement.querySelector('input, select');
+            campo.id = campo.id || 'campo-' + campo.name;
+            rotulo.htmlFor = campo.id;
+        });
+    }
+    document.querySelectorAll('.linha-despesa').forEach(ligarRotulos);
+
     function novaLinha() {
         var div = document.createElement('div');
         div.className = 'linha-despesa';
@@ -397,8 +356,8 @@
         div.innerHTML =
             '<div class="form-group"><label>Data da despesa <span class="required">*</span></label><input type="date" name="data_despesa_' + count + '" required class="form-control" max="' + dataMaxima + '"></div>' +
             '<div class="form-group"><label>Tipo de despesa <span class="required">*</span></label><select name="tipo_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsTipo + '</select></div>' +
-            '<div class="form-group"><label>Código no orçamento <span class="required">*</span></label><select name="cod_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsCod + '<option value="Outro">Outro</option></select><input type="text" name="cod_despesa_outro_' + count + '" class="form-control" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;"></div>' +
-            '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Anexo <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.svg,image/*" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Clique para selecionar um arquivo</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
+            '<div class="form-group"><label>Código no orçamento <span class="required">*</span></label><select name="cod_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsCod + '<option value="Outro">Outro</option></select><input type="text" name="cod_despesa_outro_' + count + '" class="form-control" aria-label="Outro código no orçamento" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;"></div>' +
+            '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Anexo <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Clique para selecionar um arquivo</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
             '<div class="acoes-linha-container"><button type="button" class="btn btn-small btn-danger btn-remover">Remover item</button></div>';
         // Adicionar listener para tornar anexo opcional quando for Passagens de Ônibus
         var selectTipo = div.querySelector('select[name^="tipo_despesa_"]');
@@ -428,6 +387,7 @@
             setTimeout(function() { if (typeof atualizarTotal === 'function') atualizarTotal(); }, 0);
         });
         container.appendChild(div);
+        ligarRotulos(div);
         // Atualizar data máxima após adicionar nova linha
         atualizarDataMaxima();
         count++;
@@ -855,40 +815,6 @@
         });
     }
 
-    // Função para aplicar máscara de CPF ou CNPJ
-    function aplicarMascaraCPFCNPJ(value) {
-        var numeros = value.replace(/\D/g, '');
-
-        // Se tiver 11 dígitos ou menos, aplicar máscara de CPF
-        if (numeros.length <= 11) {
-            if (numeros.length <= 3) {
-                return numeros;
-            } else if (numeros.length <= 6) {
-                return numeros.substring(0, 3) + '.' + numeros.substring(3);
-            } else if (numeros.length <= 9) {
-                return numeros.substring(0, 3) + '.' + numeros.substring(3, 6) + '.' + numeros.substring(6);
-            } else {
-                return numeros.substring(0, 3) + '.' + numeros.substring(3, 6) + '.' + numeros.substring(6, 9) + '-' + numeros.substring(9, 11);
-            }
-        } else {
-            // Se tiver mais de 11 dígitos, aplicar máscara de CNPJ
-            if (numeros.length <= 14) {
-                if (numeros.length <= 2) {
-                    return numeros;
-                } else if (numeros.length <= 5) {
-                    return numeros.substring(0, 2) + '.' + numeros.substring(2);
-                } else if (numeros.length <= 8) {
-                    return numeros.substring(0, 2) + '.' + numeros.substring(2, 5) + '.' + numeros.substring(5);
-                } else if (numeros.length <= 12) {
-                    return numeros.substring(0, 2) + '.' + numeros.substring(2, 5) + '.' + numeros.substring(5, 8) + '/' + numeros.substring(8);
-                } else {
-                    return numeros.substring(0, 2) + '.' + numeros.substring(2, 5) + '.' + numeros.substring(5, 8) + '/' + numeros.substring(8, 12) + '-' + numeros.substring(12, 14);
-                }
-            }
-        }
-        return value;
-    }
-
     // Máscara para CPF/CNPJ no PIX
     var pixCpf = document.getElementById('pix_cpf');
     if (pixCpf) {
@@ -914,39 +840,23 @@
         var agenciaInput = document.getElementById('transf_agencia');
         var contaInput = document.getElementById('transf_conta_numero');
 
-        function aplicarMascaraAgencia(value) {
-            var numeros = value.replace(/\D/g, '');
-            if (numeros.length > 5) {
-                numeros = numeros.substring(0, 5);
-            }
-            return numeros;
-        }
-
-        function aplicarMascaraConta(value) {
-            var numeros = value.replace(/\D/g, '');
-            if (numeros.length > 13) {
-                numeros = numeros.substring(0, 13);
-            }
-            return numeros;
-        }
-
         if (agenciaInput) {
             agenciaInput.addEventListener('input', function(e) {
-                e.target.value = aplicarMascaraAgencia(e.target.value);
+                e.target.value = digitosDoBanco(e.target.value, 5);
             });
         }
 
         if (contaInput) {
             contaInput.addEventListener('input', function(e) {
-                e.target.value = aplicarMascaraConta(e.target.value);
+                e.target.value = digitosDoBanco(e.target.value, 13);
             });
         }
     })();
 
-    // Função para validar CPF/CNPJ
+    // O financeiro pode corrigir um pedido antigo sem trocar o documento que já estava nele.
     function validarCPFCNPJ(valor) {
-        var numeros = valor.replace(/\D/g, '');
-        return numeros.length === 11 || numeros.length === 14;
+        var gravado = (TELA.mantemValor && TELA.solicitacao) || {};
+        return documentoValido(valor) || [gravado.pix_cpf, gravado.transf_cpf].includes(valor);
     }
 
     function atualizarErroCpfCnpj(input, mensagem) {
@@ -972,8 +882,7 @@
     }
 
     function validarCpfCnpjEmTempoReal() {
-        var form = document.getElementById('form-reembolso');
-        var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+        var submitBtn = document.getElementById('btn-enviar-solicitacao');
         var forma = formaPagamento ? formaPagamento.value : '';
         var invalido = false;
 
@@ -982,7 +891,7 @@
 
         if (forma === 'PIX') {
             if (pixCpf && pixCpf.value.trim() && !validarCPFCNPJ(pixCpf.value)) {
-                atualizarErroCpfCnpj(pixCpf, 'CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+                atualizarErroCpfCnpj(pixCpf, DOCUMENTO_INVALIDO);
                 invalido = true;
             } else {
                 atualizarErroCpfCnpj(pixCpf, '');
@@ -990,7 +899,7 @@
             atualizarErroCpfCnpj(transfCpf, '');
         } else if (forma === 'TRANSFERENCIA') {
             if (transfCpf && transfCpf.value.trim() && !validarCPFCNPJ(transfCpf.value)) {
-                atualizarErroCpfCnpj(transfCpf, 'CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+                atualizarErroCpfCnpj(transfCpf, DOCUMENTO_INVALIDO);
                 invalido = true;
             } else {
                 atualizarErroCpfCnpj(transfCpf, '');
@@ -1053,7 +962,7 @@
             }
 
             if (!validarCPFCNPJ(pixCpf.value)) {
-                alert('CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+                alert(DOCUMENTO_INVALIDO);
                 if (pixCpf) pixCpf.focus();
                 return false;
             }
@@ -1097,7 +1006,7 @@
                     return false;
                 } else {
                     // Validar formato da agência: 4 a 5 dígitos (com ou sem hífen)
-                    var agenciaNumeros = transfAgencia.value.replace(/\D/g, '');
+                    var agenciaNumeros = digitosDoBanco(transfAgencia.value);
                     if (agenciaNumeros.length < 4 || agenciaNumeros.length > 5) {
                         alert('Agência deve ter 4 a 5 dígitos.');
                         if (transfAgencia) transfAgencia.focus();
@@ -1117,7 +1026,7 @@
                     return false;
                 } else {
                     // Validar formato da conta: 5 a 13 dígitos (com ou sem hífen)
-                    var contaNumeros = transfContaNumero.value.replace(/\D/g, '');
+                    var contaNumeros = digitosDoBanco(transfContaNumero.value);
                     if (contaNumeros.length < 5 || contaNumeros.length > 13) {
                         alert('Conta deve ter 5 a 13 dígitos.');
                         if (transfContaNumero) transfContaNumero.focus();
@@ -1133,7 +1042,7 @@
             }
 
             if (!validarCPFCNPJ(transfCpf.value)) {
-                alert('CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+                alert(DOCUMENTO_INVALIDO);
                 if (transfCpf) transfCpf.focus();
                 return false;
             }
@@ -1143,122 +1052,12 @@
         return true;
     }
 
-    // Pré-preencher dados se houver erro de validação (dados do POST)
-    if (TELA.dadosPost) {
-    setTimeout(function() {
-        var dadosPost = TELA.dadosPost;
-
-        // Preencher centro de custo
-        if (dadosPost.centro_custo) {
-            var centroCusto = document.getElementById('centro_custo');
-            if (centroCusto) centroCusto.value = dadosPost.centro_custo;
-        }
-
-        // Preencher nome do gestor
-        if (dadosPost.nome_gestor) {
-            var nomeGestor = document.getElementById('nome_gestor');
-            if (nomeGestor) nomeGestor.value = dadosPost.nome_gestor;
-        }
-
-        // Preencher forma de pagamento
-        if (dadosPost.forma_pagamento && formaPagamento) {
-            formaPagamento.value = dadosPost.forma_pagamento;
-            atualizarCamposPagamento();
-
-            // Preencher campos PIX
-            if (dadosPost.forma_pagamento === 'PIX') {
-                var pixChave = document.getElementById('pix_chave');
-                var pixBanco = document.getElementById('pix_banco');
-                var pixBancoOutro = document.getElementById('pix_banco_outro');
-                var pixCpf = document.getElementById('pix_cpf');
-                if (pixChave && dadosPost.pix_chave) pixChave.value = dadosPost.pix_chave;
-                if (pixBanco && dadosPost.pix_banco) {
-                    // Verificar se o banco está na lista de choices
-                    var bancoNaLista = false;
-                    var selectOptions = pixBanco.querySelectorAll('option');
-                    for (var i = 0; i < selectOptions.length; i++) {
-                        if (selectOptions[i].value === dadosPost.pix_banco) {
-                            bancoNaLista = true;
-                            break;
-                        }
-                    }
-
-                    if (bancoNaLista) {
-                        pixBanco.value = dadosPost.pix_banco;
-                    } else {
-                        // Se não estiver na lista, usar "Outro" e preencher campo
-                        pixBanco.value = 'Outro';
-                        if (pixBancoOutro) {
-                            pixBancoOutro.value = dadosPost.pix_banco;
-                        }
-                        atualizarCampoOutroPix();
-                    }
-                }
-                if (pixCpf && dadosPost.pix_cpf) pixCpf.value = dadosPost.pix_cpf;
-            }
-
-            // Preencher campos Transferência
-            if (dadosPost.forma_pagamento === 'TRANSFERENCIA') {
-                var transfBanco = document.getElementById('transf_banco');
-                var transfBancoOutro = document.getElementById('transf_banco_outro');
-                var transfAgencia = document.getElementById('transf_agencia');
-                var transfContaTipo = document.getElementById('transf_conta_tipo');
-                var transfContaNumero = document.getElementById('transf_conta_numero');
-                var transfCpf = document.getElementById('transf_cpf');
-                var transfCarteiraDigital = document.getElementById('transf_carteira_digital');
-
-                if (transfBanco && dadosPost.transf_banco) {
-                    // Verificar se o banco está na lista de choices
-                    var bancoNaLista = false;
-                    var selectOptions = transfBanco.querySelectorAll('option');
-                    for (var i = 0; i < selectOptions.length; i++) {
-                        if (selectOptions[i].value === dadosPost.transf_banco) {
-                            bancoNaLista = true;
-                            break;
-                        }
-                    }
-
-                    if (bancoNaLista) {
-                        transfBanco.value = dadosPost.transf_banco;
-                    } else {
-                        // Se não estiver na lista, usar "Outro" e preencher campo
-                        transfBanco.value = 'Outro';
-                        if (transfBancoOutro) {
-                            transfBancoOutro.value = dadosPost.transf_banco;
-                        }
-                        atualizarCampoOutroTransf();
-                    }
-
-                    // Verificar se é Carteira Digital
-                    if (dadosPost.transf_banco === 'Carteira Digital') {
-                        atualizarCamposCarteiraDigital(true);
-                        if (transfCarteiraDigital && dadosPost.transf_conta_numero) {
-                            transfCarteiraDigital.value = dadosPost.transf_conta_numero;
-                        }
-                    } else {
-                        atualizarCamposCarteiraDigital(false);
-                        if (transfAgencia && dadosPost.transf_agencia) transfAgencia.value = dadosPost.transf_agencia;
-                        if (transfContaTipo && dadosPost.transf_conta_tipo) transfContaTipo.value = dadosPost.transf_conta_tipo;
-                        if (transfContaNumero && dadosPost.transf_conta_numero) transfContaNumero.value = dadosPost.transf_conta_numero;
-                    }
-                }
-
-                if (transfCpf && dadosPost.transf_cpf) transfCpf.value = dadosPost.transf_cpf;
-            }
-        }
-
-        // Preencher itens do POST (se houver)
-        // Nota: Os itens precisam ser reconstruídos do POST, mas isso é mais complexo
-        // Por enquanto, apenas os campos de pagamento são mantidos
-    }, 100);
-    }
-
-    // Pré-preencher dados se estiver editando
+    // Pré-preencher com o pedido guardado ou, se o envio foi recusado, com o que a pessoa digitou
     if (TELA.solicitacao) {
     setTimeout(function() {
         var sol = TELA.solicitacao;
 
-        // Preencher nome do gestor primeiro para o botão "Adicionar Item" habilitar junto com o centro de custo
+        // Preencher nome do gestor
         if (sol.nome_gestor) {
             var nomeGestor = document.getElementById('nome_gestor');
             if (nomeGestor) nomeGestor.value = sol.nome_gestor;
@@ -1276,7 +1075,7 @@
             }
         }
 
-        atualizarHabilitacaoDespesa();
+        atualizarValidadeAprovador();
 
         // Preencher forma de pagamento
         if (sol.forma_pagamento && formaPagamento) {
@@ -1324,50 +1123,43 @@
                 var transfCpf = document.getElementById('transf_cpf');
                 var transfCarteiraDigital = document.getElementById('transf_carteira_digital');
 
+                var transfBancoOutro = document.getElementById('transf_banco_outro');
+                var ehCarteira = sol.transf_banco === 'Carteira Digital';
                 if (transfBanco && sol.transf_banco) {
                     transfBanco.value = sol.transf_banco;
-                    // Verificar se é Carteira Digital e atualizar campos
-                    if (sol.transf_banco === 'Carteira Digital') {
-                        atualizarCamposCarteiraDigital(true);
-                        if (transfCarteiraDigital && sol.transf_conta_numero) {
-                            transfCarteiraDigital.value = sol.transf_conta_numero;
-                        }
-                    } else {
-                        atualizarCamposCarteiraDigital(false);
-                        if (transfAgencia && sol.transf_agencia) transfAgencia.value = sol.transf_agencia;
-                        if (transfContaTipo && sol.transf_conta_tipo) transfContaTipo.value = sol.transf_conta_tipo;
-                        if (transfContaNumero && sol.transf_conta_numero) transfContaNumero.value = sol.transf_conta_numero;
+                    if (transfBanco.value !== sol.transf_banco) {
+                        transfBanco.value = 'Outro';
+                        if (transfBancoOutro) transfBancoOutro.value = sol.transf_banco;
                     }
+                    atualizarCampoOutroTransf();
+                }
+                atualizarCamposCarteiraDigital(ehCarteira);
+                if (ehCarteira) {
+                    if (transfCarteiraDigital) transfCarteiraDigital.value = sol.transf_conta_numero;
+                } else {
+                    if (transfAgencia) transfAgencia.value = sol.transf_agencia;
+                    if (transfContaTipo) transfContaTipo.value = sol.transf_conta_tipo;
+                    if (transfContaNumero) transfContaNumero.value = sol.transf_conta_numero;
                 }
                 if (transfCpf && sol.transf_cpf) transfCpf.value = sol.transf_cpf;
             }
         }
 
         // Preencher itens
-        if (sol.itens && sol.itens.length > 0) {
+        if (sol.itens && (sol.itens.length > 0 || sol.proximo_item)) {
             var container = document.getElementById('linhas-container');
             if (container) {
                 // Limpar todas as linhas existentes
                 container.innerHTML = '';
-                count = 0;
-
-                sol.itens.forEach(function(item, index) {
-                    if (index === 0) {
-                        // Criar primeira linha
-                        novaLinha();
-                        var primeiraLinha = container.querySelector('.linha-despesa[data-index="0"]');
-                        if (primeiraLinha) {
-                            preencherLinha(primeiraLinha, item, 0);
-                        }
-                    } else {
-                        // Criar novas linhas
-                        novaLinha();
-                        var linha = container.querySelector('.linha-despesa[data-index="' + index + '"]');
-                        if (linha) {
-                            preencherLinha(linha, item, index);
-                        }
-                    }
+                sol.itens.forEach(function(item) {
+                    // O número da linha diz ao servidor de qual item é o comprovante já guardado.
+                    count = item.indice;
+                    novaLinha();
+                    preencherLinha(container.lastElementChild, item, item.indice);
                 });
+                // E item novo não pode repetir o número de um guardado: ficaria com o comprovante dele.
+                count = Math.max(count, sol.proximo_item);
+                if (!sol.itens.length) novaLinha();
 
                 // Atualizar total após um pequeno delay para garantir que os valores foram preenchidos
                 setTimeout(function() {
@@ -1377,7 +1169,6 @@
                     if (typeof atualizarContadorItens === 'function') {
                         atualizarContadorItens();
                     }
-                    atualizarHabilitacaoDespesa();
                     // Capturar valores iniciais após preencher todos os campos
                     if (typeof obterValoresIniciais === 'function') {
                         valoresIniciais = obterValoresIniciais();
@@ -1391,6 +1182,15 @@
                     valoresIniciais = obterValoresIniciais();
                 }
             }, 300);
+        }
+
+        // Sem este aviso, o servidor manteria no item o comprovante que a pessoa tirou.
+        function retirarComprovante(linha, index) {
+            var campo = document.createElement('input');
+            campo.type = 'hidden';
+            campo.name = 'remover_anexo_' + index;
+            campo.value = '1';
+            linha.appendChild(campo);
         }
 
         function preencherLinha(linha, item, index) {
@@ -1459,6 +1259,8 @@
                 }
             }, 100);
 
+            if (item.anexo_removido) retirarComprovante(linha, index);
+
             // Mostrar anexo existente usando o label customizado
             if (anexoWrapper && item.anexo_url) {
                 var inputAnexo = anexoWrapper.querySelector('input[type="file"]');
@@ -1477,7 +1279,8 @@
                     if (asteriscoAnexo) asteriscoAnexo.style.display = 'none';
 
                     // Usar label customizado para exibir nome e botão remover dentro da caixa
-                    if (customLabel) {
+                    inputAnexo.mostrarGuardado = function() {
+                        if (!customLabel) return;
                         var nomeArquivoTexto = item.anexo_nome ? item.anexo_nome.split('/').pop() : 'Anexo existente';
                         customLabel.textContent = '';
                         var spanTexto = document.createElement('span');
@@ -1499,15 +1302,17 @@
                             if (anexoInfo) anexoInfo.classList.add('hidden');
                             customLabel.textContent = 'Clique para selecionar um arquivo';
                             customLabel.classList.remove('has-file');
-                            inputAnexo.setAttribute('required', 'required');
                             inputAnexo.removeAttribute('data-anexo-oculto');
-                            if (asteriscoAnexo) asteriscoAnexo.style.display = 'inline';
+                            inputAnexo.mostrarGuardado = null;
                             inputAnexo.value = '';
+                            aplicarAnexoOpcional(linha, tipoDespesa ? tipoDespesa.value : '');
+                            retirarComprovante(linha, index);
                         });
                         customLabel.appendChild(spanTexto);
                         customLabel.appendChild(btnInline);
                         customLabel.classList.add('has-file');
-                    }
+                    };
+                    inputAnexo.mostrarGuardado();
 
                     // Manter caixa anexo-info oculta (usamos o label)
                     anexoInfo.classList.add('hidden');
@@ -1550,6 +1355,12 @@
             statusSelect.disabled = false;
             statusHidden.disabled = false;
             statusHidden.value = statusSelect.value || '';
+            // Motivo e data só aparecem, e só são exigidos, na situação que os usa.
+            document.querySelectorAll('[data-situacao]').forEach(function(grupo) {
+                var usa = grupo.dataset.situacao.split(' ').indexOf(statusSelect.value) >= 0;
+                grupo.hidden = !usa;
+                grupo.querySelector('input, textarea').required = usa;
+            });
         }
 
         var statusSelectInit = document.getElementById('status_descritivo');
@@ -1558,28 +1369,134 @@
             sincronizarStatusAdmin();
         }
 
+        // Enter acionaria o primeiro botão, que salva o rascunho e sai da tela no meio do preenchimento.
+        if (document.getElementById('btn-salvar-rascunho')) {
+            form.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'file') e.preventDefault();
+            });
+        }
+
+        // Sem internet ou sem sessão, o envio trocaria de página e o que foi preenchido se perderia.
+        async function podeEnviar() {
+            var espera = new AbortController();
+            var relogio = setTimeout(function() { espera.abort(); }, 15000);
+            try {
+                var resposta = await fetch(form.dataset.sessao, { cache: 'no-store', signal: espera.signal });
+                if (!resposta.ok) throw new Error(resposta.status);
+                var sessao = await resposta.json();
+            } catch (erro) {
+                showError('Sem conexão com a plataforma. O que você preencheu continua aqui: tente de novo daqui a pouco.');
+                return false;
+            } finally {
+                clearTimeout(relogio);
+            }
+            if (String(sessao.pessoa) !== document.body.dataset.pessoa) {
+                showError(sessao.pessoa
+                    ? 'Outra pessoa entrou neste navegador. Para enviar, entre com a sua conta em outra aba e volte aqui.'
+                    : 'Sua sessão terminou. Entre de novo em outra aba e volte aqui para enviar: o que você preencheu continua nesta tela.');
+                return false;
+            }
+            form.csrfmiddlewaretoken.value = sessao.csrf;
+            return true;
+        }
+
+        var conferindo = false;
+        var liberado = false;
+        var enviado = false;
+        var textoDoRascunho = '';
+        // O financeiro, em Modificar, não acha em Meus reembolsos o pedido de outra pessoa.
+        var ONDE_CONFERIR = document.getElementById('btn-salvar-rascunho')
+            ? 'Antes de enviar de novo, veja em Meus reembolsos se ele está lá.'
+            : 'Antes de salvar de novo, abra o pedido outra vez e veja se a mudança está lá.';
+
+        function soltarRascunho() {
+            var botao = document.getElementById('btn-salvar-rascunho');
+            if (!botao || !textoDoRascunho) return;
+            botao.disabled = false;
+            botao.textContent = textoDoRascunho;
+        }
+
+        // Navegador antigo não tem requestSubmit nem diz qual botão foi usado.
+        function enviarAgora(botao) {
+            var acaoEl = document.getElementById('acao-reembolso');
+            botao = botao || document.getElementById(acaoEl && acaoEl.value === 'rascunho' ? 'btn-salvar-rascunho' : 'btn-enviar-solicitacao')
+                || form.querySelector('[type="submit"]');
+            liberado = true;
+            if (form.requestSubmit) form.requestSubmit(botao);
+            else botao.click();
+            liberado = false;
+        }
+
+        function avisarDemora() {
+            var caixa = document.querySelector('#loading-overlay .loading-box');
+            showLoading('Ainda enviando. Comprovantes grandes demoram. Não feche nem recarregue esta página.');
+            var parar = document.createElement('button');
+            parar.type = 'button';
+            parar.id = 'parar-envio';
+            parar.className = 'btn';
+            parar.textContent = 'Parar o envio';
+            parar.addEventListener('click', function() {
+                window.stop(); // sem isto o envio continuaria, e um segundo clique faria outro pedido
+                enviado = false;
+                esquecerDemora();
+                hideLoading();
+                soltarRascunho();
+                document.getElementById('btn-enviar-solicitacao').focus({ preventScroll: true }); // ao fechar o aviso, volta aqui
+                showInfo('Você parou o envio, mas o pedido pode ter sido gravado. ' + ONDE_CONFERIR);
+            });
+            caixa.appendChild(parar);
+            // O próximo Tab chega ao botão, e um Enter sem querer não para nada.
+            caixa.tabIndex = -1;
+            caixa.focus();
+        }
+
+        function esquecerDemora() {
+            clearTimeout(demora);
+            var parar = document.getElementById('parar-envio');
+            if (parar) parar.remove();
+        }
+
+        // Por último, com o envio já conferido. A marca fica nesta tela do histórico, para quem voltar a ela.
+        var demora = null;
+        window.addEventListener('submit', function(e) {
+            if (e.target !== form || e.defaultPrevented) return;
+            enviado = true;
+            // Comprovante grande em rede lenta leva minutos, e daqui não dá para saber se ainda está subindo.
+            clearTimeout(demora);
+            demora = setTimeout(avisarDemora, 60000);
+            history.replaceState(Object.assign({}, history.state, { pedidoEnviado: true }), '');
+        });
+
         // Usar capture phase e invalid event para interceptar antes da validação
         form.addEventListener('submit', function(e) {
+            if (!liberado) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (conferindo || enviado) return;
+                conferindo = true;
+                showLoading('Enviando...');
+                var botao = e.submitter;
+                podeEnviar().then(function(pode) {
+                    conferindo = false;
+                    if (pode) enviarAgora(botao);
+                    if (!enviado) hideLoading();
+                });
+                return;
+            }
             sincronizarStatusAdmin();
             var submitter = e.submitter;
             var acao = obterAcaoSubmit(submitter);
             var salvarRascunho = acao === 'rascunho';
 
             if (salvarRascunho) {
-                form.querySelectorAll('[required]').forEach(function(el) {
-                    el.removeAttribute('required');
-                });
-                window.reembolsoEnviandoSolicitacao = false;
-                window.reembolsoSalvandoRascunho = true;
                 var btnRascunho = document.getElementById('btn-salvar-rascunho');
                 if (btnRascunho) {
                     btnRascunho.disabled = true;
+                    textoDoRascunho = btnRascunho.textContent;
                     btnRascunho.textContent = 'Salvando rascunho';
                 }
                 return true;
             }
-
-            window.reembolsoEnviandoSolicitacao = true;
 
             function itemTemAnexo(linha) {
                 var tipoSel = linha.querySelector('select[name^="tipo_despesa_"]');
@@ -1635,7 +1552,6 @@
                 } else {
                     e.stopPropagation();
                 }
-                window.reembolsoEnviandoSolicitacao = false;
                 if (typeof hideLoading === 'function') hideLoading();
                 return false;
             }
@@ -1678,6 +1594,20 @@
                 }
             });
         }, true); // Usar capture phase para executar antes da validação do navegador
+
+        // O botão Voltar traz a tela preenchida como antes do envio: enviar de novo criaria outro pedido.
+        window.addEventListener('pageshow', function(e) {
+            enviado = false;
+            esquecerDemora();
+            if (!history.state || !history.state.pedidoEnviado) return;
+            var abertura = performance.getEntriesByType('navigation')[0];
+            if (!e.persisted && abertura && abertura.type !== 'back_forward') { // aberta de novo, em branco
+                history.replaceState(Object.assign({}, history.state, { pedidoEnviado: false }), '');
+                return;
+            }
+            soltarRascunho();
+            showInfo('Você voltou para um formulário que pode já ter sido gravado. ' + ONDE_CONFERIR);
+        });
 
         // Também interceptar o evento invalid para prevenir o erro
         form.addEventListener('invalid', function(e) {

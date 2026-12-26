@@ -196,6 +196,14 @@ class ExcluirTest(ComPedidos):
         self.pago.refresh_from_db()
         self.assertEqual((self.pago.forma_pagamento, self.pago.pix_chave), ("PIX", "chave"))
 
+    def test_so_e_mail_sai_do_historico(self):
+        """Pedido antigo tem o nome do gestor no lugar do e-mail, e o nome pode ser uma palavra qualquer."""
+        sol = self.aprovada(pago=True, concluido=True, gestor=self.outro_gestor, nome_gestor="Rosa")
+        registro = sol.historico.create(acao="Editada", descricao="Descrição: Rosa → Lilás")
+        self.excluir(self.outro_gestor)
+        registro.refresh_from_db()
+        self.assertEqual(registro.descricao, "Descrição: Rosa → Lilás")
+
     def test_impedimentos(self):
         self.solicitacao(gestor=self.outro_gestor, nome_gestor=self.outro_gestor.email)
         admin = User.objects.create_superuser("raiz", "raiz@example.test", SENHA)
@@ -219,6 +227,7 @@ class ExcluirTest(ComPedidos):
 
     def test_excluir_pedido_apaga_os_arquivos(self):
         anexo = self.pago.itens.get().anexo
+        S.objects.filter(pk=self.pago.pk).update(pago=False, concluido=False)
         self.entrar(self.financeiro)
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(reverse("intra:reembolso_admin_excluir", args=[self.pago.pk]))

@@ -2,13 +2,13 @@
 {% load static %}
 {% block title %}Início{% endblock %}
 {% block extra_css %}
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intro.js@7.2.0/minified/introjs.min.css">
 <link rel="stylesheet" href="{% static 'css/home.css' %}">
 {% endblock %}
 {% block content %}
 <h1 class="page-title">Olá, {{ user_display_name }}</h1>
 <p class="page-intro">O que você quer fazer?</p>
 
+{% include "intra/_aviso_teto.html" %}
 {% if para_assinar %}
 <p class="aviso aviso-ambar"><strong>Falta sua assinatura:</strong>
     {% for s in para_assinar %}<a href="{% url 'intra:reembolso_assinar' s.pk %}?next=/">pedido #{{ s.pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
@@ -20,9 +20,9 @@
         <h2>Aprovar reembolsos</h2>
         <p>Pedidos que esperam sua decisão ou o pagamento.</p>
     </a>
-    <a href="{% url 'intra:ultimos_reembolsos' %}" class="action-card" data-tour-title="Últimos reembolsos" data-tour-text="Todos os pedidos em três listas: em processo, concluídos e rejeitados. Os filtros ajudam a achar por data, situação, centro de custo e tipo de despesa.">
+    <a href="{% url 'intra:ultimos_reembolsos' %}" class="action-card" data-tour-title="Últimos reembolsos" data-tour-text="Os pedidos que o gestor aprovou, em três listas: em processo, concluídos e rejeitados. Os filtros ajudam a achar por data, situação, centro de custo e tipo de despesa.">
         <h2>Últimos reembolsos</h2>
-        <p>O histórico de todos os pedidos.</p>
+        <p>O histórico dos pedidos que chegaram ao financeiro.</p>
     </a>
     <a href="{% url 'intra:dashboard_gestor' %}" class="action-card" data-tour-title="Dashboard" data-tour-text="Quanto foi pago, quanto está em processo e quais áreas gastam mais. Dá para exportar em PowerPoint e Excel.">
         <h2>Dashboard</h2>
@@ -77,8 +77,17 @@
         <a href="{% static 'pdfs/politica-de-reembolso.pdf' %}" target="_blank" rel="noopener" class="btn">Política de reembolso</a>
     </div>
 </section>
+
+<div id="janela-tour" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="tour-titulo" aria-describedby="tour-texto">
+    <div class="modal-box">
+        <div class="modal-header"><h2 id="tour-titulo"></h2><button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button></div>
+        <div class="modal-body">
+            <p id="tour-texto"></p>
+            <div class="modal-acoes"><span id="tour-passo" class="texto-suave"></span><button type="button" class="btn" id="tour-anterior">Anterior</button><button type="button" class="btn btn-primary" id="tour-proximo">Próximo</button></div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 {% block extra_js %}
-<script src="https://cdn.jsdelivr.net/npm/intro.js@7.2.0/minified/intro.min.js"></script>
 <script src="{% static 'js/home.js' %}"></script>
 {% endblock %}

@@ -3,7 +3,8 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
-from django.http import FileResponse, HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -75,7 +76,7 @@ def cancelar_exclusao(request):
 def cadastro_dados(request, user_id):
     """O financeiro baixa, exclui ou recusa a exclusão dos dados de uma pessoa."""
     if not _is_gestor(request.user):
-        return HttpResponse("Acesso restrito ao financeiro.", status=403)
+        raise PermissionDenied("Acesso restrito ao financeiro.")
     pessoa = get_object_or_404(User, pk=user_id)
     if privacidade.foi_excluida(pessoa):
         messages.error(request, "Esta pessoa já foi excluída.")
@@ -91,7 +92,7 @@ def cadastro_dados(request, user_id):
             messages.error(request, "Escreva o motivo, para a pessoa entender a resposta.")
         elif privacidade.recusar_exclusao(pessoa, request.user, motivo):
             avisar_exclusao_respondida(request, pessoa.email, motivo=motivo)
-            messages.success(request, "Resposta enviada. Nada foi apagado.")
+            messages.success(request, "Pedido recusado. Nada foi apagado.")
         else:
             messages.error(request, "Não há pedido de exclusão em aberto.")
         return redirect(volta)
@@ -107,11 +108,12 @@ def cadastro_dados(request, user_id):
         feito = privacidade.excluir(pessoa, request.user)
     except privacidade.NaoPodeExcluir as e:
         messages.error(request, str(e))
-        return redirect(volta)
-    avisar_exclusao_respondida(request, email, guardados=feito["guarda"])
+        existe = type(pessoa).objects.filter(pk=pessoa.pk).exists()
+        return redirect(volta if existe else "intra:gestao_cadastros")
+    avisar_exclusao_respondida(request, email, guardados=feito["guarda"], decididos=feito["decidiu"])
     texto = "Dados pessoais excluídos."
     if feito["guarda"]:
-        texto += f" {feito['guarda']} pedido(s) pago(s) continuam guardados."
+        texto += f" {feito['guarda']} pedido(s) que estão ou já estiveram pagos continuam guardados."
     if feito["docusign"]:
         texto += f" {feito['docusign']} documento(s) têm cópia no DocuSign: exclua lá também, se for o caso."
     messages.success(request, texto)

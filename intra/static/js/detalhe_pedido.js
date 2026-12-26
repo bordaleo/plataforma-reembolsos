@@ -56,11 +56,9 @@
         if (d.status_descritivo !== 'rascunho') {
             botoes.push(`<a class="btn btn-small" href="/reembolso/${pk}/pdf/" target="_blank" rel="noopener">Abrir PDF</a>`);
         }
-        if (d.is_gestor_admin) {
+        if (d.pode_modificar) {
             botoes.push(`<a class="btn btn-small" href="/reembolso/${pk}/editar-admin/?next=${voltar}">Modificar</a>`);
         }
-        // O gestor não vê o histórico: ele traz o que o financeiro mudou depois.
-        const historico = d.solicitante && !d.is_gestor_admin ? [] : d.historico;
         const faltam = (d.status_docusign?.aguardando_assinatura || []).map(p => p.nome).join(', ');
         return `
             <div class="card-header">${etiqueta(d.situacao)}<div class="acoes">${botoes.join('')}</div></div>
@@ -78,7 +76,7 @@
             ])}
             ${parte('Despesas', d.itens.map(item).join('') || '<p class="texto-suave">Nenhuma despesa.</p>')}
             ${pagamento(d).length ? parte('Dados para pagamento', dados(pagamento(d))) : ''}
-            ${historico.length ? parte('Histórico', `<ul class="detalhe-historico">${historico.map(mudanca).join('')}</ul>`) : ''}`;
+            ${d.historico.length ? parte('Histórico', `<ul class="detalhe-historico">${d.historico.map(mudanca).join('')}</ul>`) : ''}`;
     }
 
     async function abrir(pk) {

@@ -5,11 +5,11 @@ from unittest.mock import patch
 
 from django.core import mail
 from django.core.files.base import ContentFile
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.urls import reverse
 from pypdf import PdfReader
 
-from intra import assinaturas
+from intra import assinaturas, situacao
 from intra.models import AssinaturaReembolso, DocumentoAssinatura
 
 from .base import SENHA, S, BaseReembolso
@@ -20,7 +20,7 @@ class BaseAssinatura(BaseReembolso):
         sol = self.aprovada(aprovado_por_gestor=self.chefe, **campos)
         self.entrar(self.financeiro)
         mail.outbox.clear()
-        self.client.post(f"/reembolso/{sol.pk}/marcar-pago/")
+        self.client.post(f"/reembolso/{sol.pk}/marcar-pago/", {"versoes": self.versoes(sol)})
         sol.refresh_from_db()
         return sol
 
@@ -52,9 +52,16 @@ class AssinarTest(BaseAssinatura):
         self.assertEqual(self.destinos(), [self.chefe.email, self.dono.email])
         self.assertIn(self.url(sol), mail.outbox[0].body)
 
+    def test_conta_desativada_nao_recebe_o_pedido_de_assinatura(self):
+        type(self.chefe).objects.filter(pk=self.chefe.pk).update(is_active=False)
+        sol = self.pagar()
+        self.assertEqual(self.destinos(), [self.dono.email])
+        self.assertEqual(assinaturas.avisar(sol, RequestFactory().get("/")), ["Chefe"])
+
     def test_pagamento_programado_tambem_pede(self):
         sol = self.aprovada(
-            aprovado_por_gestor=self.chefe, data_pagamento_programada=date(2026, 1, 1)
+            aprovado_por_gestor=self.chefe, data_pagamento_programada=date(2026, 1, 1),
+            status=S.STATUS_PAGAMENTO_AGENDADO,
         )
         self.entrar(self.financeiro).get("/ultimos-reembolsos/")
         sol.refresh_from_db()
@@ -171,7 +178,7 @@ class EdicaoTest(BaseAssinatura):
             "pix_cpf": "52998224725",
             "status_admin": "pago_aguardando_assinaturas",
         }
-        dados.update(campos)
+        dados.update(campos, versao=situacao.versao(sol.pk))
         self.client.post(reverse("intra:reembolso_admin_editar", args=[sol.pk]), dados)
         sol.refresh_from_db()
 

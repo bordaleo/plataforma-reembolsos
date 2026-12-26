@@ -2,7 +2,8 @@
 
 Fonte única: PDF, comprovantes, detalhe e cadastros perguntam aqui.
 """
-from .models import RegraUsuario, SolicitacaoReembolso
+from .models import AssinaturaReembolso, RegraUsuario, SolicitacaoReembolso
+from .pessoas import conta_que_assina_como_gestor
 
 
 def tem_papel(user, papel):
@@ -27,6 +28,30 @@ def pode_decidir_como_gestor(user, solicitacao):
         solicitacao.user_id != user.pk
         and tem_papel(user, RegraUsuario.ROLE_GESTOR)
         and eh_gestor_indicado(user, solicitacao)
+    )
+
+
+def assina_como_gestor(user, solicitacao):
+    conta = conta_que_assina_como_gestor(solicitacao)
+    return conta is not None and conta.pk == user.pk
+
+
+def falta_a_assinatura_dele(user, solicitacao):
+    """O pedido foi pago e espera a assinatura desta pessoa como gestor."""
+    return solicitacao.pago and not solicitacao.concluido and assina_como_gestor(user, solicitacao) and not (
+        AssinaturaReembolso.objects.filter(
+            documento__solicitacao=solicitacao, documento__substituido_em=None,
+            papel=AssinaturaReembolso.GESTOR, usuario=user,
+        ).exists()
+    )
+
+
+def pode_ler_documento(user, solicitacao):
+    """O PDF e os comprovantes. Quem não é mais gestor os lê enquanto falta a assinatura dele, e só eles."""
+    return pode_ver_solicitacao(user, solicitacao) or (
+        user.is_authenticated
+        and solicitacao.status != SolicitacaoReembolso.STATUS_RASCUNHO
+        and falta_a_assinatura_dele(user, solicitacao)
     )
 
 

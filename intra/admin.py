@@ -1,14 +1,24 @@
-from django.contrib import admin
-from django.contrib.admin.forms import AdminAuthenticationForm
+from functools import partial
+
+from django import forms
+from django.contrib import admin, messages
+from django.contrib.admin.forms import AdminAuthenticationForm, AdminPasswordChangeForm
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
-from django.core.exceptions import ValidationError
+from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm
+from django.contrib.auth.views import PasswordChangeView
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
+from django.db.models import Q
+from django.urls import reverse
 
-from . import consultas, tentativas
-from .models import AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from . import consultas, gestores, privacidade, tentativas
+from .emails import _enviar_email_nova_solicitacao_gestor
+from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .pessoas import travar_contas
 
 User = get_user_model()
+APAGANDO_A_CONTA = ("auth_user_delete", "auth_user_changelist")
 
 
 class EntradaAdminForm(AdminAuthenticationForm):
@@ -21,37 +31,184 @@ class EntradaAdminForm(AdminAuthenticationForm):
             return ValidationError(tentativas.AVISO_REPETIDA)
         return super().get_invalid_login_error()
 
+    def confirm_login_allowed(self, user):
+        # A senha está certa. Se a conta não é do painel, a recusa não conta como tentativa errada.
+        tentativas.desfazer(getattr(self.request, "tentativas_a_desfazer", []))
+        super().confirm_login_allowed(user)
+
 
 admin.site.login_form = EntradaAdminForm
+
+
+class TrocarSenhaAdminForm(AdminPasswordChangeForm):
+    """A senha atual errada conta no mesmo limite do login."""
+
+    def clean_old_password(self):
+        senha = self.cleaned_data["old_password"]
+        if erro := tentativas.erro_na_senha(self.user, senha):
+            raise ValidationError(erro)
+        return senha
+
+
+def _trocar_senha_no_painel(request, extra_context=None):
+    request.current_app = admin.site.name
+    return PasswordChangeView.as_view(
+        form_class=TrocarSenhaAdminForm,
+        success_url=reverse("admin:password_change_done"),
+        extra_context={**admin.site.each_context(request), **(extra_context or {})},
+    )(request)
+
+
+admin.site.password_change = _trocar_senha_no_painel
+
+
+class ComEmail:
+    """Sem e-mail, ou com o de outra conta, a pessoa não entra pela tela nem recebe avisos.
+
+    A conta que já estava assim pode ser salva como está: senão, não daria para desativá-la nem tirar um acesso dela.
+    """
+
+    def _como_estava(self, email):
+        return bool(self.instance.pk) and email == (self.initial.get("email") or "").strip().lower()
+
+    def clean_email(self):
+        email = (self.cleaned_data.get("email") or "").strip().lower()
+        if self._como_estava(email):
+            return self.initial["email"]
+        if email and not self.instance.pk:  # conta nova: a existente já foi segurada ao abrir
+            gestores.travar(email)
+        outras = User.objects.exclude(pk=self.instance.pk)
+        if email and outras.filter(email__iexact=email).exists():
+            raise ValidationError("Já existe um usuário com este e-mail.")
+        if self.instance.pk and email and (erro := gestores.erro_na_troca(self.instance, email)):
+            raise ValidationError(erro)
+        return email
+
+    def clean(self):
+        dados = super().clean()
+        email = dados.get("email") or ""
+        if not self.errors.get("email") and not email and not dados.get("is_superuser") and not self._como_estava(""):
+            self.add_error("email", "Informe o e-mail: é com ele que a pessoa entra.")
+        return dados
+
+
+class NovaContaForm(ComEmail, AdminUserCreationForm):
+    email = forms.EmailField(label="E-mail", max_length=254, required=False)
+
+
+class ContaForm(ComEmail, UserChangeForm):
+    pass
 
 
 class RegraUsuarioInline(admin.TabularInline):
     model = RegraUsuario
     extra = 0
     verbose_name = "Regra de usuário"
-    verbose_name_plural = "Regras de usuários"
+    verbose_name_plural = "Regras de usuários (o papel de gestor é tirado na plataforma, em Gestores)"
     fields = ("role",)  # user já é o do formulário
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).exclude(role=RegraUsuario.ROLE_GESTOR)
+
+
+def _segurar_para_apagar(quem, pks):
+    """Segura a lista de gestores, os pedidos e as contas, nesta ordem, como as outras telas. A própria conta também.
+
+    Dois administradores que apagam um ao outro não ficam se esperando: o segundo descobre que já não tem conta.
+    """
+    emails = {gestores.normalizar(e) for e in User.objects.filter(pk__in=pks).values_list("email", flat=True)} - {""}
+    decididos = GestorAutorizado.objects.filter(Q(indicado_por__in=pks) | Q(decidido_por__in=pks))
+    gestores.travar(*emails, *decididos.values_list("email", flat=True))
+    ligados = (
+        Q(user__in=pks) | Q(gestor__in=pks) | Q(aprovado_por_gestor__in=pks)
+        | Q(aprovado_por_gestor_admin__in=pks) | Q(aprovado_por__in=pks)
+    )
+    for email in emails:
+        ligados |= Q(gestor=None, nome_gestor__iexact=email)
+    list(SolicitacaoReembolso.objects.select_for_update().filter(ligados).order_by("pk"))
+    contas = travar_contas(quem.pk, *pks, no_key=False)
+    if quem.pk not in contas:
+        raise PermissionDenied("Esta conta foi excluída.")
+    return contas
+
+
+class ExcluiEmLote:
+    """Em lote, o Django registra e anuncia tudo o que foi marcado, antes de saber o que saiu. Aqui, só o que saiu."""
+
+    def log_deletions(self, request, queryset):
+        if not request.resolver_match.url_name.endswith("_changelist"):
+            super().log_deletions(request, queryset)
+
+    def registrar(self, request, obj):
+        super().log_deletions(request, [obj])
+
+    def contar(self, request, quantos):
+        request.excluidos_em_lote = True
+        if quantos:
+            super().message_user(request, f"{quantos} excluído(s).", messages.SUCCESS)
+
+    def message_user(self, request, message, level=messages.INFO, *args, **kwargs):
+        if not (level == messages.SUCCESS and getattr(request, "excluidos_em_lote", False)):
+            super().message_user(request, message, level, *args, **kwargs)
 
 
 # Estende o User admin para incluir a seção "Regras de usuários"
-class UserAdminComRegras(BaseUserAdmin):
+class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
     """Trava a conta ao salvar ou apagar, para não desfazer uma troca de senha em andamento."""
 
+    form = ContaForm
+    add_form = NovaContaForm
+    add_fieldsets = (
+        (None, {"classes": ("wide",), "fields": ("username", "email", "usable_password", "password1", "password2")}),
+    )
     inlines = [RegraUsuarioInline]
 
     def get_object(self, request, object_id, from_field=None):
         obj = super().get_object(request, object_id, from_field)
         if obj and request.method == "POST" and connection.in_atomic_block:
+            if request.resolver_match.url_name == "auth_user_delete":
+                return _segurar_para_apagar(request.user, [obj.pk]).get(obj.pk)
             # no_key: o registro de ações aponta para a conta de quem salva, e dois administradores
             # podem salvar a conta um do outro. Ainda espera a troca feita pelo financeiro.
-            obj = User.objects.select_for_update(no_key=True).filter(pk=obj.pk).first()
+            if "email" in request.POST:  # a lista de gestores e os pedidos vêm antes da conta
+                gestores.travar(obj.email, request.POST["email"], pedidos=True)
+            obj = travar_contas(request.user.pk, obj.pk).get(obj.pk)
         return obj
+
+    def save_model(self, request, obj, form, change):
+        antes = User.objects.values_list("email", flat=True).get(pk=obj.pk) if change else ""
+        super().save_model(request, obj, form, change)
+        if change and gestores.normalizar(antes) != gestores.normalizar(obj.email):
+            for sol in gestores.trocar_email(obj, antes):
+                transaction.on_commit(partial(_enviar_email_nova_solicitacao_gestor, sol, request, obj.email))
+            if aviso := gestores.aviso_dos_proprios(obj):
+                messages.warning(request, aviso)
 
     def delete_queryset(self, request, queryset):
         with transaction.atomic():
-            contas = User.objects.filter(pk__in=list(queryset.values_list("pk", flat=True)))
-            list(contas.select_for_update().order_by("pk"))
-            contas.delete()
+            pks = list(queryset.values_list("pk", flat=True))
+            contas = _segurar_para_apagar(request.user, pks)
+            pagos, apagadas = [], 0
+            # A própria conta sai por último: o registro de cada exclusão aponta para ela.
+            for conta in sorted((contas[pk] for pk in pks if pk in contas), key=lambda c: c.pk == request.user.pk):
+                if any(privacidade.ja_foi_pago(sol) for sol in conta.solicitacoes_reembolso.all()):
+                    pagos.append(conta.get_username())
+                else:
+                    self.registrar(request, conta)
+                    self.delete_model(request, conta)
+                    apagadas += 1
+        self.contar(request, apagadas)
+        if pagos:
+            messages.warning(request, f"Têm pedido pago agora há pouco e continuam: {', '.join(pagos)}.")
+
+    def delete_model(self, request, obj):
+        """Os pedidos saem um a um, com os arquivos de cada um. A autorização de gestor sai junto."""
+        for sol in obj.solicitacoes_reembolso.order_by("pk"):
+            privacidade.apagar_pedido(sol)
+        if esperam := gestores.tirar_da_lista(obj):
+            email = gestores.normalizar(obj.email)
+            messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
+        obj.delete()
 
 
 # Só registra se o User ainda estiver com o admin padrão (evita duplicar)
@@ -66,6 +223,21 @@ class RegraUsuarioAdmin(admin.ModelAdmin):
     list_filter = ("role",)
     search_fields = ("user__email",)
     autocomplete_fields = ("user",)
+
+    # Tirado aqui, o papel de gestor voltaria sozinho, e os pedidos ficariam parados. A tela de Gestores
+    # tira também a autorização do e-mail e devolve os pedidos.
+    def has_change_permission(self, request, obj=None):
+        return super().has_change_permission(request, obj) and not (obj and obj.role == RegraUsuario.ROLE_GESTOR)
+
+    def has_delete_permission(self, request, obj=None):
+        com_a_conta = request.resolver_match.url_name in APAGANDO_A_CONTA
+        gestor = obj and obj.role == RegraUsuario.ROLE_GESTOR and not com_a_conta
+        return super().has_delete_permission(request, obj) and not gestor
+
+    def save_model(self, request, obj, form, change):
+        # Espera a troca de senha ou de e-mail que o financeiro estiver fazendo nesta conta.
+        travar_contas(request.user.pk, obj.user_id)
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(AssinaturaReembolso)
@@ -117,7 +289,7 @@ class ConsultaDadosAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         # Só sai junto com a pessoa, quando a conta dela é apagada no painel.
-        return request.resolver_match.url_name in ("auth_user_delete", "auth_user_changelist")
+        return request.resolver_match.url_name in APAGANDO_A_CONTA
 
 
 @admin.register(MudancaAcesso)
@@ -146,10 +318,50 @@ class PerfilSolicitanteAdmin(RegistraConsulta, admin.ModelAdmin):
 
 
 @admin.register(SolicitacaoReembolso)
-class SolicitacaoReembolsoAdmin(RegistraConsulta, admin.ModelAdmin):
+class SolicitacaoReembolsoAdmin(ExcluiEmLote, RegistraConsulta, admin.ModelAdmin):
     list_display = ("user", "centro_custo", "cod_despesa", "valor_total", "status", "criado_em")
     list_filter = ("status", "criado_em")
     search_fields = ("user__email", "centro_custo", "cod_despesa")
+    # Aprovar, pagar e mudar valor é nas telas do sistema, que conferem, travam e registram no histórico.
+    so_leitura = (
+        "centro_custo", "nome_gestor", "gestor", "valor_total", "status", "status_gestor", "status_gestor_admin", "aprovado_por", "aprovado_em",
+        "aprovado_por_gestor", "aprovado_em_gestor", "aprovado_por_gestor_admin", "aprovado_em_gestor_admin",
+        "motivo_rejeicao_gestor", "motivo_rejeicao_gestor_admin",
+        "pago", "pago_em", "data_pagamento_programada", "concluido", "concluido_em", "so_gestor_decide",
+        "aprovacao_guardada",
+        "user", "forma_pagamento", *CAMPOS_DO_PIX, *CAMPOS_DA_TRANSFERENCIA, "envelope_id_docusign", "status_docusign",
+    )
+
+    readonly_fields = so_leitura
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        # O Django pergunta isto de cada pedido, também na ação em lote e ao apagar a conta da pessoa.
+        return super().has_delete_permission(request, obj) and not (obj and privacidade.ja_foi_pago(obj))
+
+    def delete_queryset(self, request, queryset):
+        """Em lote, o Django apaga sem travar: um pedido pago nesse meio-tempo sairia, ou a tela daria erro."""
+        with transaction.atomic():
+            escolhidos = SolicitacaoReembolso.objects.filter(pk__in=list(queryset.values_list("pk", flat=True)))
+            pagos, apagados = [], 0
+            for sol in escolhidos.select_for_update().order_by("pk"):
+                if privacidade.ja_foi_pago(sol):
+                    pagos.append(f"#{sol.pk}")
+                else:
+                    self.registrar(request, sol)
+                    privacidade.apagar_pedido(sol)
+                    apagados += 1
+        self.contar(request, apagados)
+        if pagos:
+            messages.warning(request, f"Pagos agora há pouco, continuam guardados: {', '.join(pagos)}.")
+
+    def get_object(self, request, object_id, from_field=None):
+        obj = super().get_object(request, object_id, from_field)
+        if obj and request.method == "POST" and connection.in_atomic_block:
+            obj = SolicitacaoReembolso.objects.select_for_update().filter(pk=obj.pk).first()
+        return obj
 
 
 @admin.register(TipoDespesa)

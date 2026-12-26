@@ -22,10 +22,12 @@ from .models import TentativaAcesso
 SENHA = "senha"
 LINK = "link"
 REPETIDA = "repetida"  # a mesma senha errada em contas diferentes
+TETO = "teto"  # a última vez que o primeiro acesso parou no limite de contas novas
 JANELAS = {
     SENHA: timedelta(minutes=15),
     LINK: timedelta(minutes=15),
     REPETIDA: timedelta(hours=24),
+    TETO: timedelta(hours=24),
 }
 LIMITES = {SENHA: 10, LINK: 5, REPETIDA: 10}
 AVISO = "Muitas tentativas. Espere 15 minutos e tente de novo."
@@ -75,9 +77,9 @@ def _recentes(tipo):
     )
 
 
-def _algum_cheio(tipo, chaves):
+def _algum_cheio(tipo, chaves, sobra=0):
     contagem = _recentes(tipo).filter(chave__in=chaves).order_by().values("chave").annotate(vezes=Count("pk"))
-    return contagem.filter(vezes__gte=LIMITES[tipo]).exists()
+    return contagem.filter(vezes__gte=LIMITES[tipo] + sobra).exists()
 
 
 def bloqueado(tipo, quem, por_nome=False):
@@ -93,12 +95,18 @@ def _apagar_velhas():
 
 
 def registrar(tipo, quem, por_nome=False):
+    """Conta a tentativa antes de ela acontecer. Devolve o que gravou, para poder desfazer, ou nada, se passou do limite."""
     # Quem já está bloqueado não soma, para o bloqueio terminar mesmo sob ataque.
     chaves = _alvos(quem, por_nome)
     if not chaves or _algum_cheio(tipo, chaves):
-        return
+        return []
     _apagar_velhas()
-    TentativaAcesso.objects.bulk_create(TentativaAcesso(tipo=tipo, chave=chave) for chave in chaves)
+    gravadas = TentativaAcesso.objects.bulk_create(TentativaAcesso(tipo=tipo, chave=chave) for chave in chaves)
+    # Conta de novo com a própria já gravada: de várias que chegaram juntas, só passam as que cabem no limite.
+    if _algum_cheio(tipo, chaves, sobra=1):
+        desfazer(gravadas)
+        return []
+    return gravadas
 
 
 def _marca(sal, texto):
@@ -108,8 +116,29 @@ def _marca(sal, texto):
     ]
 
 
+def anotar_teto():
+    agora = timezone.now()
+    if not TentativaAcesso.objects.filter(tipo=TETO).update(criada_em=agora):
+        TentativaAcesso.objects.create(tipo=TETO, chave=TETO, criada_em=agora)
+
+
+def teto_cheio_em():
+    """Quando o primeiro acesso parou no limite pela última vez, ou None se faz mais de um dia."""
+    ultima = _recentes(TETO).order_by("-criada_em").first()
+    return ultima and ultima.criada_em
+
+
+def desfazer(gravadas):
+    TentativaAcesso.objects.filter(pk__in=[t.pk for t in gravadas]).delete()
+
+
+def _marca_da_senha(senha):
+    # Com ou sem espaço nas pontas é a mesma senha: veja `senha_confere`.
+    return _marca("senha", senha.strip())
+
+
 def marca_do_par(senha, email):
-    return _marca("senha", senha) + _marca("email", _chave(email))
+    return _marca_da_senha(senha) + _marca("email", _chave(email))
 
 
 def _contas_com_a_senha(marca_senha):
@@ -126,7 +155,7 @@ def senha_bloqueada(senha):
     """
     if settings.DEMO:
         return False
-    return len(_contas_com_a_senha(_marca("senha", senha))) >= LIMITES[REPETIDA]
+    return len(_contas_com_a_senha(_marca_da_senha(senha))) >= LIMITES[REPETIDA]
 
 
 def _registrar_repetida(par):
@@ -140,6 +169,17 @@ def limpar(user):
     TentativaAcesso.objects.filter(tipo=SENHA, chave__in=chaves_da_conta(user)).delete()
 
 
+def formas_da_senha(senha):
+    """A senha nova é guardada sem espaço nas pontas; a criada no painel, ou antiga, pode ter."""
+    senha = senha or ""
+    return [senha] if senha == senha.strip() else [senha, senha.strip()]
+
+
+def senha_confere(user, senha):
+    # Confere todas as formas, mesmo depois de acertar: o tempo de resposta não pode variar.
+    return any([user.check_password(forma) for forma in formas_da_senha(senha)])
+
+
 def erro_na_senha(user, senha):
     """Confere a senha de quem já entrou. Devolve a mensagem de erro, ou vazio.
 
@@ -147,8 +187,9 @@ def erro_na_senha(user, senha):
     """
     if bloqueado(SENHA, user):
         return AVISO
-    if not user.check_password(senha or ""):
-        registrar(SENHA, user)
+    if not registrar(SENHA, user):
+        return AVISO
+    if not senha_confere(user, senha):
         return "Senha incorreta."
     limpar(user)
     return ""
@@ -157,7 +198,8 @@ def erro_na_senha(user, senha):
 @receiver(user_login_failed)
 def _login_errado(sender, credentials, request=None, **kwargs):
     email = credentials.get("email")
-    registrar(SENHA, email or credentials.get("username"), por_nome=not email)
+    if not getattr(request, "tentativa_contada", False):  # veja `auth_backend.py`
+        registrar(SENHA, email or credentials.get("username"), por_nome=not email)
     # O Django esconde a senha neste aviso; a marca vem de `auth_backend.py`.
     par = getattr(request, "marca_do_par", None)
     if par:

@@ -3,5 +3,7 @@
 .action-card:hover { border-color: var(--marca); }
 .action-card h2 { margin: 0 0 0.3rem; font-size: 1.05rem; font-weight: 600; }
 .action-card p { margin: 0; color: var(--texto-suave); }
-.introjs-tooltip { min-width: 280px; border-radius: var(--raio); font-family: inherit; }
-.introjs-tooltip-title { font-size: 1.05rem; }
+/* O cartão explicado fica por cima do fundo escuro, e a janela embaixo, sem cobri-lo. */
+#janela-tour { align-items: flex-end; }
+#tour-passo { margin-right: auto; align-self: center; }
+.action-card.em-destaque { position: relative; z-index: 1001; pointer-events: none; }

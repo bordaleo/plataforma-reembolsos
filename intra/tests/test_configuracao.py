@@ -1,16 +1,19 @@
 """Personalização por empresa: desligada não aparece em nada; ligada vale em tudo."""
+from datetime import timedelta
 from io import BytesIO
 
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
 from pypdf import PdfReader
 
 from .. import decisoes, empresa
 from ..models import Configuracao, SolicitacaoReembolso as S
 from ..pdf_folha import gerar_folha
+from intra import situacao
 from .base import BaseReembolso
 
 LIGADA = override_settings(PERSONALIZACAO_ATIVA=True)
@@ -151,8 +154,9 @@ class LigadaTest(ComEmpresa):
         # Nem mudando a situação pela tela de modificar.
         self.entrar(self.financeiro)
         url = reverse("intra:reembolso_admin_editar", args=[pk])
-        self.assertNotContains(self.client.get(url), 'name="status_admin" id="status_descritivo"')
+        self.assertRedirects(self.client.get(url), reverse("intra:aprovar_reembolsos"))
         resposta = self.client.post(url, {
+            "versao": situacao.versao(pk),
             "status_admin": "aguardando_pagamento", "centro_custo": "Area", "nome_gestor": self.chefe.email,
             "data_despesa_0": "2026-01-10", "tipo_despesa_0": "PASSAGENS", "cod_despesa_0": "1",
             "descricao_0": "ida", "valor_0": "10,00", "forma_pagamento": "PIX", "pix_chave": "x",
@@ -161,6 +165,19 @@ class LigadaTest(ComEmpresa):
         self.assertEqual(resposta.status_code, 302)
         self.do_financeiro.refresh_from_db()
         self.assertEqual(self.do_financeiro.status_gestor_admin, S.STATUS_PENDENTE)
+        self.assertFalse(self.do_financeiro.historico.exists())
+
+    def test_financeiro_nao_paga_o_proprio_pedido(self):
+        S.objects.filter(pk=self.do_financeiro.pk).update(
+            status_gestor_admin=S.STATUS_APROVADO, status=S.STATUS_AGUARDANDO_PAGAMENTO
+        )
+        pk, amanha = self.do_financeiro.pk, timezone.localdate() + timedelta(days=1)
+        for pagar in (
+            lambda: decisoes.marcar_paga(pk, self.financeiro, None),
+            lambda: decisoes.pagar_ou_agendar(pk, self.financeiro, None, amanha),
+        ):
+            with self.assertRaisesMessage(decisoes.NaoPermitido, "Outra pessoa do financeiro"):
+                pagar()
 
     def test_limite_por_pedido(self):
         antes = S.objects.count()

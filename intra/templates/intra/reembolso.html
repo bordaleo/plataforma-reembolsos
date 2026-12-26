@@ -6,26 +6,30 @@
 <h1 class="page-title">{% if eh_edicao_admin %}Modificar o pedido #{{ solicitacao_editar.pk }}{% elif eh_rascunho %}Continuar o rascunho #{{ solicitacao_editar.pk }}{% elif solicitacao_editar %}Corrigir o pedido #{{ solicitacao_editar.pk }}{% else %}Pedir reembolso{% endif %}</h1>
 
 {% if eh_edicao_admin %}
-<p class="page-intro">Você pode mudar qualquer campo. A aprovação atual é mantida e a mudança fica no histórico.</p>
+<p class="page-intro">A mudança fica no histórico. A aprovação atual é mantida, a não ser que o valor aumente.</p>
 {% elif eh_rascunho %}
 <p class="page-intro">Salve de novo para continuar depois, ou envie quando estiver pronto.</p>
 {% elif solicitacao_editar %}
 <div class="aviso aviso-vermelho">
     <h3>Motivo da rejeição</h3>
-    <p class="texto-livre">{{ solicitacao_editar.motivo_rejeicao_gestor|default:solicitacao_editar.motivo_rejeicao_gestor_admin|default:"Nenhum motivo informado." }}</p>
+    <p class="texto-livre">{{ solicitacao_editar.motivo_da_rejeicao|default:"Nenhum motivo informado." }}</p>
 </div>
 {% else %}
 <p class="page-intro">Informe as despesas e anexe os comprovantes. Seu gestor recebe o pedido por e-mail.</p>
 {% endif %}
 
-<form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso">
+<form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso" data-sessao="{% url 'intra:sessao' %}">
     {% csrf_token %}
+    <input type="hidden" name="inicio" value="1">{# com o "fim", diz se o envio chegou inteiro #}
     <input type="hidden" name="acao" id="acao-reembolso" value="">
     {% if eh_edicao_admin and next_url %}
     <input type="hidden" name="next" value="{{ next_url }}">
     {% endif %}
     {% if solicitacao_editar and not eh_edicao_admin %}
     <input type="hidden" name="editar_id" value="{{ solicitacao_editar.pk }}">
+    {% endif %}
+    {% if versao %}
+    <input type="hidden" name="versao" value="{{ versao }}">
     {% endif %}
     {% if eh_edicao_admin %}
     <input type="hidden" name="status_admin" id="status_admin_hidden" value="{{ status_admin_atual|default:'' }}">
@@ -46,15 +50,13 @@
                 </select>
             </div>
             <div class="form-group">
-                <label for="nome_gestor">E-mail do gestor(a) <span class="required">*</span></label>
-                <input type="email" name="nome_gestor" id="nome_gestor" required class="form-control"
-                       value="{% if solicitacao_editar and solicitacao_editar.nome_gestor %}{{ solicitacao_editar.nome_gestor }}{% elif perfil %}{{ perfil.nome_gestor|default:'' }}{% endif %}" 
+                <label for="nome_gestor">E-mail do gestor(a){% if gestor_obrigatorio %} <span class="required">*</span>{% endif %}</label>
+                <input type="email" name="nome_gestor" id="nome_gestor"{% if gestor_obrigatorio %} required{% endif %} class="form-control"
+                       value="{% if solicitacao_editar and solicitacao_editar.nome_gestor %}{{ solicitacao_editar.nome_gestor }}{% elif perfil and not eh_edicao_admin %}{{ perfil.nome_gestor|default:'' }}{% endif %}"
                        placeholder="Digite o e-mail do gestor/aprovador">
             </div>
         </div>
-        {% if situacao_bloqueada %}
-        <p class="form-help">A situação deste pedido só pode ser mudada por outra pessoa do financeiro, porque ele é seu.</p>
-        {% elif eh_edicao_admin %}
+        {% if eh_edicao_admin %}
         <div class="form-group">
             <label for="status_descritivo">Situação do pedido</label>
             <select name="status_admin" id="status_descritivo" class="form-control" form="form-reembolso">
@@ -62,7 +64,15 @@
                 <option value="{{ opcao.0 }}" {% if opcao.0 == status_admin_atual %}selected{% endif %}>{{ opcao.1 }}</option>
                 {% endfor %}
             </select>
-            <p class="form-help">Mudar a situação não dispara e-mails automáticos de aprovação ou rejeição.</p>
+            <p class="form-help">Aprovar ou rejeitar avisa quem pediu, por e-mail, e registrar o pagamento pede as assinaturas. Escolher Aguarda gestor, ou trocar o gestor enquanto ele decide, avisa o gestor. Aumentar o valor devolve a ele o pedido que já tinha aprovado, e só ele decide.</p>
+        </div>
+        <div class="form-group" data-situacao="rejeitado_gestor rejeitado_gestor_admin" hidden>
+            <label for="motivo_rejeicao">Motivo da rejeição <span class="required">*</span></label>
+            <textarea name="motivo_rejeicao" id="motivo_rejeicao" class="form-control" rows="2" maxlength="500">{% if dados_post %}{{ dados_post.motivo_rejeicao }}{% else %}{{ solicitacao_editar.motivo_da_rejeicao }}{% endif %}</textarea>
+        </div>
+        <div class="form-group" data-situacao="pagamento_agendado" hidden>
+            <label for="data_pagamento">Data do pagamento <span class="required">*</span></label>
+            <input type="date" name="data_pagamento" id="data_pagamento" class="form-control" value="{% if dados_post %}{{ dados_post.data_pagamento }}{% else %}{{ solicitacao_editar.data_pagamento_programada|date:'Y-m-d' }}{% endif %}">
         </div>
         {% endif %}
     </div>
@@ -96,7 +106,7 @@
                         {% endfor %}
                         <option value="Outro">Outro</option>
                     </select>
-                    <input type="text" name="cod_despesa_outro_0" id="cod_despesa_outro_0" class="form-control" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;">
+                    <input type="text" name="cod_despesa_outro_0" id="cod_despesa_outro_0" class="form-control" aria-label="Outro código no orçamento" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;">
                 </div>
                 <div class="form-group-desc-valor-linha">
                     <div class="desc-valor-campos">
@@ -112,7 +122,7 @@
                         <div class="campo-anexo-inner">
                             <label>Anexo <span class="anexo-required required">*</span></label>
                             <div class="anexo-wrapper">
-                                <input type="file" name="anexo_0" accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.svg,image/*" required class="input-anexo" id="anexo-input-0">
+                                <input type="file" name="anexo_0" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo" id="anexo-input-0">
                                 <label for="anexo-input-0" class="custom-file-label" id="anexo-label-0">Clique para selecionar um arquivo</label>
                                 <div class="anexo-info hidden" id="anexo-info-0">
                                     <span class="nome-arquivo"></span>
@@ -243,9 +253,10 @@
         </button>
         {% endif %}
     </div>
+    <input type="hidden" name="fim" value="1">{# precisa ser o último campo #}
 </form>
 
-{% if eh_edicao_admin and solicitacao_editar %}
+{% if pode_excluir %}
 <form method="post" action="{% url 'intra:reembolso_admin_excluir' solicitacao_editar.pk %}" id="form-excluir-admin" class="card" data-confirmar="Excluir de vez o pedido #{{ solicitacao_editar.pk }}? Não dá para desfazer.">
     {% csrf_token %}
     {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
@@ -265,4 +276,4 @@
     </div>
 </div>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'js/reembolso.js' %}"></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'js/documentos.js' %}"></script><script src="{% static 'js/reembolso.js' %}"></script>{% endblock %}

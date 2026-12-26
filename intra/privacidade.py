@@ -3,7 +3,7 @@
 O que se apaga e o que fica:
 
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
-- Pedidos pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
+- Pedidos pagos, ou que já estiveram pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
   empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
 - Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando, ou
   antes, junto com a conta, quando não resta pedido ligado à pessoa excluída.
@@ -27,6 +27,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 
 from . import gestores, tentativas
+from .formulario import CAMPOS_DE_PAGAMENTO
 from .models import (
     AssinaturaReembolso,
     ConsultaDados,
@@ -41,23 +42,22 @@ from .models import (
     SolicitacaoReembolso as S,
     TentativaAcesso,
 )
-from .pessoas import nome_de
+from .pessoas import EXCLUIDA, SEM_CONTA, foi_excluida, nome_de
+from .textos import FORA_DO_XML
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
-SEM_CONTA = "excluido-"
-FORA_DO_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")  # a planilha não aceita
-PAGO = Q(pago=True) | Q(concluido=True)
+PAGAMENTO = ("PAGAMENTO_REALIZADO", "PAGAMENTO_DESFEITO", "CONCLUSAO_DESFEITA")
+PAGO = (  # está pago ou já esteve
+    Q(pago=True) | Q(concluido=True)
+    | Q(pk__in=HistoricoReembolso.objects.filter(acao__in=PAGAMENTO).values("solicitacao_id"))
+)
 ENCERRADO = Q(concluido=True) | Q(status__in=[S.STATUS_RASCUNHO, S.STATUS_REJEITADO], pago=False)
 
 
 class NaoPodeExcluir(Exception):
     """Mensagem pronta para mostrar à pessoa."""
-
-
-def foi_excluida(user):
-    return not user.is_active and user.username.startswith(SEM_CONTA)
 
 
 # --- Cópia dos dados ---
@@ -207,6 +207,11 @@ def _apagar_arquivos(arquivos):
     return apagados
 
 
+def ja_foi_pago(sol):
+    """Está pago ou já esteve: o registro fica guardado pelo prazo da empresa."""
+    return sol.pago or sol.concluido or sol.historico.filter(acao__in=PAGAMENTO).exists()
+
+
 def apagar_pedido(sol):
     """Apaga o pedido e, confirmada a gravação, os arquivos dele."""
     arquivos = [(i.anexo.storage, i.anexo.name) for i in sol.itens.all() if i.anexo]
@@ -244,7 +249,7 @@ def impedimentos(user, por=None):
     if proprios:
         motivos.append(f"Há {proprios} pedido(s) em andamento feitos por esta pessoa.")
     dos_outros = (
-        S.objects.filter(Q(gestor=user) | Q(aprovado_por_gestor=user))
+        S.objects.filter(_indicado(user) | Q(aprovado_por_gestor=user))
         .exclude(user=user).exclude(ENCERRADO).count()
     )
     if dos_outros:
@@ -276,6 +281,32 @@ def _participou(user):
     )
 
 
+def _indicado(user):
+    """Pedido de colega que traz o e-mail desta pessoa como gestor, mesmo sem ligação com a conta."""
+    return Q(gestor=user) | Q(gestor=None, nome_gestor__iexact=user.email) if user.email else Q(gestor=user)
+
+
+def _emails_que_usou(user):
+    """O de agora e os antigos que ficaram nos pedidos ligados à conta, menos os que hoje são de outra pessoa."""
+    antigos = S.objects.filter(gestor=user).exclude(nome_gestor=None).values_list("nome_gestor", flat=True)
+    emails = {gestores.normalizar(e) for e in (user.email, *antigos) if e and "@" in e}
+    return sorted(
+        e for e in emails if not User.objects.filter(email__iexact=e).exclude(pk=user.pk).exists()
+    )
+
+
+def _tirar_do_historico(email):
+    """O histórico dos colegas diz para quem o pedido foi: o e-mail sai, o resto da frase fica."""
+    if not email:
+        return
+    inteiro = re.compile(rf"(?<![\w.+-]){re.escape(email)}(?![\w-]|\.\w)", re.IGNORECASE)
+    for registro in HistoricoReembolso.objects.filter(descricao__icontains=email):
+        # Um registro pode sair junto com o pedido dele enquanto isto roda: update não reclama.
+        HistoricoReembolso.objects.filter(pk=registro.pk).update(
+            descricao=inteiro.sub("pessoa excluída", registro.descricao)
+        )
+
+
 def _tem_registro(user, fora=()):
     return S.objects.filter(Q(user=user) | _participou(user)).exclude(pk__in=fora).exists()
 
@@ -291,14 +322,27 @@ def _completar_pagamento(sol, perfil):
         sol.transf_banco, sol.transf_agencia = perfil.banco, perfil.agencia
         sol.transf_conta_tipo, sol.transf_conta_numero = perfil.conta_tipo, perfil.conta_numero
         sol.transf_cpf = perfil.cpf_transferencia
-    sol.save()
+    sol.save(update_fields=CAMPOS_DE_PAGAMENTO)
 
 
 def excluir(user, por):
     """Apaga os dados pessoais. Devolve o resumo do que foi feito."""
     with transaction.atomic():
-        user = User.objects.select_for_update().get(pk=user.pk)
-        if foi_excluida(user):
+        # Duas pessoas do financeiro não se excluem ao mesmo tempo: a segunda espera aqui.
+        financeiro = RegraUsuario.objects.filter(role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        list(financeiro.select_for_update().order_by("pk"))
+        if por and not User.objects.filter(pk=por.pk, is_active=True).exists():
+            raise NaoPodeExcluir("A sua conta não está mais ativa.")
+        # A lista de gestores e os pedidos vêm antes da pessoa, na mesma ordem das outras telas: na ordem
+        # inversa, uma espera a outra para sempre. Quem estava aprovando ou enviando termina, e os
+        # impedimentos já contam com isso.
+        # Também os e-mails que ela indicou ou decidiu: apagar a conta mexe neles.
+        dela = GestorAutorizado.objects.filter(Q(indicado_por=user) | Q(decidido_por=user))
+        gestores.travar(user.email, *dela.values_list("email", flat=True))
+        ligados = Q(user=user) | _indicado(user) | Q(aprovado_por_gestor=user)
+        list(S.objects.select_for_update().filter(ligados).order_by("pk"))
+        user = User.objects.select_for_update().filter(pk=user.pk).first()
+        if not user or foi_excluida(user):
             raise NaoPodeExcluir("Esta pessoa já foi excluída.")
         motivos = impedimentos(user, por)
         if motivos:
@@ -307,17 +351,23 @@ def excluir(user, por):
         nome, email = nome_de(user), gestores.normalizar(user.email)
         perfil = PerfilSolicitante.objects.filter(user=user).first()
 
-        for sol in S.objects.filter(user=user).exclude(PAGO):
-            apagar_pedido(sol)
-        for sol in S.objects.filter(user=user):
-            _completar_pagamento(sol, perfil)
-        # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor.
-        S.objects.exclude(PAGO).filter(gestor=user).update(gestor=None, nome_gestor=None)
+        for sol in S.objects.select_for_update().filter(user=user).order_by("pk"):
+            if ja_foi_pago(sol):
+                _completar_pagamento(sol, perfil)
+            else:
+                apagar_pedido(sol)
+        # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor. No concluído sai o
+        # e-mail, e quem aprovou ou assinou continua ligado pela conta, que só guarda o nome.
+        emails = _emails_que_usou(user)
+        S.objects.filter(_indicado(user), ENCERRADO, concluido=False).update(gestor=None, nome_gestor=None)
+        S.objects.filter(_indicado(user)).update(nome_gestor=None)
+        for usado in emails:
+            _tirar_do_historico(usado)
 
         PedidoExclusao.objects.filter(user=user, situacao=PedidoExclusao.ABERTO).update(
             situacao=PedidoExclusao.ATENDIDO, decidido_por=por, decidido_em=timezone.now()
         )
-        if email:
+        if email and not gestores.lista_e_de_outra(user, email):
             GestorAutorizado.objects.filter(email=email).delete()
         TentativaAcesso.objects.filter(chave__in=tentativas.chaves_da_conta(user)).delete()
         LogEntry.objects.filter(
@@ -351,11 +401,18 @@ def _limite():
 
 
 def pedidos_vencidos():
-    """Pedidos encerrados há mais tempo que o prazo de guarda."""
-    return S.objects.filter(PAGO, concluido=True, concluido_em__lt=_limite())
+    """Pedidos encerrados há mais tempo que o prazo de guarda.
+
+    O que já esteve pago e terminou rejeitado não tem data de conclusão: vale a do último registro no histórico.
+    """
+    recentes = HistoricoReembolso.objects.filter(criado_em__gte=_limite()).values("solicitacao_id")
+    return S.objects.filter(
+        Q(concluido=True, concluido_em__lt=_limite())
+        | Q(PAGO, ENCERRADO, concluido=False) & ~Q(pk__in=recentes)
+    )
 
 
-# Quem viu os dados e quem trocou a senha ou o e-mail de cada pessoa.
+# Quem viu os dados e quem trocou a senha, o e-mail ou os dados de pagamento de cada pessoa.
 REGISTROS = (ConsultaDados, MudancaAcesso)
 
 
@@ -391,7 +448,7 @@ def contas_sem_registro(fora=()):
 
     `fora`: pedidos que ainda existem, mas serão apagados na mesma limpeza.
     """
-    fechadas = User.objects.filter(is_active=False, username__startswith=SEM_CONTA)
+    fechadas = User.objects.filter(EXCLUIDA)
     return [u for u in fechadas if not _tem_registro(u, fora)]
 
 
@@ -409,10 +466,12 @@ def limpar_vencidos():
     """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados."""
     registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in REGISTROS)
     pedidos = 0
-    for sol in pedidos_vencidos():
+    for pk in list(pedidos_vencidos().values_list("pk", flat=True)):
         with transaction.atomic():
-            apagar_pedido(sol)
-        pedidos += 1
+            # Confere de novo com o pedido travado: ele pode ter sido reaberto durante a limpeza.
+            if S.objects.select_for_update().filter(pk=pk) and (sol := pedidos_vencidos().filter(pk=pk).first()):
+                apagar_pedido(sol)
+                pedidos += 1
     arquivos = _apagar_arquivos(arquivos_sem_dono())
     contas = contas_sem_registro()
     for conta in contas:

@@ -1,9 +1,19 @@
 """
-Redireciona usuário logado que ainda não completou nome e dados de pagamento
+Limpeza do que chega, volta ao login e cadastro completo.
+
+ExigeCadastroCompletoMiddleware redireciona usuário logado que ainda não completou nome e dados de pagamento
 para /completar-cadastro/. Usa request.path para evitar loop (resolver_match
 pode não estar definido quando o middleware executa).
 """
-from django.shortcuts import redirect
+import re
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import get_user_model, logout
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
+from django.db import IntegrityError
+from django.http import UnreadablePostError
+from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
 from .models import PerfilSolicitante, RegraUsuario
 
@@ -18,8 +28,13 @@ _PATH_PODE_NAO_TER_CADASTRO = (
     "/privacidade",
     "/admin",
     "/aprovar-reembolsos",
-    "/buscar-gestores",
+    "/ultimos-reembolsos-gestor",
+    "/reembolso/decidir-lote",
+    "/anexo/",
+    "/sessao/",
 )
+# Para aprovar não é preciso ter conta bancária. Para pedir e para assinar, sim: o nome vai no documento.
+_DECIDIR = re.compile(r"/reembolso/\d+/(decidir|detalhe|detalhe-gestor|anexos|pdf)/")
 
 
 def _is_gestor(user):
@@ -28,6 +43,80 @@ def _is_gestor(user):
         user.is_authenticated
         and user.regras_usuario.filter(role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO).exists()
     )
+
+
+_SENHA = re.compile("senha|password")
+
+
+def _sem_nulo(dados):
+    """O PostgreSQL recusa o caractere nulo. Vem colado de alguns PDFs, e ninguém o vê na tela.
+
+    A senha fica como veio: mudada aqui, a pessoa criaria uma senha diferente da que digitou. O formulário a recusa.
+    """
+    if not any("\x00" in valor for _, valores in dados.lists() for valor in valores):
+        return dados
+    limpos = dados.copy()
+    for chave, valores in dados.lists():
+        if not _SENHA.search(chave):
+            limpos.setlist(chave, [valor.replace("\x00", "") for valor in valores])
+    limpos._mutable = False
+    return limpos
+
+
+class SemNuloMiddleware:
+    """Num lugar só, para busca, motivo e cada campo das telas e do painel."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        request.GET = _sem_nulo(request.GET)
+        if request.method == "POST":
+            try:
+                request.POST = _sem_nulo(request.POST)
+            except UnreadablePostError:
+                pass  # o envio foi interrompido: a conferência do formulário, logo depois, recusa
+        return self.get_response(request)
+
+
+class SessaoTerminadaMiddleware:
+    """Quem envia um formulário depois de a sessão terminar fica sabendo que nada foi gravado.
+
+    O login não volta para o endereço do envio, que muitas vezes não abre como página.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def process_exception(self, request, exception):
+        """A conta foi excluída enquanto a pessoa salvava, e o que ela gravava apontava para a conta."""
+        if not isinstance(exception, (IntegrityError, ObjectDoesNotExist, PermissionDenied)) or not request.user.is_authenticated:
+            return None
+        if get_user_model().objects.filter(pk=request.user.pk, is_active=True).exists():
+            return None
+        return self._sair(request)
+
+    def _sair(self, request):
+        ativa = get_user_model().objects.filter(pk=request.user.pk, is_active=True).exists()
+        logout(request)
+        messages.error(
+            request,
+            "Sua sessão terminou enquanto a tela salvava. Entre de novo e confira se a mudança foi gravada."
+            if ativa else "Esta conta não está mais ativa.",
+        )
+        return redirect(resolve_url(settings.LOGIN_URL))
+
+    def __call__(self, request):
+        anonimo = request.method == "POST" and not request.user.is_authenticated
+        resposta = self.get_response(request)
+        login = resolve_url(settings.LOGIN_URL)
+        if anonimo and resposta.status_code == 302 and resposta["Location"].startswith(f"{login}?next="):
+            messages.error(request, "Sua sessão terminou, e o que você enviou não foi gravado. Entre de novo.")
+            return redirect(login)
+        sessao = request.session
+        if sessao.session_key and sessao.modified and not sessao.exists(sessao.session_key):
+            return self._sair(request)  # a sessão acabou no meio: gravá-la daria erro
+        return resposta
 
 
 class ExigeCadastroCompletoMiddleware:
@@ -42,7 +131,7 @@ class ExigeCadastroCompletoMiddleware:
         if _is_gestor(request.user):
             return self.get_response(request)
         path = request.path
-        if any(path.startswith(p) for p in _PATH_PODE_NAO_TER_CADASTRO):
+        if _DECIDIR.fullmatch(path) or any(path.startswith(p) for p in _PATH_PODE_NAO_TER_CADASTRO):
             return self.get_response(request)
         try:
             perfil, _ = PerfilSolicitante.objects.get_or_create(user=request.user)

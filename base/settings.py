@@ -41,9 +41,22 @@ if not DEBUG:
         )
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    # O navegador que já entrou por HTTPS só volta por HTTPS, por este tempo. 0 desliga, e quem já recebeu
+    # o aviso continua com ele até vencer: comece com pouco se o endereço ainda pode perder o HTTPS.
+    HSTS_SEGUNDOS = os.environ.get("HSTS_SEGUNDOS", "").strip() or str(60 * 60 * 24 * 30)
+    if not re.fullmatch(r"[0-9]{1,9}", HSTS_SEGUNDOS):
+        raise ImproperlyConfigured("HSTS_SEGUNDOS precisa ser um número inteiro de segundos. 0 desliga.")
+    SECURE_HSTS_SECONDS = int(HSTS_SEGUNDOS)
+    ATRAS_DE_PROXY = os.environ.get("ATRAS_DE_PROXY", "").strip().lower()
+    if ATRAS_DE_PROXY not in ("", "true", "false"):
+        raise ImproperlyConfigured("ATRAS_DE_PROXY precisa ser True ou False.")
+    if os.environ.get("RENDER_EXTERNAL_HOSTNAME") or ATRAS_DE_PROXY == "true":
+        # O HTTPS termina no servidor da frente, que escreve este cabeçalho. Sem um servidor assim, quem
+        # acessa poderia escrevê-lo: por isso só vale onde se sabe que ele existe.
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Demonstração: dados fictícios, sem cadastro e sem envio de e-mail.
-DEMO = os.environ.get("DEMO", "").lower() == "true"
+DEMO = os.environ.get("DEMO", "").strip().lower() == "true"
 
 # Chaves que cifram CPF, PIX, agência e conta (`intra/protecao.py`), separadas por vírgula.
 # A primeira cifra e todas decifram. "SECRETAS" no nome faz o Django esconder o valor nas telas de erro.
@@ -76,8 +89,16 @@ if not re.fullmatch(r"[0-9]{1,3}", PRAZO_GUARDA_ANOS) or int(PRAZO_GUARDA_ANOS) 
     raise ImproperlyConfigured("PRAZO_GUARDA_ANOS precisa ser um número inteiro de anos, de 1 a 999.")
 PRAZO_GUARDA_ANOS = int(PRAZO_GUARDA_ANOS)
 
+# Contas novas por hora que ainda não criaram a senha. Segura quem usa o primeiro acesso para mandar
+# e-mail a estranhos; quem já tem conta não entra nesta conta.
+CADASTROS_POR_HORA = os.environ.get("CADASTROS_POR_HORA", "").strip() or "100"
+if not re.fullmatch(r"[0-9]{1,5}", CADASTROS_POR_HORA) or int(CADASTROS_POR_HORA) < 1:
+    raise ImproperlyConfigured("CADASTROS_POR_HORA precisa ser um número inteiro, de 1 a 99999.")
+CADASTROS_POR_HORA = int(CADASTROS_POR_HORA)
+TAREFAS_NA_HORA = False  # os testes rodam na hora o que aqui vai para segundo plano: veja intra/segundo_plano.py
+
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
-PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "true"
+PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").strip().lower() == "true"
 
 
 # POST em HTTPS (Render, etc.): informe a URL pública com esquema, separada por vírgula se houver mais de uma.
@@ -85,8 +106,13 @@ PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").lower() == "tr
 _origins = os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").strip()
 if _origins:
     CSRF_TRUSTED_ORIGINS = [o.strip() for o in _origins.split(",") if o.strip()]
-elif os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
-    CSRF_TRUSTED_ORIGINS = ["https://" + os.environ["RENDER_EXTERNAL_HOSTNAME"]]
+else:
+    # Sem a variável, valem os endereços em que o sistema já responde. "*" não entra.
+    _enderecos = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")]
+    _enderecos.append(os.environ.get("RENDER_EXTERNAL_HOSTNAME", ""))
+    CSRF_TRUSTED_ORIGINS = [
+        "https://" + ("*" + h if h.startswith(".") else h) for h in _enderecos if h and h != "*"
+    ]
 
 # Endereços em que o sistema responde. Os links enviados por e-mail usam este endereço,
 # então "*" permitiria gerar link de senha apontando para um site falso.
@@ -124,10 +150,13 @@ MIDDLEWARE = [
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
+    "intra.middleware.SemNuloMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "intra.correio.CorreioMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "intra.middleware.SessaoTerminadaMiddleware",
     "intra.middleware.ExigeCadastroCompletoMiddleware",
 ]
 
@@ -192,7 +221,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/5.1/topics/i18n/
 
-LANGUAGE_CODE = "en-us"
+LANGUAGE_CODE = "pt-br"
 
 TIME_ZONE = "America/Sao_Paulo"
 
@@ -273,6 +302,8 @@ CACHES = {
     }
 }
 
+CSRF_FAILURE_VIEW = "intra.views.erros.formulario_vencido"
+
 # Login / Logout
 LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "/"
@@ -291,12 +322,12 @@ AUTHENTICATION_BACKENDS = [
 EMAIL_BACKEND = (
     "django.core.mail.backends.dummy.EmailBackend"
     if DEMO
-    else "django.core.mail.backends.smtp.EmailBackend"
+    else "intra.correio.Correio"
 )
-EMAIL_TIMEOUT = 15
+EMAIL_TIMEOUT = 5
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
-EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
-EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() == "true"
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "").strip() or 587)
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").strip().lower() == "true"
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)

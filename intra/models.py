@@ -1,29 +1,26 @@
 import os
+import re
 
 from django.db import models
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.utils import timezone
 from django.utils.deconstruct import deconstructible
-from django.utils.text import get_valid_filename
 
 from .pessoas import conta_do_email
 from .protecao import CampoProtegido
 
 ANEXO_REEMBOLSO_UPLOAD_PREFIX = "reembolsos/anexos/"
-ANEXO_REEMBOLSO_MAX_PATH = 480  # margem para sufixo de unicidade do storage
+ANEXO_REEMBOLSO_MAX_NOME = 100  # o disco aceita nomes de até 255 bytes, e letra com acento ocupa dois
 
 
 def anexo_reembolso_upload_to(instance, filename):
     """Gera caminho de upload com nome seguro e limitado ao max_length do campo."""
-    filename = get_valid_filename(os.path.basename(filename))
-    name, ext = os.path.splitext(filename)
-    max_filename_len = ANEXO_REEMBOLSO_MAX_PATH - len(ANEXO_REEMBOLSO_UPLOAD_PREFIX) - 12
-    full = f"{name}{ext}"
-    if len(full) > max_filename_len:
-        name = name[: max_filename_len - len(ext)]
-        full = f"{name}{ext}"
-    return f"{ANEXO_REEMBOLSO_UPLOAD_PREFIX}{full}"
+    name, ext = os.path.splitext(os.path.basename(filename))
+    # O nome pode ter só símbolos, que o Django tira ou recusa.
+    name = re.sub(r"[^-\w.]", "", name.strip().replace(" ", "_")).strip(".")[:ANEXO_REEMBOLSO_MAX_NOME]
+    ext = re.sub(r"[^\w.]", "", ext)[:10]
+    return f"{ANEXO_REEMBOLSO_UPLOAD_PREFIX}{name or 'comprovante'}{ext}"
 
 
 def _aws_configurado():
@@ -142,6 +139,22 @@ class PerfilSolicitante(models.Model):
 
     def __str__(self):
         return self.nome_solicitante or str(self.user)
+
+
+CAMPOS_DO_PIX = ("pix_chave", "pix_banco", "pix_cpf")
+CAMPOS_DA_TRANSFERENCIA = (
+    "transf_banco", "transf_agencia", "transf_conta_tipo", "transf_conta_numero", "transf_cpf",
+)
+CAMPOS_DA_CARTEIRA = ("transf_banco", "transf_conta_numero", "transf_cpf")
+
+
+def campos_do_deposito(forma, banco):
+    """Os campos que valem para a forma escolhida. O formulário manda também os que estavam escondidos."""
+    if forma == "PIX":
+        return CAMPOS_DO_PIX
+    if forma == "TRANSFERENCIA":
+        return CAMPOS_DA_CARTEIRA if banco == "Carteira Digital" else CAMPOS_DA_TRANSFERENCIA
+    return CAMPOS_DO_PIX + CAMPOS_DA_TRANSFERENCIA
 
 
 class SolicitacaoReembolso(models.Model):
@@ -316,6 +329,11 @@ class SolicitacaoReembolso(models.Model):
         related_name="pedidos_indicados",
         verbose_name="Conta do gestor",
     )
+    # O valor aumentou por mão do financeiro ou depois da aprovação do gestor: ninguém decide no lugar do gestor até ele aprovar.
+    # db_default: a versão anterior do sistema continua gravando se for preciso voltar.
+    so_gestor_decide = models.BooleanField("Só o gestor decide", default=False, db_default=False)
+    # Só em rascunho: o financeiro rejeitou, e desde a aprovação do gestor nada do que ele aprovou mudou.
+    aprovacao_guardada = models.BooleanField("Aprovação do gestor guardada", default=False, db_default=False)
 
     class Meta:
         verbose_name = "Solicitação de reembolso"
@@ -324,6 +342,13 @@ class SolicitacaoReembolso(models.Model):
 
     def __str__(self):
         return f"Reembolso {self.pk} - {self.valor_total}"
+
+    @property
+    def motivo_da_rejeicao(self):
+        """O motivo de quem rejeitou por último."""
+        if self.status_gestor == self.STATUS_REJEITADO:
+            return self.motivo_rejeicao_gestor or ""
+        return self.motivo_rejeicao_gestor_admin or ""
 
     def indicar_gestor(self, email):
         """Troca o gestor indicado. A conta dele é ligada ao salvar."""
@@ -497,6 +522,7 @@ class GestorAutorizado(models.Model):
         related_name="gestores_decididos",
     )
     decidido_em = models.DateTimeField("Decidido em", null=True, blank=True)
+    aviso_saiu = models.BooleanField("Financeiro avisado", default=False, db_default=False)
 
     class Meta:
         verbose_name = "Gestor autorizado"
@@ -532,6 +558,7 @@ class ItemReembolso(models.Model):
     class Meta:
         verbose_name = "Item de reembolso"
         verbose_name_plural = "Itens de reembolso"
+        ordering = ["pk"]  # a posição do item diz de quem é cada comprovante
 
 class CentroCusto(models.Model):
     PROGRAMA = models.CharField(max_length=150000, null=True, blank=True)
@@ -721,11 +748,12 @@ class ConsultaDados(models.Model):
 
 
 class MudancaAcesso(models.Model):
-    """Senha ou e-mail de uma conta trocados por outra pessoa, na Gestão de cadastros."""
+    """Senha, e-mail ou dados de pagamento trocados na Gestão de cadastros. Os valores não ficam aqui."""
 
     SENHA = "SENHA"
     EMAIL = "EMAIL"
-    O_QUE_CHOICES = [(SENHA, "Senha"), (EMAIL, "E-mail")]
+    PAGAMENTO = "PAGAMENTO"
+    O_QUE_CHOICES = [(SENHA, "Senha"), (EMAIL, "E-mail"), (PAGAMENTO, "Dados de pagamento")]
 
     pessoa = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -744,8 +772,8 @@ class MudancaAcesso(models.Model):
     criado_em = models.DateTimeField("Data", auto_now_add=True)
 
     class Meta:
-        verbose_name = "Troca de senha ou e-mail"
-        verbose_name_plural = "Trocas de senha ou e-mail"
+        verbose_name = "Troca no cadastro"
+        verbose_name_plural = "Trocas no cadastro"
         ordering = ["-criado_em", "-pk"]
 
     def __str__(self):

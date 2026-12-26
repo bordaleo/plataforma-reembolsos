@@ -196,6 +196,8 @@
 
         const bancoPixOutro = document.getElementById('banco_pix_outro');
         if (bancoPixOutro) {
+            // Depois de uma recusa, o nome digitado volta no campo escondido.
+            if (bancoPixSelect.value === 'Outro' && bancoPixHidden.value !== 'Outro') bancoPixOutro.value = bancoPixHidden.value;
             bancoPixOutro.addEventListener('input', function() {
                 if (bancoPixSelect && bancoPixSelect.value === 'Outro') {
                     bancoPixHidden.value = this.value.trim();
@@ -219,6 +221,7 @@
 
         const bancoTransfOutro = document.getElementById('banco_transf_outro');
         if (bancoTransfOutro) {
+            if (bancoTransfSelect.value === 'Outro' && bancoHidden.value !== 'Outro') bancoTransfOutro.value = bancoHidden.value;
             bancoTransfOutro.addEventListener('input', function() {
                 if (bancoTransfSelect && bancoTransfSelect.value === 'Outro') {
                     bancoHidden.value = this.value.trim();
@@ -231,47 +234,20 @@
     }
 })();
 
-// Máscaras para Agência e Conta (mesmo padrão de meu perfil)
+// Máscaras para Agência e Conta
 (function() {
     const agenciaInput = document.getElementById('id_agencia');
     const contaInput = document.getElementById('id_conta_numero');
 
-    function aplicarMascaraAgencia(value) {
-        let numeros = value.replace(/\D/g, '');
-        if (numeros.length > 5) {
-            numeros = numeros.substring(0, 5);
-        }
-        if (numeros.length > 4) {
-            return numeros.substring(0, 4) + '-' + numeros.substring(4);
-        }
-        return numeros;
-    }
-
-    function aplicarMascaraConta(value) {
-        let numeros = value.replace(/\D/g, '');
-        if (numeros.length > 13) {
-            numeros = numeros.substring(0, 13);
-        }
-        if (numeros.length > 5) {
-            const partePrincipal = numeros.substring(0, Math.min(numeros.length - 1, 12));
-            const digitoVerificador = numeros.substring(partePrincipal.length);
-            if (digitoVerificador) {
-                return partePrincipal + '-' + digitoVerificador;
-            }
-            return partePrincipal;
-        }
-        return numeros;
-    }
-
     if (agenciaInput) {
         agenciaInput.addEventListener('input', function(e) {
-            e.target.value = aplicarMascaraAgencia(e.target.value);
+            e.target.value = digitosDoBanco(e.target.value, 5);
         });
     }
 
     if (contaInput) {
         contaInput.addEventListener('input', function(e) {
-            e.target.value = aplicarMascaraConta(e.target.value);
+            e.target.value = digitosDoBanco(e.target.value, 13);
         });
     }
 })();

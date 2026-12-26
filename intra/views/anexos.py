@@ -4,12 +4,13 @@ import mimetypes
 import os
 
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 
 from ..models import ItemReembolso
-from ..permissao import pode_ver_solicitacao
+from ..permissao import pode_ler_documento
 
 logger = logging.getLogger(__name__)
 
@@ -24,15 +25,18 @@ def url_do_anexo(item):
 @login_required
 def item_anexo(request, pk):
     item = get_object_or_404(ItemReembolso.objects.select_related("solicitacao"), pk=pk)
-    if not pode_ver_solicitacao(request.user, item.solicitacao):
-        return HttpResponse("Você não tem acesso a este comprovante.", status=403)
+    if not pode_ler_documento(request.user, item.solicitacao):
+        raise PermissionDenied("Você não tem acesso a este comprovante.")
     if not item.anexo:
         raise Http404
     try:
         arquivo = item.anexo.open("rb")
-    except Exception as erro:
-        logger.exception("Comprovante do item #%s indisponível", item.pk)
+    except FileNotFoundError as erro:
+        logger.exception("Comprovante do item #%s não existe mais", item.pk)
         raise Http404 from erro
+    except Exception:
+        logger.exception("Comprovante do item #%s indisponível", item.pk)
+        return HttpResponse("O comprovante não pôde ser aberto agora. Tente de novo em alguns minutos.", status=503)
     nome = os.path.basename(item.anexo.name)
     tipo = mimetypes.guess_type(nome)[0]
     na_tela = tipo in ABRE_NA_TELA

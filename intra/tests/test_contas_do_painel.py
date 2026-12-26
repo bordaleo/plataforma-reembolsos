@@ -1,20 +1,22 @@
 """Quem troca senha e e-mail de quem, o registro da troca e o aviso à dona da conta."""
 import re
 import threading
+import time
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.db import IntegrityError, connection, connections
+from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import privacidade
+from intra import admin, privacidade
 from intra.models import MudancaAcesso, PerfilSolicitante, RegraUsuario
 
 from .base import SENHA, BaseReembolso
@@ -71,8 +73,8 @@ class ContasDoPainelTest(BaseReembolso):
                 self.assertEqual(pessoa.perfil_solicitante.nome_solicitante, "Nome Novo")
                 self.assertEqual(self.entrada(pessoa), antes)
 
-    def test_solicitante_gestor_e_a_propria_conta_seguem_na_tela(self):
-        for pessoa in (self.dono, self.chefe, self.financeiro):
+    def test_solicitante_e_gestor_seguem_na_tela(self):
+        for pessoa in (self.dono, self.chefe):
             with self.subTest(pessoa.email):
                 self.entrar(self.financeiro)
                 self.assertEqual(self.dados_de_acesso(pessoa, email=f"novo-{pessoa.pk}@example.test").status_code, 302)
@@ -80,7 +82,31 @@ class ContasDoPainelTest(BaseReembolso):
                 conta = User.objects.get(pk=pessoa.pk)
                 self.assertEqual(conta.email, f"novo-{pessoa.pk}@example.test")
                 self.assertTrue(conta.check_password(NOVA))
-                self.financeiro.refresh_from_db()
+
+    def test_a_propria_conta_pede_a_senha_atual(self):
+        """Quem achar a sessão aberta não leva a conta."""
+        url = reverse("intra:gestao_cadastro_editar", args=[self.financeiro.pk])
+        tela = self.client.get(url)
+        self.assertNotContains(tela, 'name="alterar_senha"')
+        self.assertContains(tela, 'name="senha_atual"')
+        self.assertNotContains(self.client.get(url.replace(str(self.financeiro.pk), str(self.dono.pk))), 'name="senha_atual"')
+        self.trocar_senha(self.financeiro)
+        for senha in ("", "errada"):
+            self.assertContains(self.dados_de_acesso(self.financeiro, email="novo@example.test", senha_atual=senha), "Senha incorreta.")
+        self.assertEqual(self.entrada(self.financeiro), (self.financeiro.username, self.financeiro.email, True))
+        # Nome e tipo não dão acesso a ninguém: seguem sem senha.
+        self.assertEqual(self.dados_de_acesso(self.financeiro, email=self.financeiro.email.upper()).status_code, 302)
+        self.assertEqual(mail.outbox, [])
+        self.assertEqual(self.dados_de_acesso(self.financeiro, email="novo@example.test", senha_atual=SENHA).status_code, 302)
+        self.assertEqual(self.entrada(self.financeiro)[1], "novo@example.test")
+        self.assertEqual((MudancaAcesso.objects.get().o_que, mail.outbox[0].to), (MudancaAcesso.EMAIL, [self.financeiro.email]))
+
+    def test_erros_na_senha_atual_param_no_limite_do_login(self):
+        for _ in range(10):
+            self.dados_de_acesso(self.financeiro, email="novo@example.test", senha_atual="errada")
+        resposta = self.dados_de_acesso(self.financeiro, email="novo@example.test", senha_atual=SENHA)
+        self.assertContains(resposta, "Muitas tentativas")
+        self.assertEqual(self.entrada(self.financeiro)[1], self.financeiro.email)
 
     def test_quem_vira_do_financeiro_passa_a_ser_protegido(self):
         RegraUsuario.objects.create(user=self.chefe, role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
@@ -139,17 +165,17 @@ class ContasDoPainelTest(BaseReembolso):
 
     def test_troca_vale_para_a_conta_como_esta_na_hora_de_gravar(self):
         """O painel pode ter mudado a conta depois que a tela foi lida."""
-        from intra.views import cadastros
+        from intra import cadastro
 
-        travar = cadastros._travar_conta
+        travar = cadastro.travar
         casos = ({"is_staff": True, "is_superuser": True}, {"is_active": False})
         for mudanca in casos:
             with self.subTest(mudanca):
-                def no_meio(pk, mudanca=mudanca):
-                    User.objects.filter(pk=pk).update(**mudanca)
-                    return travar(pk)
+                def no_meio(*pks, mudanca=mudanca):
+                    User.objects.filter(pk=pks[0]).update(**mudanca)
+                    return travar(*pks)
 
-                with patch.object(cadastros, "_travar_conta", no_meio):
+                with patch.object(cadastro, "travar", no_meio):
                     self.trocar_senha(self.dono)
                     self.dados_de_acesso(self.dono, email="novo@example.test")
                 conta = User.objects.get(pk=self.dono.pk)
@@ -163,7 +189,7 @@ class ContasDoPainelTest(BaseReembolso):
             self.skipTest("O SQLite não trava linhas.")
         with CaptureQueriesContext(connection) as consultas:
             self.trocar_senha(self.dono)
-        self.assertTrue(any("FOR UPDATE" in c["sql"] and "auth_user" in c["sql"] for c in consultas))
+        self.assertTrue(any("FOR NO KEY UPDATE" in c["sql"] and "auth_user" in c["sql"] for c in consultas))
 
     def test_email_igual_ao_usuario_de_outra_conta_e_recusado(self):
         User.objects.filter(pk=self.raiz.pk).update(username="raiz@example.org", email="")
@@ -275,9 +301,9 @@ class ContasDoPainelTest(BaseReembolso):
 
     def test_quem_deixou_de_ser_do_financeiro_nao_conclui_a_troca(self):
         """O papel sai enquanto o pedido espera a trava da conta."""
-        from intra.views import cadastros
+        from intra import cadastro
 
-        travar = cadastros._travar_conta
+        travar = cadastro.travar
 
         def sem_papel():
             self.financeiro.regras_usuario.all().delete()
@@ -286,12 +312,12 @@ class ContasDoPainelTest(BaseReembolso):
             User.objects.filter(pk=self.financeiro.pk).update(is_active=False)
 
         for sair in (sem_papel, desativado):
-            def no_meio(pk, sair=sair):
+            def no_meio(*pks, sair=sair):
                 sair()
-                return travar(pk)
+                return travar(*pks)
 
             for trocar in (self.trocar_senha, lambda p: self.dados_de_acesso(p, email="novo@example.test")):
-                with self.subTest(sair.__name__), patch.object(cadastros, "_travar_conta", no_meio):
+                with self.subTest(sair.__name__), patch.object(cadastro, "travar", no_meio):
                     trocar(self.dono)
                     self.assertEqual(self.entrada(self.dono), (self.dono.username, self.dono.email, True))
                     self.assertFalse(MudancaAcesso.objects.exists())
@@ -395,9 +421,10 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
         outra = User.objects.create_superuser("raiz2", "raiz2@example.test", SENHA)
         ler, juntos, respostas = UserAdminComRegras.get_object, threading.Barrier(2, timeout=10), []
 
-        def as_duas_travadas(*args, **kwargs):
-            conta = ler(*args, **kwargs)
+        def ao_mesmo_tempo(*args, **kwargs):
             juntos.wait()
+            conta = ler(*args, **kwargs)
+            time.sleep(0.5)  # com as contas seguras, o outro já chegou
             return conta
 
         def entrar(quem):
@@ -416,7 +443,7 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
             finally:
                 connections.close_all()
 
-        with patch.object(UserAdminComRegras, "get_object", as_duas_travadas):
+        with patch.object(UserAdminComRegras, "get_object", ao_mesmo_tempo):
             pares = ((entrar(self.raiz), outra), (entrar(outra), self.raiz))
             linhas = [threading.Thread(target=salvar, args=par) for par in pares]
             for linha in linhas:
@@ -425,6 +452,106 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
                 linha.join(20)
         self.assertEqual(respostas, [302, 302])
         self.assertEqual(User.objects.filter(first_name="Salva").count(), 2)
+
+    def test_dois_administradores_apagam_a_conta_um_do_outro(self):
+        """Uma das duas sai, e quem perdeu a conta não vê erro do sistema."""
+        for em_lote in (False, True):
+            with self.subTest(em_lote=em_lote):
+                User.objects.filter(is_superuser=True).delete()
+                um, dois = (User.objects.create_superuser(f"adm{n}", f"adm{n}@example.test", SENHA) for n in (1, 2))
+                juntos, respostas = threading.Barrier(2, timeout=10), []
+
+                def apagar(cliente, conta):
+                    try:
+                        juntos.wait()
+                        if em_lote:
+                            resposta = cliente.post(reverse("admin:auth_user_changelist"), {
+                                "action": "delete_selected", "_selected_action": [conta.pk], "post": "yes"})
+                        else:
+                            resposta = cliente.post(reverse("admin:auth_user_delete", args=[conta.pk]), {"post": "yes"})
+                        respostas.append(resposta.status_code)
+                    finally:
+                        connections.close_all()
+
+                linhas = []
+                for quem, conta in ((um, dois), (dois, um)):
+                    cliente = Client(raise_request_exception=False)
+                    cliente.force_login(quem)
+                    linhas.append(threading.Thread(target=apagar, args=(cliente, conta)))
+                certo = admin._segurar_para_apagar
+
+                def demorado(quem, pks):
+                    contas = certo(quem, pks)
+                    time.sleep(0.5)  # com a conta segura, o outro já chegou
+                    return contas
+
+                with patch.object(admin, "_segurar_para_apagar", demorado):
+                    for linha in linhas:
+                        linha.start()
+                    for linha in linhas:
+                        linha.join(20)
+                self.assertEqual(respostas, [302, 302])
+                self.assertEqual(User.objects.filter(is_superuser=True).count(), 1)
+                perdeu = um if dois.pk in User.objects.values_list("pk", flat=True) else dois
+                with self.assertRaises(PermissionDenied), transaction.atomic():
+                    certo(perdeu, [um.pk, dois.pk])
+
+    def test_salvar_a_conta_de_quem_apaga_a_minha(self):
+        """Quem salva a conta do outro e quem apaga a de quem salva não ficam se esperando."""
+        from intra import cadastro, pessoas
+
+        certo = pessoas.travar_contas
+        for tela in ("painel", "regra", "plataforma"):
+            with self.subTest(tela):
+                um, dois = (User.objects.create_superuser(f"{tela}{n}", f"{tela}{n}@example.test", SENHA) for n in (1, 2))
+                apagadas, salvo = [um.pk], dois
+                if tela == "plataforma":
+                    um, salvo = self.pessoa("fin3", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO), self.pessoa("alvo")
+                    apagadas = [um.pk, salvo.pk]
+                segura, respostas = threading.Event(), {}
+
+                def salvar(cliente):
+                    try:
+                        respostas["salva"] = cliente.post(*{
+                            "painel": (reverse("admin:auth_user_change", args=[salvo.pk]), {
+                                "username": salvo.username, "email": salvo.email, "is_active": "on", "is_staff": "on",
+                                "is_superuser": "on", "date_joined_0": "2026-01-01", "date_joined_1": "10:00:00",
+                                "regras_usuario-TOTAL_FORMS": "0", "regras_usuario-INITIAL_FORMS": "0"}),
+                            "regra": (reverse("admin:intra_regrausuario_add"), {
+                                "user": salvo.pk, "role": RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO}),
+                            "plataforma": (reverse("intra:gestao_cadastro_editar", args=[salvo.pk]), {
+                                "alterar_senha": "1", "nova_senha": NOVA, "confirmar_senha": NOVA}),
+                        }[tela]).status_code
+                    finally:
+                        connections.close_all()
+
+                def travar_devagar(*pks, **opcoes):
+                    contas = certo(*pks, **opcoes)
+                    if opcoes.get("no_key", True):
+                        segura.set()
+                        time.sleep(1)
+                    return contas
+
+                def apagar():
+                    try:
+                        segura.wait(10)
+                        with transaction.atomic():
+                            admin._segurar_para_apagar(dois, apagadas)
+                        respostas["apaga"] = "ok"
+                    except Exception as erro:
+                        respostas["apaga"] = repr(erro)
+                    finally:
+                        connections.close_all()
+
+                cliente = Client(raise_request_exception=False)
+                cliente.force_login(um)
+                with patch.object(admin, "travar_contas", travar_devagar), patch.object(cadastro, "travar_contas", travar_devagar):
+                    linhas = [threading.Thread(target=salvar, args=(cliente,)), threading.Thread(target=apagar)]
+                    for linha in linhas:
+                        linha.start()
+                    for linha in linhas:
+                        linha.join(20)
+                self.assertEqual(respostas, {"salva": 302, "apaga": "ok"})
 
     def test_salvar_no_painel_mantem_a_senha_nova(self):
         self.durante_a_troca(reverse("admin:auth_user_change", args=[self.dono.pk]), {

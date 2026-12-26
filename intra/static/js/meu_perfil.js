@@ -24,6 +24,12 @@
         });
 
         btnCancelar.addEventListener('click', function() {
+            // Depois de uma recusa, a tela traz o que foi digitado, e não o que está gravado.
+            if (hasAcessoFormErrors) {
+                location.href = location.pathname;
+                return;
+            }
+            editMode.reset();
             viewMode.classList.remove('hidden');
             editMode.classList.remove('active');
             btnEditar.style.display = '';
@@ -82,6 +88,15 @@
     if (form) {
         form.addEventListener('submit', function() {
             syncToHidden();
+        });
+        const gravado = nomeHidden ? nomeHidden.value : '';
+        form.addEventListener('reset', function() {
+            setTimeout(function() { // depois que o navegador devolve os outros campos; o escondido ele não devolve
+                if (nomeHidden) nomeHidden.value = gravado;
+                syncFromHidden();
+                atualizarTipoPessoa();
+                if (cnpjEmpresa) cnpjEmpresa.value = mascaraSomenteCNPJ(cnpjEmpresa.value);
+            });
         });
     }
 })();
@@ -359,31 +374,15 @@
         const agenciaInput = document.getElementById('id_agencia');
         const contaInput = document.getElementById('id_conta_numero');
 
-        function aplicarMascaraAgencia(value) {
-            let numeros = value.replace(/\D/g, '');
-            if (numeros.length > 5) {
-                numeros = numeros.substring(0, 5);
-            }
-            return numeros;
-        }
-
-        function aplicarMascaraConta(value) {
-            let numeros = value.replace(/\D/g, '');
-            if (numeros.length > 13) {
-                numeros = numeros.substring(0, 13);
-            }
-            return numeros;
-        }
-
         if (agenciaInput) {
             agenciaInput.addEventListener('input', function(e) {
-                e.target.value = aplicarMascaraAgencia(e.target.value);
+                e.target.value = digitosDoBanco(e.target.value, 5);
             });
         }
 
         if (contaInput) {
             contaInput.addEventListener('input', function(e) {
-                e.target.value = aplicarMascaraConta(e.target.value);
+                e.target.value = digitosDoBanco(e.target.value, 13);
             });
         }
     })();
@@ -478,28 +477,10 @@
             if (verificarAlteracoes()) {
                 if (confirm('Você tem alterações não salvas. Deseja realmente cancelar?')) {
                     restaurarValoresOriginais();
-                    // Atualizar campos hidden também
-                    const bancoPixSelect = document.getElementById('id_banco_pix_select');
-                    const bancoPixHidden = document.getElementById('id_banco_pix');
-                    const bancoTransfSelect = document.getElementById('id_banco_transf_select');
-                    const bancoTransfHidden = document.getElementById('id_banco');
-
-                    if (bancoPixSelect && bancoPixHidden) {
-                        const bancoPixOutro = document.getElementById('banco_pix_outro');
-                        if (bancoPixSelect.value === 'Outro' && bancoPixOutro && bancoPixOutro.value.trim()) {
-                            bancoPixHidden.value = bancoPixOutro.value.trim();
-                        } else if (bancoPixSelect.value !== 'Outro') {
-                            bancoPixHidden.value = bancoPixSelect.value;
-                        }
-                    }
-                    if (bancoTransfSelect && bancoTransfHidden) {
-                        const bancoTransfOutro = document.getElementById('banco_transf_outro');
-                        if (bancoTransfSelect.value === 'Outro' && bancoTransfOutro && bancoTransfOutro.value.trim()) {
-                            bancoTransfHidden.value = bancoTransfOutro.value.trim();
-                        } else if (bancoTransfSelect.value !== 'Outro') {
-                            bancoTransfHidden.value = bancoTransfSelect.value;
-                        }
-                    }
+                    // Mostra de novo os campos da forma e do banco que voltaram.
+                    ['id_banco_pix_select', 'id_banco_transf_select', 'id_forma_pagamento'].forEach(function(id) {
+                        document.getElementById(id).dispatchEvent(new Event('change'));
+                    });
 
                     // Voltar para modo de visualização
                     const viewMode = document.getElementById('view-mode');
@@ -560,12 +541,6 @@
         campo.parentNode.insertBefore(errorList, campo.nextSibling);
     }
 
-    // Função para validar CPF/CNPJ
-    function validarCPFCNPJ(valor) {
-        const numeros = valor.replace(/\D/g, '');
-        return numeros.length === 11 || numeros.length === 14;
-    }
-
     // Função principal de validação
     function validarFormulario() {
         limparErros();
@@ -602,8 +577,8 @@
             if (!cpfPix.value.trim()) {
                 exibirErro(cpfPix, 'Este campo é obrigatório.');
                 temErros = true;
-            } else if (!validarCPFCNPJ(cpfPix.value)) {
-                exibirErro(cpfPix, 'CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+            } else if (!documentoValido(cpfPix.value)) {
+                exibirErro(cpfPix, DOCUMENTO_INVALIDO);
                 temErros = true;
             }
         } else if (formaPagamento === 'TRANSFERENCIA') {
@@ -643,7 +618,7 @@
                     temErros = true;
                 } else {
                     // Validar formato da agência: 4 a 5 dígitos (com ou sem hífen)
-                    const agenciaNumeros = agencia.value.replace(/\D/g, '');
+                    const agenciaNumeros = digitosDoBanco(agencia.value);
                     if (agenciaNumeros.length < 4 || agenciaNumeros.length > 5) {
                         exibirErro(agencia, 'Agência deve ter 4 a 5 dígitos.');
                         temErros = true;
@@ -660,7 +635,7 @@
                     temErros = true;
                 } else {
                     // Validar formato da conta: 5 a 13 dígitos (com ou sem hífen)
-                    const contaNumeros = contaNumero.value.replace(/\D/g, '');
+                    const contaNumeros = digitosDoBanco(contaNumero.value);
                     if (contaNumeros.length < 5 || contaNumeros.length > 13) {
                         exibirErro(contaNumero, 'Conta deve ter 5 a 13 dígitos.');
                         temErros = true;
@@ -671,8 +646,8 @@
             if (!cpfTransferencia.value.trim()) {
                 exibirErro(cpfTransferencia, 'Este campo é obrigatório.');
                 temErros = true;
-            } else if (!validarCPFCNPJ(cpfTransferencia.value)) {
-                exibirErro(cpfTransferencia, 'CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.');
+            } else if (!documentoValido(cpfTransferencia.value)) {
+                exibirErro(cpfTransferencia, DOCUMENTO_INVALIDO);
                 temErros = true;
             }
         }

@@ -27,16 +27,19 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from xml.sax.saxutils import escape
 
-from . import empresa
+from . import correio, empresa
+from .docusign_integration import cancelar_envelope
 from .enderecos import url_publica
 from .models import (
     AssinaturaReembolso,
+    campos_do_deposito,
     DocumentoAssinatura,
     HistoricoReembolso,
     SolicitacaoReembolso,
 )
-from .pdf_reembolso import gerar_pdf
-from .pessoas import nome_de
+from .pdf_reembolso import ComprovanteIndisponivel, gerar_pdf
+from .pessoas import conta_que_assina_como_gestor, nome_de
+from .textos import em_uma_linha, imprimivel
 
 logger = logging.getLogger(__name__)
 A = AssinaturaReembolso
@@ -45,6 +48,10 @@ TERMO = (
     "Li o documento e concordo em assiná-lo eletronicamente. Reconheço como válida "
     "esta assinatura, feita com minha conta e minha senha."
 )
+
+
+ENVELOPE_ENCERRADO = ("completed", "signed", "declined", "voided")
+NAO_AGUARDA = "Esta solicitação não está aguardando assinatura."
 
 
 class ErroAssinatura(Exception):
@@ -57,21 +64,14 @@ def interna(sol):
 
 
 def documento_atual(sol):
-    return sol.documentos_assinatura.filter(substituido_em=None).first()
-
-
-def _gestor(sol):
-    """Quem aprovou; na falta, o indicado. Nunca quem fez o pedido."""
-    for conta in (sol.aprovado_por_gestor, sol.gestor):
-        if conta and conta.pk != sol.user_id:
-            return conta
-    return None
+    # Escolhe aqui, e não no banco, para aproveitar os documentos que uma lista já trouxe.
+    return next((d for d in sol.documentos_assinatura.all() if d.substituido_em is None), None)
 
 
 def signatarios(sol):
     doc = documento_atual(sol)
     feitas = {a.papel: a for a in doc.assinaturas.all()} if doc else {}
-    gestor = _gestor(sol)
+    gestor = conta_que_assina_como_gestor(sol)
     linhas = [
         (A.SOLICITANTE, sol.user, "", ""),
         (A.GESTOR, gestor, sol.nome_gestor or "Gestor não definido", sol.nome_gestor or ""),
@@ -83,6 +83,7 @@ def signatarios(sol):
             "user_id": user.pk if user else None,
             "nome": nome_de(user) if user else nome,
             "email": user.email if user else email,
+            "entra": bool(user and user.is_active),
             "assinatura": feitas.get(papel),
         }
         for papel, user, nome, email in linhas
@@ -107,7 +108,9 @@ def pendentes_de(user):
     """Pedidos pagos que esperam a assinatura desta pessoa."""
     abertos = SolicitacaoReembolso.objects.filter(pago=True, concluido=False).filter(
         Q(user=user) | Q(aprovado_por_gestor=user) | Q(gestor=user)
-    )
+    ).select_related(
+        "user__perfil_solicitante", "aprovado_por_gestor__perfil_solicitante", "gestor__perfil_solicitante"
+    ).prefetch_related("documentos_assinatura__assinaturas")
     return [
         sol
         for sol in abertos
@@ -140,11 +143,16 @@ def situacao(sol):
 def preparar(sol):
     """Guarda o PDF que será assinado. Se já houver um, usa o mesmo."""
     with transaction.atomic():
-        sol = SolicitacaoReembolso.objects.select_for_update().get(pk=sol.pk)
+        sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
+        if not sol or not sol.pago:
+            raise ErroAssinatura(NAO_AGUARDA)
         doc = documento_atual(sol)
         if doc:
             return doc
-        conteudo = gerar_pdf(sol)
+        try:
+            conteudo = gerar_pdf(sol, para_assinar=True)
+        except ComprovanteIndisponivel as erro:
+            raise ErroAssinatura(f"O documento não foi gerado: {erro}.") from erro
         doc = DocumentoAssinatura(
             solicitacao=sol, sha256=hashlib.sha256(conteudo).hexdigest()
         )
@@ -153,12 +161,15 @@ def preparar(sol):
 
 
 def avisar(sol, request):
-    """Manda o link a quem falta assinar. Devolve os e-mails avisados."""
+    """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado."""
     link = url_publica(request, reverse("intra:reembolso_assinar", args=[sol.pk]))
     valor = f"{sol.valor_total:.2f}".replace(".", ",")
-    avisados = []
+    sem_aviso = []
     for parte in signatarios(sol):
-        if parte["assinatura"] or not parte["user_id"] or not parte["email"]:
+        if parte["assinatura"]:
+            continue
+        if not parte["entra"] or not parte["email"]:  # sem conta ativa, não teria como assinar
+            sem_aviso.append(parte["nome"])
             continue
         try:
             send_mail(
@@ -172,11 +183,11 @@ def avisar(sol, request):
                 settings.DEFAULT_FROM_EMAIL,
                 [parte["email"]],
             )
-            avisados.append(parte["email"])
         except Exception:
             # O botão "Assinar agora" continua disponível no sistema.
             logger.exception("Falha ao avisar assinatura da solicitação #%s", sol.pk)
-    return avisados
+            sem_aviso.append(parte["nome"])
+    return sem_aviso
 
 
 def ler_documento(doc):
@@ -198,10 +209,10 @@ def ler_documento(doc):
 def assinar(sol, user, sha256, ip, navegador):
     """Registra a assinatura e conclui o pedido quando todos assinaram."""
     with transaction.atomic():
-        sol = SolicitacaoReembolso.objects.select_for_update().get(pk=sol.pk)
-        doc = documento_atual(sol)
-        if not sol.pago or not interna(sol) or not doc:
-            raise ErroAssinatura("Esta solicitação não está aguardando assinatura.")
+        sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
+        doc = documento_atual(sol) if sol else None
+        if not doc or not sol.pago or not interna(sol):
+            raise ErroAssinatura(NAO_AGUARDA)
         if doc.sha256 != sha256:
             raise ErroAssinatura("O documento mudou. Leia a versão nova antes de assinar.")
         papel = papel_de(user, sol)
@@ -216,7 +227,7 @@ def assinar(sol, user, sha256, ip, navegador):
             usuario=user,
             nome=nome_de(user),
             email=user.email,
-            ip=ip[:200],
+            ip=ip[-200:],  # o fim é escrito pelo proxy; o começo, por quem acessa
             navegador=navegador[:300],
             termo=TERMO,
         )
@@ -230,7 +241,7 @@ def assinar(sol, user, sha256, ip, navegador):
             sol.concluido = True
             sol.concluido_em = timezone.now()
             sol.status = SolicitacaoReembolso.STATUS_CONCLUIDO
-            sol.save()
+            sol.save(update_fields=["concluido", "concluido_em", "status"])
             HistoricoReembolso.objects.create(
                 solicitacao=sol,
                 acao="Concluída",
@@ -241,40 +252,72 @@ def assinar(sol, user, sha256, ip, navegador):
 
 def retrato(sol):
     """Conteúdo que aparece no documento; serve para saber se uma edição mudou algo."""
-    campos = (
-        "centro_custo valor_total forma_pagamento pix_chave pix_banco pix_cpf transf_banco "
-        "transf_agencia transf_conta_tipo transf_conta_numero transf_cpf nome_gestor"
-    ).split()
     sol = SolicitacaoReembolso.objects.get(pk=sol.pk)
+    campos = (
+        "centro_custo", "valor_total", "nome_gestor", "forma_pagamento",
+        *campos_do_deposito(sol.forma_pagamento, sol.transf_banco),
+    )
     itens = sol.itens.order_by("pk").values_list(
         "tipo_despesa", "cod_despesa", "data_despesa", "descricao", "valor", "km", "anexo"
     )
-    return [getattr(sol, c) or "" for c in campos], [[v or "" for v in i] for i in itens]
+    # A descrição vai numa linha só: abrir e salvar um texto antigo com quebra não é uma mudança.
+    return [getattr(sol, c) or "" for c in campos], [
+        [em_uma_linha(v) if n == 3 else v or "" for n, v in enumerate(item)] for item in itens
+    ]
+
+
+def cancelar_no_docusign(pk, envelope, user=None):
+    """Se o DocuSign não cancelar, alguém ainda pode assinar o documento errado: fica no histórico e na tela."""
+    if cancelar_envelope(envelope):
+        return
+    correio.recado(
+        f"O envelope {envelope} da solicitação #{pk} não vale mais e não foi cancelado no DocuSign. Cancele por lá."
+    )
+    if SolicitacaoReembolso.objects.filter(pk=pk).exists():
+        HistoricoReembolso.objects.create(
+            solicitacao_id=pk, usuario=user, acao="Envelope não cancelado",
+            descricao=f"O envelope {envelope} não vale mais e continua aberto no DocuSign. Cancele por lá.",
+        )
+
+
+def descartar(sol, user, motivo="O pedido mudou."):
+    """O documento vigente deixa de valer. Também ao pagar: documento de antes do pagamento é de outra versão."""
+    doc, envelope = documento_atual(sol), sol.envelope_id_docusign
+    if not doc and not envelope:
+        return
+    if doc:
+        doc.substituido_em = timezone.now()
+        doc.save(update_fields=["substituido_em"])
+    if envelope:
+        em_andamento = (sol.status_docusign or "").lower() not in ENVELOPE_ENCERRADO
+        sol.envelope_id_docusign = sol.status_docusign = ""
+        sol.save(update_fields=["envelope_id_docusign", "status_docusign"])
+        if em_andamento:
+            transaction.on_commit(lambda: cancelar_no_docusign(sol.pk, envelope, user))
+    HistoricoReembolso.objects.create(
+        solicitacao=sol,
+        usuario=user,
+        acao="Documento substituído",
+        descricao=f"{motivo} As assinaturas anteriores deixaram de valer."
+        + (f" Envelope do DocuSign: {envelope}." if envelope else ""),
+    )
 
 
 def substituir_se_mudou(sol, antes, request):
-    """Depois de uma edição do financeiro: descarta o documento que deixou de valer."""
-    if not interna(sol):
-        return
-    doc = documento_atual(sol)
-    mudou = bool(doc) and retrato(sol) != antes
-    if doc and (mudou or not sol.pago):
-        doc.substituido_em = timezone.now()
-        doc.save(update_fields=["substituido_em"])
-        HistoricoReembolso.objects.create(
-            solicitacao=sol,
-            usuario=request.user,
-            acao="Documento substituído",
-            descricao="O pedido mudou. As assinaturas anteriores deixaram de valer.",
-        )
+    """Na mesma gravação da edição do financeiro: descarta o documento que deixou de valer.
+
+    Devolve se é preciso pedir as assinaturas. Quem chama pede depois de gravar.
+    """
+    vigente = documento_atual(sol) or sol.envelope_id_docusign
+    mudou = bool(vigente) and retrato(sol) != antes
+    if vigente and (mudou or not sol.pago):
+        descartar(sol, request.user)
     if mudou and sol.pago and sol.concluido:
         sol.concluido = False
         sol.concluido_em = None
         sol.status = SolicitacaoReembolso.STATUS_PAGO_AGUARDANDO_ASSINATURAS
-        sol.save()
-    if sol.pago and not sol.concluido and (mudou or not doc):
-        preparar(sol)
-        avisar(sol, request)
+        sol.save(update_fields=["concluido", "concluido_em", "status"])
+    return sol.pago and not sol.concluido and (mudou or not vigente)
 
 
 def _comprovante(sol, doc):
@@ -282,7 +325,7 @@ def _comprovante(sol, doc):
     titulo = ParagraphStyle("titulo", base, fontName="Helvetica-Bold", fontSize=16, leading=22)
     parte = ParagraphStyle("parte", base, fontName="Helvetica-Bold", fontSize=11, spaceBefore=14)
     codigo = ParagraphStyle("codigo", base, fontName="Courier", fontSize=9)
-    p = lambda texto, estilo=base: Paragraph(escape(texto), estilo)  # noqa: E731
+    p = lambda texto, estilo=base: Paragraph(escape(imprimivel(texto)), estilo)  # noqa: E731
     blocos = [
         p("Comprovante de assinaturas", titulo),
         Spacer(1, 4 * mm),

@@ -3,6 +3,7 @@
 {% block content %}
 <h1 class="page-title">Gestão de cadastros</h1>
 <p class="page-intro">Dados de acesso e de pagamento de quem usa a plataforma.</p>
+{% include "intra/_aviso_teto.html" %}
 {% if exclusoes %}
 <div class="aviso aviso-ambar"><strong>Pediram a exclusão dos dados:</strong>
     {% for p in exclusoes %}<a href="{% url 'intra:gestao_cadastro_editar' p.user_id %}#dados-pessoais">{{ p.user.perfil_solicitante.nome_solicitante|default:p.user.email }}</a> ({{ p.criado_em|date:"d/m/Y" }}){% if not forloop.last %}, {% endif %}{% endfor %}</div>
@@ -28,7 +29,7 @@
             <tbody>
                 {% for u in page_obj %}
                 <tr>
-                    <td><strong>{{ u.perfil_solicitante.nome_solicitante|default:"Sem nome" }}</strong><small>{{ u.email|default:"sem e-mail" }}</small></td>
+                    <td><strong>{{ u.perfil_solicitante.nome_solicitante|default:"Sem nome" }}</strong><small>{{ u.email|default:"sem e-mail" }}</small>{% if not u.is_active %}<span class="etiqueta etiqueta-vermelho">Desativada</span>{% endif %}</td>
                     <td data-label="Tipo">{% if u.perfil_solicitante.tipo_pessoa == 'PJ' %}Pessoa jurídica{% else %}Pessoa física{% endif %}</td>
                     <td data-label="Cadastro">{% if u.perfil_solicitante and u.perfil_solicitante.dados_completos %}<span class="etiqueta etiqueta-verde">Completo</span>{% else %}<span class="etiqueta etiqueta-ambar">Incompleto</span>{% endif %}</td>
                     <td class="col-acoes"><div class="acoes"><a class="btn btn-small" href="{% url 'intra:gestao_cadastro_editar' u.id %}">Abrir</a></div></td>

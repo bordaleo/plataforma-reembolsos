@@ -12,6 +12,7 @@ from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
+from django.utils.timezone import localtime
 from reportlab.pdfgen import canvas
 
 from intra import assinaturas
@@ -23,8 +24,11 @@ from intra.models import (
     Programa,
     RegraUsuario,
     SolicitacaoReembolso as S,
+    TipoDespesa,
 )
 
+CPF = "123.456.789-09"  # fictício, com dígitos que conferem
+CPF_ANTIGO = "000.000.000-00"  # o formulário não aceita mais
 PROGRAMAS = ["Comercial", "Operações", "Recursos Humanos"]
 CODIGOS = [
     ("2.1.01", "Alimentação"),
@@ -36,13 +40,13 @@ CODIGOS = [
 PEDIDOS = [
     (1, "ana", 0, "REFEICAO", 0, "Almoço com cliente", "86.40", "gestor"),
     (2, "diego", 1, "ESTACIONAMENTO", 1, "Estacionamento em visita", "32.00", "gestor"),
-    (4, "ana", 0, "LOCOMOCAO", 1, "Táxi para reunião", "58.70", "financeiro"),
-    (6, "diego", 1, "OUTROS", 2, "Material para treinamento", "143.90", "pagar"),
+    (4, "ana", 0, "LOCOMACAO", 1, "Táxi para reunião", "58.70", "financeiro"),
+    (6, "diego", 1, "OUTROS_MATERIAIS", 2, "Material para treinamento", "143.90", "pagar"),
     (9, "ana", 0, "HOSPEDAGEM", 3, "Hotel em feira do setor", "412.00", "assinar"),
     (12, "diego", 1, "PEDAGIO", 1, "Pedágio de ida e volta", "27.80", "rejeitado"),
     (35, "ana", 0, "REFEICAO", 0, "Jantar em viagem", "94.50", "concluido"),
-    (48, "diego", 2, "OUTROS", 2, "Impressão de apostilas", "210.00", "concluido"),
-    (70, "ana", 0, "LOCOMOCAO", 1, "Aplicativo de transporte", "41.30", "concluido"),
+    (48, "diego", 2, "OUTROS_MATERIAIS", 2, "Impressão de apostilas", "210.00", "concluido"),
+    (70, "ana", 0, "LOCOMACAO", 1, "Aplicativo de transporte", "41.30", "concluido"),
     (95, "diego", 1, "HOSPEDAGEM", 3, "Hotel em visita técnica", "365.00", "concluido"),
 ]
 
@@ -68,11 +72,21 @@ class Command(BaseCommand):
         if len(senha) < 12:
             raise CommandError("Defina DEMO_SENHA com pelo menos 12 caracteres.")
         if get_user_model().objects.exists():
+            self._trocar_cpf_antigo()
             self.stdout.write("O banco já tem usuários. Nada foi criado.")
             return
         with transaction.atomic():
             self._criar(senha)
         self.stdout.write("Demonstração pronta.")
+
+    def _trocar_cpf_antigo(self):
+        """Numa demonstração criada antes da conferência dos dígitos, ninguém conseguiria enviar pedido."""
+        # Pedido pago fica como está: o documento dele já foi gerado.
+        lugares = ((PerfilSolicitante.objects.all(), "cpf_pix"), (S.objects.filter(pago=False), "pix_cpf"))
+        for registros, campo in lugares:
+            for registro in registros:  # cifrado no banco: não dá para buscar pelo valor
+                if getattr(registro, campo) == CPF_ANTIGO:
+                    type(registro).objects.filter(pk=registro.pk).update(**{campo: CPF})
 
     def _pessoa(self, login, nome, senha, papel=None):
         email = f"{login}@empresa.example"
@@ -84,13 +98,14 @@ class Command(BaseCommand):
             forma_pagamento="PIX",
             chave_pix=email,
             banco_pix="Banco Exemplo",
-            cpf_pix="000.000.000-00",
+            cpf_pix=CPF,
         )
         if papel:
             RegraUsuario.objects.create(user=user, role=papel)
         return user
 
     def _criar(self, senha):
+        TipoDespesa.objects.get_or_create(codigo="HOSPEDAGEM", defaults={"nome": "Hospedagem", "ordem": 99})
         Programa.objects.all().delete()
         CentroCusto.objects.all().delete()
         for ordem, nome in enumerate(PROGRAMAS):
@@ -141,7 +156,7 @@ class Command(BaseCommand):
             forma_pagamento="PIX",
             pix_chave=dono.email,
             pix_banco="Banco Exemplo",
-            pix_cpf="000.000.000-00",
+            pix_cpf=CPF,
             nome_gestor=gestor.email,
             **campos,
         )
@@ -149,7 +164,7 @@ class Command(BaseCommand):
             solicitacao=sol,
             tipo_despesa=tipo,
             cod_despesa=CODIGOS[codigo][0],
-            data_despesa=data.date(),
+            data_despesa=localtime(data).date(),
             descricao=desc,
             valor=valor,
             anexo=_recibo(desc, valor),
@@ -163,3 +178,6 @@ class Command(BaseCommand):
                 assinaturas.assinar(sol, user, doc.sha256, "192.0.2.1", "Demonstração")
             AssinaturaReembolso.objects.filter(documento=doc).update(assinado_em=data)
             S.objects.filter(pk=sol.pk).update(concluido_em=data)
+        # Estas datas nascem com o dia de hoje.
+        sol.historico.update(criado_em=data)
+        sol.documentos_assinatura.update(criado_em=data)

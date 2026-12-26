@@ -1,13 +1,15 @@
 """Leitura e gravação do formulário de reembolso."""
+import logging
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.urls import reverse
+from django.utils import timezone
 
-from . import empresa, gestores
+from . import comprovantes, documentos, gestores
 from .catalogo import (
     _contexto_tipos_despesa,
     _programas_formulario,
@@ -16,13 +18,25 @@ from .catalogo import (
     BANCOS_CHOICES_REEMBOLSO,
     FATOR_REEMBOLSO_KM,
 )
-from .models import CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso
+from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso
 from .situacao import _get_status_descritivo, STATUS_ADMIN_CHOICES
+from .textos import chave_de_pagamento
 
+logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
+PRIMEIRA_DATA = date(2000, 1, 1)
 # O que cabe nas colunas do banco.
 MAIOR_VALOR = Decimal("9999999999.99")
 MAIOR_KM = Decimal("99999999.99")
+MAIOR_CENTRO_DE_CUSTO = SolicitacaoReembolso._meta.get_field("centro_custo").max_length
+MAIOR_TEXTO = {
+    campo: ItemReembolso._meta.get_field(campo).max_length for campo in ("tipo_despesa", "cod_despesa", "descricao")
+}
+NOME_DO_TEXTO = {"tipo_despesa": "tipo de despesa", "cod_despesa": "código no orçamento", "descricao": "descrição"}
+
+
+class ComprovanteNaoGuardado(Exception):
+    """O lugar dos arquivos não respondeu, e nada do pedido foi gravado."""
 
 
 def _coletar_indices_itens_post(request):
@@ -72,43 +86,49 @@ def _ler_valor_e_km(request, idx, tipo, rascunho):
     return _duas_casas(km * FATOR_REEMBOLSO_KM), km
 
 
-def _parse_item_reembolso_post(request, idx, numero, rascunho=False):
-    """O item como foi enviado, com o `erro` de tipo, valor ou km. None se a linha está vazia."""
+def _parse_item_reembolso_post(request, idx, numero, rascunho=False, tem_comprovante=False):
+    """O item como foi enviado, com o `erro` de tipo, valor ou km. None se a linha está vazia e sem comprovante."""
     campos = ("tipo_despesa", "cod_despesa", "descricao", "data_despesa", "valor", "km")
     textos = {campo: request.POST.get(f"{campo}_{idx}", "").strip() for campo in campos}
-    if not any(textos.values()) and f"anexo_{idx}" not in request.FILES:
+    if not any(textos.values()) and f"anexo_{idx}" not in request.FILES and not tem_comprovante:
         return None
 
     tipo, cod_despesa = textos["tipo_despesa"], textos["cod_despesa"]
     if cod_despesa == "Outro":
-        cod_despesa = request.POST.get(f"cod_despesa_outro_{idx}", "").strip()[:50] or cod_despesa
+        cod_despesa = request.POST.get(f"cod_despesa_outro_{idx}", "").strip() or cod_despesa
     try:
         data_despesa = datetime.strptime(textos["data_despesa"], "%Y-%m-%d").date()
     except ValueError:
         data_despesa = None
+    textos = {"tipo_despesa": tipo, "cod_despesa": cod_despesa, "descricao": textos["descricao"], "data": textos["data_despesa"]}
+    longos = [campo for campo, maior in MAIOR_TEXTO.items() if len(textos[campo]) > maior]
 
     valor, km, erro = ZERO, None, ""
     try:
         if not tipo and not rascunho:
             raise ValueError("escolha o tipo de despesa.")
+        if longos and not rascunho:
+            raise ValueError(f"{NOME_DO_TEXTO[longos[0]]}: use até {MAIOR_TEXTO[longos[0]]} caracteres.")
+        if textos["data"] and not data_despesa and not rascunho:
+            raise ValueError("a data da despesa não existe.")
         valor, km = _ler_valor_e_km(request, idx, tipo, rascunho)
     except ValueError as e:
         erro = f"Item {numero}: {e}"
     return {
         "idx": idx,
-        "tipo_despesa": tipo,
-        "cod_despesa": cod_despesa,
+        "numero": numero,
+        **{campo: textos[campo][:maior] for campo, maior in MAIOR_TEXTO.items()},
         "data_despesa": data_despesa,
-        "descricao": textos["descricao"],
         "valor": valor,
         "km": km,
         "erro": erro,
     }
 
 
-def _parse_itens_reembolso_post(request, rascunho=False):
+def _parse_itens_reembolso_post(request, rascunho=False, sol=None):
+    guardados = _anexos_atuais(sol, request) if sol else {}
     linhas = [
-        _parse_item_reembolso_post(request, idx, numero, rascunho=rascunho)
+        _parse_item_reembolso_post(request, idx, numero, rascunho, tem_comprovante=int(idx) in guardados)
         for numero, idx in enumerate(_coletar_indices_itens_post(request), 1)
     ]
     itens_dados = [item for item in linhas if item]
@@ -136,6 +156,24 @@ def _manter_valor_sem_mudanca(request, itens, sol):
     return sum((item["valor"] for item in itens), ZERO)
 
 
+def _manter_centavo_do_km(itens, sol):
+    """No reenvio, item antigo sem km guardado e com o mesmo km da tela fica com o valor que tinha.
+
+    A tela tira o km do valor, e nem todo valor volta igual da conta: mudaria um centavo sem ninguém mexer.
+    """
+    antigos = list(sol.itens.all())
+    for item in itens:
+        posicao = int(item["idx"])
+        antigo = antigos[posicao] if posicao < len(antigos) else None
+        if (
+            antigo and antigo.km is None and item["km"] is not None
+            and (antigo.tipo_despesa, _km_guardado(antigo)) == (item["tipo_despesa"], item["km"])
+            and item["valor"] != antigo.valor
+        ):
+            item["valor"], item["km"] = antigo.valor, None
+    return sum((item["valor"] for item in itens), ZERO)
+
+
 def _valor_da_tela(request, item):
     """Só para reconhecer o item. O valor gravado sai do banco ou da conta do km."""
     try:
@@ -156,9 +194,36 @@ def _erros_dos_valores(itens):
     return erros
 
 
+def _erros_das_datas(itens, sol=None):
+    """Só das datas novas: um pedido antigo com data estranha continua podendo ser corrigido.
+
+    O rascunho aceita qualquer data, e por isso a dele é conferida no envio.
+    """
+    enviado = sol and sol.status != SolicitacaoReembolso.STATUS_RASCUNHO
+    guardadas = {i.data_despesa for i in sol.itens.all()} if enviado else set()
+    # A tela usa o dia do computador da pessoa, que pode estar um à frente do servidor.
+    ultima = timezone.localdate() + timedelta(days=1)
+    return [
+        f"Item {item['numero']}: confira a data da despesa." for item in itens
+        if item["data_despesa"] and item["data_despesa"] not in guardadas
+        and not PRIMEIRA_DATA <= item["data_despesa"] <= ultima
+    ]
+
+
+def _comprovantes_recusados(request, itens):
+    """{campo do arquivo: aviso} dos comprovantes que o documento não conseguiria mostrar."""
+    recusados = {}
+    for item in itens:
+        campo = f"anexo_{item['idx']}"
+        erro = comprovantes.erro_do_arquivo(request.FILES[campo]) if campo in request.FILES else ""
+        if erro:
+            recusados[campo] = f"Comprovante do item {item['numero']}: {erro}"
+    return recusados
+
+
 def _capturar_dados_pagamento_post(request):
     forma_pagamento = request.POST.get("forma_pagamento", "").strip()
-    pix_chave = request.POST.get("pix_chave", "").strip()
+    pix_chave = chave_de_pagamento(request.POST.get("pix_chave"))
     pix_banco = request.POST.get("pix_banco", "").strip()
     if pix_banco == "Outro":
         pix_banco_outro = request.POST.get("pix_banco_outro", "").strip()
@@ -174,7 +239,7 @@ def _capturar_dados_pagamento_post(request):
     transf_conta_tipo = request.POST.get("transf_conta_tipo", "").strip()
     transf_conta_numero = request.POST.get("transf_conta_numero", "").strip()
     if transf_banco == "Carteira Digital":
-        transf_conta_numero = request.POST.get("transf_carteira_digital", "").strip() or transf_conta_numero
+        transf_conta_numero = chave_de_pagamento(request.POST.get("transf_carteira_digital")) or transf_conta_numero
     transf_cpf = request.POST.get("transf_cpf", "").strip()
     nome_gestor = request.POST.get("nome_gestor", "").strip()
     return {
@@ -192,27 +257,21 @@ def _capturar_dados_pagamento_post(request):
 
 
 def _dados_recusados(dados_pagamento):
-    """Campos longos demais ou com caractere nulo. O banco não confere os cifrados."""
+    """Campos longos demais. O banco não confere os cifrados."""
     recusados = {}
     for nome, texto in dados_pagamento.items():
         campo = SolicitacaoReembolso._meta.get_field(nome)
-        if "\x00" in texto:
-            recusados[nome] = f"{campo.verbose_name}: há um caractere inválido. Digite de novo."
-        elif campo.max_length and len(texto) > campo.max_length:
+        if campo.max_length and len(texto) > campo.max_length:
             recusados[nome] = f"{campo.verbose_name}: use até {campo.max_length} caracteres."
     return recusados
 
 
 def _aplicar_dados_pagamento_solicitacao(sol, dados_pagamento):
-    sol.forma_pagamento = dados_pagamento["forma_pagamento"] or None
-    sol.pix_chave = dados_pagamento["pix_chave"] or None
-    sol.pix_banco = dados_pagamento["pix_banco"] or None
-    sol.pix_cpf = dados_pagamento["pix_cpf"] or None
-    sol.transf_banco = dados_pagamento["transf_banco"] or None
-    sol.transf_agencia = dados_pagamento["transf_agencia"] or None
-    sol.transf_conta_tipo = dados_pagamento["transf_conta_tipo"] or None
-    sol.transf_conta_numero = dados_pagamento["transf_conta_numero"] or None
-    sol.transf_cpf = dados_pagamento["transf_cpf"] or None
+    """Guarda só o que vale para a forma escolhida: o resto a pessoa não vê na tela."""
+    forma = dados_pagamento["forma_pagamento"]
+    valem = ("forma_pagamento", *campos_do_deposito(forma, dados_pagamento["transf_banco"]))
+    for campo in CAMPOS_DE_PAGAMENTO:
+        setattr(sol, campo, dados_pagamento[campo] or None if campo in valem else None)
     sol.indicar_gestor(dados_pagamento["nome_gestor"])
 
 
@@ -230,13 +289,12 @@ def _item_tem_anexo_obrigatorio(item, request, anexos_existentes=None):
     return False
 
 
-def _anexos_atuais(sol):
-    """Comprovantes já guardados, pela posição do item no formulário."""
-    return {idx: item.anexo for idx, item in enumerate(sol.itens.all()) if item.anexo}
-
-
-def _cpf_cnpj_valido(valor):
-    return len(re.sub(r"\D", "", valor)) in (11, 14)
+def _anexos_atuais(sol, request):
+    """Comprovantes já guardados e que a pessoa não retirou, pela posição do item no formulário."""
+    return {
+        idx: item.anexo for idx, item in enumerate(sol.itens.all())
+        if item.anexo and f"remover_anexo_{idx}" not in request.POST
+    }
 
 
 def _erro_do_gestor(email, dono):
@@ -250,14 +308,17 @@ def _erro_do_gestor(email, dono):
     return ""
 
 
-def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos=None, gestor_ja_aceito=False):
+def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos=None, gestor_ja_aceito=False, sol=None):
     """Tudo o que impede o envio, conferido antes de gravar qualquer coisa."""
     erros = []
     if not centro_custo:
         erros.append("Informe o centro de custo.")
+    elif len(centro_custo) > MAIOR_CENTRO_DE_CUSTO:
+        erros.append(f"O nome do centro de custo passa de {MAIOR_CENTRO_DE_CUSTO} letras. Peça ao financeiro para encurtar.")
     if not itens:
         erros.append("Informe ao menos um item de despesa.")
     erros += _erros_dos_valores(itens)
+    erros += _erros_das_datas(itens, sol)
     erros += _dados_recusados(dados_pagamento).values()
 
     gestor = dados_pagamento["nome_gestor"]
@@ -270,22 +331,26 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
 
     campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(dados_pagamento["forma_pagamento"])
     cpf = dados_pagamento[campo_cpf] if campo_cpf else ""
-    if cpf and not _cpf_cnpj_valido(cpf):
-        erros.append("CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.")
+    # O financeiro pode corrigir um pedido antigo sem trocar o documento que já estava nele.
+    do_pedido = campo_cpf and sol and sol.user_id != request.user.pk and cpf == getattr(sol, campo_cpf)
+    if cpf and not do_pedido and not documentos.valido(cpf):
+        erros.append(documentos.ERRO)
 
     if any(not item["descricao"] for item in itens):
         erros.append("O campo 'Descrição' é obrigatório para todos os itens de despesa.")
     if any(not _item_tem_anexo_obrigatorio(item, request, anexos) for item in itens):
         erros.append("Cada item de despesa precisa de um anexo (exceto tipos com anexo opcional).")
+    erros += _comprovantes_recusados(request, itens).values()
     return erros
 
 
 def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
     """Troca os itens do pedido, mantendo o comprovante de quem não mandou outro."""
     sol.itens.all().delete()
+    novos = []
     for item in itens_dados:
-        anexo = request.FILES.get(f"anexo_{item['idx']}") or (anexos_existentes or {}).get(int(item["idx"]))
-        ItemReembolso.objects.create(
+        novo = request.FILES.get(f"anexo_{item['idx']}")
+        gravado = ItemReembolso(
             solicitacao=sol,
             tipo_despesa=item["tipo_despesa"],
             cod_despesa=item["cod_despesa"],
@@ -293,14 +358,33 @@ def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
             descricao=item["descricao"],
             valor=item["valor"],
             km=item["km"],
-            anexo=anexo,
+            anexo=None if novo else (anexos_existentes or {}).get(int(item["idx"])),
         )
+        if novo:
+            try:
+                gravado.anexo.save(novo.name, novo, save=False)
+            except Exception as erro:
+                logger.exception("Comprovante não pôde ser guardado")
+                for guardado in novos:
+                    _descartar(guardado)
+                raise ComprovanteNaoGuardado from erro
+            novos.append(gravado.anexo)
+        gravado.save()
+
+
+def _descartar(arquivo):
+    """O pedido não foi gravado: o arquivo que já tinha subido ficaria sem dono."""
+    try:
+        arquivo.storage.delete(arquivo.name)
+    except Exception:
+        logger.exception("Arquivo sem dono: %s", arquivo.name)
 
 
 def _pode_editar_solicitacao_reembolso(solicitacao):
     if solicitacao.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return True
-    return (
+    # Pagamento só se desfaz de propósito, na edição do financeiro.
+    return not solicitacao.pago and (
         solicitacao.status_gestor == SolicitacaoReembolso.STATUS_REJEITADO
         or solicitacao.status_gestor_admin == SolicitacaoReembolso.STATUS_REJEITADO
     )
@@ -331,8 +415,10 @@ def _dados_da_solicitacao(sol):
         "pk": sol.pk,
         **_textos(lambda campo: getattr(sol, campo), ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO]),
         "transf_carteira_digital": sol.transf_conta_numero or "",
+        "proximo_item": sol.itens.count(),
         "itens": [
             {
+                "indice": indice,
                 "tipo_despesa": item.tipo_despesa or "",
                 "cod_despesa": item.cod_despesa or "",
                 "data_despesa": item.data_despesa.isoformat() if item.data_despesa else "",
@@ -342,8 +428,38 @@ def _dados_da_solicitacao(sol):
                 "anexo_url": reverse("intra:item_anexo", args=[item.pk]) if item.anexo else None,
                 "anexo_nome": item.anexo.name if item.anexo else None,
             }
-            for item in sol.itens.all()
+            for indice, item in enumerate(sol.itens.all())
         ],
+    }
+
+
+def _dados_digitados(request, sol, dados_post, itens):
+    """O que a pessoa mandou e foi recusado, no formato do pedido guardado. Arquivo novo ela escolhe de novo."""
+    guardados = {i["indice"]: i for i in _dados_da_solicitacao(sol)["itens"]} if sol else {}
+    linhas = []
+    for item in itens:
+        indice = int(item["idx"])
+        anexo = guardados.get(indice, {})
+        # O navegador manda anexo_N vazio quando ninguém escolheu arquivo: só conta o que veio em FILES.
+        retirou = f"anexo_{indice}" in request.FILES or f"remover_anexo_{indice}" in request.POST
+        removido = bool(anexo.get("anexo_url")) and retirou
+        anexo = {} if removido else anexo
+        linhas.append({
+            "indice": indice,
+            **{campo: item[campo] for campo in ("tipo_despesa", "cod_despesa", "descricao")},
+            "data_despesa": item["data_despesa"].isoformat() if item["data_despesa"] else "",
+            "valor": float(item["valor"]),
+            "km": float(item["km"]) if item["km"] is not None else None,
+            "anexo_url": anexo.get("anexo_url"),
+            "anexo_nome": anexo.get("anexo_nome"),
+            "anexo_removido": removido,
+        })
+    return {
+        "pk": sol.pk if sol else None,
+        # Um item novo com o número de um guardado ficaria com o comprovante dele.
+        "proximo_item": len(guardados),
+        **_textos(dados_post.get, ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO]),
+        "itens": linhas,
     }
 
 
@@ -354,6 +470,9 @@ def _build_contexto_formulario_reembolso(
     eh_edicao_admin=False,
     next_url=None,
     dados_post=None,
+    itens=(),
+    versao="",
+    pode_excluir=False,
 ):
     programas = _programas_formulario(
         incluir=solicitacao_editar.centro_custo if solicitacao_editar else None
@@ -408,20 +527,20 @@ def _build_contexto_formulario_reembolso(
         ]
 
     tipos = _contexto_tipos_despesa(incluir_codigos=incluir_tipos)
+    if dados_post:
+        pedido = _dados_digitados(request, solicitacao_editar, dados_post, itens)
+    else:
+        pedido = _dados_da_solicitacao(solicitacao_editar) if solicitacao_editar else None
     context = {
         "tela": {
             "tiposDespesa": tipos["tipos_despesa"],
             "tiposDespesaFlags": tipos["tipos_despesa_flags"],
             "codigosDespesa": codigos_json,
             "codigosPorPrograma": codigos_por_programa,
-            "email": request.user.email,
-            "podeDeixarIncompleto": eh_rascunho or eh_edicao_admin,
+            "email": perfil_user.email,
             "mantemValor": eh_edicao_admin,
             "perfil": _dados_do_perfil(perfil),
-            "dadosPost": _textos(dados_post.get, ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO])
-            if dados_post
-            else None,
-            "solicitacao": _dados_da_solicitacao(solicitacao_editar) if solicitacao_editar else None,
+            "solicitacao": pedido,
         },
         "programas": programas,
         "codigos": codigos_visiveis,
@@ -430,11 +549,14 @@ def _build_contexto_formulario_reembolso(
         "solicitacao_editar": solicitacao_editar,
         "eh_rascunho": eh_rascunho,
         "eh_edicao_admin": eh_edicao_admin,
+        # O e-mail do gestor sai do pedido quando a conta dele é excluída. Exigir outro derrubaria as assinaturas.
+        "gestor_obrigatorio": not (eh_edicao_admin and not solicitacao_editar.nome_gestor),
         "next_url": next_url or "",
         "bancos_choices": BANCOS_CHOICES_REEMBOLSO,
         "status_admin_choices": STATUS_ADMIN_CHOICES,
         "status_admin_atual": "",
-        "situacao_bloqueada": eh_edicao_admin and empresa.bloqueia_proprio_pedido(request.user, solicitacao_editar),
+        "versao": versao,
+        "pode_excluir": pode_excluir,
     }
     if eh_edicao_admin and solicitacao_editar:
         if dados_post and dados_post.get("status_descritivo"):

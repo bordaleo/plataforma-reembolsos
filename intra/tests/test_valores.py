@@ -3,10 +3,10 @@ from decimal import Decimal
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from intra import assinaturas
+from intra import assinaturas, situacao
 from intra.models import HistoricoReembolso, ItemReembolso, TipoDespesa
 
-from .base import S, BaseReembolso
+from .base import BaseReembolso, PDF, S
 
 URL = "/reembolso/"
 
@@ -20,7 +20,7 @@ class ValoresTest(BaseReembolso):
         dados = {
             "tipo_despesa": "REFEICAO", "cod_despesa": "1", "data_despesa": "2026-12-01",
             "descricao": f"item {n}", "valor": "10,00", "km": "",
-            "anexo": SimpleUploadedFile("nota.pdf", b"%PDF-1.4"),
+            "anexo": SimpleUploadedFile("nota.pdf", PDF),
         }
         dados.update(campos)
         return {f"{campo}_{n}": valor for campo, valor in dados.items() if valor is not None}
@@ -30,12 +30,14 @@ class ValoresTest(BaseReembolso):
 
     def enviar(self, *itens, user=None, url=URL, **campos):
         dados = {"centro_custo": "Comercial", "nome_gestor": self.chefe.email, **campos}
+        if "editar_id" in campos:
+            dados["versao"] = situacao.versao(campos["editar_id"])
         for item in itens:
             dados.update(item)
         return self.entrar(user or self.dono).post(url, dados)
 
     def avisos(self, resposta):
-        return [str(m) for m in resposta.context["messages"]]
+        return [str(m) for m in resposta.context["messages"] if m.level_tag != "info"]
 
     def assertRecusa(self, erro, *itens, **campos):
         resposta = self.enviar(*itens, **campos)
@@ -125,12 +127,14 @@ class ValoresTest(BaseReembolso):
                     sol.delete()
 
     def test_pagina_antiga_no_reenvio_e_na_edicao_do_financeiro(self):
-        velho = self.carro(km="12.345", valor="13,58")
+        def velho():
+            return self.carro(km="12.345", valor="13,58")
+
         sol = self.solicitacao(status=S.STATUS_REJEITADO, status_gestor=S.STATUS_REJEITADO)
-        self.enviar(velho, editar_id=sol.pk)
+        self.enviar(velho(), editar_id=sol.pk)
         self.assertEqual(self.itens_de(sol), [("item 0", "13.59", "12.35")])
         sol = self.aprovada()
-        self.editar_admin(sol, velho)
+        self.editar_admin(sol, velho())
         self.assertEqual(self.itens_de(sol), [("item 0", "13.59", "12.35")])
 
     def test_km_dispensa_o_valor_da_tela(self):
@@ -192,21 +196,18 @@ class ValoresTest(BaseReembolso):
         self.assertIn(erro, self.avisos(self.client.get("/meus-reembolsos/"))[0])
 
     def test_dado_bancario_com_caractere_nulo(self):
-        """Cifrado ele passaria pelo PostgreSQL, e a volta da migração parava nele."""
-        campos = {"forma_pagamento": "PIX", "pix_chave": "ab\x00cd", "transf_banco": "Banco\x00"}
-        erros = [f"{nome}: há um caractere inválido. Digite de novo." for nome in ("Chave PIX", "Banco (Transferência)")]
-        resposta = self.enviar(self.item(0), **campos)
-        self.assertEqual(self.avisos(resposta), erros)
-        self.assertFalse(S.objects.exists())
-        self.enviar(self.item(0), acao="rascunho", **campos)
-        sol = S.objects.get()
-        self.assertEqual((sol.pix_chave, sol.transf_banco), (None, None))
-        self.assertIn(erros[0], self.avisos(self.client.get("/meus-reembolsos/"))[0])
+        """O caractere não aparece na tela; vem colado de alguns PDFs. Sai antes de gravar."""
+        campos = {"forma_pagamento": "PIX", "pix_chave": "ab\x00cd"}
+        for acao in ("enviar", "rascunho"):
+            self.enviar(self.item(0), acao=acao, **campos)
+            sol = S.objects.order_by("-pk").first()
+            self.assertEqual(sol.pix_chave, "abcd")
 
     # --- Edição ---
 
     def editar_admin(self, sol, *itens):
-        return self.enviar(*itens, user=self.financeiro, url=f"/reembolso/{sol.pk}/editar-admin/")
+        url = f"/reembolso/{sol.pk}/editar-admin/"
+        return self.enviar(*itens, user=self.financeiro, url=url, versao=situacao.versao(sol.pk))
 
     def test_financeiro_tambem_tem_o_km_calculado(self):
         sol = self.aprovada()
@@ -221,7 +222,7 @@ class ValoresTest(BaseReembolso):
         for descricao, valor, km in itens:
             ItemReembolso.objects.create(
                 solicitacao=sol, tipo_despesa="DESLOCAMENTO", cod_despesa="1", data_despesa="2026-12-01",
-                descricao=descricao, valor=valor, km=km, anexo=SimpleUploadedFile("nota.pdf", b"%PDF-1.4"),
+                descricao=descricao, valor=valor, km=km, anexo=SimpleUploadedFile("nota.pdf", PDF),
             )
         return sol
 
@@ -306,14 +307,14 @@ class ValoresTest(BaseReembolso):
         sol.itens.all().delete()
         ItemReembolso.objects.create(
             solicitacao=sol, tipo_despesa="DESLOCAMENTO", cod_despesa="1", data_despesa="2026-12-01",
-            descricao="item 0", valor=50, anexo=SimpleUploadedFile("nota.pdf", b"%PDF-1.4"),
+            descricao="item 0", valor=50, anexo=SimpleUploadedFile("nota.pdf", PDF),
         )
         tela = self.entrar(self.dono).get(f"{URL}?editar={sol.pk}").context["tela"]
         self.assertEqual([(i["valor"], i["km"]) for i in tela["solicitacao"]["itens"]], [(50.0, None)])
 
         igual = self.carro(km="45.45", valor="50,00", anexo=None)
-        resposta = self.enviar(igual, editar_id=sol.pk, forma_pagamento="PIX")
+        resposta = self.enviar(igual, editar_id=sol.pk, forma_pagamento="PIX", pix_chave="PIX-SECRETA")
         self.assertEqual(resposta.url, f"{URL}?editar={sol.pk}")  # nenhuma alteração detectada
-        self.enviar(igual, editar_id=sol.pk, forma_pagamento="PIX", centro_custo="Outro")
+        self.enviar(igual, editar_id=sol.pk, forma_pagamento="PIX", pix_chave="PIX-SECRETA", centro_custo="Outro")
         item = sol.itens.get()
         self.assertEqual((item.valor, item.km), (50, Decimal("45.45")))

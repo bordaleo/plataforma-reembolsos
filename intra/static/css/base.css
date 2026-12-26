@@ -250,7 +250,9 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--marca); 
 
 .loading-overlay { display: none; position: fixed; inset: 0; z-index: 2000; align-items: center; justify-content: center; background: rgba(20, 30, 40, 0.45); }
 .loading-overlay.active { display: flex; }
-.loading-box { padding: 1.5rem 2rem; background: #fff; border-radius: var(--raio); text-align: center; font-weight: 600; }
+.loading-box { padding: 1.5rem 2rem; background: #fff; border-radius: var(--raio); text-align: center; font-weight: 600; max-width: min(26rem, calc(100vw - 2rem)); }
+.loading-box:focus { outline: none; }
+.loading-box .btn { display: block; margin: 1rem auto 0; }
 .loading-spinner { width: 36px; height: 36px; margin: 0 auto 0.75rem; border: 4px solid var(--linha); border-top-color: var(--marca); border-radius: 50%; animation: girar 1s linear infinite; }
 @keyframes girar { to { transform: rotate(360deg); } }
 #aviso-popup { z-index: 1500; }

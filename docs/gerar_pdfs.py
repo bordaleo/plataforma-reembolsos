@@ -32,9 +32,9 @@ def manual_html():
     django.setup()
     from django.template.loader import render_to_string
 
-    pasta = (RAIZ / "intra" / "static" / "manual").as_uri()
+    pasta = (RAIZ / "intra" / "static").as_uri()
     html = render_to_string("intra/manual.html").replace(' loading="lazy"', "")
-    return html.replace("/static/manual", pasta)
+    return html.replace("/static/manual", f"{pasta}/manual").replace("/static/marca", f"{pasta}/marca")
 
 
 def gerar(html, destino, navegador):

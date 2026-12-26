@@ -353,7 +353,7 @@ def _comprovante(sol, doc):
     blocos += [
         Spacer(1, 8 * mm),
         p(
-            f"Assinatura eletrônica feita em {empresa.atual().nome}, com conta individual e "
+            "Assinatura eletrônica feita nesta plataforma, com conta individual e "
             "confirmação de senha. Qualquer mudança no documento altera a impressão digital."
         ),
     ]

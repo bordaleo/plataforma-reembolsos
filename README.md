@@ -1,4 +1,4 @@
-# Plataforma de Reembolsos
+# Reeflua
 
 Sistema web desenvolvido para digitalizar o processo de solicitação, aprovação e acompanhamento de reembolsos corporativos.
 
@@ -14,7 +14,7 @@ Atuei na construção técnica da plataforma, desde o entendimento dos requisito
 
 | Início | Dashboard |
 |---|---|
-| ![Tela inicial da Plataforma de Reembolsos](docs/telas/inicio.webp) | ![Dashboard de reembolsos, com dados fictícios](docs/telas/dashboard.webp) |
+| ![Tela inicial da Reeflua](docs/telas/inicio.webp) | ![Dashboard de reembolsos, com dados fictícios](docs/telas/dashboard.webp) |
 
 ## Funcionalidades
 

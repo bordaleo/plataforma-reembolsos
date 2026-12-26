@@ -653,7 +653,7 @@ class HistoricoReembolso(models.Model):
 class Configuracao(models.Model):
     """Marca e regras da empresa. Existe no máximo uma. Leia por `empresa.atual()`."""
 
-    nome = models.CharField("Nome", max_length=60, default="Plataforma de Reembolsos")
+    nome = models.CharField("Nome", max_length=60, default="Reeflua")
     cor = models.CharField("Cor", max_length=7, default="#2c3e50")
     logo = models.BinaryField("Logo em PNG", null=True, blank=True)
     financeiro_aprova_proprio = models.BooleanField("Financeiro aprova o próprio pedido", default=True)

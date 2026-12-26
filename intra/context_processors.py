@@ -25,7 +25,7 @@ def marca():
         "nome": config.nome,
         "cor": config.cor,
         "logo": f"{reverse('intra:marca_logo')}?v={versao}" if config.logo else "",
-        "propria": settings.PERSONALIZACAO_ATIVA,
+        "propria": not empresa.sem_marca_propria(),
     }
 
 

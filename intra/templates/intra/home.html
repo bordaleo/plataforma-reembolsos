@@ -73,7 +73,7 @@
     <div class="card-header"><h2>Ajuda</h2></div>
     <div class="acoes">
         <button type="button" class="btn" id="iniciar-tour-btn">Conhecer a tela</button>
-        <a href="{% static 'pdfs/manual-de-uso.pdf' %}" target="_blank" rel="noopener" class="btn">Manual de uso</a>
+        <a href="{% if marca.propria %}{% url 'intra:manual' %}{% else %}{% static 'pdfs/manual-de-uso.pdf' %}{% endif %}" target="_blank" rel="noopener" class="btn">Manual de uso</a>
         <a href="{% static 'pdfs/politica-de-reembolso.pdf' %}" target="_blank" rel="noopener" class="btn">Política de reembolso</a>
     </div>
 </section>

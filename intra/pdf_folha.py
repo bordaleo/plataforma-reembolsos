@@ -7,7 +7,7 @@ from io import BytesIO
 
 from django.utils.timezone import localtime
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.colors import HexColor, black
+from reportlab.lib.colors import HexColor, black, white
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
@@ -22,6 +22,7 @@ from .textos import imprimivel
 LARGURA, ALTURA = A4
 MARGEM = 20 * mm
 SEM_DOCUMENTO = "XXX.XXX.XXX-XX"
+VERDE_DA_FITA = HexColor("#1c7c5a")
 
 # Nome no PDF quando o tipo não está mais cadastrado.
 ROTULOS_TIPO = {
@@ -154,6 +155,36 @@ class Folha:
 
     # --- Cabeçalho ---
 
+    def fita(self, x, y, largura):
+        """O símbolo da Reeflua, com o mesmo desenho e as mesmas medidas de `static/marca/fita-escura.svg`."""
+        c, escala = self.c, largura / 71
+        c.saveState()
+        c.translate(x - escala, y + 51 * escala)
+        c.scale(escala, -escala)
+        c.setStrokeColor(VERDE_DA_FITA)
+        c.setLineWidth(7)
+        c.setLineCap(1)
+        c.setLineJoin(1)
+        traco = c.beginPath()
+        traco.moveTo(23.07, 30.29)
+        for dx, fim in ((0, (57.72, 30.29)), (34.65, (67.52, 42.41))):
+            traco.arcTo(13 + dx, 17, 27 + dx, 31, 64, -154)
+            traco.arcTo(5 + dx, 17, 35 + dx, 47, -90, -206)
+            traco.lineTo(*fim)
+        c.drawPath(traco)
+        # Onde a fita passa por cima: um vão branco e a barra de novo.
+        c.setStrokeColor(white)
+        c.setLineWidth(12.2)
+        c.setLineCap(0)
+        c.line(15.88, 33.8, 0.6, 41.25)
+        c.line(50.53, 33.8, 35.25, 41.25)
+        c.setStrokeColor(VERDE_DA_FITA)
+        c.setLineWidth(7)
+        c.line(52.33, 32.92, 33.45, 42.13)
+        c.setLineCap(1)
+        c.line(23.07, 30.29, 5.54, 38.84)
+        c.restoreState()
+
     def cabecalho(self):
         c, sol = self.c, self.sol
         self.y = ALTURA - 15 * mm
@@ -164,7 +195,13 @@ class Folha:
                 40 * mm, 10 * mm, mask="auto", preserveAspectRatio=True, anchor="e",
             )
         c.setFillColor(HexColor(marca.cor))
-        self.linha(marca.nome, 8 * mm, ("Helvetica-Bold", 10))
+        if empresa.sem_marca_propria():
+            self.fita(MARGEM, self.y - 0.6 * mm, 9 * mm)
+            c.setFont("Helvetica-Bold", 12)
+            c.drawString(MARGEM + 11 * mm, self.y, marca.nome)
+            self.y -= 8 * mm
+        else:
+            self.linha(marca.nome, 8 * mm, ("Helvetica-Bold", 10))
         c.setFillColor(black)
         c.setFont("Helvetica-Bold", 12)
         titulo = f"NOTA DE DÉBITO / REEMBOLSO - N° {sol.pk:02d}/{self.data.year}"

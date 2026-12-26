@@ -233,7 +233,7 @@ def apagar_pedido(sol, por=None, abertos=None):
 
     if por:
         ExclusaoPedido.objects.create(
-            pedido=sol.pk, quem=por, quem_nome=nome_de(por)[:200], pessoa=sol.user, valor=sol.valor_total,
+            pedido=sol.pk, quem=por, quem_nome=(nome_de(por) or por.get_username())[:200], pessoa=sol.user, valor=sol.valor_total,
             situacao=nome_da_situacao(_get_status_descritivo(sol)),
         )
     arquivos = [(i.anexo.storage, i.anexo.name) for i in sol.itens.all() if i.anexo]
@@ -331,6 +331,11 @@ def _tirar_do_historico(email):
         )
 
 
+def tirar_email_das_exclusoes(user):
+    """Quem não tem nome aparece pelo e-mail nos pedidos que excluiu, e o e-mail sai com a conta."""
+    user.exclusoes_feitas.filter(quem_nome__contains="@").update(quem_nome="Pessoa excluída")
+
+
 def _tem_registro(user, fora=()):
     return S.objects.filter(Q(user=user) | _participou(user)).exclude(pk__in=fora).exists()
 
@@ -399,6 +404,7 @@ def excluir(user, por):
         ).update(object_repr="Pessoa excluída")
 
         user.pedidos_excluidos.update(pessoa=None)
+        tirar_email_das_exclusoes(user)
         user.regras_usuario.all().delete()
         PerfilSolicitante.objects.filter(user=user).delete()
         if _tem_registro(user):
@@ -434,7 +440,7 @@ def _sem_registro_desde(limite):
 
 
 def rascunhos_parados(ha):
-    """Rascunhos que nunca foram pagos e que ninguém salva há este tempo. O antigo não tem a data em que foi salvo."""
+    """Rascunhos que nunca foram pagos e que ninguém salva há este tempo."""
     limite = timezone.now() - ha
     return S.objects.annotate(parado_desde=Coalesce("rascunho_em", "criado_em")).filter(
         ~PAGO, _sem_registro_desde(limite), status=S.STATUS_RASCUNHO, parado_desde__lt=limite,

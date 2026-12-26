@@ -26,8 +26,8 @@ from ..situacao import _get_status_descritivo
 
 # As listas da tela de últimos reembolsos e as opções do filtro de situação em cada uma.
 ABAS = {"em-processo": "Em processo", "concluidos": "Concluídos", "rejeitados": "Rejeitados"}
-PELO_GESTOR = "rejeitados-gestor"  # só o financeiro a tem, à parte: estes pedidos não chegam a ele para decidir
-ABAS_DO_FINANCEIRO = {**ABAS, "rejeitados": "Rejeitados pelo financeiro", PELO_GESTOR: "Rejeitados pelo gestor"}
+PELO_GESTOR = "rejeitados-gestor"  # só o financeiro a tem. Também o devolvido por gestor não confirmado
+ABAS_DO_FINANCEIRO = {**ABAS, "rejeitados": "Rejeitados pelo financeiro", PELO_GESTOR: "Rejeitados na etapa do gestor"}
 STATUS_POR_ABA = {
     "em-processo": STATUS_EM_PROCESSO,
     "concluidos": (SolicitacaoReembolso.STATUS_CONCLUIDO,),

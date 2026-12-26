@@ -208,6 +208,7 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         if esperam := gestores.tirar_da_lista(obj):
             email = gestores.normalizar(obj.email)
             messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
+        privacidade.tirar_email_das_exclusoes(obj)
         obj.delete()
 
 

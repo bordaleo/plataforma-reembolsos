@@ -55,18 +55,20 @@ class ComFinanceiro(Edicao, BaseReembolso):
         sol.refresh_from_db()
         return " ".join(str(m) for m in resposta.context["messages"])
 
+    def pagar(self, sol):
+        request = RequestFactory().get("/")
+        request.user = self.financeiro
+        decisoes.marcar_paga(sol.pk, self.financeiro, request)
+        sol.refresh_from_db()
+
+
+class ItemEsvaziadoTest(ComFinanceiro):
     def test_item_esvaziado_com_comprovante_guardado_nao_some(self):
         sol = self.solicitacao(centro_custo="Área")
         sol.itens.create(tipo_despesa="X", descricao="táxi", valor=5, anexo="recibo.pdf")
         vazio = {f"{campo}_1": "" for campo in ("tipo_despesa", "cod_despesa", "data_despesa", "descricao", "valor")}
         self.assertIn("item 2", self.salvar(sol, **vazio).lower())
         self.assertEqual(sol.itens.count(), 2)
-
-    def pagar(self, sol):
-        request = RequestFactory().get("/")
-        request.user = self.financeiro
-        decisoes.marcar_paga(sol.pk, self.financeiro, request)
-        sol.refresh_from_db()
 
 
 class TelaAntigaTest(ComFinanceiro):

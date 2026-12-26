@@ -226,7 +226,8 @@ def _aplicar_status_admin(sol, alvo, usuario, motivo="", data=None):
     _decidir(sol, "gestor_admin", do_financeiro, usuario, motivo)
     # A data só vale para o pedido agendado: se sobrasse, pagaria sozinha depois.
     sol.data_pagamento_programada = data if alvo == "pagamento_agendado" else None
-    sol.pago = pago
-    sol.pago_em = (sol.pago_em or timezone.now()) if pago else None
+    # Pago de novo é outro pagamento: a data do que foi desfeito não vale.
+    antes, sol.pago = sol.pago_em if sol.pago else None, pago
+    sol.pago_em = (antes or timezone.now()) if pago else None
     sol.concluido = alvo == "concluido"
     sol.concluido_em = (sol.concluido_em or timezone.now()) if sol.concluido else None

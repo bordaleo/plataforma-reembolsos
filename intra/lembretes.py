@@ -8,6 +8,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import F, Q
 from django.db.models.functions import Coalesce
 from django.urls import reverse
@@ -71,9 +72,12 @@ def _parados():
 
 
 def _avisar_rascunho(pk, request):
-    # Quem marca primeiro manda: dois servidores não enviam o mesmo aviso.
-    if not _parados().filter(pk=pk).order_by().update(aviso_tentado_em=timezone.now()):
-        return
+    # Quem marca primeiro manda: dois servidores não enviam o mesmo aviso. A trava vem antes porque a fila olha
+    # também a conta, e só uma consulta feita depois da espera enxerga o que o outro marcou.
+    with transaction.atomic():
+        S.objects.select_for_update().filter(pk=pk).first()
+        if not _parados().filter(pk=pk).order_by().update(aviso_tentado_em=timezone.now()):
+            return
     sol = S.objects.select_related("user").get(pk=pk)
     sol.aviso_apagar_em = timezone.now()
     link = url_publica(request, f"{reverse('intra:reembolso')}?editar={pk}")

@@ -1,21 +1,26 @@
 """Regras da empresa: valor do pedido, códigos de despesa, exclusão registrada, prazos de guarda e lembretes."""
+import threading
 from datetime import timedelta
+from importlib import import_module
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.apps import apps
 from django.contrib import admin
 from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.db import connection, connections
 from django.db.models import F
-from django.test import RequestFactory, override_settings
+from django.test import RequestFactory, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import admin as admin_do_sistema, assinaturas, lembretes, pdf_folha, privacidade, situacao
-from intra.models import CentroCusto, ExclusaoPedido, HistoricoReembolso, RegraUsuario
+from intra import admin as admin_do_sistema, assinaturas, gestores, lembretes, pdf_folha, privacidade, situacao
+from intra.models import CentroCusto, ExclusaoPedido, GestorAutorizado, HistoricoReembolso, PerfilSolicitante, RegraUsuario
+from intra.views import reembolso
 
 from .base import PDF, S, SENHA, BaseReembolso, User
 from .test_edicao_do_financeiro import ComFinanceiro
@@ -227,6 +232,29 @@ class ExclusaoRegistradaTest(BaseReembolso):
         registro = ExclusaoPedido.objects.get()
         self.assertEqual((registro.quem, registro.quem_nome, registro.pessoa), (None, nome, None))
 
+    def test_quem_excluiu_sem_ter_nome(self):
+        """Sem nome, vale o e-mail, que sai com a conta; sem e-mail, o nome de usuário."""
+        for apagar in ("tela", "painel"):
+            with self.subTest(apagar):
+                outro = self.pessoa(f"fin-{apagar}", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+                PerfilSolicitante.objects.filter(user=outro).update(nome_solicitante="")
+                outro = User.objects.get(pk=outro.pk)
+                self.excluir(self.aprovada(), outro)
+                registro = ExclusaoPedido.objects.first()
+                self.assertEqual(registro.quem_nome, outro.email)
+                if apagar == "tela":
+                    privacidade.excluir(outro, self.financeiro)
+                else:
+                    painel = admin.site._registry[User]
+                    painel.delete_model(SimpleNamespace(user=self.financeiro), outro)
+                registro.refresh_from_db()
+                self.assertEqual(registro.quem_nome, "Pessoa excluída")
+        raiz = User.objects.create_superuser("raiz", "", SENHA)
+        privacidade.apagar_pedido(self.aprovada(), por=raiz)
+        self.assertEqual(ExclusaoPedido.objects.first().quem_nome, "raiz")
+        privacidade.tirar_email_das_exclusoes(raiz)
+        self.assertEqual(ExclusaoPedido.objects.first().quem_nome, "raiz")
+
     def test_registro_sobrevive_a_conta_e_sai_no_prazo(self):
         self.excluir(self.aprovada())
         privacidade.excluir(self.dono, self.financeiro)
@@ -261,6 +289,42 @@ class RejeitadosPeloGestorTest(BaseReembolso):
         self.assertNotIn("rejeitados-gestor", self.lista(self.chefe, do_gestor_url, "rejeitados-gestor")[1])
         self.assertCountEqual(self.lista(self.chefe, do_gestor_url, "rejeitados")[0], [do_gestor.pk, do_financeiro.pk])
         self.assertEqual(self.entrar(self.dono).get(url).status_code, 403)
+
+    def test_a_data_e_a_da_recusa(self):
+        """A lista ordena e mostra quando foi recusado, e não quando foi feito."""
+        def recusado(feito, recusa):
+            sol = self.solicitacao(status=REJEITADO, status_gestor=REJEITADO, aprovado_em_gestor=ha(recusa))
+            S.objects.filter(pk=sol.pk).update(criado_em=ha(feito))
+            return sol
+
+        velho, novo = recusado(50, 1), recusado(10, 5)
+        contexto = self.entrar(self.financeiro).get(
+            reverse("intra:ultimos_reembolsos"), {"tabela_atual": "rejeitados-gestor"}).context
+        velho.refresh_from_db()
+        self.assertEqual([p.pk for p in contexto["pedidos"]], [velho.pk, novo.pk])
+        self.assertEqual(contexto["pedidos"][0].data_da_lista, velho.aprovado_em_gestor)
+
+    def test_cada_pedido_fica_numa_aba_so(self):
+        """Pedido antigo pode ter a recusa do gestor junto com outra situação."""
+        url, recusa = reverse("intra:ultimos_reembolsos"), {"status_gestor": REJEITADO}
+        for campos, aba in (
+            ({"status": S.STATUS_CONCLUIDO, "concluido": True}, "concluidos"),
+            ({"status": REJEITADO, "status_gestor_admin": REJEITADO}, "rejeitados"),
+            ({"status": S.STATUS_PAGAMENTO_AGENDADO}, "em-processo"),
+        ):
+            with self.subTest(aba):
+                sol = self.solicitacao(**recusa, **campos)
+                abas = ("em-processo", "concluidos", "rejeitados", "rejeitados-gestor")
+                self.assertEqual([a for a in abas if sol.pk in self.lista(self.financeiro, url, a)[0]], [aba])
+
+    def test_devolvido_por_gestor_nao_confirmado_fica_na_etapa_do_gestor(self):
+        sol = self.solicitacao(nome_gestor="novo@example.test")
+        GestorAutorizado.objects.create(email="novo@example.test")
+        gestores.recusar("novo@example.test", self.financeiro)
+        resposta = self.entrar(self.financeiro).get(
+            reverse("intra:ultimos_reembolsos"), {"tabela_atual": "rejeitados-gestor"})
+        self.assertEqual([p.pk for p in resposta.context["pedidos"]], [sol.pk])
+        self.assertContains(resposta, "Rejeitados na etapa do gestor")
 
 
 @override_settings(PRAZO_GUARDA_ANOS=5)
@@ -335,6 +399,69 @@ class PrazosTest(BaseReembolso):
             situacao._aplicar_status_admin(sol, alvo, self.financeiro)
             sol.save()
             self.assertEqual(self.vencidos(), set())
+
+    def test_pagar_de_novo_grava_a_data_de_agora(self):
+        """O pedido antigo ainda pode trazer a data do pagamento que foi desfeito."""
+        antiga = ha(3000)
+        sol = self.aprovada(pago_em=antiga)
+        situacao._aplicar_status_admin(sol, "pago_aguardando_assinaturas", self.financeiro)
+        self.assertGreater(sol.pago_em, ha(1))
+        sol.pago_em = antiga
+        situacao._aplicar_status_admin(sol, "concluido", self.financeiro)  # continua pago: a data é a mesma
+        self.assertEqual(sol.pago_em, antiga)
+
+    def migrar(self):
+        guarda = import_module("intra.migrations.0047_guarda_dos_antigos")
+        guarda.registrar_pagamentos(apps, SimpleNamespace(connection=connection))
+        guarda.datar_rascunhos(apps, SimpleNamespace(connection=connection))
+
+    def test_pagamento_antigo_ganha_registro_e_segue_o_prazo_da_empresa(self):
+        rascunho = {"status": RASCUNHO, "aviso_apagar_em": ha(40)}
+        com_data = [self.rejeitado(400, pago_em=ha(500)), self.rejeitado(400, concluido_em=ha(500)),
+                    self.antigo(400, pago_em=ha(500), **rascunho)]
+        pelo_historico = []
+        for acao, descricao in (
+            ("Concluída", ""),
+            (situacao.MODIFICADA, "Status: 'Aguarda assinatura' → 'Rejeitado pelo financeiro'"),
+            (situacao.MODIFICADA, "Alterações: Status: 'Aprovado - Aguardando pagamento' → 'Pago - Aguardando assinaturas'"),
+        ):
+            sol = self.rejeitado(400)
+            HistoricoReembolso.objects.create(solicitacao=sol, acao=acao, descricao=descricao)
+            pelo_historico.append(sol)
+        nunca = self.rejeitado(400)
+        HistoricoReembolso.objects.create(
+            solicitacao=nunca, acao=situacao.MODIFICADA, descricao="Status: 'Aguarda gestor' → 'Rejeitado pelo gestor'")
+        ja_registrado = self.rejeitado(400, pago_em=ha(500))
+        HistoricoReembolso.objects.create(solicitacao=ja_registrado, acao="PAGAMENTO_DESFEITO")
+        pago = self.pago(400)
+        HistoricoReembolso.objects.update(criado_em=ha(500))
+        for _ in range(2):  # depois de voltar a versão, a segunda ida não repete o registro
+            self.migrar()
+        S.objects.filter(status=RASCUNHO).update(rascunho_em=ha(400))
+        self.assertEqual(self.vencidos(), {nunca.pk})
+        registros = HistoricoReembolso.objects.filter(acao="PAGAMENTO_REALIZADO")
+        self.assertCountEqual(
+            registros.values_list("solicitacao_id", flat=True), [s.pk for s in com_data + pelo_historico])
+        self.assertFalse(registros.filter(criado_em__gt=ha(499)).exists())
+        self.assertFalse(S.objects.filter(pago=False, pago_em__isnull=False).exists())
+        self.assertEqual(S.objects.get(pk=pago.pk).pago_em, pago.pago_em)
+        # Corrigido e reenviado, ou excluído à mão: o registro continua valendo.
+        for sol in com_data + pelo_historico:
+            sol.refresh_from_db()
+            reembolso._reabrir(sol, False)
+            sol.save()
+            self.assertTrue(privacidade.ja_foi_pago(S.objects.get(pk=sol.pk)))
+        self.assertEqual(privacidade.resumo(self.dono)["guarda"], 8)
+
+    def test_prazo_do_rascunho_antigo_conta_da_atualizacao(self):
+        antigo, datado = self.antigo(400, status=RASCUNHO), self.antigo(400, status=RASCUNHO, rascunho_em=ha(390))
+        enviado = self.antigo(400)
+        self.migrar()
+        for sol in (antigo, enviado):
+            sol.refresh_from_db()
+        self.assertGreater(antigo.rascunho_em, ha(1))
+        self.assertIsNone(enviado.rascunho_em)
+        self.assertEqual(list(privacidade.rascunhos_parados(privacidade.UM_ANO - privacidade.AVISO_ANTES)), [datado])
 
     def test_agendado_nao_vence(self):
         self.antigo(3000, self.aprovada, data_pagamento_programada=ha(-5).date())
@@ -445,6 +572,28 @@ class LembretesTest(BaseReembolso):
         self.assertIn(f"?editar={sol.pk}", mail.outbox[0].body)
         self.assertEqual(self.abrir_inicio(), [])
         self.assertContains(self.entrar(self.dono).get(reverse("intra:meus_reembolsos")), f"apagado a partir de {data}")
+
+    def test_rascunho_avisado_nao_e_avisado_de_novo_em_dias_seguintes(self):
+        self.solicitacao(status=RASCUNHO, rascunho_em=ha(400))
+        self.assertEqual(len(self.abrir_inicio()), 1)
+        S.objects.update(aviso_tentado_em=ha(5))
+        self.assertEqual(self.abrir_inicio(), [])
+
+    def test_quem_ja_saiu_da_fila_nao_recebe(self):
+        """Entre montar a fila e chegar a vez, outro servidor pode ter mandado."""
+        rascunho, pago = self.solicitacao(status=RASCUNHO, rascunho_em=ha(400)), self.paga(20)
+        S.objects.filter(pk=rascunho.pk).update(aviso_tentado_em=timezone.now())
+        S.objects.filter(pk=pago.pk).update(assinatura_pedida_em=timezone.now())
+        mail.outbox.clear()
+        lembretes._avisar_rascunho(rascunho.pk, RequestFactory().get("/"))
+        lembretes._lembrar_assinatura(pago.pk, RequestFactory().get("/"))
+        self.assertEqual(mail.outbox, [])
+
+    def test_cada_vez_manda_poucos(self):
+        with patch.object(lembretes, "POR_VEZ", 2):
+            for _ in range(3):
+                self.solicitacao(status=RASCUNHO, rascunho_em=ha(400))
+            self.assertEqual([len(self.abrir_inicio()) for _ in range(3)], [2, 1, 0])
 
     def test_aviso_que_nao_saiu_nao_faz_o_prazo_correr(self):
         self.solicitacao(status=RASCUNHO, rascunho_em=ha(400))
@@ -567,3 +716,36 @@ class LembretesTest(BaseReembolso):
 
         with patch.object(lembretes.assinaturas, "avisar", falha_no_primeiro), self.assertLogs("intra", "ERROR"):
             self.assertEqual(len(self.abrir_inicio()), 2)
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class DoisServidoresTest(TransactionTestCase):
+    pessoa, solicitacao = BaseReembolso.pessoa, BaseReembolso.solicitacao
+
+    def test_mandam_um_aviso_so(self):
+        cache.clear()
+        self.dono, self.chefe = self.pessoa("dono"), self.pessoa("chefe")
+        sol = self.solicitacao(status=RASCUNHO, rascunho_em=ha(400))
+        pedido, parados, vezes, linhas = RequestFactory().get("/"), lembretes._parados, [], []
+
+        def outro():
+            try:
+                lembretes._avisar_rascunho(sol.pk, pedido)
+            finally:
+                connections.close_all()
+
+        def no_meio():
+            vezes.append(1)
+            fila = parados()
+            if len(vezes) == 1:  # o primeiro já conferiu e ainda não marcou: chega o segundo
+                linhas.append(threading.Thread(target=outro))
+                linhas[0].start()
+                linhas[0].join(1)
+                self.assertTrue(linhas[0].is_alive(), "O segundo não esperou.")
+            return fila
+
+        with patch.object(lembretes, "_parados", no_meio), \
+                patch.object(lembretes, "avisar_rascunho_parado", return_value=True) as avisar:
+            lembretes._avisar_rascunho(sol.pk, pedido)
+            linhas[0].join(20)
+        self.assertEqual((avisar.call_count, len(vezes)), (1, 2))

@@ -32,6 +32,7 @@ from .models import (
     AssinaturaReembolso,
     ConsultaDados,
     DocumentoAssinatura,
+    ExclusaoPedido,
     GestorAutorizado,
     HistoricoReembolso,
     ItemReembolso,
@@ -43,6 +44,7 @@ from .models import (
     TentativaAcesso,
 )
 from .pessoas import EXCLUIDA, SEM_CONTA, foi_excluida, nome_de
+from .situacao import _get_status_descritivo, nome_da_situacao
 from .textos import FORA_DO_XML
 
 logger = logging.getLogger(__name__)
@@ -212,8 +214,13 @@ def ja_foi_pago(sol):
     return sol.pago or sol.concluido or sol.historico.filter(acao__in=PAGAMENTO).exists()
 
 
-def apagar_pedido(sol):
-    """Apaga o pedido e, confirmada a gravação, os arquivos dele."""
+def apagar_pedido(sol, por=None):
+    """Apaga o pedido e, confirmada a gravação, os arquivos dele. `por`: quem decidiu excluir, para o registro."""
+    if por:
+        ExclusaoPedido.objects.create(
+            pedido=sol.pk, quem=por, quem_nome=nome_de(por)[:200], pessoa=sol.user, valor=sol.valor_total,
+            situacao=nome_da_situacao(_get_status_descritivo(sol)),
+        )
     arquivos = [(i.anexo.storage, i.anexo.name) for i in sol.itens.all() if i.anexo]
     arquivos += [(d.arquivo.storage, d.arquivo.name) for d in sol.documentos_assinatura.all()]
     sol.delete()
@@ -355,7 +362,7 @@ def excluir(user, por):
             if ja_foi_pago(sol):
                 _completar_pagamento(sol, perfil)
             else:
-                apagar_pedido(sol)
+                apagar_pedido(sol, por=por)
         # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor. No concluído sai o
         # e-mail, e quem aprovou ou assinou continua ligado pela conta, que só guarda o nome.
         emails = _emails_que_usou(user)
@@ -374,6 +381,7 @@ def excluir(user, por):
             content_type=ContentType.objects.get_for_model(User), object_id=str(user.pk)
         ).update(object_repr="Pessoa excluída")
 
+        user.pedidos_excluidos.update(pessoa=None)
         user.regras_usuario.all().delete()
         PerfilSolicitante.objects.filter(user=user).delete()
         if _tem_registro(user):
@@ -414,6 +422,8 @@ def pedidos_vencidos():
 
 # Quem viu os dados e quem trocou a senha, o e-mail ou os dados de pagamento de cada pessoa.
 REGISTROS = (ConsultaDados, MudancaAcesso)
+# O de pedido excluído tem o mesmo prazo, mas não sai com a conta: sem ela, sobram o número, o valor e quem excluiu.
+COM_PRAZO = (*REGISTROS, ExclusaoPedido)
 
 
 def _listar(armazenamento, pasta):
@@ -459,12 +469,13 @@ def contar_vencidos():
     # Os registros saem junto com a conta, mesmo dentro do prazo.
     vencidos = Q(criado_em__lt=_limite()) | Q(pessoa__in=contas)
     registros = sum(modelo.objects.filter(vencidos).count() for modelo in REGISTROS)
+    registros += ExclusaoPedido.objects.filter(criado_em__lt=_limite()).count()
     return len(pedidos), len(arquivos_sem_dono()), len(contas), registros
 
 
 def limpar_vencidos():
     """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados."""
-    registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in REGISTROS)
+    registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in COM_PRAZO)
     pedidos = 0
     for pk in list(pedidos_vencidos().values_list("pk", flat=True)):
         with transaction.atomic():

@@ -14,7 +14,7 @@ from django.urls import reverse
 
 from . import consultas, gestores, privacidade, tentativas
 from .emails import _enviar_email_nova_solicitacao_gestor
-from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ExclusaoPedido, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
 
 User = get_user_model()
@@ -202,9 +202,9 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
             messages.warning(request, f"Têm pedido pago agora há pouco e continuam: {', '.join(pagos)}.")
 
     def delete_model(self, request, obj):
-        """Os pedidos saem um a um, com os arquivos de cada um. A autorização de gestor sai junto."""
+        """Os pedidos saem um a um, para ficar registrado quem os excluiu. A autorização de gestor sai junto."""
         for sol in obj.solicitacoes_reembolso.order_by("pk"):
-            privacidade.apagar_pedido(sol)
+            privacidade.apagar_pedido(sol, por=request.user)
         if esperam := gestores.tirar_da_lista(obj):
             email = gestores.normalizar(obj.email)
             messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
@@ -298,6 +298,13 @@ class MudancaAcessoAdmin(ConsultaDadosAdmin):
     list_filter = ("o_que", "criado_em")
 
 
+@admin.register(ExclusaoPedido)
+class ExclusaoPedidoAdmin(ConsultaDadosAdmin):
+    list_display = ("criado_em", "quem_nome", "pedido", "valor", "situacao", "pessoa")
+    list_filter = ("situacao", "criado_em")
+    search_fields = ("=pedido", "quem_nome", "quem__email", "pessoa__email")
+
+
 class RegistraConsulta:
     """Abrir o formulário mostra CPF, PIX e conta: fica registrado."""
 
@@ -351,11 +358,14 @@ class SolicitacaoReembolsoAdmin(ExcluiEmLote, RegistraConsulta, admin.ModelAdmin
                     pagos.append(f"#{sol.pk}")
                 else:
                     self.registrar(request, sol)
-                    privacidade.apagar_pedido(sol)
+                    privacidade.apagar_pedido(sol, por=request.user)
                     apagados += 1
         self.contar(request, apagados)
         if pagos:
             messages.warning(request, f"Pagos agora há pouco, continuam guardados: {', '.join(pagos)}.")
+
+    def delete_model(self, request, obj):
+        privacidade.apagar_pedido(obj, por=request.user)
 
     def get_object(self, request, object_id, from_field=None):
         obj = super().get_object(request, object_id, from_field)

@@ -383,7 +383,7 @@ def reembolso_admin_excluir(request, pk):
             )
             return redirect(next_url)
         solicitante = sol.user.email if sol.user_id else "—"
-        privacidade.apagar_pedido(sol)
+        privacidade.apagar_pedido(sol, por=request.user)
     messages.success(
         request,
         f"Solicitação #{pk} ({solicitante}) excluída com sucesso.",

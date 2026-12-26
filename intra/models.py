@@ -778,3 +778,31 @@ class MudancaAcesso(models.Model):
 
     def __str__(self):
         return f"{self.get_o_que_display()} - {self.criado_em}"
+
+
+class ExclusaoPedido(models.Model):
+    """Pedido nunca pago que o financeiro ou o administrador excluiu. Grave por `privacidade.apagar_pedido`."""
+
+    # Só o número: o pedido não existe mais.
+    pedido = models.PositiveBigIntegerField("Pedido")
+    quem = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+        related_name="exclusoes_feitas", verbose_name="Quem excluiu",
+    )
+    # Fica até o registro vencer, mesmo que a conta de quem excluiu saia antes.
+    quem_nome = models.CharField("Nome de quem excluiu", max_length=200)
+    pessoa = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+        related_name="pedidos_excluidos", verbose_name="Quem pediu o reembolso",
+    )
+    valor = models.DecimalField("Valor", max_digits=12, decimal_places=2)
+    situacao = models.CharField("Situação em que estava", max_length=60)
+    criado_em = models.DateTimeField("Excluído em", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Pedido excluído"
+        verbose_name_plural = "Pedidos excluídos"
+        ordering = ["-criado_em", "-pk"]
+
+    def __str__(self):
+        return f"Pedido {self.pedido} - {self.situacao}"

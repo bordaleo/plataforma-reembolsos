@@ -1,14 +1,25 @@
 """Regras da empresa: valor do pedido, códigos de despesa, exclusão registrada, prazos de guarda e lembretes."""
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.contrib import admin
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 
-from intra import assinaturas, pdf_folha, situacao
-from intra.models import CentroCusto
+from intra import admin as admin_do_sistema, assinaturas, pdf_folha, privacidade, situacao
+from intra.models import CentroCusto, ExclusaoPedido, RegraUsuario
 
-from .base import PDF, S
+from .base import PDF, S, SENHA, BaseReembolso, User
 from .test_edicao_do_financeiro import ComFinanceiro
 
 RASCUNHO, REJEITADO, PENDENTE = S.STATUS_RASCUNHO, S.STATUS_REJEITADO, S.STATUS_PENDENTE
+
+
+def ha(dias):
+    return timezone.now() - timedelta(days=dias)
 
 
 class ValorTest(ComFinanceiro):
@@ -82,3 +93,119 @@ class ValorTest(ComFinanceiro):
         atual = assinaturas.documento_atual(sol)
         with atual.arquivo.open("rb") as arquivo:
             self.assertEqual((atual.pk, atual.sha256, arquivo.read()), (doc.pk, doc.sha256, antes))
+
+
+class ExclusaoRegistradaTest(BaseReembolso):
+    def excluir(self, sol, por=None):
+        self.entrar(por or self.financeiro)
+        return self.client.post(reverse("intra:reembolso_admin_excluir", args=[sol.pk]))
+
+    def test_aprovado_e_nao_pago_deixa_registro_com_quem_qual_e_quando(self):
+        sol = self.aprovada(valor_total="123.45")
+        self.excluir(sol)
+        self.assertFalse(S.objects.exists())
+        registro = ExclusaoPedido.objects.get()
+        self.assertEqual(
+            (registro.pedido, registro.quem, registro.pessoa, str(registro.valor), registro.situacao),
+            (sol.pk, self.financeiro, self.dono, "123.45", "Aguarda pagamento"),
+        )
+        self.assertLess(timezone.now() - registro.criado_em, timedelta(minutes=1))
+        tela = self.client.get(reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]))
+        self.assertContains(tela, f"pedido #{sol.pk}, de R$ 123,45, que estava em “Aguarda pagamento”")
+        self.assertContains(tela, "Excluído por Financeiro")
+
+    def test_quem_nao_e_do_financeiro_nao_exclui_nem_registra(self):
+        sol = self.aprovada()
+        for pessoa in (self.dono, self.chefe):
+            self.assertEqual(self.excluir(sol, pessoa).status_code, 403)
+        self.excluir(self.aprovada(pago=True))
+        self.assertEqual((S.objects.count(), ExclusaoPedido.objects.count()), (2, 0))
+
+    def test_excluir_a_pessoa_registra_os_pedidos_que_saem_e_nao_diz_de_quem_eram(self):
+        rejeitado = self.solicitacao(status=REJEITADO, status_gestor=REJEITADO)
+        pago = self.aprovada(pago=True, pago_em=timezone.now())
+        S.objects.filter(pk=pago.pk).update(concluido=True, concluido_em=timezone.now(), status=S.STATUS_CONCLUIDO)
+        privacidade.excluir(self.dono, self.financeiro)
+        self.assertEqual(list(S.objects.values_list("pk", flat=True)), [pago.pk])
+        registro = ExclusaoPedido.objects.get()
+        self.assertEqual((registro.pedido, registro.quem, registro.pessoa), (rejeitado.pk, self.financeiro, None))
+
+    def test_painel_registra_um_a_um_e_em_lote_e_nao_mexe_no_registro(self):
+        raiz = User.objects.create_superuser("raiz", "raiz@example.test", SENHA)
+        um, dois = self.aprovada(), self.solicitacao()
+        self.entrar(raiz)
+        self.client.post(reverse("admin:intra_solicitacaoreembolso_delete", args=[um.pk]), {"post": "yes"})
+        self.client.post(reverse("admin:intra_solicitacaoreembolso_changelist"), {
+            "action": "delete_selected", "_selected_action": [dois.pk], "post": "yes",
+        })
+        self.assertFalse(S.objects.exists())
+        self.assertEqual(
+            list(ExclusaoPedido.objects.order_by("pk").values_list("pedido", "quem", "situacao")),
+            [(um.pk, raiz.pk, "Aguarda pagamento"), (dois.pk, raiz.pk, "Aguarda gestor")],
+        )
+        registro = ExclusaoPedido.objects.first()
+        self.client.post(reverse("admin:intra_exclusaopedido_delete", args=[registro.pk]), {"post": "yes"})
+        self.client.post(reverse("admin:intra_exclusaopedido_change", args=[registro.pk]), {"valor": "1"})
+        self.assertEqual(self.client.get(reverse("admin:intra_exclusaopedido_add")).status_code, 403)
+        registro.refresh_from_db()
+        self.assertEqual(registro.valor, 10)
+
+    @override_settings(PRAZO_GUARDA_ANOS=5)
+    def test_apagar_a_conta_no_painel_registra_cada_pedido(self):
+        raiz = User.objects.create_superuser("raiz", "raiz@example.test", "x")
+        self.client.force_login(raiz)
+        for em_lote in (False, True):
+            with self.subTest(em_lote=em_lote):
+                ExclusaoPedido.objects.all().delete()
+                pessoa = self.pessoa(f"sai{em_lote}")
+                numeros = {self.solicitacao(user=pessoa).pk, self.solicitacao(user=pessoa, status=REJEITADO).pk}
+                if em_lote:
+                    self.client.post(reverse("admin:auth_user_changelist"), {
+                        "action": "delete_selected", "_selected_action": [pessoa.pk], "post": "yes"})
+                else:
+                    self.client.post(reverse("admin:auth_user_delete", args=[pessoa.pk]), {"post": "yes"})
+                self.assertFalse(User.objects.filter(pk=pessoa.pk).exists())
+                registros = ExclusaoPedido.objects.filter(quem=raiz, pessoa=None)
+                self.assertEqual(set(registros.values_list("pedido", flat=True)), numeros)
+
+    def test_pago_enquanto_a_conta_sai_em_lote_fica(self):
+        sol = self.aprovada()
+        painel, certo = admin.site.get_model_admin(User), admin_do_sistema._segurar_para_apagar
+        raiz = User.objects.create_superuser("raiz", "raiz@example.test", "x")
+
+        def pago_antes(quem, pks):
+            S.objects.filter(pk=sol.pk).update(pago=True)
+            return certo(quem, pks)
+
+        with patch.object(admin_do_sistema, "_segurar_para_apagar", pago_antes), \
+                patch.object(admin_do_sistema.messages, "warning") as aviso, \
+                patch("django.contrib.admin.ModelAdmin.message_user"):
+            painel.delete_queryset(SimpleNamespace(user=raiz), User.objects.filter(pk__in=[self.dono.pk, self.colega.pk]))
+        self.assertTrue(S.objects.filter(pk=sol.pk, user=self.dono).exists())
+        self.assertFalse(User.objects.filter(pk=self.colega.pk).exists())
+        self.assertIn(self.dono.username, aviso.call_args.args[1])
+
+    def test_registro_guarda_o_nome_de_quem_excluiu_e_solta_o_de_quem_pediu(self):
+        """Com pedido pago, a conta de quem pediu não é apagada, só esvaziada."""
+        outro = self.pessoa("outro_fin", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        nome = privacidade.nome_de(outro)
+        self.aprovada(pago=True, concluido=True, concluido_em=ha(1))
+        self.excluir(self.aprovada(), outro)
+        privacidade.excluir(outro, self.financeiro)
+        self.assertContains(self.entrar(self.financeiro).get(
+            reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])), f"Excluído por {nome}")
+        privacidade.excluir(self.dono, self.financeiro)
+        registro = ExclusaoPedido.objects.get()
+        self.assertEqual((registro.quem, registro.quem_nome, registro.pessoa), (None, nome, None))
+
+    def test_registro_sobrevive_a_conta_e_sai_no_prazo(self):
+        self.excluir(self.aprovada())
+        privacidade.excluir(self.dono, self.financeiro)
+        registro = ExclusaoPedido.objects.get()
+        self.assertIsNone(registro.pessoa)
+        privacidade.limpar_vencidos()
+        self.assertTrue(ExclusaoPedido.objects.exists())
+        ExclusaoPedido.objects.update(criado_em=ha(365 * 5 + 10))
+        self.assertEqual(privacidade.contar_vencidos()[3], 1)
+        self.assertEqual(privacidade.limpar_vencidos()[3], 1)
+        self.assertFalse(ExclusaoPedido.objects.exists())

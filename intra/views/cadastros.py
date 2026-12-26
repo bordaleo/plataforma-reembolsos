@@ -293,6 +293,7 @@ def gestao_cadastro_editar(request, user_id):
         "consultas": consultas.de(usuario, todas=request.GET.get("consultas") == "todas"),
         "mudancas": mudancas,
         "total_mudancas": total_mudancas,
+        "pedidos_excluidos": usuario.pedidos_excluidos.all(),
         "total_consultas": usuario.consultas_recebidas.count(),
         "solicitacoes_em_processo": solicitacoes_em_processo,
         "solicitacoes_rejeitadas": solicitacoes_rejeitadas,

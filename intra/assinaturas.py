@@ -266,10 +266,13 @@ def retrato(sol):
     ]
 
 
-def cancelar_no_docusign(pk, envelope, user=None):
-    """Se o DocuSign não cancelar, alguém ainda pode assinar o documento errado: fica no histórico e na tela."""
-    if cancelar_envelope(envelope):
-        return
+def cancelar_no_docusign(pk, envelope, user=None, **motivo):
+    """Se o DocuSign não cancelar, alguém ainda pode assinar o documento errado: fica no histórico e na tela.
+
+    Devolve se cancelou.
+    """
+    if cancelar_envelope(envelope, **motivo):
+        return True
     correio.recado(
         f"O envelope {envelope} da solicitação #{pk} não vale mais e não foi cancelado no DocuSign. Cancele por lá."
     )
@@ -278,6 +281,7 @@ def cancelar_no_docusign(pk, envelope, user=None):
             solicitacao_id=pk, usuario=user, acao="Envelope não cancelado",
             descricao=f"O envelope {envelope} não vale mais e continua aberto no DocuSign. Cancele por lá.",
         )
+    return False
 
 
 def descartar(sol, user, motivo="O pedido mudou."):

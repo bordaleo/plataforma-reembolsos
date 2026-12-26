@@ -292,6 +292,64 @@ class PrazosTest(BaseReembolso):
         self.limpar("--confirmar")
         self.assertFalse(S.objects.exists())
 
+    def pago(self, dias, **campos):
+        return self.antigo(3000, self.aprovada, **{
+            "pago": True, "status": S.STATUS_PAGO_AGUARDANDO_ASSINATURAS, "pago_em": dias and ha(dias), **campos})
+
+    def test_pago_sem_assinatura_conta_do_pagamento(self):
+        velho = self.pago(365 * 5 + 10)
+        self.pago(365 * 5 - 10)
+        self.assertEqual(self.vencidos(), {velho.pk})
+        velho.historico.create(acao="Modificada pelo gestor administrativo")  # mudar depois não recomeça o prazo
+        self.assertEqual(self.vencidos(), {velho.pk})
+        self.assertIn(f"Já pagos, há mais de 5 anos: #{velho.pk}\n", self.limpar())
+
+    def test_desfazer_o_pagamento_tira_o_prazo_e_pagar_de_novo_recomeca(self):
+        sol = self.pago(3000)
+        self.entrar(self.financeiro)
+        for alvo in ("aguardando_pagamento", "pago_aguardando_assinaturas"):
+            situacao._aplicar_status_admin(sol, alvo, self.financeiro)
+            sol.save()
+            self.assertEqual(self.vencidos(), set())
+
+    def test_agendado_nao_vence(self):
+        self.antigo(3000, self.aprovada, data_pagamento_programada=ha(-5).date())
+        self.assertEqual(self.vencidos(), set())
+
+    def test_pago_antigo_sem_data_fica_e_aparece_a_parte(self):
+        pago = self.pago(None)
+        concluido = self.pago(3000, concluido=True, status=S.STATUS_CONCLUIDO)
+        S.objects.filter(pk=concluido.pk).update(concluido_em=None)
+        for args in ((), ("--confirmar",)):
+            self.assertIn(f"não têm a data do pagamento ou da conclusão: #{pago.pk}, #{concluido.pk}\n", self.limpar(*args))
+        self.assertEqual(S.objects.count(), 2)
+
+    def test_envelope_aberto_e_cancelado_e_a_falha_e_avisada(self):
+        for estado, cancela, chamadas in (("sent", True, 1), ("sent", False, 1), ("completed", False, 0)):
+            with self.subTest(estado, cancela=cancela):
+                sol = self.pago(3000, envelope_id_docusign="env-9", status_docusign=estado)
+                with patch.object(assinaturas, "cancelar_envelope", return_value=cancela) as cancelar:
+                    self.limpar()
+                    cancelar.assert_not_called()
+                    erro = StringIO()
+                    with self.captureOnCommitCallbacks(execute=True) as depois:
+                        # A gravação de cada pedido é confirmada antes de o comando terminar.
+                        with patch.object(privacidade.transaction, "on_commit", side_effect=lambda f: f()):
+                            call_command("limpar_dados", "--confirmar", stdout=StringIO(), stderr=erro)
+                    self.assertEqual((cancelar.call_count, len(depois)), (chamadas, 0))
+                self.assertFalse(S.objects.filter(pk=sol.pk).exists())
+                self.assertEqual("env-9" in erro.getvalue(), bool(chamadas) and not cancela)
+
+    def test_envelope_aberto_e_dito_mesmo_se_a_limpeza_parar(self):
+        self.pago(3000, envelope_id_docusign="env-9", status_docusign="sent")
+        erro = StringIO()
+        with patch.object(assinaturas, "cancelar_envelope", return_value=False), \
+                patch.object(privacidade.transaction, "on_commit", side_effect=lambda f: f()), \
+                patch.object(privacidade, "arquivos_sem_dono", side_effect=OSError("fora")), \
+                self.assertRaises(OSError):
+            call_command("limpar_dados", "--confirmar", stdout=StringIO(), stderr=erro)
+        self.assertIn("env-9", erro.getvalue())
+
     def test_rascunho_ja_pago_ou_com_registro_recente_nao_vence_em_um_ano(self):
         sol = self.antigo(500, status=RASCUNHO, rascunho_em=ha(500), aviso_apagar_em=ha(60))
         self.assertEqual(list(privacidade.rascunhos_parados(privacidade.UM_ANO)), [sol])

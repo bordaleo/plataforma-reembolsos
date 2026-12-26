@@ -135,10 +135,10 @@ Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
 * **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos, ou que já estiveram pagos, ficam até o fim do prazo de guarda.
-* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade) vale para os pedidos pagos. O rejeitado que nunca foi pago vence 1 ano depois da rejeição, ou do último registro no histórico. O rascunho nunca pago que ninguém salva há 1 ano vence 30 dias depois do aviso a quem o fez, por e-mail e em Meus reembolsos; se o aviso não sair, ele fica. O sistema confere os avisos quando alguém abre a tela de início, no máximo uma vez por hora. `python manage.py limpar_dados` mostra o que venceu, com o número de cada pedido, e `--confirmar` apaga. Nada é apagado sozinho.
+* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade) vale para os pedidos pagos e conta da conclusão ou, se faltou assinatura, da data do pagamento, mesmo que o pedido mude depois. O pago sem essas datas, de versões antigas, não é apagado: o comando o mostra à parte. O rejeitado que nunca foi pago vence 1 ano depois da rejeição, ou do último registro no histórico. O rascunho nunca pago que ninguém salva há 1 ano vence 30 dias depois do aviso a quem o fez, por e-mail e em Meus reembolsos; se o aviso não sair, ele fica. O sistema confere os avisos quando alguém abre a tela de início, no máximo uma vez por hora. `python manage.py limpar_dados` mostra o que venceu, com o número de cada pedido, e `--confirmar` apaga. Nada é apagado sozinho.
 * **Pedidos excluídos**: quando o financeiro ou o administrador exclui um pedido, ou a conta de quem o fez é excluída, fica registrado quem excluiu, qual, de quem, o valor, a situação e quando. O registro aparece no cadastro da pessoa e no painel de administração.
 
-Cópias no DocuSign e nos backups do banco não são apagadas por aqui.
+Cópias no DocuSign e nos backups do banco não são apagadas por aqui. O envelope que ainda espera assinatura é cancelado quando o pedido é apagado; se o DocuSign não cancelar, o comando diz qual é.
 
 ### Armazenamento de arquivos
 

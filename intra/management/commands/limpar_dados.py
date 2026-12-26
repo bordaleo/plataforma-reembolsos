@@ -16,8 +16,21 @@ class Command(BaseCommand):
         for regra, numeros in privacidade.vencidos_por_regra():
             if numeros:
                 self.stdout.write(f"{regra}: {', '.join(f'#{pk}' for pk in numeros)}")
+        if numeros := privacidade.sem_data():
+            self.stdout.write(
+                "Não serão apagados, porque não têm a data do pagamento ou da conclusão: "
+                + ", ".join(f"#{pk}" for pk in numeros)
+            )
+        abertos = []
         if confirmar:
-            pedidos, arquivos, contas, registros = privacidade.limpar_vencidos()
+            try:
+                pedidos, arquivos, contas, registros = privacidade.limpar_vencidos(abertos)
+            finally:  # mesmo se a limpeza parar no meio: os pedidos já saíram, e não há outro lugar que diga isto
+                for pk, envelope in abertos:
+                    self.stderr.write(
+                        f"O envelope {envelope} do pedido #{pk}, já apagado, não foi cancelado no DocuSign. "
+                        "Cancele por lá."
+                    )
         else:
             pedidos, arquivos, contas, registros = privacidade.contar_vencidos()
         self.stdout.write(

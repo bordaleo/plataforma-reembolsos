@@ -637,10 +637,10 @@ class LimpezaTest(Relatorios):
         primeiro, segundo = self.vencido(), self.vencido()
         apagar = privacidade.apagar_pedido
 
-        def reabrir_o_outro(sol):
+        def reabrir_o_outro(sol, **opcoes):
             outro = segundo if sol.pk == primeiro.pk else primeiro
             S.objects.filter(pk=outro.pk).update(concluido=False, concluido_em=None)
-            apagar(sol)
+            apagar(sol, **opcoes)
 
         with mock.patch.object(privacidade, "apagar_pedido", reabrir_o_outro):
             self.assertEqual(privacidade.limpar_vencidos()[0], 1)

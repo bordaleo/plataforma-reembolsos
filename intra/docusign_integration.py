@@ -372,13 +372,13 @@ def reenviar_envelope_docusign(envelope_id):
     return response.json() if response.text else {}
 
 
-def cancelar_envelope(envelope_id):
+def cancelar_envelope(envelope_id, motivo="O pedido mudou."):
     """O documento mudou: ninguém deve assinar o antigo. Devolve se deu certo: aqui ele já não vale."""
     try:
         resposta = requests.put(
             _url_envelope(envelope_id),
             headers=_headers_docusign(gerar_token()),
-            json={"status": "voided", "voidedReason": "O pedido mudou."},
+            json={"status": "voided", "voidedReason": motivo},
             timeout=ESPERA,
         )
         if resposta.status_code != 200:

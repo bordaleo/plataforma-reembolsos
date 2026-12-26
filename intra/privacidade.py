@@ -4,7 +4,7 @@ O que se apaga e o que fica:
 
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
 - Pedidos pagos, ou que já estiveram pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
-  empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
+  empresa (PRAZO_GUARDA_ANOS), contado da conclusão ou, se faltou assinatura, do pagamento. Depois, `python manage.py limpar_dados` os apaga.
 - Rejeitado nunca pago: o mesmo comando o apaga um ano depois da rejeição ou do último registro no histórico.
 - Rascunho nunca pago e parado há um ano: o mesmo comando o apaga, 30 dias depois do aviso a quem o fez
   (`lembretes.py`). Sem aviso que tenha saído, ele fica.
@@ -32,7 +32,7 @@ from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font
 
-from . import gestores, tentativas
+from . import assinaturas, gestores, tentativas
 from .formulario import CAMPOS_DE_PAGAMENTO
 from .models import (
     AssinaturaReembolso,
@@ -220,8 +220,17 @@ def ja_foi_pago(sol):
     return sol.pago or sol.concluido or sol.historico.filter(acao__in=PAGAMENTO).exists()
 
 
-def apagar_pedido(sol, por=None):
-    """Apaga o pedido e, confirmada a gravação, os arquivos dele. `por`: quem decidiu excluir, para o registro."""
+def apagar_pedido(sol, por=None, abertos=None):
+    """Apaga o pedido e, confirmada a gravação, os arquivos dele, e cancela o envelope que ainda espera assinatura.
+
+    `por`: quem decidiu excluir, para o registro. `abertos` recebe pedido e envelope que o DocuSign não cancelou.
+    """
+    pk, envelope = sol.pk, sol.envelope_id_docusign
+
+    def cancelar():
+        if not assinaturas.cancelar_no_docusign(pk, envelope, motivo="O pedido foi apagado.") and abertos is not None:
+            abertos.append((pk, envelope))
+
     if por:
         ExclusaoPedido.objects.create(
             pedido=sol.pk, quem=por, quem_nome=nome_de(por)[:200], pessoa=sol.user, valor=sol.valor_total,
@@ -231,6 +240,8 @@ def apagar_pedido(sol, por=None):
     arquivos += [(d.arquivo.storage, d.arquivo.name) for d in sol.documentos_assinatura.all()]
     sol.delete()
     transaction.on_commit(lambda: _apagar_arquivos(arquivos))
+    if envelope and (sol.status_docusign or "").lower() not in assinaturas.ENVELOPE_ENCERRADO:
+        transaction.on_commit(cancelar)
 
 
 # --- Exclusão da pessoa ---
@@ -449,10 +460,12 @@ def _regras():
         criado_em__lt=ha_um_ano, do_gestor__lt=ha_um_ano, do_financeiro__lt=ha_um_ano,
     )
     return (
-        # O que já esteve pago e terminou rejeitado não tem data de conclusão: vale a do último registro no histórico.
+        # Conta da conclusão ou, sem todas as assinaturas, do pagamento, mesmo que o pedido tenha mudado depois. O que
+        # já esteve pago e terminou rejeitado ou como rascunho não tem nenhuma das duas: vale o último registro.
         (
             f"Já pagos, há mais de {settings.PRAZO_GUARDA_ANOS} anos",
             Q(concluido=True, concluido_em__lt=_limite())
+            | Q(concluido=False, pago=True, pago_em__lt=_limite())
             | Q(PAGO, ENCERRADO, _sem_registro_desde(_limite()), concluido=False),
         ),
         ("Rascunhos nunca pagos, parados há mais de 1 ano e avisados", Q(pk__in=avisados.values("pk"))),
@@ -463,6 +476,13 @@ def _regras():
 def pedidos_vencidos():
     """Pedidos cujo prazo de guarda terminou."""
     return S.objects.filter(reduce(or_, (quais for _, quais in _regras())))
+
+
+def sem_data():
+    """Pagos ou concluídos antigos, de quando a data não era gravada: não há de onde contar, e ninguém os apaga."""
+    return list(S.objects.filter(
+        Q(concluido=True, concluido_em=None) | Q(concluido=False, pago=True, pago_em=None)
+    ).order_by("pk").values_list("pk", flat=True))
 
 
 def vencidos_por_regra():
@@ -523,15 +543,18 @@ def contar_vencidos():
     return len(pedidos), len(arquivos_sem_dono()), len(contas), registros
 
 
-def limpar_vencidos():
-    """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados."""
+def limpar_vencidos(abertos=None):
+    """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados.
+
+    `abertos`: lista que recebe os envelopes que o DocuSign não cancelou.
+    """
     registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in COM_PRAZO)
     pedidos = 0
     for pk in list(pedidos_vencidos().values_list("pk", flat=True)):
         with transaction.atomic():
             # Confere de novo com o pedido travado: ele pode ter sido reaberto durante a limpeza.
             if S.objects.select_for_update().filter(pk=pk) and (sol := pedidos_vencidos().filter(pk=pk).first()):
-                apagar_pedido(sol)
+                apagar_pedido(sol, abertos=abertos)
                 pedidos += 1
     arquivos = _apagar_arquivos(arquivos_sem_dono())
     contas = contas_sem_registro()

@@ -139,6 +139,21 @@ def versoes(pks):
     return achadas
 
 
+def gestor_decidiu(sol):
+    """A primeira decisão foi do próprio gestor, e não do financeiro em Modificar.
+
+    Pelo histórico, e não só pela pessoa indicada: o gestor do pedido pode ter mudado depois.
+    """
+    if not sol.aprovado_em_gestor:  # pedido antigo, sem esse registro
+        return True
+    return (sol.aprovado_por_gestor_id is not None and sol.aprovado_por_gestor_id == sol.gestor_id) or (
+        sol.historico.filter(
+            acao__in=("Aprovada pelo gestor", "Rejeitada pelo gestor", "APROVACAO_GESTOR", "REJEICAO_GESTOR"),
+            criado_em__gte=sol.aprovado_em_gestor
+        ).exists()
+    )
+
+
 def passou_do_gestor(descritivo):
     """Situação em que a aprovação do gestor já vale e o pedido segue para o pagamento."""
     return descritivo not in REJEICOES and _GRAVADO[descritivo][1] == S.STATUS_APROVADO
@@ -172,7 +187,7 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
         return "O gestor ainda não aprovou este pedido. Para rejeitar agora, escolha Rejeitado pelo gestor."
     if alvo == "rejeitado_gestor" and alvo != _get_status_descritivo(sol) and sol.status_gestor == S.STATUS_APROVADO:
         # Trocaria quem aprovou por quem rejeitou, e o gestor apareceria recusando o que aprovou.
-        return "O gestor já aprovou este pedido. Para rejeitar agora, escolha Rejeitado pelo financeiro."
+        return "Este pedido já passou pela primeira aprovação. Para rejeitar agora, escolha Rejeitado pelo financeiro."
     if (
         sol.user_id == usuario.pk
         and _GRAVADO[alvo][1] == S.STATUS_APROVADO

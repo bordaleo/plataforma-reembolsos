@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import assinaturas, decisoes, pedido_assinatura, privacidade, situacao
+from intra.admin import SolicitacaoReembolsoAdmin
 from intra.models import Configuracao, DocumentoAssinatura, RegraUsuario
 from intra.pedido_assinatura import _guardar_status_docusign
 
@@ -274,6 +275,36 @@ class SituacaoEscolhidaTest(ComFinanceiro):
                 texto = sol.historico.get(acao="Modificada pelo gestor administrativo", descricao__contains="8,00").descricao
                 self.assertNotIn("→ 'Concluído'", texto)
                 self.assertEqual("'Concluído' → 'Aguarda assinatura'" in texto, antes == "concluido")
+
+    @override_settings(ASSINATURA_PROVEDOR="docusign")
+    def test_envio_demorado_de_um_pedido_que_mudou_nao_diz_que_falhou(self):
+        sol, envelopes = self.aprovada(), []
+
+        def demorar(**_):
+            envelopes.append(f"env-{len(envelopes) + 1}")
+            meu = envelopes[-1]
+            if meu == "env-1":  # outra pessoa muda o pedido, e o envio dela termina primeiro
+                S.objects.filter(pk=sol.pk).update(centro_custo="Outra área")
+                pedido_assinatura._enviar_docusign_para_solicitacao(S.objects.get(pk=sol.pk))
+            return {"envelopeId": meu, "status": "sent"}
+
+        with patch("intra.assinaturas.cancelar_envelope", return_value=True) as cancelar, patch(
+            "intra.pedido_assinatura.enviar_documento_para_assinatura", side_effect=demorar
+        ):
+            self.pagar(sol)
+        cancelar.assert_called_once_with("env-1")
+        self.assertEqual(sol.envelope_id_docusign, "env-2")
+        self.assertFalse(sol.historico.filter(acao="Pedido de assinatura falhou").exists())
+
+    def test_concluido_de_gestor_excluido_diz_como_encerrar(self):
+        sol = self.aprovada(aprovado_por_gestor=self.chefe)
+        self.pagar(sol)
+        S.objects.filter(pk=sol.pk).update(concluido=True, status=S.STATUS_CONCLUIDO)
+        privacidade.excluir(self.chefe, self.financeiro)
+        aviso = self.salvar(sol, descricao_0="outra", nome_gestor="")
+        self.assertIn("A conta do gestor que aprovou foi excluída", aviso)
+        self.salvar(sol, status_admin="concluido", descricao_0="outra", nome_gestor="")
+        self.assertTrue(sol.concluido)
 
     @override_settings(ASSINATURA_PROVEDOR="docusign")
     def test_pagar_pela_edicao_envia_ao_docusign_uma_vez(self):
@@ -624,7 +655,7 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
     def durante_a_edicao(self, sol, dados, outra):
         return self.durante(lambda: self.cliente(self.financeiro).post(self.url(sol), dados), outra, sol)
 
-    def durante(self, uma, outra, sol, onde=None):
+    def durante(self, uma, outra, sol, onde=None, chegou=None):
         """Roda `uma` e, com o pedido travado por ela, ao chegar em `onde`, dispara a outra ação."""
         import intra.views.reembolso as tela
 
@@ -643,6 +674,8 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
 
         def no_meio(*args):
             linha.start()
+            if chegou:  # a outra ação tem conferências antes do ponto que interessa
+                self.assertTrue(chegou.wait(20), "A outra ação não chegou.")
             linha.join(1)
             self.assertTrue(linha.is_alive(), "A outra ação não esperou.")
             return gravar(*args)
@@ -703,14 +736,20 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         sol, outro = self.aprovada(), self.solicitacao()
         raiz = self.cliente(User.objects.create_superuser("raiz", "raiz@example.test", "x"))
         apagar = {"action": "delete_selected", "_selected_action": [sol.pk, outro.pk], "post": "yes"}
-        status = []
-        erros = self.durante(
-            lambda: self.cliente(self.financeiro).post(
-                reverse("intra:reembolso_marcar_pago", args=[sol.pk]), {"versoes": BaseReembolso.versoes(self, sol)}
-            ),
-            lambda: status.append(raiz.post(reverse("admin:intra_solicitacaoreembolso_changelist"), apagar).status_code),
-            sol, (decisoes.assinaturas, "descartar"),
-        )
+        status, chegou, apagar_os_marcados = [], threading.Event(), SolicitacaoReembolsoAdmin.delete_queryset
+
+        def avisar(*args):
+            chegou.set()
+            return apagar_os_marcados(*args)
+
+        with patch.object(SolicitacaoReembolsoAdmin, "delete_queryset", avisar):
+            erros = self.durante(
+                lambda: self.cliente(self.financeiro).post(
+                    reverse("intra:reembolso_marcar_pago", args=[sol.pk]), {"versoes": BaseReembolso.versoes(self, sol)}
+                ),
+                lambda: status.append(raiz.post(reverse("admin:intra_solicitacaoreembolso_changelist"), apagar).status_code),
+                sol, (decisoes.assinaturas, "descartar"), chegou,
+            )
         self.assertEqual((erros, status), ([], [302]))
         self.assertEqual(list(S.objects.all()), [sol])
         self.assertTrue(sol.pago)

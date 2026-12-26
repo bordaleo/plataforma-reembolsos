@@ -5,6 +5,7 @@ e um lote de pagamentos poderia ser encerrado no meio. A desistência vale só p
 que o servidor falhou: a próxima pessoa tenta de novo.
 """
 from contextvars import ContextVar
+from smtplib import SMTPServerDisconnected
 
 from django.contrib import messages
 from django.core.mail.backends.smtp import EmailBackend
@@ -25,11 +26,20 @@ class Correio(EmailBackend):
             if self.fail_silently:
                 return None
             raise CorreioFora("O servidor de e-mail não respondeu nesta requisição.")
+        return self._anotando(super().open, OSError)
+
+    def _send(self, email_message):
+        # Ele também pode atender e se calar no meio. Destinatário recusado é outra coisa: o próximo pode sair.
+        return self._anotando(lambda: EmailBackend._send(self, email_message), (SMTPServerDisconnected, TimeoutError, ConnectionError))
+
+    def _anotando(self, acao, queda):
+        """Se o servidor caiu, os próximos avisos desta requisição nem tentam."""
         calado, self.fail_silently = self.fail_silently, False
         try:
-            return super().open()
-        except OSError:
-            if estado:
+            return acao()
+        except OSError as erro:
+            estado = _requisicao.get()
+            if estado and isinstance(erro, queda):
                 estado["fora"] = True
             if not calado:
                 raise

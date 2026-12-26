@@ -174,7 +174,7 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
         "Nova Solicitação de Reembolso Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
         "Pedido aprovado pelo gestor, falta sua aprovação",
         "Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
-        "O gestor já aprovou. Confira e aprove para programar o pagamento, ou rejeite.",
+        "A primeira aprovação já foi feita. Confira e aprove para programar o pagamento, ou rejeite.",
     )
 
 

@@ -75,10 +75,18 @@ class ArquivoTest(SimpleTestCase):
         with patch.object(comprovantes, "MAIOR_IMAGEM", 100):
             self.assertIn("grande demais", self.erro(imagem("PNG")))
             self.assertEqual(self.erro(imagem("JPEG")), "")  # a foto abre reduzida e tem o limite dela
+        with patch.object(comprovantes, "MAIOR_WEBP", 100):
+            self.assertIn("grande demais", self.erro(imagem("WEBP")))
+            self.assertEqual(self.erro(imagem("PNG")), "")
         with patch.object(comprovantes, "MAIOR_FOTO", 100):
             self.assertIn("grande demais", self.erro(imagem("JPEG")))
         with patch.object(Image, "MAX_IMAGE_PIXELS", 100):
             self.assertIn("grande demais", self.erro(imagem("PNG")))
+
+    def test_tiff_de_32_bits_e_recusado_com_o_motivo(self):
+        for modo in ("I", "F"):
+            with self.subTest(modo):
+                self.assertIn("32 bits por ponto", self.erro(imagem("TIFF", modo=modo)))
 
     def test_tiff_entra_com_todas_as_paginas(self):
         def folhas(*tamanhos):

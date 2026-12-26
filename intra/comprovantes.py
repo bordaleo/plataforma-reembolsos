@@ -20,6 +20,7 @@ ACEITOS = "PDF, JPG, PNG, WEBP, GIF, BMP ou TIFF"
 MAIOR_ARQUIVO_MB = 20
 # Em pontos. A foto JPEG abre já reduzida; os outros formatos abrem inteiros e ocupam a memória do servidor.
 MAIOR_FOTO = 100_000_000
+MAIOR_WEBP = 16_000_000  # foto de celular tem 12 milhões
 MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões
 MAIS_PAGINAS = 20  # de um TIFF
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
@@ -68,8 +69,9 @@ def _abrir_imagem(conteudo):
 
 
 def _conferir_tamanho(imagem):
-    foto = imagem.format in ("JPEG", "MPO")  # MPO: foto de celular com mais de uma imagem
-    if imagem.width * imagem.height > (MAIOR_FOTO if foto else MAIOR_IMAGEM):
+    # MPO: foto de celular com mais de uma imagem. JPEG abre já reduzido; WEBP ocupa o dobro da memória do PNG.
+    maior = {"JPEG": MAIOR_FOTO, "MPO": MAIOR_FOTO, "WEBP": MAIOR_WEBP}.get(imagem.format, MAIOR_IMAGEM)
+    if imagem.width * imagem.height > maior:
         raise Recusado(GRANDE_DEMAIS)
 
 
@@ -94,6 +96,8 @@ def _imagens(conteudo):
 
 def _preparar(imagem):
     """Em pé, no tamanho do documento e sem transparência."""
+    if imagem.mode in ("I", "F"):  # 32 bits por ponto: não se sabe qual valor é o branco
+        raise Recusado("a imagem tem 32 bits por ponto, e sairia toda branca ou toda preta. Envie em PDF ou JPG.")
     try:
         imagem.draft("RGB", (LADO_NO_DOCUMENTO, LADO_NO_DOCUMENTO))  # JPEG: já abre reduzido
         imagem = ImageOps.exif_transpose(imagem)

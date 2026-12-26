@@ -1,6 +1,7 @@
 """A aprovação do gestor só existe se foi dada, e pedido pago fica guardado também no painel."""
 import smtplib
 from datetime import datetime, timedelta, timezone as fuso
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -10,7 +11,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import assinaturas, correio
+from intra import assinaturas, correio, decisoes
 
 from .base import S, SENHA, BaseReembolso
 from .test_edicao_do_financeiro import APROVADO, PENDENTE, REJEITADO, ComFinanceiro
@@ -69,6 +70,31 @@ class RejeicaoTest(Itens, ComFinanceiro):
                 "acao": acao, "motivo_rejeicao": "falta nota", "versoes": self.versoes(sol)})
             self.assertIn(frase, mail.outbox[0].body)
             self.assertNotIn("no lugar", mail.outbox[0].body)
+
+    def test_corrigir_so_o_motivo_nao_troca_quem_rejeitou(self):
+        def rejeitar(no_lugar):
+            sol = self.solicitacao(gestor=self.chefe)
+            if no_lugar:
+                self.salvar(sol, status_admin="rejeitado_gestor", motivo_rejeicao="falta nota")
+            else:
+                decisoes.decidir_como_gestor(sol.pk, self.chefe, False, None, "falta nota")
+            return sol
+
+        for no_lugar in (False, True):
+            for outro_gestor in (False, True):
+                with self.subTest(no_lugar=no_lugar, outro_gestor=outro_gestor):
+                    sol = rejeitar(no_lugar)
+                    # O segundo salvamento já encontra outro gestor indicado.
+                    for motivo in ("falta a nota fiscal", "a nota não é da empresa"):
+                        gestor = {"nome_gestor": self.outro_gestor.email} if outro_gestor else {}
+                        mail.outbox.clear()
+                        self.salvar(sol, status_admin="rejeitado_gestor", motivo_rejeicao=motivo, **gestor)
+                        self.assertEqual("no lugar do gestor" in mail.outbox[0].body, no_lugar)
+                        self.assertIn(motivo, mail.outbox[0].body)
+                    self.entrar(self.dono).post("/reembolso/", self.tela(sol, editar_id=sol.pk, acao="enviar", pix_chave="outra"))
+                    quem = "gestor administrativo" if no_lugar else "gestor"
+                    self.assertTrue(sol.historico.filter(descricao__contains=f"rejeição pelo {quem}: a nota").exists())
+                    self.entrar(self.financeiro)
 
     def test_salvar_texto_antigo_com_quebra_mantem_as_assinaturas(self):
         sol = self.aprovada()
@@ -185,10 +211,12 @@ class PainelTest(BaseReembolso):
             S.objects.filter(pk=pago.pk).update(pago=True)
             return consulta.order_by("pk")
 
-        with patch("django.db.models.query.QuerySet.select_for_update", pagar_antes), patch("intra.admin.messages") as avisos:
-            painel.delete_queryset(None, S.objects.filter(pk__in=[pago.pk, outro.pk]))
+        with patch("django.db.models.query.QuerySet.select_for_update", pagar_antes), patch(
+            "intra.admin.messages.warning"
+        ) as aviso, patch("django.contrib.admin.ModelAdmin.message_user"):
+            painel.delete_queryset(SimpleNamespace(user=self.financeiro), S.objects.filter(pk__in=[pago.pk, outro.pk]))
         self.assertEqual(list(S.objects.filter(pk__in=[pago.pk, outro.pk])), [pago])
-        self.assertIn(f"#{pago.pk}", avisos.warning.call_args.args[1])
+        self.assertIn(f"#{pago.pk}", aviso.call_args.args[1])
 
     def test_pedido_nunca_pago_e_a_conta_dele_saem(self):
         self.assertTrue(self.apagar(self.solicitacao()))
@@ -233,6 +261,19 @@ class CorreioForaTest(Itens, BaseReembolso):
         self.assertEqual(S.objects.filter(status_gestor=APROVADO).count(), 3)
         self.assertIn("3 solicitações aprovadas", aviso)
         self.assertIn("6 avisos por e-mail não saíram", aviso)
+
+    def test_servidor_que_se_cala_no_meio_do_envio_tambem_conta(self):
+        self.smtp.side_effect = None
+        self.smtp.return_value.sendmail.side_effect = smtplib.SMTPServerDisconnected("timed out")
+        self.assertIn("6 avisos por e-mail não saíram", self.aprovar(*[self.solicitacao() for _ in range(3)]))
+        self.assertEqual(self.smtp.return_value.sendmail.call_count, 1)
+
+    def test_destinatario_recusado_nao_cala_os_outros(self):
+        self.smtp.side_effect = None
+        envio = self.smtp.return_value.sendmail
+        envio.side_effect = smtplib.SMTPRecipientsRefused({})
+        self.aprovar(*[self.solicitacao() for _ in range(3)])
+        self.assertEqual(envio.call_count, 6)
 
     def test_a_proxima_acao_tenta_de_novo(self):
         self.aprovar(self.solicitacao())

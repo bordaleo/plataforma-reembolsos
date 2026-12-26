@@ -42,7 +42,7 @@ from ..formulario import (
 )
 from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _pedir_assinaturas
-from ..pessoas import CONTA_PARADA, segurar
+from ..pessoas import conta_que_assina_como_gestor, CONTA_PARADA, foi_excluida, segurar
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
 from ..textos import numero
 
@@ -279,6 +279,7 @@ def _salvar_edicao(request, pk, next_url):
 
         retrato_antes = assinaturas.retrato(sol)
         gestor_antes, financeiro_antes = sol.status_gestor, sol.status_gestor_admin
+        foi_o_gestor = muda_motivo and situacao.gestor_decidiu(sol)  # lido antes: o gestor indicado pode mudar aqui
         if muda_situacao:
             alteracoes += _mudar_situacao(sol, alvo, request.user, motivo, data)
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
@@ -309,8 +310,14 @@ def _salvar_edicao(request, pk, next_url):
             messages.warning(request, f"O pedido foi salvo, mas o pedido de assinatura falhou: {detalhe}.")
         elif tag == "sem_aviso":
             messages.warning(request, f"O pedido foi salvo, mas {detalhe}.")
+        gestor = conta_que_assina_como_gestor(sol)
+        if gestor and foi_excluida(gestor):
+            messages.warning(
+                request, "A conta do gestor que aprovou foi excluída, e ninguém pode assinar por ela. "
+                "Para encerrar o pedido, abra Modificar e escolha Concluído.",
+            )
     if muda_situacao and alvo == "rejeitado_gestor":
-        _enviar_email_aprovacao_gestor(sol, aprovado=False, pelo_financeiro=True)
+        _enviar_email_aprovacao_gestor(sol, aprovado=False, pelo_financeiro=not foi_o_gestor)
     elif muda_situacao and alvo == "rejeitado_gestor_admin":
         _enviar_email_aprovacao_final(sol, aprovado=False)
     elif sol.status_gestor_admin == sol.STATUS_APROVADO != financeiro_antes:
@@ -408,7 +415,8 @@ def _motivo_da_rejeicao(sol):
         do_gestor, motivo = bool(sol.motivo_rejeicao_gestor), sol.motivo_rejeicao_gestor or sol.motivo_rejeicao_gestor_admin
     else:
         do_gestor, motivo = sol.status_gestor == sol.STATUS_REJEITADO, sol.motivo_da_rejeicao
-    quem, motivo = "gestor" if do_gestor else "gestor administrativo", (motivo or "").rstrip(".")
+    quem = "gestor" if do_gestor and situacao.gestor_decidiu(sol) else "gestor administrativo"
+    motivo = (motivo or "").rstrip(".")
     return f" Motivo da rejeição pelo {quem}: {motivo}." if motivo else ""
 
 

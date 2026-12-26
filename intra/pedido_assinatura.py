@@ -227,10 +227,10 @@ def _guardar_envelope(sol, envelope_id, status, enviado):
     """Só vale para o pedido que foi enviado: o envio demora, e ele pode mudar no meio. Devolve por que não valeu."""
     with transaction.atomic():
         atual = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
+        if atual and atual.pago and atual.envelope_id_docusign:
+            return JA_TEM  # duas pessoas pediram ao mesmo tempo: vale o que já está lá, também se o pedido mudou
         if not atual or not atual.pago or assinaturas.retrato(atual) != enviado:
             return MUDOU
-        if atual.envelope_id_docusign:
-            return JA_TEM  # duas pessoas pediram ao mesmo tempo: vale o primeiro
         sol.envelope_id_docusign, sol.status_docusign = envelope_id, status
         sol.save(update_fields=["envelope_id_docusign", "status_docusign"])
     return ""

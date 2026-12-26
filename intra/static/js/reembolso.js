@@ -231,15 +231,14 @@
                         e.preventDefault();
                         e.stopPropagation();
                         inputAnexo.value = '';
-                        if (customLabel) {
-                            customLabel.textContent = 'Clique para selecionar um arquivo';
-                            customLabel.classList.remove('has-file');
-                        }
+                        atualizarExibicaoAnexo();
                     });
                     customLabel.appendChild(spanTexto);
                     customLabel.appendChild(btnInline);
                     customLabel.classList.add('has-file');
                 }
+            } else if (inputAnexo.mostrarGuardado) {
+                inputAnexo.mostrarGuardado(); // a troca foi desfeita: volta o comprovante que está no pedido
             } else {
                 if (anexoInfo) anexoInfo.classList.add('hidden'); // manter escondido
                 if (customLabel) {
@@ -1285,7 +1284,8 @@
                     if (asteriscoAnexo) asteriscoAnexo.style.display = 'none';
 
                     // Usar label customizado para exibir nome e botão remover dentro da caixa
-                    if (customLabel) {
+                    inputAnexo.mostrarGuardado = function() {
+                        if (!customLabel) return;
                         var nomeArquivoTexto = item.anexo_nome ? item.anexo_nome.split('/').pop() : 'Anexo existente';
                         customLabel.textContent = '';
                         var spanTexto = document.createElement('span');
@@ -1308,6 +1308,7 @@
                             customLabel.textContent = 'Clique para selecionar um arquivo';
                             customLabel.classList.remove('has-file');
                             inputAnexo.removeAttribute('data-anexo-oculto');
+                            inputAnexo.mostrarGuardado = null;
                             inputAnexo.value = '';
                             aplicarAnexoOpcional(linha, tipoDespesa ? tipoDespesa.value : '');
                             retirarComprovante(linha, index);
@@ -1315,7 +1316,8 @@
                         customLabel.appendChild(spanTexto);
                         customLabel.appendChild(btnInline);
                         customLabel.classList.add('has-file');
-                    }
+                    };
+                    inputAnexo.mostrarGuardado();
 
                     // Manter caixa anexo-info oculta (usamos o label)
                     anexoInfo.classList.add('hidden');

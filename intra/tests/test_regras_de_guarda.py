@@ -2,7 +2,8 @@
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
-from intra import situacao
+from intra import assinaturas, pdf_folha, situacao
+from intra.models import CentroCusto
 
 from .base import PDF, S
 from .test_edicao_do_financeiro import ComFinanceiro
@@ -62,3 +63,22 @@ class ValorTest(ComFinanceiro):
             "acao": "rejeitar", "motivo_rejeicao": "sem valor", "versoes": self.versoes(antigo)})
         antigo.refresh_from_db()
         self.assertEqual(antigo.status_gestor, REJEITADO)
+
+    def test_nenhum_codigo_de_despesa_e_fixo_no_sistema(self):
+        self.assertNotIn("2.5", pdf_folha._nomes_do_catalogo()[0])
+        CentroCusto.objects.create(PROGRAMA="Área", CODIGO="2.5", DESCRICAO="Material da empresa")
+        self.assertEqual(pdf_folha._nomes_do_catalogo()[0]["2.5"], "Material da empresa")
+        self.assertContains(self.entrar(self.dono).get(reverse("intra:reembolso")), "Material da empresa")
+
+    def test_documento_em_andamento_com_o_codigo_antigo_fica_como_esta(self):
+        sol = self.aprovada(centro_custo="Área", pix_banco="Banco", pix_cpf="52998224725")
+        sol.itens.update(tipo_despesa="PASSAGENS", cod_despesa="2.5", data_despesa="2026-01-10")
+        self.pagar(sol)
+        doc = assinaturas.documento_atual(sol)
+        with doc.arquivo.open("rb") as arquivo:
+            antes = arquivo.read()
+        CentroCusto.objects.create(PROGRAMA="Área", CODIGO="2.5", DESCRICAO="Outro nome")
+        self.assertIn("modificada", self.salvar(sol, cod_despesa_0="2.5"))
+        atual = assinaturas.documento_atual(sol)
+        with atual.arquivo.open("rb") as arquivo:
+            self.assertEqual((atual.pk, atual.sha256, arquivo.read()), (doc.pk, doc.sha256, antes))

@@ -494,8 +494,7 @@ def _build_contexto_formulario_reembolso(
     incluir_set = {c for c in incluir_codigos}
     codigos_visiveis = [
         c for c in codigos
-        if (c.CODIGO or "").strip() != "2.5"
-        and (c.ativo or (c.CODIGO or "").strip() in incluir_set)
+        if c.ativo or (c.CODIGO or "").strip() in incluir_set
     ]
     codigos_por_programa = {}
     for c in codigos_visiveis:

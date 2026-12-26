@@ -4,7 +4,10 @@ O que se apaga e o que fica:
 
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
 - Pedidos pagos, ou que já estiveram pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
-  empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
+  empresa (PRAZO_GUARDA_ANOS), contado da conclusão ou, se faltou assinatura, do pagamento. Depois, `python manage.py limpar_dados` os apaga.
+- Rejeitado nunca pago: o mesmo comando o apaga um ano depois da rejeição ou do último registro no histórico.
+- Rascunho nunca pago e parado há um ano: o mesmo comando o apaga, 30 dias depois do aviso a quem o fez
+  (`lembretes.py`). Sem aviso que tenha saído, ele fica.
 - Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando, ou
   antes, junto com a conta, quando não resta pedido ligado à pessoa excluída.
 """
@@ -14,7 +17,9 @@ import re
 import tempfile
 import zipfile
 from datetime import timedelta
+from functools import reduce
 from io import BytesIO
+from operator import or_
 
 from django.conf import settings
 from django.contrib.admin.models import LogEntry
@@ -22,16 +27,18 @@ from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font
 
-from . import gestores, tentativas
+from . import assinaturas, gestores, tentativas
 from .formulario import CAMPOS_DE_PAGAMENTO
 from .models import (
     AssinaturaReembolso,
     ConsultaDados,
     DocumentoAssinatura,
+    ExclusaoPedido,
     GestorAutorizado,
     HistoricoReembolso,
     ItemReembolso,
@@ -43,6 +50,7 @@ from .models import (
     TentativaAcesso,
 )
 from .pessoas import EXCLUIDA, SEM_CONTA, foi_excluida, nome_de
+from .situacao import _get_status_descritivo, nome_da_situacao
 from .textos import FORA_DO_XML
 
 logger = logging.getLogger(__name__)
@@ -212,12 +220,28 @@ def ja_foi_pago(sol):
     return sol.pago or sol.concluido or sol.historico.filter(acao__in=PAGAMENTO).exists()
 
 
-def apagar_pedido(sol):
-    """Apaga o pedido e, confirmada a gravação, os arquivos dele."""
+def apagar_pedido(sol, por=None, abertos=None):
+    """Apaga o pedido e, confirmada a gravação, os arquivos dele, e cancela o envelope que ainda espera assinatura.
+
+    `por`: quem decidiu excluir, para o registro. `abertos` recebe pedido e envelope que o DocuSign não cancelou.
+    """
+    pk, envelope = sol.pk, sol.envelope_id_docusign
+
+    def cancelar():
+        if not assinaturas.cancelar_no_docusign(pk, envelope, motivo="O pedido foi apagado.") and abertos is not None:
+            abertos.append((pk, envelope))
+
+    if por:
+        ExclusaoPedido.objects.create(
+            pedido=sol.pk, quem=por, quem_nome=(nome_de(por) or por.get_username())[:200], pessoa=sol.user, valor=sol.valor_total,
+            situacao=nome_da_situacao(_get_status_descritivo(sol)),
+        )
     arquivos = [(i.anexo.storage, i.anexo.name) for i in sol.itens.all() if i.anexo]
     arquivos += [(d.arquivo.storage, d.arquivo.name) for d in sol.documentos_assinatura.all()]
     sol.delete()
     transaction.on_commit(lambda: _apagar_arquivos(arquivos))
+    if envelope and (sol.status_docusign or "").lower() not in assinaturas.ENVELOPE_ENCERRADO:
+        transaction.on_commit(cancelar)
 
 
 # --- Exclusão da pessoa ---
@@ -307,6 +331,11 @@ def _tirar_do_historico(email):
         )
 
 
+def tirar_email_das_exclusoes(user):
+    """Quem não tem nome aparece pelo e-mail nos pedidos que excluiu, e o e-mail sai com a conta."""
+    user.exclusoes_feitas.filter(quem_nome__contains="@").update(quem_nome="Pessoa excluída")
+
+
 def _tem_registro(user, fora=()):
     return S.objects.filter(Q(user=user) | _participou(user)).exclude(pk__in=fora).exists()
 
@@ -349,13 +378,15 @@ def excluir(user, por):
             raise NaoPodeExcluir(" ".join(motivos))
         feito = resumo(user)
         nome, email = nome_de(user), gestores.normalizar(user.email)
+        if not nome or re.search(r"\S@\S", nome):  # sem nome, vale o e-mail, que não pode ficar no lugar dele
+            nome = "Pessoa excluída"
         perfil = PerfilSolicitante.objects.filter(user=user).first()
 
         for sol in S.objects.select_for_update().filter(user=user).order_by("pk"):
             if ja_foi_pago(sol):
                 _completar_pagamento(sol, perfil)
             else:
-                apagar_pedido(sol)
+                apagar_pedido(sol, por=por)
         # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor. No concluído sai o
         # e-mail, e quem aprovou ou assinou continua ligado pela conta, que só guarda o nome.
         emails = _emails_que_usou(user)
@@ -374,6 +405,8 @@ def excluir(user, por):
             content_type=ContentType.objects.get_for_model(User), object_id=str(user.pk)
         ).update(object_repr="Pessoa excluída")
 
+        user.pedidos_excluidos.update(pessoa=None)
+        tirar_email_das_exclusoes(user)
         user.regras_usuario.all().delete()
         PerfilSolicitante.objects.filter(user=user).delete()
         if _tem_registro(user):
@@ -396,24 +429,79 @@ def excluir(user, por):
 # --- Prazo de guarda ---
 
 
+UM_ANO = timedelta(days=365.25)
+AVISO_ANTES = timedelta(days=30)
+
+
 def _limite():
-    return timezone.now() - timedelta(days=365.25 * settings.PRAZO_GUARDA_ANOS)
+    return timezone.now() - UM_ANO * settings.PRAZO_GUARDA_ANOS
+
+
+def _sem_registro_desde(limite):
+    return ~Q(pk__in=HistoricoReembolso.objects.filter(criado_em__gte=limite).values("solicitacao_id"))
+
+
+def rascunhos_parados(ha):
+    """Rascunhos que nunca foram pagos e que ninguém salva há este tempo."""
+    limite = timezone.now() - ha
+    return S.objects.annotate(parado_desde=Coalesce("rascunho_em", "criado_em")).filter(
+        ~PAGO, _sem_registro_desde(limite), status=S.STATUS_RASCUNHO, parado_desde__lt=limite,
+    )
+
+
+def apaga_em(sol):
+    """A partir de quando o rascunho avisado pode ser apagado, ou None."""
+    if sol.status != S.STATUS_RASCUNHO or not sol.aviso_apagar_em:
+        return None
+    return max((sol.rascunho_em or sol.criado_em) + UM_ANO, sol.aviso_apagar_em + AVISO_ANTES)
+
+
+def _regras():
+    """Cada prazo: como se chama e quais pedidos venceram."""
+    avisados = rascunhos_parados(UM_ANO).filter(aviso_apagar_em__lt=timezone.now() - AVISO_ANTES)
+    ha_um_ano = timezone.now() - UM_ANO
+    rejeitados = S.objects.annotate(
+        do_gestor=Coalesce("aprovado_em_gestor", "criado_em"),
+        do_financeiro=Coalesce("aprovado_em_gestor_admin", "criado_em"),
+    ).filter(
+        ~PAGO, _sem_registro_desde(ha_um_ano), status=S.STATUS_REJEITADO,
+        criado_em__lt=ha_um_ano, do_gestor__lt=ha_um_ano, do_financeiro__lt=ha_um_ano,
+    )
+    return (
+        # Conta da conclusão ou, sem todas as assinaturas, do pagamento, mesmo que o pedido tenha mudado depois. O que
+        # já esteve pago e terminou rejeitado ou como rascunho não tem nenhuma das duas: vale o último registro.
+        (
+            f"Já pagos, há mais de {settings.PRAZO_GUARDA_ANOS} anos",
+            Q(concluido=True, concluido_em__lt=_limite())
+            | Q(concluido=False, pago=True, pago_em__lt=_limite())
+            | Q(PAGO, ENCERRADO, _sem_registro_desde(_limite()), concluido=False),
+        ),
+        ("Rascunhos nunca pagos, parados há mais de 1 ano e avisados", Q(pk__in=avisados.values("pk"))),
+        ("Rejeitados nunca pagos, há mais de 1 ano", Q(pk__in=rejeitados.values("pk"))),
+    )
 
 
 def pedidos_vencidos():
-    """Pedidos encerrados há mais tempo que o prazo de guarda.
+    """Pedidos cujo prazo de guarda terminou."""
+    return S.objects.filter(reduce(or_, (quais for _, quais in _regras())))
 
-    O que já esteve pago e terminou rejeitado não tem data de conclusão: vale a do último registro no histórico.
-    """
-    recentes = HistoricoReembolso.objects.filter(criado_em__gte=_limite()).values("solicitacao_id")
-    return S.objects.filter(
-        Q(concluido=True, concluido_em__lt=_limite())
-        | Q(PAGO, ENCERRADO, concluido=False) & ~Q(pk__in=recentes)
-    )
+
+def sem_data():
+    """Pagos ou concluídos antigos, de quando a data não era gravada: não há de onde contar, e ninguém os apaga."""
+    return list(S.objects.filter(
+        Q(concluido=True, concluido_em=None) | Q(concluido=False, pago=True, pago_em=None)
+    ).order_by("pk").values_list("pk", flat=True))
+
+
+def vencidos_por_regra():
+    """O nome de cada regra e os números dos pedidos que venceram por ela."""
+    return [(nome, list(S.objects.filter(quais).order_by("pk").values_list("pk", flat=True))) for nome, quais in _regras()]
 
 
 # Quem viu os dados e quem trocou a senha, o e-mail ou os dados de pagamento de cada pessoa.
 REGISTROS = (ConsultaDados, MudancaAcesso)
+# O de pedido excluído tem o mesmo prazo, mas não sai com a conta: sem ela, sobram o número, o valor e quem excluiu.
+COM_PRAZO = (*REGISTROS, ExclusaoPedido)
 
 
 def _listar(armazenamento, pasta):
@@ -459,18 +547,22 @@ def contar_vencidos():
     # Os registros saem junto com a conta, mesmo dentro do prazo.
     vencidos = Q(criado_em__lt=_limite()) | Q(pessoa__in=contas)
     registros = sum(modelo.objects.filter(vencidos).count() for modelo in REGISTROS)
+    registros += ExclusaoPedido.objects.filter(criado_em__lt=_limite()).count()
     return len(pedidos), len(arquivos_sem_dono()), len(contas), registros
 
 
-def limpar_vencidos():
-    """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados."""
-    registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in REGISTROS)
+def limpar_vencidos(abertos=None):
+    """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados.
+
+    `abertos`: lista que recebe os envelopes que o DocuSign não cancelou.
+    """
+    registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in COM_PRAZO)
     pedidos = 0
     for pk in list(pedidos_vencidos().values_list("pk", flat=True)):
         with transaction.atomic():
             # Confere de novo com o pedido travado: ele pode ter sido reaberto durante a limpeza.
             if S.objects.select_for_update().filter(pk=pk) and (sol := pedidos_vencidos().filter(pk=pk).first()):
-                apagar_pedido(sol)
+                apagar_pedido(sol, abertos=abertos)
                 pedidos += 1
     arquivos = _apagar_arquivos(arquivos_sem_dono())
     contas = contas_sem_registro()

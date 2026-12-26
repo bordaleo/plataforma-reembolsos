@@ -48,6 +48,8 @@
         <figure><img src="{% static 'manual/itens.webp' %}" width="820" alt="Item de despesa preenchido, com comprovante anexado e total calculado" loading="lazy"></figure>
         <h3>3. Escolha como receber e envie</h3>
         <p><strong>Usar dados do perfil</strong> preenche os campos com o que está no seu cadastro. Confira e clique em <strong>Enviar pedido</strong>. Se ainda faltar algo, use <strong>Salvar rascunho</strong>.</p>
+        <p>Um pedido rejeitado que nunca foi pago pode ser apagado um ano depois. Corrija e reenvie antes disso.</p>
+        <p>Um rascunho parado há um ano pode ser apagado, 30 dias depois de um aviso por e-mail. Para guardar, abra e salve de novo.</p>
         <figure><img src="{% static 'manual/pagamento.webp' %}" width="820" alt="Forma de pagamento por PIX preenchida com dados do perfil" loading="lazy"></figure>
     </section>
 
@@ -92,8 +94,8 @@
         <p>Depois do gestor, o pedido aparece para você em <strong>Aprovar reembolsos</strong>. Ao aprovar, informe a data do pagamento ou marque <strong>Já foi pago</strong>.</p>
         <figure><img src="{% static 'manual/programar.webp' %}" width="640" alt="Janela para programar a data do pagamento ou marcar como pago" loading="lazy"></figure>
         <p>A plataforma registra o pagamento, mas não transfere o dinheiro. Faça o PIX ou a transferência no seu banco.</p>
-        <p>Se alguém demorar a assinar, clique em <strong>Pedir assinatura</strong> em <strong>Últimos reembolsos</strong>. Só quem falta recebe o lembrete. Se você mudar um pedido já assinado, as assinaturas deixam de valer e são pedidas de novo.</p>
-        <p>Ao modificar um pedido, se o valor aumentar, ele volta ao gestor e só ele decide. Se o gestor não puder, indique outro na mesma tela. O valor de um pedido já pago não aumenta: desfaça o pagamento antes.</p>
+        <p>Quando a assinatura é feita na própria plataforma, quem falta assinar recebe um lembrete por e-mail a cada 7 dias, até 60 dias depois do pagamento. Para pedir antes, clique em <strong>Pedir assinatura</strong> em <strong>Últimos reembolsos</strong>. Só quem falta recebe o lembrete. Mesmo sem assinatura, o pedido pago fica guardado pelo prazo da empresa, contado do pagamento. Se você mudar um pedido já assinado, as assinaturas deixam de valer e são pedidas de novo.</p>
+        <p>Ao modificar um pedido, se o valor aumentar, ele volta ao gestor e só ele decide. Se o gestor não puder, indique outro na mesma tela. O valor de um pedido já pago não muda: desfaça o pagamento, salve e só então mude o valor.</p>
         <p>Se alguém mudar a chave PIX, a conta, o banco ou o CPF, o histórico do pedido diz quem mudou, sem mostrar os números.</p>
         <h3>Autorizar gestores antes do primeiro acesso</h3>
         <p>Em <strong>Gestores</strong>, cole os e-mails de quem aprova e clique em <strong>Autorizar</strong>. Quem está na lista já entra como gestor.</p>

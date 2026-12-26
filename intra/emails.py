@@ -216,6 +216,18 @@ def avisar_troca(quem, email, o_que, novo_email=""):
     )
 
 
+def avisar_rascunho_parado(sol, apaga_em, link):
+    """Conta a quem fez o rascunho que ele será apagado. Devolve se o e-mail saiu."""
+    return _enviar_texto(
+        f"Seu rascunho #{sol.pk} será apagado",
+        f"Olá, {nome_de(sol.user)},\n\nO rascunho de reembolso #{sol.pk} não é salvo há muito tempo. "
+        f"Se nada mudar, ele e os comprovantes podem ser apagados a partir de {localtime(apaga_em):%d/%m/%Y}.\n\n"
+        f"Para continuar com ele, abra e envie, ou salve de novo:\n{link}\n\n"
+        "Se não precisa mais dele, não é preciso fazer nada.",
+        [sol.user.email],
+    )
+
+
 def avisar_exclusao_pedida(request, pessoa):
     """Avisa o financeiro que alguém pediu a exclusão dos dados."""
     link = url_publica(request, reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]))
@@ -241,8 +253,9 @@ def avisar_exclusao_respondida(request, email, motivo="", guardados=0, decididos
         if guardados:
             texto += (
                 f"\n\n{guardados} pedido(s) que estão ou já estiveram pagos continuam guardados, com seu nome e "
-                f"os dados do pagamento, por {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão ou, se terminou "
-                "rejeitado ou como rascunho, do último registro no histórico."
+                f"os dados do pagamento, por {settings.PRAZO_GUARDA_ANOS} anos depois da conclusão, do "
+                "pagamento, se faltou assinatura, ou, se terminou rejeitado ou como rascunho, do último registro no "
+                "histórico."
             )
         if decididos:
             texto += (

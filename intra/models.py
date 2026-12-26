@@ -334,6 +334,11 @@ class SolicitacaoReembolso(models.Model):
     so_gestor_decide = models.BooleanField("Só o gestor decide", default=False, db_default=False)
     # Só em rascunho: o financeiro rejeitou, e desde a aprovação do gestor nada do que ele aprovou mudou.
     aprovacao_guardada = models.BooleanField("Aprovação do gestor guardada", default=False, db_default=False)
+    rascunho_em = models.DateTimeField("Rascunho salvo em", null=True, blank=True, editable=False)
+    aviso_tentado_em = models.DateTimeField("Aviso tentado em", null=True, blank=True, editable=False)
+    # Só depois que o e-mail sai. Sem este aviso, o rascunho parado não é apagado. Salvar de novo o desfaz.
+    aviso_apagar_em = models.DateTimeField("Avisado de que será apagado em", null=True, blank=True, editable=False)
+    assinatura_pedida_em = models.DateTimeField("Último e-mail de assinatura em", null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = "Solicitação de reembolso"
@@ -778,3 +783,31 @@ class MudancaAcesso(models.Model):
 
     def __str__(self):
         return f"{self.get_o_que_display()} - {self.criado_em}"
+
+
+class ExclusaoPedido(models.Model):
+    """Pedido nunca pago que o financeiro ou o administrador excluiu. Grave por `privacidade.apagar_pedido`."""
+
+    # Só o número: o pedido não existe mais.
+    pedido = models.PositiveBigIntegerField("Pedido")
+    quem = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+        related_name="exclusoes_feitas", verbose_name="Quem excluiu",
+    )
+    # Fica até o registro vencer, mesmo que a conta de quem excluiu saia antes.
+    quem_nome = models.CharField("Nome de quem excluiu", max_length=200)
+    pessoa = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+        related_name="pedidos_excluidos", verbose_name="Quem pediu o reembolso",
+    )
+    valor = models.DecimalField("Valor", max_digits=12, decimal_places=2)
+    situacao = models.CharField("Situação em que estava", max_length=60)
+    criado_em = models.DateTimeField("Excluído em", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Pedido excluído"
+        verbose_name_plural = "Pedidos excluídos"
+        ordering = ["-criado_em", "-pk"]
+
+    def __str__(self):
+        return f"Pedido {self.pedido} - {self.situacao}"

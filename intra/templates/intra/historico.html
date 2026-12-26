@@ -3,7 +3,7 @@
 {% block title %}Últimos reembolsos{% endblock %}
 {% block content %}
 <h1 class="page-title">Últimos reembolsos</h1>
-<p class="page-intro">{% if is_gestor_admin %}Os pedidos que o gestor aprovou. Os que ele recusou não chegam ao financeiro e não aparecem aqui.{% else %}Os pedidos que você já decidiu.{% endif %}</p>
+<p class="page-intro">{% if is_gestor_admin %}Os pedidos que o gestor aprovou. Os que ele recusou não chegam ao financeiro: ficam numa aba só deles, para consulta.{% else %}Os pedidos que você já decidiu.{% endif %}</p>
 
 <nav class="abas" aria-label="Listas">
     {% for aba in abas %}<a href="{% endereco tabela_atual=aba.id status=None page=None %}"{% if aba.id == tabela_atual %} aria-current="page"{% endif %}>{{ aba.nome }} ({{ aba.total }})</a>{% endfor %}
@@ -15,7 +15,7 @@
     {% if pedidos %}
     <div class="tabela-wrapper">
         <table class="tabela tabela-cartoes">
-            <thead><tr><th>Pedido</th><th>{% if tabela_atual == 'concluidos' %}Concluído em{% elif tabela_atual == 'rejeitados' %}Rejeitado em{% else %}Enviado em{% endif %}</th><th class="valor">Valor</th><th>Situação</th><th></th></tr></thead>
+            <thead><tr><th>Pedido</th><th>{% if tabela_atual == 'concluidos' %}Concluído em{% elif tabela_atual == 'rejeitados' or tabela_atual == 'rejeitados-gestor' %}Rejeitado em{% else %}Enviado em{% endif %}</th><th class="valor">Valor</th><th>Situação</th><th></th></tr></thead>
             <tbody>
                 {% for s in pedidos %}
                 <tr>

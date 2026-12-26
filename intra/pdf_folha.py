@@ -117,7 +117,6 @@ def _nomes_do_catalogo():
     for codigo, descricao in CentroCusto.objects.exclude(CODIGO=None).values_list("CODIGO", "DESCRICAO"):
         if codigo.strip() and descricao:
             codigos.setdefault(codigo.strip(), descricao)
-    codigos["2.5"] = "DESPESAS NÃO ORÇADAS"
     tipos, exige_km = dict(ROTULOS_TIPO), {"DESLOCAMENTO"}
     for tipo in TipoDespesa.objects.all():
         tipos[tipo.codigo] = (tipo.rotulo_pdf or tipo.nome or tipo.codigo).strip().upper()

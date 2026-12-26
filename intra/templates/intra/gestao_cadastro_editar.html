@@ -1,5 +1,5 @@
 {% extends "intra/base.html" %}
-{% load static %}
+{% load static currency_filters %}
 {% block title %}Cadastro de {{ usuario.email }}{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'css/perfil.css' %}">{% endblock %}
 {% block content %}
@@ -63,6 +63,12 @@
     {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Em processo" lista=solicitacoes_em_processo %}
     {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Concluídos" lista=solicitacoes_concluidas %}
     {% include "intra/_gestao_solicitacoes_grupo.html" with titulo="Rejeitados" lista=solicitacoes_rejeitadas %}
+    {% if pedidos_excluidos %}
+    <div class="detalhe-parte">
+        <h3>Excluídos</h3>
+        <ul>{% for e in pedidos_excluidos %}<li>{{ e.criado_em|date:"d/m/Y H:i" }}: pedido #{{ e.pedido }}, de R$ {{ e.valor|currency_br }}, que estava em “{{ e.situacao }}”. Excluído por {{ e.quem_nome }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
 </section>
 
 <section class="card" id="dados-pessoais">

@@ -326,13 +326,13 @@ class MigracaoTest(TransactionTestCase):
             criar(forma_pagamento="PIX"), criar(forma_pagamento="TRANSFERENCIA"),
             criar(forma_pagamento="TRANSFERENCIA", transf_banco="Carteira Digital"), criar(forma_pagamento=None),
         )
-        self.migrar(("intra", "0043_uma_forma_de_pagamento"))
-        ficou = {pk: {c for c in campos if getattr(S.objects.get(pk=pk), c)} for pk in (pix, banco, carteira, sem_forma)}
+        novo = self.migrar(("intra", "0043_uma_forma_de_pagamento")).get_model("intra", "SolicitacaoReembolso")
+        ficou = {pk: {c for c in campos if getattr(novo.objects.get(pk=pk), c)} for pk in (pix, banco, carteira, sem_forma)}
         self.assertEqual(ficou, {
             pix: set(campos[:3]), banco: set(campos[3:]),
             carteira: {"transf_banco", "transf_conta_numero", "transf_cpf"}, sem_forma: set(campos),
         })
-        self.assertEqual(S.objects.get(pk=pix).pix_chave, "chave")
+        self.assertEqual(novo.objects.get(pk=pix).pix_chave, "chave")
 
     def test_volta_com_a_chave_errada_nao_muda_nada(self):
         pks = self.pedidos_antigos("a", "b")
@@ -609,7 +609,7 @@ class RegistroTest(BaseReembolso):
         for opcoes in ([], ["--confirmar"]):
             saida = StringIO()
             call_command("limpar_dados", *opcoes, stdout=saida)
-            frases.append(saida.getvalue().splitlines()[0].split(": ", 1)[1])
+            frases.append(saida.getvalue().splitlines()[1].split(": ", 1)[1])
         self.assertEqual(frases[0], frases[1])
         self.assertIn("1 pedido(s)", frases[0])
         self.assertIn("1 nome(s) sem uso, 2 registro(s) de consulta", frases[0])

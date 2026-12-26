@@ -160,8 +160,9 @@ def preparar(sol):
         return doc
 
 
-def avisar(sol, request):
+def avisar(sol, request, lembrete=False):
     """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado."""
+    SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
     link = url_publica(request, reverse("intra:reembolso_assinar", args=[sol.pk]))
     valor = f"{sol.valor_total:.2f}".replace(".", ",")
     sem_aviso = []
@@ -173,7 +174,7 @@ def avisar(sol, request):
             continue
         try:
             send_mail(
-                f"{empresa.atual().nome} - Assine a solicitação #{sol.pk}",
+                f"{empresa.atual().nome} - {'Lembrete: assine' if lembrete else 'Assine'} a solicitação #{sol.pk}",
                 (
                     f"Olá, {parte['nome']},\n\n"
                     f"A solicitação #{sol.pk}, de R$ {valor}, "
@@ -266,10 +267,13 @@ def retrato(sol):
     ]
 
 
-def cancelar_no_docusign(pk, envelope, user=None):
-    """Se o DocuSign não cancelar, alguém ainda pode assinar o documento errado: fica no histórico e na tela."""
-    if cancelar_envelope(envelope):
-        return
+def cancelar_no_docusign(pk, envelope, user=None, **motivo):
+    """Se o DocuSign não cancelar, alguém ainda pode assinar o documento errado: fica no histórico e na tela.
+
+    Devolve se cancelou.
+    """
+    if cancelar_envelope(envelope, **motivo):
+        return True
     correio.recado(
         f"O envelope {envelope} da solicitação #{pk} não vale mais e não foi cancelado no DocuSign. Cancele por lá."
     )
@@ -278,6 +282,7 @@ def cancelar_no_docusign(pk, envelope, user=None):
             solicitacao_id=pk, usuario=user, acao="Envelope não cancelado",
             descricao=f"O envelope {envelope} não vale mais e continua aberto no DocuSign. Cancele por lá.",
         )
+    return False
 
 
 def descartar(sol, user, motivo="O pedido mudou."):

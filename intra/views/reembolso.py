@@ -48,6 +48,7 @@ from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
 from ..textos import numero
 
 
+VALOR_ZERO = "O valor total do pedido não pode ser R$ 0,00."
 SEM_LUGAR_PARA_ARQUIVOS = "Não foi possível guardar os comprovantes agora. Tente de novo em alguns minutos."
 
 
@@ -241,6 +242,8 @@ def _salvar_edicao(request, pk, next_url):
             messages.error(request, impedimento)
             return redirect("intra:aprovar_reembolsos")
         valor_total = _manter_valor_sem_mudanca(request, itens, sol)
+        if (sol.pago or sol.concluido) and valor_total == sum(item.valor for item in sol.itens.all()):
+            valor_total = sol.valor_total  # pedido antigo pode ter total diferente da soma: aqui ninguém mudou valor
         conteudo, resto = mudancas.do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request)
         alteracoes = conteudo + resto
         versao = request.POST.get("versao", "")
@@ -280,8 +283,10 @@ def _salvar_edicao(request, pk, next_url):
             erros += _erro_do_limite(valor_total)
             if not nome_gestor:
                 erros.append("O valor aumentou: indique o gestor que vai aprovar.")
-        if aumenta and (sol.pago or sol.concluido):
-            erro = "Este pedido já foi pago, e o valor não pode aumentar. Desfaça o pagamento antes de mudar o valor."
+        if itens and not valor_total and sol.valor_total and not _erros_dos_valores(itens):
+            erros.append(VALOR_ZERO)
+        if valor_total != sol.valor_total and (sol.pago or sol.concluido):
+            erro = "Este pedido já foi pago, e o valor não pode mudar. Desfaça o pagamento e salve antes de mudar o valor."
         else:
             erro = situacao.erro_da_mudanca(sol, alvo, request.user, motivo, data) if muda_situacao else ""
         if erro:
@@ -380,7 +385,7 @@ def reembolso_admin_excluir(request, pk):
             )
             return redirect(next_url)
         solicitante = sol.user.email if sol.user_id else "—"
-        privacidade.apagar_pedido(sol)
+        privacidade.apagar_pedido(sol, por=request.user)
     messages.success(
         request,
         f"Solicitação #{pk} ({solicitante}) excluída com sucesso.",
@@ -405,6 +410,7 @@ def _reabrir(sol, so_financeiro):
     sol.aprovado_em_gestor_admin = None
     sol.pago = sol.concluido = sol.aprovacao_guardada = False
     sol.pago_em = sol.concluido_em = sol.data_pagamento_programada = None
+    sol.rascunho_em = sol.aviso_apagar_em = None
     sol.envelope_id_docusign = sol.status_docusign = ""
     sol.criado_em = timezone.now()
 
@@ -513,6 +519,7 @@ def _salvar_rascunho(request, sol):
                 sol.so_gestor_decide = True
         sol.aprovacao_guardada = guarda
         sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
+        sol.rascunho_em, sol.aviso_apagar_em = timezone.now(), None
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
         if alteracoes or privacidade.ja_foi_pago(sol):
             # O prazo de guarda conta do último registro: sem este, o rascunho em uso poderia vencer.
@@ -569,6 +576,8 @@ def _enviar_pedido(request, editado):
         ) + _erro_do_limite(valor_total)
         if reenvio and not volta_ao_financeiro and not dados_pagamento["nome_gestor"]:
             erros.append("Informe o e-mail do gestor que vai aprovar.")
+        if itens and not valor_total and not _erros_dos_valores(itens):
+            erros.append(VALOR_ZERO)
         if erros:
             return _mostrar_erros(
                 request, erros, centro_custo, itens, dados_pagamento, solicitacao_editar=editado,

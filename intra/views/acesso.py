@@ -18,7 +18,7 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from .. import assinaturas, cadastro, empresa, gestores, segundo_plano, tentativas
+from .. import assinaturas, cadastro, empresa, gestores, lembretes, segundo_plano, tentativas
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url, medir_tempo
 from ..enderecos import url_publica
 from ..forms import (
@@ -225,6 +225,7 @@ def completar_cadastro_view(request):
 @login_required
 def home(request):
     """Página inicial com sidebar."""
+    lembretes.conferir(request)
     return render(
         request,
         "intra/home.html",

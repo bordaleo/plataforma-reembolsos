@@ -11,7 +11,7 @@ def assinar_no_sistema(request, sol, voltar):
     papel = assinaturas.papel_de(request.user, sol)
     if not papel:
         raise PermissionDenied("Você não é parte deste documento.")
-    if not sol.pago or sol.concluido:
+    if not assinaturas.aguarda(sol) or sol.concluido:
         messages.error(request, assinaturas.NAO_AGUARDA)
         return redirect(voltar)
 

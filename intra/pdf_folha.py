@@ -448,9 +448,13 @@ def escrever_assinaturas(paginas, feitas):
     for (x, y), nome, quando in feitas:
         c.setFont("Helvetica", 6)
         c.drawString(x, y + 1.2 * mm, f"Assinado eletronicamente em {localtime(quando):%d/%m/%Y às %H:%M}")
-        c.setFont("Helvetica-Bold", 9)
-        # Nome comprido sobe, sem invadir a assinatura ao lado.
-        for i, texto in enumerate(reversed(_quebrar(c, nome, 65 * mm, "Helvetica-Bold", 9))):
-            c.drawString(x, y + 4 * mm + i * 4 * mm, texto)
+        # Nome comprido sobe, sem invadir a assinatura ao lado. Se passar de três linhas, a letra diminui.
+        for tamanho in range(9, 4, -1):
+            linhas = _quebrar(c, nome, 65 * mm, "Helvetica-Bold", tamanho)
+            if len(linhas) <= 3:
+                break
+        c.setFont("Helvetica-Bold", tamanho)
+        for i, texto in enumerate(reversed(linhas)):
+            c.drawString(x, y + 4 * mm + i * tamanho / 9 * 4 * mm, texto)
     c.save()
     paginas[n].merge_page(PdfReader(BytesIO(saida.getvalue())).pages[0])

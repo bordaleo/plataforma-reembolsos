@@ -10,6 +10,7 @@ envelope seguem nele.
 """
 import hashlib
 import logging
+import re
 import secrets
 from io import BytesIO
 
@@ -44,6 +45,7 @@ from .textos import em_uma_linha, imprimivel
 
 logger = logging.getLogger(__name__)
 A = AssinaturaReembolso
+TAMANHO_DO_CODIGO = 16  # o começo da impressão digital, que abre o original
 MARCAS = {A.SOLICITANTE: DOCUSIGN_ANCHOR_SOLICITANTE, A.GESTOR: DOCUSIGN_ANCHOR_GESTOR}
 
 TERMO = (
@@ -63,6 +65,18 @@ class ErroAssinatura(Exception):
 def interna(sol):
     """O pedido é assinado aqui, e não em um serviço externo."""
     return not sol.envelope_id_docusign and settings.ASSINATURA_PROVEDOR != "docusign"
+
+
+def aguarda(sol):
+    """Pago, e não é rascunho: um registro antigo pode ser os dois."""
+    return sol.pago and sol.status != SolicitacaoReembolso.STATUS_RASCUNHO
+
+
+def original(sol, codigo):
+    """O documento que tem esta impressão digital, mesmo que outro já o tenha substituído. Nunca um diferente."""
+    if not re.fullmatch(r"[0-9a-f]{%d,64}" % TAMANHO_DO_CODIGO, codigo):
+        return None
+    return sol.documentos_assinatura.filter(sha256__startswith=codigo).first()
 
 
 def documento_atual(sol):
@@ -148,7 +162,7 @@ def preparar(sol):
     """Guarda o PDF que será assinado. Se já houver um, usa o mesmo."""
     with transaction.atomic():
         sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
-        if not sol or not sol.pago:
+        if not sol or not aguarda(sol):
             raise ErroAssinatura(NAO_AGUARDA)
         doc = documento_atual(sol)
         if doc:
@@ -216,7 +230,7 @@ def assinar(sol, user, sha256, ip, navegador):
     with transaction.atomic():
         sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
         doc = documento_atual(sol) if sol else None
-        if not doc or not sol.pago or not interna(sol):
+        if not doc or not aguarda(sol) or not interna(sol):
             raise ErroAssinatura(NAO_AGUARDA)
         if doc.sha256 != sha256:
             raise ErroAssinatura("O documento mudou. Leia a versão nova antes de assinar.")
@@ -339,11 +353,11 @@ def _comprovante(sol, doc):
         p("Comprovante de assinaturas", titulo),
         Spacer(1, 4 * mm),
         p(f"Solicitação de reembolso nº {sol.pk}"),
-        p("Impressão digital (SHA-256) do documento original, como foi lido e assinado:"),
+        p("Impressão digital (SHA-256) do documento original, como estava ao pedir as assinaturas:"),
         p(doc.sha256, codigo),
         p(
             "Os nomes sobre as linhas de assinatura foram escritos depois, a partir deste registro. "
-            "Para abrir o original, sem eles, acrescente ?original=1 ao endereço deste PDF."
+            f"Para abrir o original, sem eles, acrescente ?original={doc.sha256[:TAMANHO_DO_CODIGO]} ao endereço deste PDF."
         ),
     ]
     for s in signatarios(sol):

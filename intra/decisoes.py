@@ -73,7 +73,7 @@ def fila_do_gestor(user):
 def fila_do_financeiro(user):
     """Pedidos aprovados pelo gestor que esperam a segunda aprovação desta pessoa."""
     fila = S.objects.filter(
-        status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_PENDENTE
+        status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_PENDENTE, pago=False, concluido=False
     ).exclude(status=S.STATUS_RASCUNHO)
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
 
@@ -136,7 +136,7 @@ def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False, ve
 def _conferir_vez_do_financeiro(sol, user):
     if sol.status_gestor != S.STATUS_APROVADO:
         raise NaoPermitido("Esta solicitação ainda não foi aprovada pelo gestor.")
-    if sol.status_gestor_admin != S.STATUS_PENDENTE:
+    if sol.status_gestor_admin != S.STATUS_PENDENTE or sol.pago or sol.concluido:
         raise NaoPermitido("Esta solicitação já foi processada pelo gestor administrativo.")
     if empresa.bloqueia_proprio_pedido(user, sol):
         raise NaoPermitido("Outra pessoa do financeiro precisa decidir o seu pedido.")

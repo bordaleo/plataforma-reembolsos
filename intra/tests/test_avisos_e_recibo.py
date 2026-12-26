@@ -146,9 +146,28 @@ class EtapasTest(BaseReembolso):
                 for financeiro in decisoes:
                     for pago in (False, True):
                         self.solicitacao(status=status, status_gestor=gestor, status_gestor_admin=financeiro, pago=pago)
+        self.solicitacao(status_gestor=S.STATUS_APROVADO, status_gestor_admin="OUTRA")
         em_processo = S.objects.filter(q_em_processo())
         achados = {status: set(em_processo.filter(q_status(status))) for status in STATUS_EM_PROCESSO}
         self.assertEqual(sum(map(len, achados.values())), em_processo.count())
         for status, pedidos in achados.items():
             self.assertTrue(pedidos)
             self.assertEqual({_get_status_descritivo(sol).upper() for sol in pedidos}, {status})
+        # A lista do gestor traz também o que ainda espera a decisão dele, que não é etapa nenhuma destas.
+        S.objects.update(aprovado_por_gestor=self.chefe)
+        self.entrar(self.chefe)
+        vistos = 0
+        for status in STATUS_EM_PROCESSO:
+            pagina = self.client.get("/ultimos-reembolsos-gestor/", {"status": status}).context["pagina"]
+            pedidos = pagina.paginator.object_list
+            self.assertEqual({_get_status_descritivo(sol).upper() for sol in pedidos}, {status})
+            vistos += len(pedidos)
+        todos = self.client.get("/ultimos-reembolsos-gestor/").context["pagina"].paginator.object_list
+        self.assertEqual(vistos, sum(_get_status_descritivo(sol) != "aguardando_gestor" for sol in todos))
+
+    def test_concluido_antigo_aparece_no_filtro_da_lista(self):
+        sol = self.aprovada(status=S.STATUS_PENDENTE, concluido=True, pago=True)
+        resposta = self.entrar(self.financeiro).get(
+            "/ultimos-reembolsos/", {"tabela_atual": "concluidos", "status": S.STATUS_CONCLUIDO}
+        )
+        self.assertEqual(resposta.context["pedidos"], [sol])

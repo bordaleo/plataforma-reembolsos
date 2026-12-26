@@ -47,7 +47,7 @@ def _sem_assinar():
     return S.objects.annotate(pedida_em=Coalesce("assinatura_pedida_em", "pago_em")).filter(
         Q(envelope_id_docusign=None) | Q(envelope_id_docusign=""),
         pago=True, concluido=False, pago_em__gt=agora - DESISTE, pedida_em__lte=agora - CADA,
-    ).order_by("pedida_em", "pk")
+    ).exclude(status=S.STATUS_RASCUNHO).order_by("pedida_em", "pk")
 
 
 def _lembrar_assinatura(pk, request):

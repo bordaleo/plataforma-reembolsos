@@ -55,6 +55,13 @@ class GestorLigadoAContaTest(BaseReembolso):
         gestores.autorizar(novo.email, self.financeiro)
         self.assertEqual(list(decisoes.fila_do_gestor(novo)), [sol])
 
+    def test_pago_ou_concluido_nao_volta_ao_financeiro(self):
+        for campos in ({"pago": True}, {"concluido": True}):
+            sol = self.solicitacao(status_gestor=S.STATUS_APROVADO, **campos)
+            self.assertNotIn(sol, decisoes.fila_do_financeiro(self.financeiro))
+            with self.assertRaises(decisoes.NaoPermitido):
+                decisoes.aprovar_no_financeiro(sol.pk, self.financeiro)
+
     def test_migracao_liga_por_email_ou_nome_unico(self):
         self.chefe.first_name, self.chefe.last_name = "Ana", "Lima"
         self.chefe.save()

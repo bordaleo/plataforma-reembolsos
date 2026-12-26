@@ -35,12 +35,20 @@ def reembolso_pdf(request, pk):
     if sol.status == SolicitacaoReembolso.STATUS_RASCUNHO:
         return HttpResponse("Rascunhos não possuem PDF.", status=404)
 
+    # O comprovante de assinaturas traz este endereço, para conferir a impressão digital
+    if "original" in request.GET:
+        documento = assinaturas.original(sol, request.GET["original"].strip().lower())
+        if not documento:
+            return HttpResponse("Este pedido não tem um documento original com esse código.", status=404)
+        try:
+            return _pdf(request, sol, assinaturas.ler_documento(documento), f"reembolso_{sol.pk}_original")
+        except assinaturas.ErroAssinatura as e:
+            return HttpResponse(str(e), status=503)
+
     # Assinatura no sistema: sempre o documento guardado, com o comprovante
     documento = None if sol.envelope_id_docusign else assinaturas.documento_atual(sol)
     if documento:
         try:
-            if request.GET.get("original"):  # o arquivo da impressão digital, para quem quiser conferir
-                return _pdf(request, sol, assinaturas.ler_documento(documento), f"reembolso_{sol.pk}_original")
             return _pdf(request, sol, assinaturas.pdf_final(sol, documento), f"reembolso_{sol.pk}")
         except assinaturas.ErroAssinatura as e:
             return HttpResponse(str(e), status=503)

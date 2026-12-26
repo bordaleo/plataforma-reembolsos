@@ -127,6 +127,27 @@ class PedirExclusaoTest(ComPedidos):
 
 
 class ExcluirTest(ComPedidos):
+    def test_quem_nao_tem_nome_nao_deixa_o_email(self):
+        """Sem nome no cadastro a pessoa aparece pelo e-mail, e ele não pode ficar no lugar do nome."""
+        for digitado in ("", "Dono@example.test"):
+            with self.subTest(digitado):
+                pessoa = self.pessoa(f"sem-nome{len(digitado)}")
+                PerfilSolicitante.objects.filter(user=pessoa).update(nome_solicitante=digitado)
+                pago = self.aprovada(
+                    user=pessoa, pago=True, concluido=True, status=S.STATUS_CONCLUIDO, concluido_em=timezone.now()
+                )
+                self.excluir(User.objects.get(pk=pessoa.pk))
+                self.assertEqual(PerfilSolicitante.objects.get(user=pessoa).nome_solicitante, "Pessoa excluída")
+                self.assertContains(
+                    self.entrar(self.financeiro).get("/ultimos-reembolsos/?tabela_atual=concluidos"), "Pessoa excluída"
+                )
+                self.assertEqual(self.client.get(f"/reembolso/{pago.pk}/pdf/").status_code, 200)
+
+    def test_nome_com_arroba_que_nao_e_email_continua(self):
+        PerfilSolicitante.objects.filter(user=self.dono).update(nome_solicitante="Loja @centro")
+        self.excluir(User.objects.get(pk=self.dono.pk))
+        self.assertEqual(PerfilSolicitante.objects.get(user=self.dono).nome_solicitante, "Loja @centro")
+
     def test_guarda_o_pago_e_apaga_o_resto(self):
         rejeitado = self.solicitacao(status=S.STATUS_REJEITADO, status_gestor=S.STATUS_REJEITADO)
         rascunho = self.solicitacao(status=S.STATUS_RASCUNHO)

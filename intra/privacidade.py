@@ -378,6 +378,8 @@ def excluir(user, por):
             raise NaoPodeExcluir(" ".join(motivos))
         feito = resumo(user)
         nome, email = nome_de(user), gestores.normalizar(user.email)
+        if not nome or re.search(r"\S@\S", nome):  # sem nome, vale o e-mail, que não pode ficar no lugar dele
+            nome = "Pessoa excluída"
         perfil = PerfilSolicitante.objects.filter(user=user).first()
 
         for sol in S.objects.select_for_update().filter(user=user).order_by("pk"):

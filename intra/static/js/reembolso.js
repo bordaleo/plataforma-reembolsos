@@ -1409,7 +1409,9 @@
         var botaoUsado = null;
         // O financeiro, em Modificar, não acha em Meus reembolsos o pedido de outra pessoa.
         var ONDE_CONFERIR = document.getElementById('btn-salvar-rascunho')
-            ? 'Antes de enviar de novo, veja em Meus reembolsos se ' + (form.editar_id ? 'a situação dele mudou.' : 'ele está lá.')
+            ? 'Antes de enviar de novo, ' + (form.editar_id
+                ? 'abra o pedido em Meus reembolsos e veja se a mudança está lá.'
+                : 'veja em Meus reembolsos se ele está lá.')
             : 'Antes de salvar de novo, abra o pedido outra vez e veja se a mudança está lá.';
 
         function soltarRascunho() {

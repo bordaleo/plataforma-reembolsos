@@ -55,12 +55,24 @@ class GestorLigadoAContaTest(BaseReembolso):
         gestores.autorizar(novo.email, self.financeiro)
         self.assertEqual(list(decisoes.fila_do_gestor(novo)), [sol])
 
-    def test_pago_ou_concluido_nao_volta_ao_financeiro(self):
-        for campos in ({"pago": True}, {"concluido": True}):
-            sol = self.solicitacao(status_gestor=S.STATUS_APROVADO, **campos)
-            self.assertNotIn(sol, decisoes.fila_do_financeiro(self.financeiro))
-            with self.assertRaises(decisoes.NaoPermitido):
-                decisoes.aprovar_no_financeiro(sol.pk, self.financeiro)
+    def test_pago_ou_concluido_nao_espera_decisao(self):
+        pendente, aprovado = S.STATUS_PENDENTE, S.STATUS_APROVADO
+        for campos in ({"pago": True}, {"concluido": True}, {"status": S.STATUS_CONCLUIDO}):
+            for gestor, financeiro, fila, quem, decidir in (
+                (pendente, pendente, decisoes.fila_do_gestor, self.chefe,
+                 lambda pk: decisoes.decidir_como_gestor(pk, self.chefe, True, None)),
+                (aprovado, pendente, decisoes.fila_do_financeiro, self.financeiro,
+                 lambda pk: decisoes.aprovar_no_financeiro(pk, self.financeiro)),
+                (aprovado, aprovado, decisoes.fila_de_pagamento, self.financeiro,
+                 lambda pk: decisoes.pagar_ou_agendar(pk, self.financeiro, None)),
+            ):
+                with self.subTest(campos=campos, fila=fila.__name__):
+                    sol = self.solicitacao(gestor=self.chefe, status_gestor=gestor, status_gestor_admin=financeiro)
+                    self.assertIn(sol, fila(quem))
+                    S.objects.filter(pk=sol.pk).update(**campos)  # como um registro antigo, sem passar pelo save
+                    self.assertNotIn(sol, fila(quem))
+                    with self.assertRaises(decisoes.NaoPermitido):
+                        decidir(sol.pk)
 
     def test_migracao_liga_por_email_ou_nome_unico(self):
         self.chefe.first_name, self.chefe.last_name = "Ana", "Lima"

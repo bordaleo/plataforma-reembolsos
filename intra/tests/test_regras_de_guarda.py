@@ -239,6 +239,29 @@ class ExclusaoRegistradaTest(BaseReembolso):
         self.assertFalse(ExclusaoPedido.objects.exists())
 
 
+class RejeitadosPeloGestorTest(BaseReembolso):
+    def lista(self, pessoa, url, aba):
+        contexto = self.entrar(pessoa).get(url, {"tabela_atual": aba}).context
+        return [p.pk for p in contexto["pedidos"]], [a["id"] for a in contexto["abas"]]
+
+    def test_ficam_numa_aba_so_deles_para_o_financeiro(self):
+        do_gestor = self.solicitacao(
+            status=REJEITADO, status_gestor=REJEITADO, aprovado_por_gestor=self.chefe, aprovado_em_gestor=ha(1),
+            motivo_rejeicao_gestor="falta nota",
+        )
+        do_financeiro = self.aprovada(status=REJEITADO, status_gestor_admin=REJEITADO, aprovado_por_gestor=self.chefe)
+        self.solicitacao(status=RASCUNHO, status_gestor=RASCUNHO, status_gestor_admin=RASCUNHO)
+        self.solicitacao()
+        url = reverse("intra:ultimos_reembolsos")
+        self.assertEqual(self.lista(self.financeiro, url, "rejeitados-gestor")[0], [do_gestor.pk])
+        self.assertEqual(self.lista(self.financeiro, url, "rejeitados")[0], [do_financeiro.pk])
+        self.assertEqual(self.lista(self.financeiro, url, "em-processo")[0], [])
+        do_gestor_url = reverse("intra:ultimos_reembolsos_gestor")
+        self.assertNotIn("rejeitados-gestor", self.lista(self.chefe, do_gestor_url, "rejeitados-gestor")[1])
+        self.assertCountEqual(self.lista(self.chefe, do_gestor_url, "rejeitados")[0], [do_gestor.pk, do_financeiro.pk])
+        self.assertEqual(self.entrar(self.dono).get(url).status_code, 403)
+
+
 @override_settings(PRAZO_GUARDA_ANOS=5)
 class PrazosTest(BaseReembolso):
     def vencidos(self):

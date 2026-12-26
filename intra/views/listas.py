@@ -24,12 +24,15 @@ from ..pedido_assinatura import (
 )
 from ..situacao import _get_status_descritivo
 
-# As três listas da tela de últimos reembolsos e as opções do filtro de situação em cada uma.
+# As listas da tela de últimos reembolsos e as opções do filtro de situação em cada uma.
 ABAS = {"em-processo": "Em processo", "concluidos": "Concluídos", "rejeitados": "Rejeitados"}
+PELO_GESTOR = "rejeitados-gestor"  # só o financeiro a tem, à parte: estes pedidos não chegam a ele para decidir
+ABAS_DO_FINANCEIRO = {**ABAS, "rejeitados": "Rejeitados pelo financeiro", PELO_GESTOR: "Rejeitados pelo gestor"}
 STATUS_POR_ABA = {
     "em-processo": STATUS_EM_PROCESSO,
     "concluidos": (SolicitacaoReembolso.STATUS_CONCLUIDO,),
     "rejeitados": (SolicitacaoReembolso.STATUS_REJEITADO,),
+    PELO_GESTOR: (SolicitacaoReembolso.STATUS_REJEITADO,),
 }
 
 
@@ -73,27 +76,30 @@ def _preparar(sol):
     sol.status_descritivo = _get_status_descritivo(sol)
 
 
-def _listar(request, pedidos_por_aba):
-    """Tela com três listas: em processo, concluídos e rejeitados. Só a escolhida é montada.
+def _listar(request, abas, pedidos_por_aba):
+    """Tela com uma lista por aba. Só a escolhida é montada.
 
     `pedidos_por_aba` diz quais pedidos entram em cada uma.
     """
     filtros = Filtros.de(request.GET)
     atual = request.GET.get("tabela_atual")
-    if atual not in ABAS:
+    if atual not in abas:
         atual = "em-processo"
-    campo_data = {"em-processo": "criado_em", "rejeitados": "rejeitado_em", "concluidos": "concluido_em"}
+    campo_data = {
+        "em-processo": "criado_em", "rejeitados": "rejeitado_em", PELO_GESTOR: "rejeitado_em",
+        "concluidos": "concluido_em",
+    }
 
     consultas = {
         aba: SolicitacaoReembolso.objects.annotate(rejeitado_em=REJEITADO_EM).filter(
             pedidos_por_aba[aba] & filtros.q(campo_data=campo_data[aba]) & filtros.q_tipo()
         )
-        for aba in ABAS
+        for aba in abas
     }
     # O filtro de situação vale só para a lista que a pessoa está vendo.
     if filtros.status not in ("", *STATUS_POR_ABA[atual]):
         consultas[atual] = consultas[atual].none()
-    elif filtros.status and atual != "rejeitados":
+    elif filtros.status and atual not in ("rejeitados", PELO_GESTOR):
         consultas[atual] = consultas[atual].filter(q_status(filtros.status))
 
     pagina = Paginator(
@@ -135,7 +141,7 @@ def _listar(request, pedidos_por_aba):
         "tabela_atual": atual,
         "abas": [
             {"id": aba, "nome": nome, "total": pagina.paginator.count if aba == atual else consultas[aba].count()}
-            for aba, nome in ABAS.items()
+            for aba, nome in abas.items()
         ],
         "filtros": filtros.como_dict(),
         "active_filter_badges": filtros.etiquetas(),
@@ -152,9 +158,14 @@ def ultimos_reembolsos(request):
         raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
 
     processar_pagamentos_programados(request)
+    recusado_pelo_gestor = Q(status_gestor=SolicitacaoReembolso.STATUS_REJEITADO)
     return _listar(
         request,
-        {"em-processo": q_em_processo(), "rejeitados": q_rejeitado(), "concluidos": q_concluido()},
+        ABAS_DO_FINANCEIRO,
+        {
+            "em-processo": q_em_processo(), "rejeitados": q_rejeitado(), "concluidos": q_concluido(),
+            PELO_GESTOR: recusado_pelo_gestor & ~q_em_processo() & ~q_rejeitado() & ~q_concluido(),
+        },
     )
 
 
@@ -169,6 +180,7 @@ def ultimos_reembolsos_gestor(request):
     rejeitado = Q(status_gestor=SolicitacaoReembolso.STATUS_REJEITADO) | q_rejeitado()
     return _listar(
         request,
+        ABAS,
         {
             "em-processo": meus & ~rejeitado & ~q_concluido(),
             "rejeitados": meus & rejeitado,

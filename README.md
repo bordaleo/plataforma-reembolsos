@@ -49,6 +49,7 @@ Atuei na construção técnica da plataforma, desde o entendimento dos requisito
 * ReportLab
 * pypdf
 * python-pptx
+* Chart.js 4.4.0 (licença MIT), guardado em `intra/static/js/externos/`. É o arquivo `dist/chart.umd.js` publicado pelo projeto, sem a última linha, que aponta para um mapa que não usamos. Nenhuma tela carrega arquivo de outro site
 
 **Deploy**
 

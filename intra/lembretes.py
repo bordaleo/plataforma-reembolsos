@@ -1,6 +1,6 @@
-"""E-mails que saem com o passar do tempo: rascunho parado que será apagado.
+"""E-mails que saem com o passar do tempo: falta assinar, e rascunho parado que será apagado.
 
-O sistema não tem relógio próprio. O prazo é conferido quando alguém abre a tela de início, no máximo uma vez
+O sistema não tem relógio próprio. Os prazos são conferidos quando alguém abre a tela de início, no máximo uma vez
 por hora, e os e-mails saem em segundo plano.
 """
 import logging
@@ -9,15 +9,18 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.cache import cache
 from django.db.models import F, Q
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone
 
-from . import privacidade, segundo_plano
+from . import assinaturas, privacidade, segundo_plano
 from .emails import avisar_rascunho_parado
 from .enderecos import url_publica
 from .models import SolicitacaoReembolso as S
 
 logger = logging.getLogger(__name__)
+CADA = timedelta(days=7)
+DESISTE = timedelta(days=60)  # depois disso, o aviso na tela de início continua
 POR_VEZ = 20
 
 
@@ -27,12 +30,33 @@ def conferir(request):
 
 
 def _enviar(request):
-    for pedidos, mandar in ((_parados(), _avisar_rascunho),):
+    for pedidos, mandar in ((_sem_assinar(), _lembrar_assinatura), (_parados(), _avisar_rascunho)):
         for pk in list(pedidos.values_list("pk", flat=True)[:POR_VEZ]):
             try:
                 mandar(pk, request)
             except Exception:
                 logger.exception("Erro no lembrete da solicitação #%s", pk)
+
+
+def _sem_assinar():
+    """Pagos há até 60 dias, com assinatura no próprio sistema, e sem e-mail nos últimos 7. O DocuSign tem os dele."""
+    if settings.ASSINATURA_PROVEDOR == "docusign":
+        return S.objects.none()
+    agora = timezone.now()
+    return S.objects.annotate(pedida_em=Coalesce("assinatura_pedida_em", "pago_em")).filter(
+        Q(envelope_id_docusign=None) | Q(envelope_id_docusign=""),
+        pago=True, concluido=False, pago_em__gt=agora - DESISTE, pedida_em__lte=agora - CADA,
+    ).order_by("pedida_em", "pk")
+
+
+def _lembrar_assinatura(pk, request):
+    # Quem marca primeiro manda: dois servidores não enviam o mesmo lembrete.
+    if _sem_assinar().filter(pk=pk).order_by().update(assinatura_pedida_em=timezone.now()):
+        sol = S.objects.get(pk=pk)
+        faltam = [parte for parte in assinaturas.signatarios(sol) if not parte["assinatura"]]
+        if len(assinaturas.avisar(sol, request, lembrete=True)) == len(faltam):
+            # Nenhum e-mail saiu: tenta de novo em um dia, e não em sete.
+            S.objects.filter(pk=pk).update(assinatura_pedida_em=timezone.now() - CADA + timedelta(days=1))
 
 
 def _parados():

@@ -9,7 +9,8 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import override_settings
+from django.db.models import F
+from django.test import RequestFactory, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -490,3 +491,79 @@ class LembretesTest(BaseReembolso):
                 avisar.assert_not_called()
                 sol.refresh_from_db()
                 self.assertIsNone(sol.aviso_apagar_em)
+
+    def paga(self, dias):
+        return self.aprovada(
+            pago=True, pago_em=ha(dias), status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS, aprovado_por_gestor=self.chefe,
+        )
+
+    def test_quem_nao_assinou_e_lembrado_a_cada_sete_dias(self):
+        sol = self.paga(6)
+        self.assertEqual(self.abrir_inicio(), [])
+        S.objects.update(pago_em=ha(8))
+        assunto = f"Lembrete: assine a solicitação #{sol.pk}"
+        self.assertEqual(self.abrir_inicio(), [(self.chefe.email, assunto), (self.dono.email, assunto)])
+        self.assertIn(f"/reembolso/{sol.pk}/assinar/", mail.outbox[0].body)
+        self.assertEqual(self.abrir_inicio(), [])  # acabou de sair
+        doc = assinaturas.preparar(sol)
+        assinaturas.assinar(sol, self.dono, doc.sha256, "1.1.1.1", "teste")
+        S.objects.update(assinatura_pedida_em=ha(8))
+        self.assertEqual(self.abrir_inicio(), [(self.chefe.email, assunto)])
+
+    def test_lembrete_que_nao_saiu_volta_no_dia_seguinte(self):
+        self.paga(8)
+        with patch("intra.assinaturas.send_mail", side_effect=OSError("sem rede")), self.assertLogs("intra", "ERROR"):
+            self.abrir_inicio()
+        self.assertEqual(self.abrir_inicio(), [])
+        S.objects.update(assinatura_pedida_em=F("assinatura_pedida_em") - timedelta(days=1))
+        self.assertEqual(len(self.abrir_inicio()), 2)
+
+    def test_para_depois_de_60_dias_e_quando_nao_falta_ninguem(self):
+        self.paga(61)
+        concluido = self.paga(20)
+        S.objects.filter(pk=concluido.pk).update(concluido=True)
+        desfeito = self.paga(20)
+        S.objects.filter(pk=desfeito.pk).update(pago=False)
+        no_docusign = self.paga(20)
+        S.objects.filter(pk=no_docusign.pk).update(envelope_id_docusign="abc")
+        self.assertEqual(self.abrir_inicio(), [])
+
+    def test_conta_desativada_nao_recebe_lembrete(self):
+        sol = self.paga(8)
+        for conta in (self.dono, self.chefe):
+            User.objects.filter(pk=conta.pk).update(is_active=False)
+        self.assertEqual(self.abrir_inicio(), [])
+        sol = S.objects.get(pk=sol.pk)
+        self.assertCountEqual(
+            assinaturas.avisar(sol, RequestFactory().get("/")), [privacidade.nome_de(self.dono), privacidade.nome_de(self.chefe)])
+
+    def test_docusign_e_demonstracao_nao_mandam(self):
+        self.paga(20)
+        for ajuste in ({"ASSINATURA_PROVEDOR": "docusign"}, {"DEMO": True}):
+            with self.subTest(ajuste), override_settings(**ajuste):
+                self.assertEqual(self.abrir_inicio(), [])
+        self.assertEqual(len(self.abrir_inicio()), 2)
+
+    def test_pedir_de_novo_conta_como_o_ultimo_email(self):
+        sol = self.paga(20)
+        self.entrar(self.financeiro).post(reverse("intra:reembolso_enviar_docusign", args=[sol.pk]))
+        self.assertEqual(self.abrir_inicio(), [])
+
+    def test_confere_no_maximo_uma_vez_por_hora(self):
+        self.abrir_inicio()
+        self.paga(20)
+        self.client.get(reverse("intra:home"))
+        self.assertEqual(mail.outbox, [])
+
+    def test_um_lembrete_com_erro_nao_impede_os_outros(self):
+        self.paga(20), self.paga(21)
+        certo, chamadas = assinaturas.avisar, []
+
+        def falha_no_primeiro(sol, *args, **kwargs):
+            chamadas.append(sol.pk)
+            if len(chamadas) == 1:
+                raise RuntimeError("falha")
+            return certo(sol, *args, **kwargs)
+
+        with patch.object(lembretes.assinaturas, "avisar", falha_no_primeiro), self.assertLogs("intra", "ERROR"):
+            self.assertEqual(len(self.abrir_inicio()), 2)

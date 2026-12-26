@@ -338,6 +338,7 @@ class SolicitacaoReembolso(models.Model):
     aviso_tentado_em = models.DateTimeField("Aviso tentado em", null=True, blank=True, editable=False)
     # Só depois que o e-mail sai. Sem este aviso, o rascunho parado não é apagado. Salvar de novo o desfaz.
     aviso_apagar_em = models.DateTimeField("Avisado de que será apagado em", null=True, blank=True, editable=False)
+    assinatura_pedida_em = models.DateTimeField("Último e-mail de assinatura em", null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = "Solicitação de reembolso"

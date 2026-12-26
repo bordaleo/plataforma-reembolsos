@@ -160,8 +160,9 @@ def preparar(sol):
         return doc
 
 
-def avisar(sol, request):
+def avisar(sol, request, lembrete=False):
     """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado."""
+    SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
     link = url_publica(request, reverse("intra:reembolso_assinar", args=[sol.pk]))
     valor = f"{sol.valor_total:.2f}".replace(".", ",")
     sem_aviso = []
@@ -173,7 +174,7 @@ def avisar(sol, request):
             continue
         try:
             send_mail(
-                f"{empresa.atual().nome} - Assine a solicitação #{sol.pk}",
+                f"{empresa.atual().nome} - {'Lembrete: assine' if lembrete else 'Assine'} a solicitação #{sol.pk}",
                 (
                     f"Olá, {parte['nome']},\n\n"
                     f"A solicitação #{sol.pk}, de R$ {valor}, "

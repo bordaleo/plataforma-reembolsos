@@ -22,6 +22,17 @@ class TemplatesTest(SimpleTestCase):
                 texto = tela.read_text(encoding="utf-8")
                 self.assertNotRegex(texto, r"<style|<script\s*>|\|safe|autoescape off")
 
+    def test_nenhuma_tela_carrega_arquivo_de_outro_site(self):
+        for pasta, tipo in (("templates", "html"), ("static/css", "css")):
+            arquivos = list((TEMPLATES.parents[1] / pasta).rglob(f"*.{tipo}"))
+            self.assertTrue(arquivos)
+            for arquivo in arquivos:
+                with self.subTest(arquivo.name):
+                    self.assertNotRegex(
+                        arquivo.read_text(encoding="utf-8"),
+                        r"""(?i)<(script|link|img|iframe)\b[^>]*(src|href)=["']?(https?:)?//|(url\(|@import)\s*["']?(https?:)?//""",
+                    )
+
     def test_arquivos_citados_existem(self):
         for tela in TEMPLATES.glob("*.html"):
             for nome in re.findall(r"\{% static '([^']+)' %\}", tela.read_text(encoding="utf-8")):

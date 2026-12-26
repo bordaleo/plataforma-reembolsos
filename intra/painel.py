@@ -38,13 +38,13 @@ class _Recorte:
         """O "Em processo" aberto por etapa. Cada pedido entra em uma só, e a soma dá o número do topo."""
         etapa = Case(
             *(When(q_status(status, self.prefixo), then=Value(status)) for status in STATUS_EM_PROCESSO),
-            default=Value(""), output_field=CharField(),
+            output_field=CharField(),
         )
         linhas = self.consulta.filter(self.situacoes["em_processo"]).annotate(etapa=etapa).values("etapa").annotate(
             total=Sum(self.valor), quantos=Count(self.pedido, distinct=True)
         ).order_by()
         achadas = {linha["etapa"]: linha for linha in linhas}
-        etapas = [
+        return [
             {
                 "status": status, "chave": status.lower().replace("_", "-"), "nome": nome_da_situacao(status.lower()),
                 "count": achadas.get(status, {}).get("quantos", 0),
@@ -52,12 +52,6 @@ class _Recorte:
             }
             for status in STATUS_EM_PROCESSO
         ]
-        if "" in achadas:  # registro antigo, fora das quatro
-            etapas.append({
-                "status": "", "chave": "outra", "nome": "Outra etapa", "count": achadas[""]["quantos"],
-                "total": float(achadas[""]["total"] or 0),
-            })
-        return etapas
 
     def por_mes(self):
         """Todos os meses, do primeiro ao último com pedido. Sem data inicial, os 12 últimos, com ou sem pedido."""

@@ -17,7 +17,6 @@
 .etapa-aguardando-pagamento { --cor: #4a97d6; }
 .etapa-pagamento-agendado { --cor: #1f4e96; }
 .etapa-pago-aguardando-assinaturas { --cor: #8a5fc4; }
-.etapa-outra { --cor: #7d8b99; }
 .etapas-lista { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 1rem; margin: 0 -0.75rem; }
 .etapa { display: grid; padding: 0.7rem 0.75rem; border: 0; border-radius: var(--raio); background: none; color: var(--texto); font: inherit; text-align: left; cursor: pointer; }
 .etapa:hover { background: var(--fundo); }

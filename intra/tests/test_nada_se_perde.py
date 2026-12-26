@@ -129,6 +129,10 @@ class EnvioInterrompidoTest(ComRascunho):
                 self.assertNotEqual(situacao.versao(self.sol.pk), antes)
                 self.assertEqual(len(self.itens()), 2)
 
+    def test_pedido_novo_nao_manda_abrir_o_que_nao_existe(self):
+        resposta = self.client.post("/reembolso/", {"inicio": "1", "acao": "enviar"}, follow=True)
+        self.assertIn("nada foi gravado. Preencha e envie de novo.", self.avisos(resposta))
+
     def test_a_marca_do_fim_e_o_ultimo_campo_da_tela(self):
         telas = [self.client.get("/reembolso/"), self.client.get("/reembolso/", {"editar": self.sol.pk})]
         telas.append(self.entrar(self.financeiro).get(self.url(self.solicitacao())))

@@ -350,7 +350,10 @@ def trocar_email(user, antes):
         if leva and not fica:  # os que tinham caído em outra conta com o mesmo e-mail e sem o papel
             for outra in _outras_contas(user, antes):
                 _devolver_pedidos(outra, antes)
-        dela = Q(gestor=user) | Q(gestor=None) if leva and not fica else Q(gestor=user)
+        if leva and fica:  # os sem conta ficam com a outra, que continua com o e-mail; o que ela não puder, vem
+            for gestora in _outras_gestoras(user, antes).filter(is_active=True).order_by("pk"):
+                ligar_pedidos(gestora)
+        dela = Q(gestor=user) | Q(gestor=None) if leva else Q(gestor=user)
         S.objects.filter(dela, nome_gestor__iexact=antes, pago=False, concluido=False).update(nome_gestor=novo)
     sem_conta = list(pedidos_aguardando(novo).filter(gestor=None).exclude(user=user).values_list("pk", flat=True))
     conceder_se_autorizado(user)

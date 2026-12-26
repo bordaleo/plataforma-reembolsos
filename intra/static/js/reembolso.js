@@ -1429,6 +1429,19 @@
             liberado = false;
         }
 
+        function envioParado() {
+            if (!enviado) return;
+            enviado = false;
+            esquecerDemora();
+            hideLoading();
+            soltarRascunho();
+            // Ao fechar o aviso, o foco volta ao botão de envio.
+            (document.getElementById('btn-enviar-solicitacao') || form.querySelector('[type="submit"]')).focus({ preventScroll: true });
+            showInfo('O envio parou, mas o pedido pode ter sido gravado. ' + ONDE_CONFERIR, 0);
+        }
+        // Quem para pelo próprio navegador. Os mais antigos não avisam: neles fica o botão da espera.
+        if (window.navigation) window.navigation.addEventListener('navigateerror', envioParado);
+
         function avisarDemora() {
             var caixa = document.querySelector('#loading-overlay .loading-box');
             showLoading('Ainda enviando. Comprovantes grandes demoram. Não feche nem recarregue esta página.');
@@ -1439,12 +1452,7 @@
             parar.textContent = 'Parar o envio';
             parar.addEventListener('click', function() {
                 window.stop(); // sem isto o envio continuaria, e um segundo clique faria outro pedido
-                enviado = false;
-                esquecerDemora();
-                hideLoading();
-                soltarRascunho();
-                document.getElementById('btn-enviar-solicitacao').focus({ preventScroll: true }); // ao fechar o aviso, volta aqui
-                showInfo('Você parou o envio, mas o pedido pode ter sido gravado. ' + ONDE_CONFERIR);
+                envioParado();
             });
             caixa.appendChild(parar);
             // O próximo Tab chega ao botão, e um Enter sem querer não para nada.
@@ -1608,7 +1616,7 @@
                 return;
             }
             soltarRascunho();
-            showInfo('Você voltou para um formulário que pode já ter sido gravado. ' + ONDE_CONFERIR);
+            showInfo('Você voltou para um formulário que pode já ter sido gravado. ' + ONDE_CONFERIR, 0);
         });
 
         // Também interceptar o evento invalid para prevenir o erro

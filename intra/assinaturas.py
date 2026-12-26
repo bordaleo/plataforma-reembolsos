@@ -28,7 +28,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from xml.sax.saxutils import escape
 
 from . import correio, empresa
-from .docusign_integration import cancelar_envelope
+from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE, cancelar_envelope
 from .enderecos import url_publica
 from .models import (
     AssinaturaReembolso,
@@ -37,12 +37,14 @@ from .models import (
     HistoricoReembolso,
     SolicitacaoReembolso,
 )
+from .pdf_folha import escrever_assinaturas
 from .pdf_reembolso import ComprovanteIndisponivel, gerar_pdf
 from .pessoas import conta_que_assina_como_gestor, nome_de
 from .textos import em_uma_linha, imprimivel
 
 logger = logging.getLogger(__name__)
 A = AssinaturaReembolso
+MARCAS = {A.SOLICITANTE: DOCUSIGN_ANCHOR_SOLICITANTE, A.GESTOR: DOCUSIGN_ANCHOR_GESTOR}
 
 TERMO = (
     "Li o documento e concordo em assiná-lo eletronicamente. Reconheço como válida "
@@ -106,7 +108,9 @@ def completa(sol):
 
 def pendentes_de(user):
     """Pedidos pagos que esperam a assinatura desta pessoa."""
-    abertos = SolicitacaoReembolso.objects.filter(pago=True, concluido=False).filter(
+    abertos = SolicitacaoReembolso.objects.filter(pago=True, concluido=False).exclude(
+        status=SolicitacaoReembolso.STATUS_RASCUNHO
+    ).filter(
         Q(user=user) | Q(aprovado_por_gestor=user) | Q(gestor=user)
     ).select_related(
         "user__perfil_solicitante", "aprovado_por_gestor__perfil_solicitante", "gestor__perfil_solicitante"
@@ -335,8 +339,12 @@ def _comprovante(sol, doc):
         p("Comprovante de assinaturas", titulo),
         Spacer(1, 4 * mm),
         p(f"Solicitação de reembolso nº {sol.pk}"),
-        p("Impressão digital (SHA-256) do documento das páginas anteriores:"),
+        p("Impressão digital (SHA-256) do documento original, como foi lido e assinado:"),
         p(doc.sha256, codigo),
+        p(
+            "Os nomes sobre as linhas de assinatura foram escritos depois, a partir deste registro. "
+            "Para abrir o original, sem eles, acrescente ?original=1 ao endereço deste PDF."
+        ),
     ]
     for s in signatarios(sol):
         a = s["assinatura"]
@@ -354,7 +362,7 @@ def _comprovante(sol, doc):
         Spacer(1, 8 * mm),
         p(
             "Assinatura eletrônica feita nesta plataforma, com conta individual e "
-            "confirmação de senha. Qualquer mudança no documento altera a impressão digital."
+            "confirmação de senha. Qualquer mudança no original altera a impressão digital."
         ),
     ]
     saida = BytesIO()
@@ -365,14 +373,19 @@ def _comprovante(sol, doc):
 
 
 def pdf_final(sol, doc):
-    """Documento guardado e, havendo assinatura, a página de comprovante."""
+    """Documento guardado e, havendo assinatura, o nome de quem assinou na linha e a página de comprovante.
+
+    O arquivo guardado não muda: os nomes entram na cópia que a pessoa abre.
+    """
     conteudo = ler_documento(doc)
-    if not doc.assinaturas.exists():
+    feitas = [(MARCAS[a.papel], a.nome, a.assinado_em) for a in doc.assinaturas.all()]
+    if not feitas:
         return conteudo
     saida = PdfWriter()
     for parte in (conteudo, _comprovante(sol, doc)):
         for pagina in PdfReader(BytesIO(parte)).pages:
             saida.add_page(pagina)
+    escrever_assinaturas(saida.pages, feitas)
     final = BytesIO()
     saida.write(final)
     return final.getvalue()

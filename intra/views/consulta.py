@@ -39,6 +39,8 @@ def reembolso_pdf(request, pk):
     documento = None if sol.envelope_id_docusign else assinaturas.documento_atual(sol)
     if documento:
         try:
+            if request.GET.get("original"):  # o arquivo da impressão digital, para quem quiser conferir
+                return _pdf(request, sol, assinaturas.ler_documento(documento), f"reembolso_{sol.pk}_original")
             return _pdf(request, sol, assinaturas.pdf_final(sol, documento), f"reembolso_{sol.pk}")
         except assinaturas.ErroAssinatura as e:
             return HttpResponse(str(e), status=503)

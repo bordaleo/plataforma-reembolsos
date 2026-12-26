@@ -6,6 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from io import BytesIO
 
 from django.utils.timezone import localtime
+from pypdf import PdfReader
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.colors import HexColor, black, white
 from reportlab.lib.units import mm
@@ -417,3 +418,39 @@ class Folha:
 
 def gerar_folha(sol):
     return Folha(sol).gerar()
+
+
+def _linhas_de_assinatura(paginas):
+    """A página e o lugar de cada linha, pelas marcas invisíveis. As duas ficam na mesma página, antes dos comprovantes."""
+    for n, pagina in enumerate(paginas):
+        achadas = {}
+
+        def ver(texto, cm, tm, fonte, tamanho, achadas=achadas):
+            # Só a marca tem letra de tamanho 1: o mesmo texto digitado numa descrição não conta.
+            if tamanho == 1 and texto.strip() in (DOCUSIGN_ANCHOR_SOLICITANTE, DOCUSIGN_ANCHOR_GESTOR):
+                achadas[texto.strip()] = (tm[4], tm[5])
+
+        pagina.extract_text(visitor_text=ver)
+        if achadas:
+            return n, achadas
+    return None, {}
+
+
+def escrever_assinaturas(paginas, feitas):
+    """Escreve sobre a linha de cada um quem assinou e quando. `feitas`: marca da linha, nome e data."""
+    n, lugares = _linhas_de_assinatura(paginas)
+    feitas = [(lugares[marca], nome, quando) for marca, nome, quando in feitas if marca in lugares]
+    if not feitas:
+        return
+    saida = BytesIO()
+    c = Papel(saida, pagesize=A4)
+    c.setFillColor(VERDE_DA_FITA)
+    for (x, y), nome, quando in feitas:
+        c.setFont("Helvetica", 6)
+        c.drawString(x, y + 1.2 * mm, f"Assinado eletronicamente em {localtime(quando):%d/%m/%Y às %H:%M}")
+        c.setFont("Helvetica-Bold", 9)
+        # Nome comprido sobe, sem invadir a assinatura ao lado.
+        for i, texto in enumerate(reversed(_quebrar(c, nome, 65 * mm, "Helvetica-Bold", 9))):
+            c.drawString(x, y + 4 * mm + i * 4 * mm, texto)
+    c.save()
+    paginas[n].merge_page(PdfReader(BytesIO(saida.getvalue())).pages[0])

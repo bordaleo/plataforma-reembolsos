@@ -5,6 +5,8 @@ O que se apaga e o que fica:
 - Cadastro, dados bancários, senha, rascunhos e pedidos nunca pagos: apagados na exclusão.
 - Pedidos pagos, ou que já estiveram pagos: ficam, com o nome de quem recebeu, até vencer o prazo de guarda da
   empresa (PRAZO_GUARDA_ANOS). Depois, `python manage.py limpar_dados` os apaga.
+- Rascunho nunca pago e parado há um ano: o mesmo comando o apaga, 30 dias depois do aviso a quem o fez
+  (`lembretes.py`). Sem aviso que tenha saído, ele fica.
 - Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando, ou
   antes, junto com a conta, quando não resta pedido ligado à pessoa excluída.
 """
@@ -14,7 +16,9 @@ import re
 import tempfile
 import zipfile
 from datetime import timedelta
+from functools import reduce
 from io import BytesIO
+from operator import or_
 
 from django.conf import settings
 from django.contrib.admin.models import LogEntry
@@ -22,6 +26,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font
@@ -404,20 +409,55 @@ def excluir(user, por):
 # --- Prazo de guarda ---
 
 
+UM_ANO = timedelta(days=365.25)
+AVISO_ANTES = timedelta(days=30)
+
+
 def _limite():
-    return timezone.now() - timedelta(days=365.25 * settings.PRAZO_GUARDA_ANOS)
+    return timezone.now() - UM_ANO * settings.PRAZO_GUARDA_ANOS
+
+
+def _sem_registro_desde(limite):
+    return ~Q(pk__in=HistoricoReembolso.objects.filter(criado_em__gte=limite).values("solicitacao_id"))
+
+
+def rascunhos_parados(ha):
+    """Rascunhos que nunca foram pagos e que ninguém salva há este tempo. O antigo não tem a data em que foi salvo."""
+    limite = timezone.now() - ha
+    return S.objects.annotate(parado_desde=Coalesce("rascunho_em", "criado_em")).filter(
+        ~PAGO, _sem_registro_desde(limite), status=S.STATUS_RASCUNHO, parado_desde__lt=limite,
+    )
+
+
+def apaga_em(sol):
+    """A partir de quando o rascunho avisado pode ser apagado, ou None."""
+    if sol.status != S.STATUS_RASCUNHO or not sol.aviso_apagar_em:
+        return None
+    return max((sol.rascunho_em or sol.criado_em) + UM_ANO, sol.aviso_apagar_em + AVISO_ANTES)
+
+
+def _regras():
+    """Cada prazo: como se chama e quais pedidos venceram."""
+    avisados = rascunhos_parados(UM_ANO).filter(aviso_apagar_em__lt=timezone.now() - AVISO_ANTES)
+    return (
+        # O que já esteve pago e terminou rejeitado não tem data de conclusão: vale a do último registro no histórico.
+        (
+            f"Já pagos, há mais de {settings.PRAZO_GUARDA_ANOS} anos",
+            Q(concluido=True, concluido_em__lt=_limite())
+            | Q(PAGO, ENCERRADO, _sem_registro_desde(_limite()), concluido=False),
+        ),
+        ("Rascunhos nunca pagos, parados há mais de 1 ano e avisados", Q(pk__in=avisados.values("pk"))),
+    )
 
 
 def pedidos_vencidos():
-    """Pedidos encerrados há mais tempo que o prazo de guarda.
+    """Pedidos cujo prazo de guarda terminou."""
+    return S.objects.filter(reduce(or_, (quais for _, quais in _regras())))
 
-    O que já esteve pago e terminou rejeitado não tem data de conclusão: vale a do último registro no histórico.
-    """
-    recentes = HistoricoReembolso.objects.filter(criado_em__gte=_limite()).values("solicitacao_id")
-    return S.objects.filter(
-        Q(concluido=True, concluido_em__lt=_limite())
-        | Q(PAGO, ENCERRADO, concluido=False) & ~Q(pk__in=recentes)
-    )
+
+def vencidos_por_regra():
+    """O nome de cada regra e os números dos pedidos que venceram por ela."""
+    return [(nome, list(S.objects.filter(quais).order_by("pk").values_list("pk", flat=True))) for nome, quais in _regras()]
 
 
 # Quem viu os dados e quem trocou a senha, o e-mail ou os dados de pagamento de cada pessoa.

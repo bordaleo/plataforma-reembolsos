@@ -76,6 +76,7 @@ plataforma-reembolsos/
 │   ├── emails.py               # E-mails de cada etapa
 │   ├── pedido_assinatura.py    # O que acontece depois do pagamento
 │   ├── forms.py                # Formulários e validações
+│   ├── lembretes.py            # E-mails que saem com o passar do tempo
 │   ├── assinaturas.py          # Assinatura no próprio sistema
 │   ├── docusign_integration.py # Integração com DocuSign
 │   ├── comprovantes.py         # Quais arquivos são aceitos e como entram no documento
@@ -134,7 +135,7 @@ Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
 * **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos, ou que já estiveram pagos, ficam até o fim do prazo de guarda.
-* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade). `python manage.py limpar_dados` mostra o que venceu, e `--confirmar` apaga. Nada é apagado sozinho.
+* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade) vale para os pedidos pagos. O rascunho nunca pago que ninguém salva há 1 ano vence 30 dias depois do aviso a quem o fez, por e-mail e em Meus reembolsos; se o aviso não sair, ele fica. O sistema confere os avisos quando alguém abre a tela de início, no máximo uma vez por hora. `python manage.py limpar_dados` mostra o que venceu, com o número de cada pedido, e `--confirmar` apaga. Nada é apagado sozinho.
 * **Pedidos excluídos**: quando o financeiro ou o administrador exclui um pedido, ou a conta de quem o fez é excluída, fica registrado quem excluiu, qual, de quem, o valor, a situação e quando. O registro aparece no cadastro da pessoa e no painel de administração.
 
 Cópias no DocuSign e nos backups do banco não são apagadas por aqui.
@@ -231,7 +232,7 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
 
 Para voltar só à versão anterior ao registro de trocas de senha e e-mail, rode antes `python manage.py migrate intra 0036`: isso apaga esse registro. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
 
-Para voltar à versão em que o pedido devolvido pelo financeiro sempre passa de novo pelo gestor, tire o sistema do ar e rode antes `python manage.py migrate intra 0037`. Não volte só o código: ao publicar de novo a versão atual, uma aprovação guardada poderia valer para outro valor. O comando apaga essas aprovações e o registro de pedidos excluídos.
+Para voltar à versão em que o pedido devolvido pelo financeiro sempre passa de novo pelo gestor, tire o sistema do ar e rode antes `python manage.py migrate intra 0037`. Não volte só o código: ao publicar de novo a versão atual, uma aprovação guardada poderia valer para outro valor. O comando apaga essas aprovações, o registro de pedidos excluídos e as datas dos avisos de rascunho parado.
 
 #### Trazer os dados de um sistema anterior
 

@@ -410,6 +410,7 @@ def _reabrir(sol, so_financeiro):
     sol.aprovado_em_gestor_admin = None
     sol.pago = sol.concluido = sol.aprovacao_guardada = False
     sol.pago_em = sol.concluido_em = sol.data_pagamento_programada = None
+    sol.rascunho_em = sol.aviso_apagar_em = None
     sol.envelope_id_docusign = sol.status_docusign = ""
     sol.criado_em = timezone.now()
 
@@ -518,6 +519,7 @@ def _salvar_rascunho(request, sol):
                 sol.so_gestor_decide = True
         sol.aprovacao_guardada = guarda
         sol.status = sol.status_gestor = sol.status_gestor_admin = SolicitacaoReembolso.STATUS_RASCUNHO
+        sol.rascunho_em, sol.aviso_apagar_em = timezone.now(), None
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
         if alteracoes or privacidade.ja_foi_pago(sol):
             # O prazo de guarda conta do último registro: sem este, o rascunho em uso poderia vencer.

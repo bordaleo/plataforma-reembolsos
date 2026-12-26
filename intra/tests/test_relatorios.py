@@ -382,6 +382,7 @@ class ListasTest(Relatorios):
 
         for user in (self.dono, self.colega):
             assinaturas.preparar(self.decidido(user=user, pago=True))
+        consultas()  # a primeira do dia também confere os lembretes
         dois = consultas()
         for n in range(5):
             assinaturas.preparar(self.decidido(user=self.pessoa(f"p{n}"), pago=True))

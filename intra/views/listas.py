@@ -9,7 +9,7 @@ from django.db.models import Case, F, Q, When
 from django.shortcuts import render
 from django.utils.timezone import localtime
 
-from .. import empresa, situacao
+from .. import empresa, privacidade, situacao
 from ..catalogo import _tipos_despesa_choices
 from ..comum import _is_gestor, _is_gestor_simples
 from ..decisoes import processar_pagamentos_programados
@@ -54,6 +54,7 @@ def meus_reembolsos(request):
         if sol.status_docusign_info:
             sol.status_docusign = sol.status_docusign_info.get("status", sol.status_docusign)
         sol.status_descritivo = _get_status_descritivo(sol)
+        sol.apaga_em = privacidade.apaga_em(sol)
         sol.pode_corrigir = sol.status_descritivo != "rascunho" and _pode_editar_solicitacao_reembolso(sol)
 
     return render(request, "intra/meus_reembolsos.html", {"page_obj": page_obj, "pedidos": solicitacoes})

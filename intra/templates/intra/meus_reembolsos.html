@@ -16,7 +16,7 @@
                     <td><button type="button" class="btn-link js-ver" data-pk="{{ s.pk }}">Pedido #{{ s.pk }}</button><small>{{ s.centro_custo|default:"sem centro de custo" }} · {{ s.criado_em_brasilia|date:"d/m/Y" }}</small></td>
                     <td data-label="Código">{{ s.codigos_despesa }}</td>
                     <td data-label="Valor" class="valor">R$ {{ s.valor_total|currency_br }}</td>
-                    <td data-label="Situação"><div>{% include "intra/_situacao.html" %}</div></td>
+                    <td data-label="Situação"><div>{% include "intra/_situacao.html" %}{% if s.apaga_em %}<small>Parado há muito tempo: pode ser apagado a partir de {{ s.apaga_em|date:"d/m/Y" }}. Para guardar, salve de novo.</small>{% endif %}</div></td>
                     <td class="col-acoes"><div class="acoes">
                         <button type="button" class="btn btn-small js-ver" data-pk="{{ s.pk }}">Ver</button>
                         {% if s.status_descritivo == 'rascunho' %}<a class="btn btn-primary btn-small" href="{% url 'intra:reembolso' %}?editar={{ s.pk }}">Continuar</a>

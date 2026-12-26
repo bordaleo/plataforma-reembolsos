@@ -1,15 +1,19 @@
 """Regras da empresa: valor do pedido, códigos de despesa, exclusão registrada, prazos de guarda e lembretes."""
 from datetime import timedelta
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib import admin
+from django.core import mail
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import admin as admin_do_sistema, assinaturas, pdf_folha, privacidade, situacao
+from intra import admin as admin_do_sistema, assinaturas, lembretes, pdf_folha, privacidade, situacao
 from intra.models import CentroCusto, ExclusaoPedido, RegraUsuario
 
 from .base import PDF, S, SENHA, BaseReembolso, User
@@ -233,3 +237,139 @@ class ExclusaoRegistradaTest(BaseReembolso):
         self.assertEqual(privacidade.contar_vencidos()[3], 1)
         self.assertEqual(privacidade.limpar_vencidos()[3], 1)
         self.assertFalse(ExclusaoPedido.objects.exists())
+
+
+@override_settings(PRAZO_GUARDA_ANOS=5)
+class PrazosTest(BaseReembolso):
+    def vencidos(self):
+        return set(privacidade.pedidos_vencidos().values_list("pk", flat=True))
+
+    def antigo(self, dias, criar=None, **campos):
+        """Um pedido em que tudo aconteceu há tantos dias."""
+        sol = (criar or self.solicitacao)(**campos)
+        S.objects.filter(pk=sol.pk).update(criado_em=ha(dias))
+        return sol
+
+    def limpar(self, *args):
+        saida = StringIO()
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("limpar_dados", *args, stdout=saida)
+        return saida.getvalue()
+
+    def test_rascunho_ja_pago_ou_com_registro_recente_nao_vence_em_um_ano(self):
+        sol = self.antigo(500, status=RASCUNHO, rascunho_em=ha(500), aviso_apagar_em=ha(60))
+        self.assertEqual(list(privacidade.rascunhos_parados(privacidade.UM_ANO)), [sol])
+        registro = sol.historico.create(acao="PAGAMENTO_DESFEITO")
+        sol.historico.filter(pk=registro.pk).update(criado_em=ha(500))
+        self.assertEqual(list(privacidade.rascunhos_parados(privacidade.UM_ANO)), [])  # segue o prazo da empresa
+        sol.historico.filter(pk=registro.pk).update(acao="Modificada")
+        self.assertEqual(list(privacidade.rascunhos_parados(privacidade.UM_ANO)), [sol])
+        sol.historico.filter(pk=registro.pk).update(criado_em=ha(10))
+        self.assertEqual(list(privacidade.rascunhos_parados(privacidade.UM_ANO)), [])
+
+    def test_rascunho_parado_so_vence_30_dias_depois_do_aviso(self):
+        sol = self.antigo(500, status=RASCUNHO)
+        self.assertEqual(self.vencidos(), set())
+        S.objects.update(aviso_apagar_em=ha(29))
+        self.assertEqual(self.vencidos(), set())
+        S.objects.update(aviso_apagar_em=ha(31))
+        self.assertEqual(self.vencidos(), {sol.pk})
+        S.objects.update(rascunho_em=ha(360))  # avisado antes de completar um ano
+        self.assertEqual(self.vencidos(), set())
+        S.objects.update(rascunho_em=ha(370))
+        self.assertIn(f"avisados: #{sol.pk}\n", self.limpar())
+        self.assertTrue(S.objects.exists())
+        self.assertIn(f"avisados: #{sol.pk}\n", self.limpar("--confirmar"))
+        self.assertFalse(S.objects.exists())
+        self.assertFalse(ExclusaoPedido.objects.exists())  # saiu pelo prazo, não por alguém
+
+    def test_comprovante_do_rascunho_sai_junto(self):
+        sol = self.antigo(500, status=RASCUNHO, aviso_apagar_em=ha(31))
+        item = sol.itens.get()
+        item.anexo.save("nota.pdf", SimpleUploadedFile("nota.pdf", PDF))
+        self.assertTrue(item.anexo.storage.exists(item.anexo.name))
+        self.limpar("--confirmar")
+        self.assertFalse(item.anexo.storage.exists(item.anexo.name))
+
+    def test_salvar_ou_enviar_o_rascunho_desfaz_o_aviso(self):
+        for acao in ("rascunho", "enviar"):
+            with self.subTest(acao):
+                sol = self.antigo(500, status=RASCUNHO, aviso_apagar_em=ha(31))
+                self.entrar(self.dono).post(reverse("intra:reembolso"), {
+                    "acao": acao, "editar_id": sol.pk, "versao": situacao.versao(sol.pk), "centro_custo": "Área",
+                    "nome_gestor": self.chefe.email, "tipo_despesa_0": "PASSAGENS_ONIBUS", "cod_despesa_0": "1",
+                    "data_despesa_0": "2026-01-10", "descricao_0": "ida", "valor_0": "5,00",
+                    "anexo_0": SimpleUploadedFile("a.pdf", PDF, "application/pdf"),
+                    "forma_pagamento": "PIX", "pix_chave": "x", "pix_banco": "B", "pix_cpf": "52998224725",
+                })
+                sol.refresh_from_db()
+                self.assertEqual(sol.status, RASCUNHO if acao == "rascunho" else PENDENTE)
+                self.assertIsNone(sol.aviso_apagar_em)
+                self.assertEqual(bool(sol.rascunho_em), acao == "rascunho")
+                self.assertEqual(self.vencidos(), set())
+
+
+class LembretesTest(BaseReembolso):
+    def abrir_inicio(self, pessoa=None):
+        cache.clear()
+        mail.outbox.clear()
+        self.assertEqual(self.entrar(pessoa or self.colega).get(reverse("intra:home")).status_code, 200)
+        return sorted((m.to[0], m.subject.split(" - ")[-1]) for m in mail.outbox)
+
+    def test_rascunho_parado_avisa_uma_vez_e_aparece_na_lista(self):
+        sol = self.solicitacao(status=RASCUNHO, rascunho_em=ha(330))
+        self.assertEqual(self.abrir_inicio(), [])
+        S.objects.update(rascunho_em=ha(340))
+        self.assertEqual(self.abrir_inicio(), [(self.dono.email, f"Seu rascunho #{sol.pk} será apagado")])
+        sol.refresh_from_db()
+        data = timezone.localtime(sol.aviso_apagar_em + timedelta(days=30)).strftime("%d/%m/%Y")
+        self.assertIn(data, mail.outbox[0].body)
+        self.assertIn(f"?editar={sol.pk}", mail.outbox[0].body)
+        self.assertEqual(self.abrir_inicio(), [])
+        self.assertContains(self.entrar(self.dono).get(reverse("intra:meus_reembolsos")), f"apagado a partir de {data}")
+
+    def test_aviso_que_nao_saiu_nao_faz_o_prazo_correr(self):
+        self.solicitacao(status=RASCUNHO, rascunho_em=ha(400))
+        with patch("intra.emails.send_mail", side_effect=OSError("sem rede")), self.assertLogs("intra", "ERROR"):
+            self.abrir_inicio()
+        self.assertIsNone(S.objects.get().aviso_apagar_em)
+        self.assertEqual(self.abrir_inicio(), [])  # tenta de novo no dia seguinte
+        S.objects.update(aviso_tentado_em=ha(2))
+        self.assertEqual(len(self.abrir_inicio()), 1)
+        self.assertIsNotNone(S.objects.get().aviso_apagar_em)
+
+    def test_enquanto_o_aviso_nao_saiu_o_prazo_nao_comeca(self):
+        sol = self.solicitacao(status=RASCUNHO, rascunho_em=ha(400))
+
+        def enviar(*args, **opcoes):
+            self.assertIsNone(S.objects.get().aviso_apagar_em)
+            S.objects.filter(pk=sol.pk).update(rascunho_em=timezone.now())  # a pessoa salva enquanto o e-mail sai
+            return True
+
+        with patch.object(lembretes, "avisar_rascunho_parado", side_effect=enviar) as avisar:
+            self.abrir_inicio()
+        avisar.assert_called_once()
+        self.assertIsNone(S.objects.get().aviso_apagar_em)
+
+    def test_avisos_que_falham_nao_tiram_a_vez_dos_outros(self):
+        for _ in range(lembretes.POR_VEZ):
+            self.solicitacao(status=RASCUNHO, rascunho_em=ha(500))
+        bom = self.solicitacao(user=self.pessoa("outra"), status=RASCUNHO, rascunho_em=ha(400))
+        with patch.object(lembretes, "avisar_rascunho_parado", side_effect=lambda s, *_: s.pk == bom.pk):
+            self.abrir_inicio()
+            S.objects.filter(aviso_tentado_em__isnull=False).update(aviso_tentado_em=ha(2))  # já podem tentar de novo
+            self.abrir_inicio()
+        bom.refresh_from_db()
+        self.assertIsNotNone(bom.aviso_apagar_em)
+
+    def test_sem_a_quem_avisar_o_rascunho_fica(self):
+        for campos in ({"is_active": False}, {"email": ""}):
+            with self.subTest(campos):
+                pessoa = self.pessoa(f"p{'email' in campos}")
+                sol = self.solicitacao(user=pessoa, status=RASCUNHO, rascunho_em=ha(400))
+                User.objects.filter(pk=pessoa.pk).update(**campos)
+                with patch.object(lembretes, "avisar_rascunho_parado") as avisar:
+                    self.abrir_inicio()
+                avisar.assert_not_called()
+                sol.refresh_from_db()
+                self.assertIsNone(sol.aviso_apagar_em)

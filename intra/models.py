@@ -334,6 +334,10 @@ class SolicitacaoReembolso(models.Model):
     so_gestor_decide = models.BooleanField("Só o gestor decide", default=False, db_default=False)
     # Só em rascunho: o financeiro rejeitou, e desde a aprovação do gestor nada do que ele aprovou mudou.
     aprovacao_guardada = models.BooleanField("Aprovação do gestor guardada", default=False, db_default=False)
+    rascunho_em = models.DateTimeField("Rascunho salvo em", null=True, blank=True, editable=False)
+    aviso_tentado_em = models.DateTimeField("Aviso tentado em", null=True, blank=True, editable=False)
+    # Só depois que o e-mail sai. Sem este aviso, o rascunho parado não é apagado. Salvar de novo o desfaz.
+    aviso_apagar_em = models.DateTimeField("Avisado de que será apagado em", null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = "Solicitação de reembolso"

@@ -2,6 +2,7 @@
 .enviado { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 2rem clamp(2rem, 6vw, 6rem); align-items: start; max-width: 1000px; }
 .enviado-texto .page-intro { font-size: 1.1rem; }
 .enviado .caminho { margin: 0 0 1.75rem; }
+.enviado .recibo-linhas .nome { white-space: normal; overflow-wrap: anywhere; }
 .enviado-pdf { margin: 0; text-align: center; }
 /* O recibo sai de cima para baixo, como de uma impressora */
 .enviado .recibo-papel { animation: imprimir 600ms cubic-bezier(0.2, 0, 0, 1) both; }

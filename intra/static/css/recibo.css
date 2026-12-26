@@ -104,6 +104,8 @@ body { background: var(--mesa); font-family: var(--letra); font-size: 1rem; }
 .tabela small { font-size: 0.9rem; }
 @media (min-width: 769px) {
     .tabela td.data { white-space: nowrap; }
+}
+@media (min-width: 1025px) {
     /* Três listas no mesmo cartão: as colunas ficam alinhadas entre elas */
     .tabela-grupo { table-layout: fixed; }
     .tabela-grupo td:nth-child(2) { width: 9rem; }
@@ -112,13 +114,19 @@ body { background: var(--mesa); font-family: var(--letra); font-size: 1rem; }
 }
 @media (min-width: 769px) { .tabela-cartoes td:has(> small) { min-width: 10rem; } }
 /* Janela estreita: os botões descem, para nenhum ficar escondido à direita */
-@media (min-width: 769px) and (max-width: 1000px) {
+@media (min-width: 769px) and (max-width: 1024px) {
     .tabela-cartoes .col-acoes .acoes { flex-direction: column; align-items: stretch; }
     .tabela-cartoes .col-acoes .btn { width: 100%; white-space: nowrap; }
+    .tabela-grupo td { padding-inline: 0.42rem; }
+    .tabela-cartoes:has(td.data) td:has(> small) { min-width: 8.25rem; }
+    .tabela-cartoes:has(td.data) td.valor { font-size: 1rem; }
+    .tabela-cartoes:has(td.data) .btn { padding-inline: 0.4rem; }
 }
-@media (min-width: 769px) and (max-width: 1092px) {
+@media (min-width: 769px) and (max-width: 1150px) {
     .tabela-cartoes:has(td.data) :is(td, th) { padding-inline: 0.42rem; }
     .tabela-cartoes td.data { min-width: 6.2rem; white-space: normal; }
+    .tabela-cartoes:has(td.data) .col-acoes .acoes { flex-direction: column; align-items: stretch; }
+    .tabela-cartoes:has(td.data) .col-acoes .btn { width: 100%; white-space: nowrap; }
 }
 .tabela .btn-danger { border-color: transparent; background: transparent; }
 .tabela .btn-danger:hover { border-color: var(--perigo); }
@@ -257,7 +265,7 @@ body { background: var(--mesa); font-family: var(--letra); font-size: 1rem; }
     .tabela-cartoes td[data-label] { display: block; grid-column: 1 / -1; text-align: left; }
     .tabela-cartoes td[data-label]::before { content: none; }
     /* Valor, situação e nomes se explicam sozinhos; número e data soltos, não */
-    .tabela-cartoes td:is([data-label="Código"], [data-label="Data"], .data, [data-label="Códigos"], [data-label="Ordem"], [data-label="No PDF"], [data-label="Opções"], [data-label="Programa"], [data-label="Pedido"])::before { content: attr(data-label) ': '; }
+    .tabela-cartoes td:is([data-label="Código"], [data-label="Data"], .data, [data-label="Códigos"], [data-label="Ordem"], [data-label="No PDF"], [data-label="Opções"], [data-label="Programa"], [data-label="Pedido"], [data-label="Cadastro"], [data-label="Onde"])::before { content: attr(data-label) ': '; }
     .tabela-cartoes td.valor[data-label] { grid-row: 1; grid-column: -2 / -1; text-align: right; }
     .tabela-areas td.valor[data-label] { display: flex; justify-content: space-between; grid-row: auto; grid-column: 1 / -1; }
     .tabela-areas td.valor[data-label]::before { content: attr(data-label); font-size: 1rem; }

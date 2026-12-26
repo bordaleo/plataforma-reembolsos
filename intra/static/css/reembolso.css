@@ -85,7 +85,7 @@
     .recibo-topo .marca-fita { display: inline; }
     .recibo-linhas { max-height: none; margin: 0; padding: 0.8rem 1.25rem; }
     .recibo-total-celular { display: flex; margin: 0 0 1.5rem; padding: 0.9rem 1.25rem 1.7rem; -webkit-mask: var(--picote); mask: var(--picote); }
-    .recibo-acoes { position: sticky; bottom: 0; z-index: 10; display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.6rem; margin: 0 -1rem -2.5rem; padding: 0.6rem 1rem 0.8rem; background: var(--papel); border-top: 1px solid var(--linha); }
+    .recibo-acoes { position: sticky; bottom: 0; z-index: 10; display: grid; reading-flow: grid-order; grid-template-columns: 1fr 1fr; gap: 0 0.6rem; margin: 0 -1rem -2.5rem; padding: 0.6rem 1rem 0.8rem; background: var(--papel); border-top: 1px solid var(--linha); }
     .form-pedido:has(+ #form-excluir-admin) .recibo-acoes { margin-bottom: 0; }
     .recibo-acoes p { grid-column: 1 / -1; }
     #btn-enviar-solicitacao:only-of-type { grid-column: 1 / -1; }

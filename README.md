@@ -97,6 +97,8 @@ Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tel
 
 Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo. Isso vale também no DocuSign: o envelope antigo é cancelado e vai outro.
 
+Pedido pago não muda de valor: é preciso desfazer o pagamento e salvar antes.
+
 Para usar o DocuSign, defina `ASSINATURA_PROVEDOR=docusign`. Essa integração usa autenticação JWT e assinatura RS256.
 
 As credenciais e a chave privada são mantidas em variáveis de ambiente, evitando o armazenamento de informações sensíveis no código.

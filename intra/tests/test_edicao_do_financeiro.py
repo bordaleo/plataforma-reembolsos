@@ -276,10 +276,10 @@ class SituacaoEscolhidaTest(ComFinanceiro):
                 self.pagar(sol)
                 if antes == "concluido":
                     self.salvar(sol, status_admin="concluido")
-                aviso = self.salvar(sol, status_admin="concluido", valor_0="8,00")
+                aviso = self.salvar(sol, status_admin="concluido", descricao_0="outro texto")
                 self.assertIn("assinado de novo", aviso)
                 self.assertEqual(self.situacao_de(sol), "pago_aguardando_assinaturas")
-                texto = sol.historico.get(acao="Modificada pelo gestor administrativo", descricao__contains="8,00").descricao
+                texto = sol.historico.get(acao="Modificada pelo gestor administrativo", descricao__contains="outro texto").descricao
                 self.assertNotIn("→ 'Concluído'", texto)
                 self.assertEqual("'Concluído' → 'Aguarda assinatura'" in texto, antes == "concluido")
 
@@ -679,13 +679,13 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
 
         linha = threading.Thread(target=rodar)
 
-        def no_meio(*args):
+        def no_meio(*args, **kwargs):
             linha.start()
             if chegou:  # a outra ação tem conferências antes do ponto que interessa
                 self.assertTrue(chegou.wait(20), "A outra ação não chegou.")
             linha.join(1)
             self.assertTrue(linha.is_alive(), "A outra ação não esperou.")
-            return gravar(*args)
+            return gravar(*args, **kwargs)
 
         with patch.object(modulo, nome, no_meio):
             uma()
@@ -795,7 +795,7 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         doc = assinaturas.documento_atual(sol)
         assinaturas.assinar(sol, self.dono, doc.sha256, "ip", "nav")
         erros = self.durante_a_edicao(
-            sol, self.tela(sol, valor_0="9,00"),
+            sol, self.tela(sol, descricao_0="outro texto"),
             lambda: assinaturas.assinar(sol, self.chefe, doc.sha256, "ip", "nav"),
         )
         self.assertEqual(len(erros), 1)

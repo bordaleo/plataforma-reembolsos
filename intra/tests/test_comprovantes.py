@@ -327,9 +327,9 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
             self.client.post(self.url(sol), self.tela(sol, **campos))
         sol.refresh_from_db()
 
-    def test_valor_novo_cancela_o_envelope_e_manda_outro(self):
+    def test_conteudo_novo_cancela_o_envelope_e_manda_outro(self):
         sol = self.no_docusign()
-        self.editar(sol, valor_0="8,00")
+        self.editar(sol, descricao_0="outro texto")
         self.assertEqual(sol.envelope_id_docusign, "env-1")
         self.cancelar.assert_called_once_with("env-0")
         self.assertIn("env-0", sol.historico.get(acao="Documento substituído").descricao)
@@ -338,7 +338,7 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
         sol = self.no_docusign("completed", concluido=True)
         S.objects.filter(pk=sol.pk).update(status=S.STATUS_CONCLUIDO)
         sol.refresh_from_db()
-        self.editar(sol, valor_0="8,00")
+        self.editar(sol, descricao_0="outro texto")
         self.assertEqual((sol.concluido, sol.envelope_id_docusign), (False, "env-1"))
         self.cancelar.assert_not_called()
 
@@ -451,7 +451,7 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
         self.cancelar.return_value = False
         self.entrar(self.financeiro)
         with patch("intra.assinaturas.transaction.on_commit", side_effect=lambda depois, **_: depois()):
-            resposta = self.client.post(self.url(sol), self.tela(sol, valor_0="8,00"), follow=True)
+            resposta = self.client.post(self.url(sol), self.tela(sol, descricao_0="outro texto"), follow=True)
         aviso = " ".join(str(m) for m in resposta.context["messages"])
         self.assertIn("env-0", sol.historico.get(acao="Envelope não cancelado").descricao)
         self.assertIn(f"O envelope env-0 da solicitação #{sol.pk} não vale mais e não foi cancelado", aviso)

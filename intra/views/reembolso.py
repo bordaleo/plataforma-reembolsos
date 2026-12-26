@@ -242,6 +242,8 @@ def _salvar_edicao(request, pk, next_url):
             messages.error(request, impedimento)
             return redirect("intra:aprovar_reembolsos")
         valor_total = _manter_valor_sem_mudanca(request, itens, sol)
+        if (sol.pago or sol.concluido) and valor_total == sum(item.valor for item in sol.itens.all()):
+            valor_total = sol.valor_total  # pedido antigo pode ter total diferente da soma: aqui ninguém mudou valor
         conteudo, resto = mudancas.do_pedido(sol, centro_custo, itens, valor_total, dados_pagamento, request)
         alteracoes = conteudo + resto
         versao = request.POST.get("versao", "")
@@ -283,8 +285,8 @@ def _salvar_edicao(request, pk, next_url):
                 erros.append("O valor aumentou: indique o gestor que vai aprovar.")
         if itens and not valor_total and sol.valor_total and not _erros_dos_valores(itens):
             erros.append(VALOR_ZERO)
-        if aumenta and (sol.pago or sol.concluido):
-            erro = "Este pedido já foi pago, e o valor não pode aumentar. Desfaça o pagamento antes de mudar o valor."
+        if valor_total != sol.valor_total and (sol.pago or sol.concluido):
+            erro = "Este pedido já foi pago, e o valor não pode mudar. Desfaça o pagamento e salve antes de mudar o valor."
         else:
             erro = situacao.erro_da_mudanca(sol, alvo, request.user, motivo, data) if muda_situacao else ""
         if erro:

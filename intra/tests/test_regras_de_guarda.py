@@ -94,6 +94,30 @@ class ValorTest(ComFinanceiro):
         with atual.arquivo.open("rb") as arquivo:
             self.assertEqual((atual.pk, atual.sha256, arquivo.read()), (doc.pk, doc.sha256, antes))
 
+    def test_pedido_pago_nao_muda_de_valor_sem_desfazer_o_pagamento(self):
+        for campos in ({"status_admin": "pago_aguardando_assinaturas"}, {"status_admin": "aguardando_pagamento"}):
+            for valor in ("8,00", "12,00"):
+                with self.subTest(valor, **campos):
+                    sol = self.aprovada()
+                    self.pagar(sol)
+                    self.assertIn("Desfaça o pagamento", self.salvar(sol, valor_0=valor, **campos))
+                    self.assertEqual((sol.pago, sol.valor_total), (True, 10))
+        self.assertIn("modificada", self.salvar(sol, status_admin="aguardando_pagamento"))
+        self.assertIn("modificada", self.salvar(sol, valor_0="8,00"))
+        self.assertEqual((sol.pago, sol.valor_total), (False, 8))
+
+    def test_pedido_pago_com_total_diferente_da_soma_ainda_e_desfeito(self):
+        for total in (5, 12):  # a soma dos itens é 10
+            with self.subTest(total):
+                sol = self.aprovada()
+                self.pagar(sol)
+                S.objects.filter(pk=sol.pk).update(valor_total=total)
+                sol.refresh_from_db()
+                self.salvar(sol, descricao_0="só o texto")
+                self.assertEqual((sol.pago, sol.valor_total, sol.itens.get().descricao), (True, total, "só o texto"))
+                self.salvar(sol, status_admin="aguardando_pagamento")
+                self.assertEqual((sol.pago, sol.valor_total), (False, total))
+
 
 class ExclusaoRegistradaTest(BaseReembolso):
     def excluir(self, sol, por=None):

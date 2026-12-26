@@ -48,6 +48,7 @@ from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
 from ..textos import numero
 
 
+VALOR_ZERO = "O valor total do pedido não pode ser R$ 0,00."
 SEM_LUGAR_PARA_ARQUIVOS = "Não foi possível guardar os comprovantes agora. Tente de novo em alguns minutos."
 
 
@@ -280,6 +281,8 @@ def _salvar_edicao(request, pk, next_url):
             erros += _erro_do_limite(valor_total)
             if not nome_gestor:
                 erros.append("O valor aumentou: indique o gestor que vai aprovar.")
+        if itens and not valor_total and sol.valor_total and not _erros_dos_valores(itens):
+            erros.append(VALOR_ZERO)
         if aumenta and (sol.pago or sol.concluido):
             erro = "Este pedido já foi pago, e o valor não pode aumentar. Desfaça o pagamento antes de mudar o valor."
         else:
@@ -569,6 +572,8 @@ def _enviar_pedido(request, editado):
         ) + _erro_do_limite(valor_total)
         if reenvio and not volta_ao_financeiro and not dados_pagamento["nome_gestor"]:
             erros.append("Informe o e-mail do gestor que vai aprovar.")
+        if itens and not valor_total and not _erros_dos_valores(itens):
+            erros.append(VALOR_ZERO)
         if erros:
             return _mostrar_erros(
                 request, erros, centro_custo, itens, dados_pagamento, solicitacao_editar=editado,

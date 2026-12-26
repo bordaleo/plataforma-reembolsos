@@ -79,6 +79,14 @@ class SoDoFinanceiroTest(Painel, ComFinanceiro):
         self.assertEqual(self.financeiro.perfil_solicitante.nome_solicitante, "Pessoa Nova")
         self.assertEqual(papeis(self.financeiro), {FINANCEIRO})
 
+    def test_conta_parada_do_financeiro_tambem_nao_e_autorizada(self):
+        parada = self.pessoa("parada", FINANCEIRO)
+        User.objects.filter(pk=parada.pk).update(is_active=False)
+        r = self.client.post(reverse("intra:gestores_adicionar"), {"emails": parada.email}, follow=True)
+        self.assertContains(r, "já faz a segunda aprovação")
+        self.assertRaises(gestores.NaoPodeAutorizar, gestores.autorizar, parada.email, self.financeiro)
+        self.assertEqual(papeis(parada), {FINANCEIRO})
+
     def test_primeiro_acesso_de_conta_que_ja_existe_nao_da_o_papel(self):
         GestorAutorizado.objects.create(email=self.financeiro.email, situacao=AUTORIZADO)
         self.client.logout()
@@ -110,6 +118,22 @@ class ContaApagadaNoPainelTest(Painel, BaseReembolso):
                 self.client.post("/esqueceu-acesso/", {"email": pessoa.email})
                 self.assertEqual(papeis(User.objects.get(email=pessoa.email)), set())
                 self.entrar(self.raiz)
+
+    def test_lote_com_a_propria_conta(self):
+        outras = [self.pessoa("z1"), self.pessoa("z2")]
+        self.apagar_conta(self.raiz, *outras, lote=True)
+        self.assertFalse(User.objects.filter(pk__in=[p.pk for p in (self.raiz, *outras)]).exists())
+
+    def test_pedidos_que_esperavam_a_pessoa_continuam_em_gestores(self):
+        for lote in (False, True):
+            with self.subTest(lote=lote):
+                pessoa = self.pessoa(f"espera{int(lote)}", GESTOR)
+                sol = self.solicitacao(gestor=pessoa, nome_gestor=pessoa.email)
+                r = self.apagar_conta(pessoa, lote=lote)
+                self.assertContains(r, f"1 pedido(s) esperam a aprovação de {pessoa.email}. Resolva em Gestores.")
+                self.assertEqual(lista()[pessoa.email], PENDENTE)
+                self.assertEqual({g.email: g.aguardando for g in gestores.listar()}[pessoa.email], 1)
+                self.assertEqual([p.pk for p in gestores.recusar(pessoa.email, self.financeiro)], [sol.pk])
 
     def test_lote_conta_e_registra_so_o_que_saiu(self):
         # O pedido foi pago depois de a tela conferir e antes de travar.
@@ -225,6 +249,23 @@ class TrocaTest(Painel, ComFinanceiro):
                 self.assertEqual((proprio.gestor, alheio.gestor), (None, pessoa))
                 self.assertIn(f"Falta outro gestor em #{proprio.pk}:", texto)
                 self.assertEqual(self.pediram_aprovacao(), [[novo]])
+
+    def test_autorizado_sem_papel_ainda_leva_a_autorizacao(self):
+        gestores.autorizar("errado@example.test", self.financeiro)
+        self.painel()
+        nova = User.objects.create_user("nova", "errado@example.test", SENHA)
+        self.salvar_conta(nova, NOVO)
+        self.assertEqual((lista(), papeis(nova)), ({NOVO: AUTORIZADO}, {GESTOR}))
+
+    def test_pagamento_desfeito_de_quem_trocou_de_email_e_deixou_de_ser_gestor(self):
+        antes = self.chefe.email
+        sol = self.aprovada(aprovado_por_gestor=self.chefe)
+        self.pagar(sol)
+        self.trocar(self.chefe, NOVO)
+        gestores.recusar(NOVO, self.financeiro)
+        self.salvar(sol, status_admin="aguardando_gestor_admin", nome_gestor=antes)
+        sol.refresh_from_db()
+        self.assertEqual((sol.pago, sol.nome_gestor), (False, NOVO))
 
     def test_pagamento_desfeito_depois_da_troca_usa_o_email_de_agora(self):
         antes = self.chefe.email
@@ -349,6 +390,57 @@ class AoMesmoTempoTest(Painel, DuasConexoes):
                 self.assertIn(status, ([200], [403]))
                 sol.refresh_from_db()
                 self.assertEqual((sol.pago, sol.user), (True, dono))
+
+    def test_apagar_quem_esta_pagando_o_pedido_que_aprovou(self):
+        for lote in (False, True):
+            for papel in ("aprovado_por_gestor_admin", "aprovado_por"):
+                with self.subTest(lote=lote, papel=papel):
+                    quem, status = self.pessoa(f"{papel[-5:]}{int(lote)}", FINANCEIRO), []
+                    sol = self.aprovada()
+                    S.objects.filter(pk=sol.pk).update(**{papel: quem})
+                    with patch.object(decisoes, "_pedir_assinaturas"):
+                        erros = self.durante(
+                            lambda: decisoes.marcar_paga(sol.pk, quem, None),  # noqa: B023
+                            lambda: status.append(self.apagar_conta(quem, lote=lote, cliente=self.cliente(self.raiz)).status_code),  # noqa: B023
+                            (decisoes, "segurar"), antes=True,
+                        )
+                    self.assertEqual((erros, status), ([], [200]))
+
+    def test_apagar_conta_segura_a_lista_na_ordem_das_telas(self):
+        """No banco, ana@ pode vir antes de ana1@. Todas as telas seguram na mesma ordem, a de `travar`."""
+        for nome in ("ana1", "ana"):
+            GestorAutorizado.objects.create(
+                email=f"{nome}@example.test", situacao=AUTORIZADO, decidido_por=self.financeiro
+            )
+        ana, chamadas, original = self.pessoa("ana"), [], gestores.travar
+
+        def anotar(*emails, **kwargs):
+            chamadas.append(set(emails))
+            return original(*emails, **kwargs)
+
+        with patch.object(gestores, "travar", anotar):
+            self.apagar_conta(self.financeiro, cliente=self.cliente(self.raiz))
+        self.assertIn({self.financeiro.email, "ana1@example.test", ana.email}, chamadas)
+
+        erros = self.durante(
+            lambda: self.salvar_conta(ana, "ana1@example.test", self.cliente(self.raiz)),
+            lambda: self.apagar_conta(ana, cliente=self.cliente(self.raiz)),
+            (gestores, "trocar_email"), antes=True,
+        )
+        self.assertEqual(erros, [])
+
+    def test_gestor_antigo_apagado_enquanto_alguem_o_indica(self):
+        """Quem indica espera a exclusão, e o e-mail não volta à lista como autorizado."""
+        for lote in (False, True):
+            with self.subTest(lote=lote):
+                antigo, sol = self.pessoa(f"antigo{int(lote)}", GESTOR), self.solicitacao()
+                erros = self.durante(
+                    lambda: self.apagar_conta(antigo, lote=lote, cliente=self.cliente(self.raiz)),  # noqa: B023
+                    lambda: self.cliente(self.financeiro).post(self.url(sol), self.tela(sol, nome_gestor=antigo.email)),  # noqa: B023
+                    (UserAdminComRegras, "delete_model"),
+                )
+                self.assertEqual(erros, [])
+                self.assertNotEqual(lista().get(antigo.email), AUTORIZADO)
 
     def test_troca_de_email_e_recusa_esperam_a_aprovacao(self):
         """A lista e os pedidos são seguros antes: a decisão não acontece no meio da recusa."""

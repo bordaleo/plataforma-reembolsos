@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import assinaturas, correio, decisoes
+from intra.models import RegraUsuario
 
 from .base import S, SENHA, BaseReembolso
 from .test_edicao_do_financeiro import APROVADO, PENDENTE, REJEITADO, ComFinanceiro
@@ -70,6 +71,46 @@ class RejeicaoTest(Itens, ComFinanceiro):
                 "acao": acao, "motivo_rejeicao": "falta nota", "versoes": self.versoes(sol)})
             self.assertIn(frase, mail.outbox[0].body)
             self.assertNotIn("no lugar", mail.outbox[0].body)
+
+    def test_gestor_indicado_que_tambem_e_do_financeiro_decide_como_gestor(self):
+        RegraUsuario.objects.create(user=self.financeiro, role=RegraUsuario.ROLE_GESTOR)
+        dele = {"gestor": self.financeiro, "nome_gestor": self.financeiro.email}
+        aprovado, rejeitado = self.solicitacao(**dele), self.solicitacao(**dele)
+        self.salvar(aprovado, status_admin="aguardando_gestor_admin", nome_gestor=self.financeiro.email)
+        self.assertIn("aprovado pelo gestor", mail.outbox[-1].body)
+        for motivo in ("falta nota", "falta a nota"):
+            self.salvar(rejeitado, status_admin="rejeitado_gestor", motivo_rejeicao=motivo, nome_gestor=self.financeiro.email)
+            self.assertIn("rejeitado pelo gestor", mail.outbox[-1].body)
+            self.assertNotIn("no lugar", mail.outbox[-1].body)
+        self.assertEqual(rejeitado.historico.filter(acao="Rejeitada pelo gestor").count(), 1)
+
+    def test_indicar_depois_quem_rejeitou_nao_muda_quem_decidiu(self):
+        RegraUsuario.objects.create(user=self.financeiro, role=RegraUsuario.ROLE_GESTOR)
+        sol = self.solicitacao(gestor=self.chefe)
+        self.salvar(sol, status_admin="rejeitado_gestor", motivo_rejeicao="falta nota")
+        self.salvar(sol, nome_gestor=self.financeiro.email)
+        self.assertEqual(sol.gestor, self.financeiro)
+        self.salvar(sol, status_admin="rejeitado_gestor", motivo_rejeicao="falta a nota", nome_gestor=self.financeiro.email)
+        self.assertIn("rejeitado pelo financeiro, no lugar do gestor", mail.outbox[-1].body)
+
+    def test_email_ao_financeiro_nao_diz_que_o_gestor_aprovou(self):
+        for pelo_gestor in (True, False):
+            with self.subTest(pelo_gestor=pelo_gestor):
+                sol = self.solicitacao(gestor=self.chefe)
+                if pelo_gestor:
+                    decisoes.decidir_como_gestor(sol.pk, self.chefe, True, SimpleNamespace(build_absolute_uri=str))
+                    sol.refresh_from_db()
+                else:
+                    self.entrar(self.financeiro)
+                    self.salvar(sol, status_admin="aguardando_gestor_admin")
+                self.entrar(self.financeiro)
+                self.salvar(sol, status_admin="rejeitado_gestor_admin", motivo_rejeicao="pix errado")
+                mail.outbox.clear()
+                self.entrar(self.dono).post("/reembolso/", self.tela(sol, editar_id=sol.pk, acao="enviar", pix_chave="outra"))
+                aviso = next(m for m in mail.outbox if "Aprovação Administrativa" in m.subject)
+                for texto in (aviso.subject, aviso.body):
+                    self.assertEqual("aprovad" in texto.lower() and "pelo gestor" in texto.lower(), pelo_gestor)
+                    self.assertEqual("primeira aprovação" in texto.lower().replace("a primeira aprovação já foi feita", ""), not pelo_gestor)
 
     def test_corrigir_so_o_motivo_nao_troca_quem_rejeitou(self):
         def rejeitar(no_lugar):
@@ -267,6 +308,13 @@ class CorreioForaTest(Itens, BaseReembolso):
         self.smtp.return_value.sendmail.side_effect = smtplib.SMTPServerDisconnected("timed out")
         self.assertIn("6 avisos por e-mail não saíram", self.aprovar(*[self.solicitacao() for _ in range(3)]))
         self.assertEqual(self.smtp.return_value.sendmail.call_count, 1)
+
+    def test_servidor_que_se_cala_na_despedida_tambem_conta(self):
+        self.smtp.side_effect = None
+        self.smtp.return_value.quit.side_effect = smtplib.SMTPServerDisconnected("timed out")
+        # A primeira mensagem já tinha sido aceita; as outras não esperam o mesmo servidor.
+        self.assertIn("5 avisos por e-mail não saíram", self.aprovar(*[self.solicitacao() for _ in range(3)]))
+        self.assertEqual(self.smtp.call_count, 1)
 
     def test_destinatario_recusado_nao_cala_os_outros(self):
         self.smtp.side_effect = None

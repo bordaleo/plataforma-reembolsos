@@ -121,11 +121,12 @@ class TrocaDeEmailTest(ComFinanceiro):
         self.assertEqual((self.colega.email, lista()), (NOVO, antes))
         self.assertFalse(self.colega.regras_usuario.exists())
 
-    def test_autorizacao_de_quem_nao_tem_o_papel_fica_onde_estava(self):
+    def test_autorizacao_acompanha_quem_ainda_nao_tem_o_papel(self):
+        """Conta criada no painel. Se o e-mail antigo ficasse autorizado, quem o usasse depois entraria como gestor."""
         GestorAutorizado.objects.create(email=self.colega.email, situacao=AUTORIZADO)
-        antes = lista()
         self.trocar(self.colega, NOVO)
-        self.assertEqual(lista(), antes)
+        self.assertEqual(lista(), {NOVO: AUTORIZADO})
+        self.assertTrue(self.colega.regras_usuario.filter(role=GESTOR).exists())
 
     def test_indicacao_pendente_acompanha_a_pessoa(self):
         sol = self.solicitacao(nome_gestor=self.colega.email)

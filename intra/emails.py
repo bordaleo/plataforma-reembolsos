@@ -16,6 +16,7 @@ from . import correio, empresa
 from .enderecos import url_publica
 from .models import MudancaAcesso, RegraUsuario
 from .pessoas import gestor_indicado, nome_de
+from .situacao import gestor_decidiu
 
 logger = logging.getLogger(__name__)
 ASSINATURA = "Atenciosamente,\nFinanceiro"
@@ -167,13 +168,17 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
     para = [email for email in financeiro.distinct().values_list("email", flat=True) if email]
     if not para:
         return
+    if gestor_decidiu(solicitacao):
+        assunto, titulo, estado = "Aprovada pelo Gestor", "Pedido aprovado pelo gestor", "Aprovada pelo Gestor"
+    else:
+        assunto, titulo, estado = "com a Primeira Aprovação", "Pedido com a primeira aprovação", "Primeira aprovação feita"
     _pedir_decisao(
         solicitacao,
         request,
         para,
-        "Nova Solicitação de Reembolso Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
-        "Pedido aprovado pelo gestor, falta sua aprovação",
-        "Aprovada pelo Gestor - Aguardando Aprovação Administrativa",
+        f"Nova Solicitação de Reembolso {assunto} - Aguardando Aprovação Administrativa",
+        f"{titulo}, falta sua aprovação",
+        f"{estado} - Aguardando Aprovação Administrativa",
         "A primeira aprovação já foi feita. Confira e aprove para programar o pagamento, ou rejeite.",
     )
 

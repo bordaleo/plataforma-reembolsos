@@ -116,10 +116,15 @@ def _segurar_para_apagar(quem, pks):
 
     Dois administradores que apagam um ao outro não ficam se esperando: o segundo descobre que já não tem conta.
     """
-    emails = [gestores.normalizar(e) for e in User.objects.filter(pk__in=pks).values_list("email", flat=True)]
-    lista = Q(email__in=emails) | Q(indicado_por__in=pks) | Q(decidido_por__in=pks)
-    list(GestorAutorizado.objects.select_for_update().filter(lista).order_by("email"))
-    ligados = Q(user__in=pks) | Q(gestor__in=pks) | Q(aprovado_por_gestor__in=pks)
+    emails = {gestores.normalizar(e) for e in User.objects.filter(pk__in=pks).values_list("email", flat=True)} - {""}
+    decididos = GestorAutorizado.objects.filter(Q(indicado_por__in=pks) | Q(decidido_por__in=pks))
+    gestores.travar(*emails, *decididos.values_list("email", flat=True))
+    ligados = (
+        Q(user__in=pks) | Q(gestor__in=pks) | Q(aprovado_por_gestor__in=pks)
+        | Q(aprovado_por_gestor_admin__in=pks) | Q(aprovado_por__in=pks)
+    )
+    for email in emails:
+        ligados |= Q(gestor=None, nome_gestor__iexact=email)
     list(SolicitacaoReembolso.objects.select_for_update().filter(ligados).order_by("pk"))
     contas = travar_contas(quem.pk, *pks, no_key=False)
     if quem.pk not in contas:
@@ -184,7 +189,8 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
             pks = list(queryset.values_list("pk", flat=True))
             contas = _segurar_para_apagar(request.user, pks)
             pagos, apagadas = [], 0
-            for conta in (contas[pk] for pk in pks if pk in contas):
+            # A própria conta sai por último: o registro de cada exclusão aponta para ela.
+            for conta in sorted((contas[pk] for pk in pks if pk in contas), key=lambda c: c.pk == request.user.pk):
                 if any(privacidade.ja_foi_pago(sol) for sol in conta.solicitacoes_reembolso.all()):
                     pagos.append(conta.get_username())
                 else:
@@ -200,7 +206,8 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         for sol in obj.solicitacoes_reembolso.order_by("pk"):
             privacidade.apagar_pedido(sol)
         if email := gestores.normalizar(obj.email):
-            GestorAutorizado.objects.filter(email=email).delete()
+            if esperam := gestores.tirar_da_lista(email):
+                messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
         obj.delete()
 
 

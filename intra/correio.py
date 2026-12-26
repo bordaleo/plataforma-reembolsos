@@ -32,6 +32,13 @@ class Correio(EmailBackend):
         # Ele também pode atender e se calar no meio. Destinatário recusado é outra coisa: o próximo pode sair.
         return self._anotando(lambda: EmailBackend._send(self, email_message), (SMTPServerDisconnected, TimeoutError, ConnectionError))
 
+    def close(self):
+        # O Django não conta que o servidor se calou na despedida.
+        if self.connection:
+            sair = self.connection.quit
+            self.connection.quit = lambda: self._anotando(sair, SMTPServerDisconnected)
+        super().close()
+
     def _anotando(self, acao, queda):
         """Se o servidor caiu, os próximos avisos desta requisição nem tentam."""
         calado, self.fail_silently = self.fail_silently, False

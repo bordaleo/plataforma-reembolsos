@@ -139,18 +139,22 @@ def versoes(pks):
     return achadas
 
 
+MODIFICADA = "Modificada pelo gestor administrativo"
+
+
 def gestor_decidiu(sol):
     """A primeira decisão foi do próprio gestor, e não do financeiro em Modificar.
 
-    Pelo histórico, e não só pela pessoa indicada: o gestor do pedido pode ter mudado depois.
+    Pelo histórico, porque o gestor do pedido pode ter mudado depois. Sem nenhum dos dois registros, vale a pessoa.
     """
     if not sol.aprovado_em_gestor:  # pedido antigo, sem esse registro
         return True
-    return (sol.aprovado_por_gestor_id is not None and sol.aprovado_por_gestor_id == sol.gestor_id) or (
-        sol.historico.filter(
-            acao__in=("Aprovada pelo gestor", "Rejeitada pelo gestor", "APROVACAO_GESTOR", "REJEICAO_GESTOR"),
-            criado_em__gte=sol.aprovado_em_gestor
-        ).exists()
+    acoes = set(sol.historico.filter(criado_em__gte=sol.aprovado_em_gestor).values_list("acao", flat=True))
+    if acoes & {"Aprovada pelo gestor", "Rejeitada pelo gestor", "APROVACAO_GESTOR", "REJEICAO_GESTOR"}:
+        return True
+    return (
+        MODIFICADA not in acoes
+        and sol.aprovado_por_gestor_id is not None and sol.aprovado_por_gestor_id == sol.gestor_id
     )
 
 

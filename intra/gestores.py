@@ -173,6 +173,20 @@ def pedidos_aguardando(email):
     ).exclude(status=S.STATUS_RASCUNHO)
 
 
+def tirar_da_lista(email):
+    """A conta com este e-mail vai ser apagada. Devolve quantos pedidos de colegas esperavam por ela.
+
+    Se houver algum, o e-mail continua em Gestores, sem autorização, para o financeiro decidir o que fazer com eles.
+    """
+    registro = GestorAutorizado.objects.filter(email=email)
+    if esperam := pedidos_aguardando(email).count():
+        GestorAutorizado.objects.get_or_create(email=email)
+        registro.update(situacao=GestorAutorizado.PENDENTE, decidido_por=None, decidido_em=None)
+    else:
+        registro.delete()
+    return esperam
+
+
 def _segurar_contas(financeiro, email):
     if not segurar(financeiro, email):
         raise NaoPodeAutorizar(CONTA_PARADA)
@@ -184,7 +198,7 @@ def autorizar(email, financeiro):
     with transaction.atomic():
         registro = travar(email, pedidos=True).get(email) or GestorAutorizado.objects.get_or_create(email=email)[0]
         _segurar_contas(financeiro, email)
-        if eh_so_financeiro(email):
+        if any(_conta_so_do_financeiro(conta) for conta in User.objects.filter(email__iexact=email)):  # ativa ou não
             raise NaoPodeAutorizar(SO_FINANCEIRO.format(email))
         esperava = registro.situacao == GestorAutorizado.PENDENTE
         registro.situacao = GestorAutorizado.AUTORIZADO
@@ -263,7 +277,7 @@ def trocar_email(user, antes):
     antigo = GestorAutorizado.objects.filter(email=antes).first() if antes else None
     if antigo and (antigo.situacao == GestorAutorizado.PENDENTE or (
         antigo.situacao == GestorAutorizado.AUTORIZADO
-        and user.regras_usuario.filter(role=RegraUsuario.ROLE_GESTOR).exists()
+        and not _conta_so_do_financeiro(user)
     )):
         atual = GestorAutorizado.objects.filter(email=novo).first()
         if not novo:

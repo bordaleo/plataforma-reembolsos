@@ -216,6 +216,7 @@ def _salvar_edicao(request, pk, next_url):
     nome_gestor = dados_pagamento["nome_gestor"]
     motivo, data = request.POST.get("motivo_rejeicao", "").strip()[:500], _data_do_pagamento(request)
     alvo = (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
+    gestor_da_tela = nome_gestor
     if situacao.deixa_de_ser_pago(alvo):
         nome_gestor = dados_pagamento["nome_gestor"] = gestores.email_de_hoje(pk, nome_gestor)
 
@@ -259,7 +260,7 @@ def _salvar_edicao(request, pk, next_url):
         anexos = _anexos_atuais(sol, request)
         erros = _erros_do_pedido(
             request, centro_custo, itens, dados_pagamento, sol.user, anexos, sol=sol,
-            gestor_ja_aceito=nome_gestor == (sol.nome_gestor or "") and not aumenta
+            gestor_ja_aceito=gestor_da_tela == (sol.nome_gestor or "") and not aumenta
             and (alvo == atual or alvo != "aguardando_gestor"),
         )
         if alvo == "aguardando_gestor" and not nome_gestor and not aumenta:
@@ -297,10 +298,18 @@ def _salvar_edicao(request, pk, next_url):
             descricao += " Alterações: " + "; ".join(alteracoes)
         HistoricoReembolso.objects.create(
             solicitacao=sol,
-            acao="Modificada pelo gestor administrativo",
+            acao=situacao.MODIFICADA,
             descricao=descricao,
             usuario=request.user,
         )
+        if sol.status_gestor not in (gestor_antes, sol.STATUS_PENDENTE) and sol.gestor_id == request.user.pk:
+            foi_o_gestor = True
+            HistoricoReembolso.objects.create(
+                solicitacao=sol,
+                acao="Aprovada pelo gestor" if sol.status_gestor == sol.STATUS_APROVADO else "Rejeitada pelo gestor",
+                descricao="Decidida em Modificar por quem o pedido indica como gestor.",
+                usuario=request.user,
+            )
 
     if nao_concluiu:
         messages.warning(request, "O conteúdo do pedido mudou: ele precisa ser assinado de novo e não está concluído.")
@@ -323,7 +332,7 @@ def _salvar_edicao(request, pk, next_url):
     elif sol.status_gestor_admin == sol.STATUS_APROVADO != financeiro_antes:
         _enviar_email_aprovacao_final(sol, aprovado=True)
     elif sol.status_gestor == sol.STATUS_APROVADO != gestor_antes:
-        _enviar_email_aprovacao_gestor(sol, aprovado=True, pelo_financeiro=True)
+        _enviar_email_aprovacao_gestor(sol, aprovado=True, pelo_financeiro=not foi_o_gestor)
     aviso_gestor = ""
     if sol.status_gestor == SolicitacaoReembolso.STATUS_PENDENTE and nome_gestor:
         if not gestores.pode_aprovar(nome_gestor):

@@ -1,13 +1,14 @@
 """Os números do dashboard. A tela e as exportações usam a mesma conta."""
 from datetime import date, timedelta
 
-from django.db.models import Count, Sum
+from django.db.models import Case, CharField, Count, Sum, Value, When
 from django.db.models.functions import TruncMonth
 from django.utils.timezone import localtime
 
 from .catalogo import _tipos_despesa_labels
-from .filtros import situacoes
+from .filtros import q_status, situacoes, STATUS_EM_PROCESSO
 from .models import ItemReembolso, SolicitacaoReembolso
+from .situacao import nome_da_situacao
 
 MESES_SEM_FILTRO = 12
 
@@ -32,6 +33,31 @@ class _Recorte:
             total=Sum(self.valor), quantos=Count(self.pedido, distinct=True)
         ).order_by("-total")
         return {linha[campo]: (linha["total"], linha["quantos"]) for linha in linhas}
+
+    def em_processo_por_etapa(self):
+        """O "Em processo" aberto por etapa. Cada pedido entra em uma só, e a soma dá o número do topo."""
+        etapa = Case(
+            *(When(q_status(status, self.prefixo), then=Value(status)) for status in STATUS_EM_PROCESSO),
+            default=Value(""), output_field=CharField(),
+        )
+        linhas = self.consulta.filter(self.situacoes["em_processo"]).annotate(etapa=etapa).values("etapa").annotate(
+            total=Sum(self.valor), quantos=Count(self.pedido, distinct=True)
+        ).order_by()
+        achadas = {linha["etapa"]: linha for linha in linhas}
+        etapas = [
+            {
+                "status": status, "chave": status.lower().replace("_", "-"), "nome": nome_da_situacao(status.lower()),
+                "count": achadas.get(status, {}).get("quantos", 0),
+                "total": float(achadas.get(status, {}).get("total") or 0),
+            }
+            for status in STATUS_EM_PROCESSO
+        ]
+        if "" in achadas:  # registro antigo, fora das quatro
+            etapas.append({
+                "status": "", "chave": "outra", "nome": "Outra etapa", "count": achadas[""]["quantos"],
+                "total": float(achadas[""]["total"] or 0),
+            })
+        return etapas
 
     def por_mes(self):
         """Todos os meses, do primeiro ao último com pedido. Sem data inicial, os 12 últimos, com ou sem pedido."""
@@ -114,6 +140,7 @@ def calcular(filtros):
             "taxa_em_processo": _porcento(quantos["em_processo"], todos),
         },
         "areas": _por_area(por_situacao),
+        "etapas": recorte.em_processo_por_etapa(),
         "meses": recorte.por_mes(),
         "tipos": _por_tipo(filtros),
         # O que cada gráfico conta, quando não é tudo.

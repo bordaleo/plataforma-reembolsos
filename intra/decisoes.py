@@ -78,6 +78,12 @@ def fila_do_financeiro(user):
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
 
 
+def quantos_esperam(user, como_gestor, como_financeiro):
+    """Quantos pedidos esperam a decisão desta pessoa, nos papéis que ela tem."""
+    papeis = ((como_gestor, fila_do_gestor), (como_financeiro, fila_do_financeiro))
+    return sum(fila(user).count() for tem, fila in papeis if tem)
+
+
 def _registrar(sol, user, acao, descricao):
     HistoricoReembolso.objects.create(solicitacao=sol, usuario=user, acao=acao, descricao=descricao)
 

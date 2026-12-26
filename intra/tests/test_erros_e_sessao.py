@@ -110,7 +110,7 @@ class VoltaParaAPaginaTest(BaseReembolso):
         encerrado = self.aprovada(pago=True, envelope_id_docusign="e2", status_docusign="completed")
         aprovada = self.solicitacao(status_gestor=S.STATUS_APROVADO)
         for rota, sol, dados, aviso in (
-            ("reembolso_programar_pagamento", aprovada, {"data_pagamento": "2099-01-01"}, "programada para 01/01/2099"),
+            ("reembolso_programar_pagamento", aprovada, {"data_pagamento": "2099-01-01"}, "agendado para 01/01/2099"),
             ("reembolso_programar_pagamento", aprovada, {"data_pagamento": "amanhã"}, "Data de pagamento inválida"),
             ("reembolso_enviar_docusign", paga, {}, None),
             ("reembolso_reenviar_docusign", encerrado, {}, "Este envelope não permite reenvio"),

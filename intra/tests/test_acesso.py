@@ -66,6 +66,10 @@ class AcessoASolicitacaoTest(BaseReembolso):
         for user, esperado in ((self.financeiro, "15/01/2030"), (self.chefe, None)):
             dados = self.entrar(user).get(url).json()
             self.assertEqual(dados["data_pagamento_programada"], esperado)
+        sol.status = S.STATUS_PAGAMENTO_AGENDADO
+        sol.save()
+        for user, esperado in ((self.financeiro, "para 15/01/2030"), (self.chefe, "")):
+            self.assertEqual(self.entrar(user).get(url).json()["caminho"][3]["quando"], esperado)
 
     def test_rascunho_so_aparece_para_quem_escreveu(self):
         sol = self.solicitacao(status=S.STATUS_RASCUNHO)

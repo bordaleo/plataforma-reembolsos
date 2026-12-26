@@ -13,7 +13,8 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, consultas, empresa, gestores, mudancas, privacidade, situacao
+from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, situacao
+from ..catalogo import _tipos_despesa_labels
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url
 from ..emails import (
     _moeda,
@@ -616,11 +617,32 @@ def _enviar_pedido(request, editado):
     aviso = _avisar_quem_decide(request, sol, volta_ao_financeiro, voltou)
     if voltou:
         aviso = f" Como o pedido mudou, ele volta ao gestor antes do financeiro.{aviso}"
-    acao = "editada e reenviada" if reenvio else "enviada"
-    messages.success(
-        request, f"Solicitação de reembolso {acao} com sucesso! ID da solicitação: #{sol.pk}.{aviso}"
-    )
-    return redirect("intra:meus_reembolsos" if editado else "intra:reembolso")
+    if reenvio:
+        messages.success(
+            request,
+            f"Solicitação de reembolso editada e reenviada com sucesso! ID da solicitação: #{sol.pk}.{aviso}",
+        )
+        return redirect("intra:meus_reembolsos")
+    messages.success(request, f"Pedido #{sol.pk} enviado.{aviso or ' Agora é com seu gestor.'}")
+    return redirect("intra:reembolso_enviado", sol.pk)
+
+
+@login_required
+def reembolso_enviado(request, pk):
+    """O recibo do pedido que a pessoa acabou de enviar. Só quem pediu vê."""
+    sol = get_object_or_404(SolicitacaoReembolso, pk=pk, user=request.user)
+    situacao_atual = _get_status_descritivo(sol)
+    if situacao_atual == "rascunho" or situacao_atual in situacao.REJEICOES:
+        return redirect("intra:meus_reembolsos")  # é lá que se continua, se lê o motivo e se corrige
+    nomes = _tipos_despesa_labels()
+    return render(request, "intra/reembolso_enviado.html", {
+        "pedido": sol,
+        "despesas": [
+            {"nome": item.descricao or nomes.get(item.tipo_despesa, item.tipo_despesa), "valor": item.valor}
+            for item in sol.itens.all()
+        ],
+        "caminho": detalhe.caminho(sol, situacao_atual),
+    })
 
 
 @login_required

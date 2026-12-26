@@ -5,5 +5,9 @@
             <button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button>
         </div>
         <div class="modal-body" id="detalhe-conteudo"></div>
+        {% if decidir %}<div class="modal-rodape" id="detalhe-decidir" hidden>
+            <button type="button" class="btn btn-danger" data-acao="rejeitar">Rejeitar</button>
+            <button type="button" class="btn btn-primary" data-acao="aprovar">Aprovar</button>
+        </div>{% endif %}
     </div>
 </div>

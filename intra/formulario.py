@@ -337,9 +337,9 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         erros.append(documentos.ERRO)
 
     if any(not item["descricao"] for item in itens):
-        erros.append("O campo 'Descrição' é obrigatório para todos os itens de despesa.")
+        erros.append("O campo 'Descrição' é obrigatório para todas as despesas.")
     if any(not _item_tem_anexo_obrigatorio(item, request, anexos) for item in itens):
-        erros.append("Cada item de despesa precisa de um anexo (exceto tipos com anexo opcional).")
+        erros.append("Cada despesa precisa de um comprovante (menos os tipos em que ele é opcional).")
     erros += _comprovantes_recusados(request, itens).values()
     return erros
 

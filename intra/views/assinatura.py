@@ -36,7 +36,7 @@ def assinar_no_sistema(request, sol, voltar):
                 erro = str(e)
             else:
                 fim = " Todos assinaram e o pedido foi concluído." if sol.concluido else ""
-                messages.success(request, f"Solicitação #{sol.pk} assinada.{fim}")
+                messages.success(request, f"Você assinou o pedido #{sol.pk}.{fim}")
                 return redirect(voltar)
 
     try:

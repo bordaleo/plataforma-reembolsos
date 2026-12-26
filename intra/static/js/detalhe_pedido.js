@@ -9,7 +9,12 @@
             `<dt>${escapeHtml(nome)}</dt><dd>${escapeHtml(valor)}</dd>`).join('');
         return `<dl class="dados">${html}</dl>`;
     };
-    const parte = (titulo, html) => `<section class="detalhe-parte"><h3>${titulo}</h3>${html}</section>`;
+    const parte = (titulo, html, classe) => `<section class="detalhe-parte ${classe}"><h3>${titulo}</h3>${html}</section>`;
+
+    // Onde o pedido está: cada etapa com a data em que passou.
+    const ESTADOS = { feita: 'feito', agora: 'está aqui', recusada: 'rejeitado', espera: 'ainda não' };
+    const caminho = etapas => `<ol class="caminho">${etapas.map(e => `<li class="${e.estado}"${e.estado === 'agora' ? ' aria-current="step"' : ''}>
+        <strong>${escapeHtml(e.nome)}</strong> <small>${escapeHtml(e.quando || ESTADOS[e.estado])}</small></li>`).join('')}</ol>`;
 
     function pagamento(d) {
         if (d.forma_pagamento === 'PIX') {
@@ -45,7 +50,10 @@
             const linhas = h.descricao.slice(inicio.length).split(';').filter(l => l.trim());
             texto = `<ul>${linhas.map(l => `<li>${escapeHtml(l.trim())}</li>`).join('')}</ul>`;
         }
-        return `<li><strong>${escapeHtml(h.acao)}</strong>${texto}<small>${escapeHtml(h.usuario)} · ${escapeHtml(h.data)}</small></li>`;
+        const [dia, hora] = h.data.split(' ');
+        const cor = /reje|recus|desfei|exclu/i.test(h.acao) ? 'ruim' : /aprova|pagamento realizado|assinad|conclu/i.test(h.acao) ? 'bom' : '';
+        return `<li class="${cor}"><time>${escapeHtml(dia)}<small>${escapeHtml(hora)}</small></time>
+            <div><strong>${escapeHtml(h.acao)}</strong>${texto}<small>${escapeHtml(h.usuario)}</small></div></li>`;
     }
 
     const decisao = a => (a?.aprovado_em ? `${a.aprovado_por_nome || a.aprovado_por_email} em ${a.aprovado_em}` : '');
@@ -62,21 +70,23 @@
         const faltam = (d.status_docusign?.aguardando_assinatura || []).map(p => p.nome).join(', ');
         return `
             <div class="card-header">${etiqueta(d.situacao)}<div class="acoes">${botoes.join('')}</div></div>
+            ${d.caminho.length ? caminho(d.caminho) : ''}
             ${d.motivo_rejeicao ? `<div class="aviso aviso-vermelho"><h3>Motivo da rejeição</h3><p class="texto-livre">${escapeHtml(d.motivo_rejeicao)}</p></div>` : ''}
-            ${dados([
+            <div class="detalhe-lado">${dados([
                 ['Valor total', `R$ ${formatarValor(d.valor_total)}`],
                 ['Solicitante', d.solicitante && [d.solicitante.nome, d.solicitante.email].filter(Boolean).join(' · ')],
                 ['Centro de custo', d.centro_custo],
-                ['Enviado em', d.criado_em],
+                ['Enviado em', !d.caminho.length && d.criado_em], // já está no caminho
                 ['Gestor', d.nome_gestor],
                 ['Decisão do gestor', decisao(d.aprovacao_gestor)],
                 ['Decisão do financeiro', decisao(d.aprovacao_gestor_admin)],
                 ['Pagamento agendado', d.data_pagamento_programada],
                 ['Falta assinar', faltam],
             ])}
-            ${parte('Despesas', d.itens.map(item).join('') || '<p class="texto-suave">Nenhuma despesa.</p>')}
-            ${pagamento(d).length ? parte('Dados para pagamento', dados(pagamento(d))) : ''}
-            ${d.historico.length ? parte('Histórico', `<ul class="detalhe-historico">${d.historico.map(mudanca).join('')}</ul>`) : ''}`;
+            ${pagamento(d).length ? parte('Dados para pagamento', dados(pagamento(d)), 'detalhe-pagamento') : ''}</div>
+            ${parte('Despesas', (d.itens.map(item).join('') || '<p class="texto-suave">Nenhuma despesa.</p>')
+                + `<p class="detalhe-total"><span>Total</span> <strong>R$ ${formatarValor(d.valor_total)}</strong></p>`, 'detalhe-despesas')}
+            ${d.historico.length ? parte('Histórico', `<ol class="detalhe-historico">${d.historico.map(mudanca).join('')}</ol>`, 'detalhe-historia') : ''}`;
     }
 
     async function abrir(pk) {

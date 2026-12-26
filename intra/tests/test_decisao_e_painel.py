@@ -336,7 +336,7 @@ class CorreioForaTest(Itens, BaseReembolso):
                 aviso = self.avisos(self.entrar(self.dono).post(
                     reverse("intra:reembolso"), {**dados, "acao": "enviar", "nome_gestor": gestor}, follow=True
                 ))
-                self.assertIn("enviada com sucesso", aviso)
+                self.assertIn("enviado.", aviso)
                 self.assertIn("o aviso por e-mail não saiu", aviso)
                 self.assertNotIn("foi avisado", aviso)
 

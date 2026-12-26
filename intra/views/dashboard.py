@@ -51,7 +51,7 @@ def dashboard_gestor(request):
         "tipos_despesa": _tipos_despesa_choices(ativos_apenas=False),
         "status_choices": STATUS_DASHBOARD,
         "tela": {
-            **{campo: dados[campo] for campo in ("numeros", "areas", "meses", "tipos")},
+            **{campo: dados[campo] for campo in ("numeros", "areas", "etapas", "meses", "tipos")},
             "filtros": filtros.como_dict(),
             "descricao": " | ".join(e["texto"] for e in etiquetas) or "Todos os pedidos",
             "urlExportPptx": reverse("intra:dashboard_export_pptx"),

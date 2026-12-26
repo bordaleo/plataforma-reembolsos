@@ -242,7 +242,7 @@
             } else {
                 if (anexoInfo) anexoInfo.classList.add('hidden'); // manter escondido
                 if (customLabel) {
-                    customLabel.textContent = 'Clique para selecionar um arquivo';
+                    customLabel.textContent = 'Escolher comprovante';
                     customLabel.classList.remove('has-file');
                 }
             }
@@ -255,7 +255,7 @@
                 inputAnexo.value = '';
                 if (anexoInfo) anexoInfo.classList.add('hidden');
                 if (customLabel) {
-                    customLabel.textContent = 'Clique para selecionar um arquivo';
+                    customLabel.textContent = 'Escolher comprovante';
                     customLabel.classList.remove('has-file');
                 }
             });
@@ -357,8 +357,8 @@
             '<div class="form-group"><label>Data da despesa <span class="required">*</span></label><input type="date" name="data_despesa_' + count + '" required class="form-control" max="' + dataMaxima + '"></div>' +
             '<div class="form-group"><label>Tipo de despesa <span class="required">*</span></label><select name="tipo_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsTipo + '</select></div>' +
             '<div class="form-group"><label>Código no orçamento <span class="required">*</span></label><select name="cod_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsCod + '<option value="Outro">Outro</option></select><input type="text" name="cod_despesa_outro_' + count + '" class="form-control" aria-label="Outro código no orçamento" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;"></div>' +
-            '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Anexo <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Clique para selecionar um arquivo</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
-            '<div class="acoes-linha-container"><button type="button" class="btn btn-small btn-danger btn-remover">Remover item</button></div>';
+            '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Comprovante <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Escolher comprovante</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
+            '<div class="acoes-linha-container"><button type="button" class="btn btn-small btn-danger btn-remover">Remover despesa</button></div>';
         // Adicionar listener para tornar anexo opcional quando for Passagens de Ônibus
         var selectTipo = div.querySelector('select[name^="tipo_despesa_"]');
         var inputAnexo = div.querySelector('input[name^="anexo_"]');
@@ -1281,7 +1281,7 @@
                     // Usar label customizado para exibir nome e botão remover dentro da caixa
                     inputAnexo.mostrarGuardado = function() {
                         if (!customLabel) return;
-                        var nomeArquivoTexto = item.anexo_nome ? item.anexo_nome.split('/').pop() : 'Anexo existente';
+                        var nomeArquivoTexto = item.anexo_nome ? item.anexo_nome.split('/').pop() : 'Comprovante guardado';
                         customLabel.textContent = '';
                         var spanTexto = document.createElement('span');
                         spanTexto.className = 'custom-file-text';
@@ -1300,7 +1300,7 @@
                             e.preventDefault();
                             e.stopPropagation();
                             if (anexoInfo) anexoInfo.classList.add('hidden');
-                            customLabel.textContent = 'Clique para selecionar um arquivo';
+                            customLabel.textContent = 'Escolher comprovante';
                             customLabel.classList.remove('has-file');
                             inputAnexo.removeAttribute('data-anexo-oculto');
                             inputAnexo.mostrarGuardado = null;
@@ -1528,8 +1528,8 @@
                 });
                 if (faltando.length) {
                     var texto = faltando.length === 1
-                        ? 'Falta o anexo de um item de despesa.'
-                        : 'Falta o anexo de ' + faltando.length + ' itens de despesa.';
+                        ? 'Falta o comprovante de uma despesa.'
+                        : 'Falta o comprovante de ' + faltando.length + ' despesas.';
                     if (typeof showError === 'function') {
                         showError(texto);
                     } else {
@@ -1624,7 +1624,7 @@
                 var label = linha ? linha.querySelector('.custom-file-label') : null;
                 if (label) label.classList.add('anexo-erro');
                 if (typeof showError === 'function') {
-                    showError('Falta o anexo de um item de despesa.');
+                    showError('Falta o comprovante de uma despesa.');
                 }
                 if (linha) linha.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }

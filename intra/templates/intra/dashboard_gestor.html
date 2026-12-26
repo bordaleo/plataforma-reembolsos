@@ -15,27 +15,43 @@
 {% include "intra/_filtros.html" %}
 
 <div class="kpi-grid">
-    <button type="button" class="kpi-card" data-lista="total">
+    <button type="button" class="kpi-card kpi-total" data-lista="total">
         <span class="kpi-nome">Total geral</span>
         <strong>R$ {{ total_geral_valor|currency_br }}</strong>
         <span class="texto-suave">{{ total_geral_count }} pedido{{ total_geral_count|pluralize }}</span>
     </button>
-    <button type="button" class="kpi-card" data-lista="concluidos">
+    <button type="button" class="kpi-card kpi-concluido" data-lista="concluidos">
         <span class="kpi-nome">Concluídos</span>
         <strong>R$ {{ total_concluido|currency_br }}</strong>
         <span class="texto-suave">{{ count_concluido }} pedido{{ count_concluido|pluralize }} · {{ taxa_aprovacao|porcento }}</span>
     </button>
-    <button type="button" class="kpi-card" data-lista="em_processo">
+    <button type="button" class="kpi-card kpi-processo" data-lista="em_processo">
         <span class="kpi-nome">Em processo</span>
         <strong>R$ {{ total_em_processo|currency_br }}</strong>
         <span class="texto-suave">{{ count_em_processo }} pedido{{ count_em_processo|pluralize }} · {{ taxa_em_processo|porcento }}</span>
     </button>
-    <button type="button" class="kpi-card" data-lista="rejeitados">
+    <button type="button" class="kpi-card kpi-rejeitado{% if not count_rejeitado %} kpi-zero{% endif %}" data-lista="rejeitados">
         <span class="kpi-nome">Rejeitados</span>
         <strong>R$ {{ total_rejeitado|currency_br }}</strong>
         <span class="texto-suave">{{ count_rejeitado }} pedido{{ count_rejeitado|pluralize }} · {{ taxa_rejeicao|porcento }}</span>
     </button>
 </div>
+
+{% if count_em_processo %}
+<section class="card etapas" aria-labelledby="etapas-titulo">
+    <div class="card-header"><h2 id="etapas-titulo">Em processo: onde os pedidos estão</h2></div>
+    <div class="etapas-barra" aria-hidden="true">{% for e in etapas %}{% if e.count %}<span class="etapa-{{ e.chave }}" style="flex-grow: {{ e.count }}"></span>{% endif %}{% endfor %}</div>
+    <div class="etapas-lista">
+        {% for e in etapas %}
+        <button type="button" class="etapa etapa-{{ e.chave }}" data-lista="em_processo" data-status="{{ e.status }}" data-titulo="{{ e.nome }}"{% if not e.count or not e.status %} disabled{% endif %}>
+            <span class="etapa-nome">{{ e.nome }}</span>
+            <strong>{{ e.count }}</strong>
+            <span class="texto-suave">R$ {{ e.total|currency_br }}</span>
+        </button>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 
 {% if area_mais_concluidos or area_mais_rejeitados %}
 <section class="card">
@@ -87,7 +103,7 @@
     <div class="card-header"><h2>Números por área</h2><p>Da maior para a menor taxa de rejeição.</p></div>
     {% if areas_por_rejeicao %}
     <div class="tabela-wrapper">
-        <table class="tabela tabela-cartoes">
+        <table class="tabela tabela-cartoes tabela-areas">
             <thead><tr><th>Área</th><th class="valor">Pedidos</th><th class="valor">Concluídos</th><th class="valor">Em processo</th><th class="valor">Rejeitados</th><th class="valor">Aprovação</th><th class="valor">Rejeição</th></tr></thead>
             <tbody>
                 {% for area in areas_por_rejeicao %}

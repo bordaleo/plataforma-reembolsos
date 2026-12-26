@@ -47,11 +47,22 @@ class FormularioTest(BaseReembolso):
         self.assertEqual(S.objects.latest("pk").transf_conta_numero, "eu@carteira.example")
 
     def test_envia_pedido(self):
-        self.assertRedirects(self.enviar(), URL)
+        resposta = self.enviar()
         sol = S.objects.get()
+        self.assertRedirects(resposta, f"/reembolso/{sol.pk}/enviado/")
         self.assertEqual(str(sol.valor_total), "1234.56")
         self.assertEqual(sol.itens.count(), 1)
         self.assertEqual(mail.outbox[0].to, [self.chefe.email])
+
+    def test_rascunho_enviado_pela_primeira_vez_tambem_mostra_o_recibo(self):
+        self.enviar(acao="rascunho")
+        sol = S.objects.get()
+        self.assertRedirects(self.enviar(acao="enviar", editar_id=sol.pk), f"/reembolso/{sol.pk}/enviado/")
+        self.assertEqual(S.objects.count(), 1)
+
+    def test_reenvio_volta_para_meus_reembolsos(self):
+        sol = self.rejeitada()
+        self.assertRedirects(self.enviar(editar_id=sol.pk), "/meus-reembolsos/")
 
     def test_erro_nao_grava_nada(self):
         casos = {

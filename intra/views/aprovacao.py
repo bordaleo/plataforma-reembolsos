@@ -148,23 +148,22 @@ def reembolso_decidir(request, pk):
     aprovar = acao == "aprovar"
     motivo = request.POST.get("motivo_rejeicao") or ""
     versao = _versoes_da_tela(request).get(pk, "")
-    quem = "gestor" if como_gestor else "gestor administrativo"
     try:
         if como_gestor:
             decisoes.decidir_como_gestor(pk, request.user, aprovar, request, motivo, versao=versao)
-            proximo = "Aguardando aprovação do gestor administrativo."
+            proximo = "Agora é com o financeiro."
         elif aprovar:
             decisoes.aprovar_no_financeiro(pk, request.user, versao)
-            proximo = "Aguardando pagamento."
+            proximo = "Falta o pagamento."
         else:
             decisoes.rejeitar_no_financeiro(pk, request.user, motivo)
     except decisoes.NaoPermitido as erro:
         messages.error(request, str(erro))
     else:
         if aprovar:
-            messages.success(request, f"Solicitação aprovada pelo {quem}. {proximo}")
+            messages.success(request, f"Pedido #{pk} aprovado. {proximo}")
         else:
-            messages.success(request, f"Solicitação rejeitada pelo {quem}. O solicitante pode editar e reenviar.")
+            messages.success(request, f"Pedido #{pk} rejeitado. Quem pediu pode corrigir e reenviar.")
     return _voltar(request, como_gestor)
 
 
@@ -268,7 +267,7 @@ def reembolso_decidir_lote(request):
             feitas, falhas, mudaram = _executar(ids, lambda pk: decisoes.decidir_como_gestor(
                 pk, user, aprovar, request, motivos.get(pk, ""), em_lote=True, versao=versoes.get(pk, "")
             ))
-            final = " pelo gestor. Aguardando aprovação do gestor administrativo" if aprovar else ""
+            final = ". Agora é com o financeiro" if aprovar else ""
         elif aprovar:
             data = _data_do_lote(request)
             assinatura = {}

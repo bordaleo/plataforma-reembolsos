@@ -6,14 +6,20 @@
     const marcados = () => caixas.filter(c => c.checked).map(c => c.value);
     const nome = pk => caixas.find(c => c.value === pk)?.dataset.label || `#${pk}`;
 
+    // A soma do que está marcado, lida da própria tabela.
+    const centavos = c => Number(c.closest('tr').querySelector('td.valor').textContent.replace(/\D/g, ''));
+
+    const somar = escolhidas => `R$ ${formatarValor(escolhidas.reduce((s, c) => s + centavos(c), 0) / 100)}`;
+
     function atualizar() {
         const total = marcados().length;
         caixas.forEach(c => c.closest('tr').classList.toggle('selecionada', c.checked));
         if (!marcarTodos) return;
         marcarTodos.checked = total > 0 && total === caixas.length;
         marcarTodos.indeterminate = total > 0 && total < caixas.length;
+        document.getElementById('lote-texto').classList.toggle('tem-marcados', total > 0);
         document.getElementById('lote-texto').textContent = total
-            ? `${total} marcado${total > 1 ? 's' : ''}`
+            ? `${total} marcado${total > 1 ? 's' : ''}, ${somar(caixas.filter(c => c.checked))}`
             : 'Marque os pedidos para decidir vários de uma vez.';
         ['aprovar', 'rejeitar'].forEach(acao => {
             document.getElementById(`btn-${acao}-selecionados`).disabled = !total;
@@ -27,7 +33,9 @@
         const titulo = ids.length > 1 ? `Aprovar ${ids.length} pedidos` : `Aprovar o pedido #${ids[0]}`;
         if (TELA.financeiro) {
             const acao = ids.length > 1 ? TELA.urlLote : `/reembolso/${ids[0]}/programar-pagamento/`;
-            abrirPagamento({ titulo, acao, ids, versoes: versoes(ids) });
+            const escolhidas = caixas.filter(c => ids.includes(c.value));
+            const resumo = ids.length > 1 ? `Total: ${somar(escolhidas)}` : resumoDaLinha(escolhidas[0].closest('tr'));
+            abrirPagamento({ titulo, acao, ids, versoes: versoes(ids), resumo });
             return;
         }
         const form = document.getElementById('form-aprovar');
@@ -85,6 +93,20 @@
     });
     document.querySelectorAll('.js-decidir').forEach(botao => {
         botao.addEventListener('click', () => perguntar(botao.dataset.acao, botao.dataset.pk));
+    });
+    // Quem abriu o pedido para conferir decide ali mesmo, sem procurar a linha de novo.
+    const rodape = document.getElementById('detalhe-decidir');
+    document.addEventListener('click', e => {
+        const alvo = e.target.closest('.js-ver');
+        if (!alvo) return;
+        rodape.dataset.pk = alvo.dataset.pk;
+        rodape.hidden = !caixas.some(c => c.value === alvo.dataset.pk);
+    });
+    rodape.addEventListener('click', e => {
+        const { acao } = e.target.dataset;
+        if (!acao) return;
+        fecharJanela(document.getElementById('janela-detalhe'));
+        perguntar(acao, rodape.dataset.pk);
     });
     caixas.forEach(c => c.addEventListener('change', atualizar));
     marcarTodos?.addEventListener('change', () => {

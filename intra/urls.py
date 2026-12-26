@@ -25,6 +25,7 @@ urlpatterns = [
     path("configuracao/", configuracao.configuracao, name="configuracao"),
     path("marca/logo.png", configuracao.marca_logo, name="marca_logo"),
     path("reembolso/", reembolso.reembolso, name="reembolso"),
+    path("reembolso/<int:pk>/enviado/", reembolso.reembolso_enviado, name="reembolso_enviado"),
     path("meus-reembolsos/", listas.meus_reembolsos, name="meus_reembolsos"),
     path("aprovar-reembolsos/", aprovacao.aprovar_reembolsos, name="aprovar_reembolsos"),
     path("ultimos-reembolsos/", listas.ultimos_reembolsos, name="ultimos_reembolsos"),

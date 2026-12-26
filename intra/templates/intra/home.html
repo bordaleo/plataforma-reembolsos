@@ -1,17 +1,28 @@
 {% extends "intra/base.html" %}
-{% load static %}
+{% load static currency_filters %}
 {% block title %}Início{% endblock %}
 {% block extra_css %}
 <link rel="stylesheet" href="{% static 'css/home.css' %}">
 {% endblock %}
 {% block content %}
-<h1 class="page-title">Olá, {{ user_display_name }}</h1>
-<p class="page-intro">O que você quer fazer?</p>
+<div class="inicio-topo">
+    <div><h1 class="page-title">Olá, {{ user_display_name }}</h1>
+    <p class="page-intro">O que você quer fazer?</p></div>
+    {% if para_assinar %}{% with s=para_assinar.0 total=para_assinar|length %}
+    <a class="lembrete" href="{% url 'intra:reembolso_assinar' s.pk %}?next=/">
+        <span><strong>{% if total > 1 %}{{ total }} pedidos esperam sua assinatura{% else %}Um pedido espera sua assinatura{% endif %}</strong>
+        <small>{% if total > 1 %}Comece pelo{% else %}Pedido{% endif %} #{{ s.pk }}, R$ {{ s.valor_total|currency_br }}</small></span>
+        <span class="lembrete-acao">Assinar</span>
+    </a>
+    {% endwith %}{% endif %}
+</div>
 
 {% include "intra/_aviso_teto.html" %}
-{% if para_assinar %}
-<p class="aviso aviso-ambar"><strong>Falta sua assinatura:</strong>
-    {% for s in para_assinar %}<a href="{% url 'intra:reembolso_assinar' s.pk %}?next=/">pedido #{{ s.pk }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+{% if para_decidir %}
+<section class="espera">
+    <h2>{{ para_decidir }} pedido{{ para_decidir|pluralize }} esperando sua aprovação</h2>
+    <a class="btn btn-primary" href="{% url 'intra:aprovar_reembolsos' %}">Ver pedidos</a>
+</section>
 {% endif %}
 
 <div class="quick-actions">
@@ -69,8 +80,8 @@
     {% endif %}
 </div>
 
-<section class="card">
-    <div class="card-header"><h2>Ajuda</h2></div>
+<section class="card ajuda">
+    <div class="card-header"><h2>Precisa de ajuda?</h2></div>
     <div class="acoes">
         <button type="button" class="btn" id="iniciar-tour-btn">Conhecer a tela</button>
         <a href="{% if marca.propria %}{% url 'intra:manual' %}{% else %}{% static 'pdfs/manual-de-uso.pdf' %}{% endif %}" target="_blank" rel="noopener" class="btn">Manual de uso</a>

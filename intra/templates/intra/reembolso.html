@@ -15,10 +15,10 @@
     <p class="texto-livre">{{ solicitacao_editar.motivo_da_rejeicao|default:"Nenhum motivo informado." }}</p>
 </div>
 {% else %}
-<p class="page-intro">Informe as despesas e anexe os comprovantes. Seu gestor recebe o pedido por e-mail.</p>
+<p class="page-intro">Coloque cada despesa com o comprovante. Ao enviar, seu gestor recebe o pedido por e-mail.</p>
 {% endif %}
 
-<form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso" data-sessao="{% url 'intra:sessao' %}">
+<form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso" class="form-pedido" data-sessao="{% url 'intra:sessao' %}">
     {% csrf_token %}
     <input type="hidden" name="inicio" value="1">{# com o "fim", diz se o envio chegou inteiro #}
     <input type="hidden" name="acao" id="acao-reembolso" value="">
@@ -35,9 +35,10 @@
     <input type="hidden" name="status_admin" id="status_admin_hidden" value="{{ status_admin_atual|default:'' }}">
     {% endif %}
 
+    <div class="pedido-folha">
     <div class="card">
         <div class="card-header">
-            <h2>Dados gerais</h2>
+            <h2>{% if eh_edicao_admin %}Dados gerais{% else %}Área e gestor{% endif %}</h2>
         </div>
         <div class="dados-gerais-grid">
             <div class="form-group">
@@ -53,7 +54,7 @@
                 <label for="nome_gestor">E-mail do gestor(a){% if gestor_obrigatorio %} <span class="required">*</span>{% endif %}</label>
                 <input type="email" name="nome_gestor" id="nome_gestor"{% if gestor_obrigatorio %} required{% endif %} class="form-control"
                        value="{% if solicitacao_editar and solicitacao_editar.nome_gestor %}{{ solicitacao_editar.nome_gestor }}{% elif perfil and not eh_edicao_admin %}{{ perfil.nome_gestor|default:'' }}{% endif %}"
-                       placeholder="Digite o e-mail do gestor/aprovador">
+                       placeholder="E-mail de quem aprova suas despesas">
             </div>
         </div>
         {% if eh_edicao_admin %}
@@ -80,7 +81,7 @@
     <div class="card">
         <div class="card-header">
             <h2>Despesas</h2>
-            <span class="etiqueta" id="contador-itens">1 item</span>
+            <span class="etiqueta" id="contador-itens">1 despesa</span>
         </div>
         <div id="linhas-container">
             <div class="linha-despesa" data-index="0">
@@ -120,10 +121,10 @@
                             <input type="hidden" name="km_0" value="">
                         </div>
                         <div class="campo-anexo-inner">
-                            <label>Anexo <span class="anexo-required required">*</span></label>
+                            <label>Comprovante <span class="anexo-required required">*</span></label>
                             <div class="anexo-wrapper">
                                 <input type="file" name="anexo_0" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo" id="anexo-input-0">
-                                <label for="anexo-input-0" class="custom-file-label" id="anexo-label-0">Clique para selecionar um arquivo</label>
+                                <label for="anexo-input-0" class="custom-file-label" id="anexo-label-0">Escolher comprovante</label>
                                 <div class="anexo-info hidden" id="anexo-info-0">
                                     <span class="nome-arquivo"></span>
                                     <button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button>
@@ -136,19 +137,16 @@
                     </div>
                 </div>
                 <div class="acoes-linha-container" style="display: none;">
-                    <button type="button" class="btn btn-small btn-danger btn-remover">Remover item</button>
+                    <button type="button" class="btn btn-small btn-danger btn-remover">Remover despesa</button>
                 </div>
             </div>
         </div>
-        <div class="rodape-itens">
         <button type="button" class="btn" id="btn-add-linha">Adicionar outra despesa</button>
-        <strong class="valor-total">Total: <span id="valor-total">R$ 0,00</span></strong>
-    </div>
     </div>
 
     <div class="card">
         <div class="card-header">
-            <h2>Forma de pagamento</h2>
+            <h2>{% if eh_edicao_admin %}Forma de pagamento{% else %}Como você recebe{% endif %}</h2>
         </div>
         <div class="form-group">
             <label for="forma_pagamento">Forma de pagamento <span class="required">*</span></label>
@@ -243,16 +241,29 @@
         </div>
     </div>
 
-    <div class="card card-submit">
+    </div>
+    <aside class="recibo" aria-label="Resumo do pedido"><div class="recibo-papel">
+        <div class="recibo-topo">
+            {% if not marca.propria %}{% include "intra/_marca.html" %}{% endif %}
+            <h2>{% if solicitacao_editar %}Pedido #{{ solicitacao_editar.pk }}{% else %}{{ user_display_name }}{% endif %}</h2>
+            <p id="recibo-area" data-hoje="{% now 'd/m/Y' %}">{% now 'd/m/Y' %}</p>
+        </div>
+        <ul class="recibo-linhas" id="recibo-linhas"></ul>
+        <p class="recibo-total recibo-total-celular" aria-hidden="true"><span>Total</span> <strong id="total-celular"></strong></p>
+        <div class="recibo-acoes">
+        <p class="recibo-total"><span>Total</span> <strong id="valor-total">R$ 0,00</strong></p>
+        {% if not eh_edicao_admin and solicitacao_editar.status_gestor_admin != 'REJEITADO' and not solicitacao_editar.aprovacao_guardada %}<p id="recibo-destino" class="texto-suave"></p>{% endif %}
+        <p id="recibo-falta" role="status"></p>
         {% if eh_edicao_admin %}
         <button type="submit" class="btn btn-primary" id="btn-enviar-solicitacao" data-acao="enviar">Salvar alterações</button>
         {% else %}
-        <button type="submit" class="btn" id="btn-salvar-rascunho" data-acao="rascunho" formnovalidate>Salvar rascunho</button>
         <button type="submit" class="btn btn-primary" id="btn-enviar-solicitacao" data-acao="enviar">
             {% if eh_rascunho %}Enviar pedido{% elif solicitacao_editar %}Reenviar pedido{% else %}Enviar pedido{% endif %}
         </button>
+        <button type="submit" class="btn" id="btn-salvar-rascunho" data-acao="rascunho" formnovalidate>Salvar rascunho</button>
         {% endif %}
-    </div>
+        </div>
+    </div></aside>
     <input type="hidden" name="fim" value="1">{# precisa ser o último campo #}
 </form>
 
@@ -276,4 +287,4 @@
     </div>
 </div>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'js/documentos.js' %}"></script><script src="{% static 'js/reembolso.js' %}"></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'js/documentos.js' %}"></script><script src="{% static 'js/reembolso.js' %}"></script><script src="{% static 'js/recibo_do_pedido.js' %}"></script>{% endblock %}

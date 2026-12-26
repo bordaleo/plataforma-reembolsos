@@ -1,10 +1,11 @@
-{% load static %}{% with tela_atual=request.resolver_match.url_name %}<!DOCTYPE html>
+{% load static currency_filters %}{% with tela_atual=request.resolver_match.url_name %}<!DOCTYPE html>
 <html lang="pt-BR" style="--marca: {{ marca.cor }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Início{% endblock %} - {{ marca.nome }}</title>
     {% include "intra/_icone.html" %}    <link rel="stylesheet" href="{% static 'css/base.css' %}">
+    <link rel="stylesheet" href="{% static 'css/recibo.css' %}">
     {% block extra_css %}{% endblock %}
 </head>
 <body data-csrf="{{ csrf_token }}" data-pessoa="{{ user.pk }}">
@@ -27,6 +28,8 @@
             </div>
         </div>
     </div>
+
+    <div id="aviso-rapido" class="aviso-rapido" role="status" hidden></div>
 
     <button type="button" class="mobile-menu-toggle" id="mobile-menu-toggle" aria-label="Menu" aria-controls="sidebar" aria-expanded="false">☰</button>
     <div class="mobile-menu-overlay" id="mobile-menu-overlay"></div>
@@ -60,6 +63,16 @@
         <main class="main">
             {% if user.is_authenticated %}
             <div class="topo">
+                <span class="topo-marca" aria-hidden="true">{% include "intra/_marca.html" with no_escuro=True %}<span>{{ marca.nome }}</span></span>
+                {% avisos_do_topo as avisos %}
+                <details class="sino" id="sino">
+                    <summary aria-label="Avisos{% if avisos %}: {{ avisos|length }}{% endif %}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4s2-1.5 2-6.5M10 19.5a2.2 2.2 0 0 0 4 0"/></svg>{% if avisos %}<span class="sino-numero" aria-hidden="true">{{ avisos|length }}</span>{% endif %}</summary>
+                    <div class="sino-lista">
+                        <h2>Avisos</h2>
+                        {% for a in avisos %}<a href="{{ a.url }}"><strong>{{ a.titulo }}</strong><span>{{ a.texto }}</span></a>
+                        {% empty %}<p>Nada esperando você agora.</p>{% endfor %}
+                    </div>
+                </details>
                 <details class="user-indicator" id="user-indicator">
                     <summary><span class="user-indicator-avatar" aria-hidden="true">{{ user_display_name|first|upper }}</span>{{ user_display_name|truncatechars:32 }}</summary>
                     <div class="user-indicator-dropdown">
@@ -75,7 +88,7 @@
         </main>
     </div>
 
-    <ul id="mensagens" hidden>{% for message in messages %}<li data-tipo="{{ message.tags }}">{{ message }}</li>{% endfor %}</ul>
+    {% block mensagens %}<ul id="mensagens" hidden>{% for message in messages %}<li data-tipo="{{ message.tags }}">{{ message }}</li>{% endfor %}</ul>{% endblock %}
     <script src="{% static 'js/base.js' %}"></script>
     {% block extra_js %}{% endblock %}
 </body>

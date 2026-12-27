@@ -247,7 +247,7 @@ html:not(.js) .so-js { display: none; }
 .ge-tela .ge-desp.ge-desp button { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px; border-radius: var(--r); }
 .js .ge-tela .ge-desp button[aria-pressed="true"] { background: var(--cinza); font-weight: 650; }
 .ge-dec { margin-top: 14px; }
-.ge-bts { display: flex; gap: 10px; }
+.ge-bts { display: flex; flex-wrap: wrap; gap: 10px; }
 .ge-bts .botao { flex: 1; min-height: 50px; padding: 0 16px; font-size: 1em; }
 .ge-bts .botao[data-faz="aprova"] { flex: 1.7; }
 .ge-dec .campo { margin: 0 0 12px; }

@@ -12,6 +12,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.signals import user_logged_in, user_login_failed
+from django.db import connection, transaction
 from django.db.models import Count, Q
 from django.dispatch import receiver
 from django.utils import timezone
@@ -133,11 +134,20 @@ def teto_cheio_em():
     return ultima and ultima.criada_em
 
 
+def _um_por_vez():
+    """Até o fim da transação, o próximo pedido do site espera. No SQLite, a própria gravação já faz isso."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ["intra.tentativas.site"])
+
+
+@transaction.atomic
 def anotar_pedido_do_site(email, conteudo):
     """Devolve o que anotou e o motivo da recusa: um dos dois vem vazio.
 
     Guarda só marcas, sem o e-mail nem o texto. O "?" no fim é de quem ainda não saiu: veja `confirmar_pedido_do_site`.
     """
+    _um_por_vez()
     _apagar_velhas()
     da_pessoa = _marca("site", _chave(email))
     chave = da_pessoa + _marca("site", conteudo)
@@ -146,7 +156,7 @@ def anotar_pedido_do_site(email, conteudo):
     if recentes.filter(chave=chave).exists():
         desfazer([anotado])
         return None, SITE_SAIU
-    # Confere já com a própria gravada: dos que chegam juntos, só o primeiro sai, e ninguém passa do limite.
+    # Confere já com a própria gravada, e um pedido por vez: dos iguais que chegam juntos, só o primeiro sai.
     iguais = recentes.filter(chave=chave + "?", pk__lt=anotado.pk, criada_em__gt=timezone.now() - SITE_ESPERA)
     if iguais.exists():
         desfazer([anotado])

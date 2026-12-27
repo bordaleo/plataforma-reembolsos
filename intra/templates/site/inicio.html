@@ -25,7 +25,7 @@
             <div class="pa-c" id="pa1">
                 <h3>Pedir</h3>
                 <img class="pa-f" src="{% static 'site/img/pede-900.webp' %}" width="900" height="1029" loading="lazy" alt="Mulher sorri olhando a tela do notebook que segura.">
-                <p class="pa-d"><b>A equipe</b>Junta as despesas num pedido só, cada uma com centro de custo, tipo, valor e comprovante.</p>
+                <p class="pa-d"><b>A equipe</b>Junta as despesas num pedido só, com o centro de custo. Cada uma leva tipo, valor e comprovante.</p>
                 <div class="cartao tl" role="group" aria-label="Exemplo da tela">
                     <p class="tl-t">Pedir reembolso</p>
                     <ul><li><span>Almoço com cliente</span><b>138,20</b></li><li><span>Ônibus até o cliente</span><b>90,00</b></li><li><span>Táxi com material</span><b>84,50</b></li></ul>
@@ -118,7 +118,7 @@
         <div class="ge-dec">
             <div class="ge-bts" data-parte="escolha"><button type="button" class="botao recusar" data-faz="motivo">Rejeitar</button><button type="button" class="botao" data-faz="aprova">Aprovar</button></div>
             <form data-parte="motivo" novalidate hidden><div class="campo"><label>Por que o pedido volta?</label><input maxlength="120" autocomplete="off"><p class="errorlist" role="alert"></p></div><div class="ge-bts"><button type="button" class="botao vazado" data-faz="cancela">Cancelar</button><button type="submit" class="botao recusar">Rejeitar pedido</button></div></form>
-            <div class="ge-feito" data-parte="feito" hidden><p class="ge-reg" tabindex="-1"></p><div class="ge-bts"><button type="button" class="botao vazado" data-faz="desfaz">Desfazer</button><button type="button" class="botao" data-faz="proximo">Próximo pedido</button></div></div>
+            <div class="ge-feito" data-parte="feito" hidden><p class="ge-reg" tabindex="-1"></p><div class="ge-bts"><button type="button" class="botao vazado" data-faz="recomeca">Recomeçar o exemplo</button><button type="button" class="botao" data-faz="proximo">Próximo pedido</button></div></div>
         </div>
     </template>
 </section>
@@ -138,7 +138,7 @@
                 <ul class="fone-lista">
                     <li class="fone-131" id="fone131"><p class="fone-l"><b>Pedido #131</b><b>R$ 312,70</b></p><p>Comercial · 22/12/2026</p><p class="sit espera" aria-live="polite">Aguarda gestor</p><p class="fone-obs" aria-live="polite">Com Bruno Modelo</p><ul class="fone-desp" id="fone-desp" hidden><li><span>Almoço com cliente</span>138,20</li><li><span>Ônibus até o cliente</span>90,00</li><li><span>Táxi com material</span>84,50</li></ul><p class="fone-b"><button type="button" id="fone-ver" aria-expanded="false" aria-controls="fone-desp"><span>Ver</span><span class="so-leitor"> despesas do pedido #131</span></button><button type="button" class="cheio" id="fone-corrige" hidden>Corrigir<span class="so-leitor"> o pedido #131</span></button></p></li>
                     <li><p class="fone-l"><b>Pedido #112</b><b>R$ 412,00</b></p><p>Comercial · 17/12/2026</p><p class="sit roxo">Aguarda assinatura</p><p class="fone-obs" aria-live="polite">Falta: Ana Exemplo, Bruno Modelo</p><p class="fone-b"><button type="button" class="cheio" data-pronto="Assinado por Ana" data-obs="Falta: Bruno Modelo">Assinar<span class="so-leitor"> o pedido #112</span></button></p></li>
-                    <li><p class="fone-l"><b>Pedido #98</b><b>R$ 46,80</b></p><p>Comercial · 11/12/2026</p><p class="sit nao" aria-live="polite">Rejeitado pelo financeiro</p><p class="fone-obs" aria-live="polite">A chave PIX não confere.</p><p class="fone-b"><button type="button" class="cheio" data-pronto="Reenviado" data-obs="Chave PIX corrigida. Com Carla Teste." data-sit="aprovado">Corrigir<span class="so-leitor"> o pedido #98</span></button></p></li>
+                    <li><p class="fone-l"><b>Pedido #98</b><b>R$ 46,80</b></p><p>Comercial · 11/12/2026</p><p class="sit nao" aria-live="polite">Rejeitado pelo financeiro</p><p class="fone-obs" aria-live="polite">A chave PIX não confere.</p><p class="fone-b"><button type="button" class="cheio" data-pronto="Reenviado" data-obs="Chave PIX corrigida. Com o financeiro." data-sit="aprovado">Corrigir<span class="so-leitor"> o pedido #98</span></button></p></li>
                 </ul>
             </div>
         </div>

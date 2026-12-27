@@ -28,10 +28,15 @@ def _pagina(request, template, contexto=None, tipo=""):
     return render(request, template, {"whatsapp": site.whatsapp(tipo), **(contexto or {})})
 
 
-@never_cache
 def porta(request):
-    """O endereço principal: site para quem chega, tela inicial para quem já entrou."""
-    if settings.SITE_ATIVO and not request.user.is_authenticated and request.method in ("GET", "HEAD"):
+    """O endereço principal. Sem o site, é a tela inicial de sempre."""
+    return _porta_do_site(request) if settings.SITE_ATIVO else home(request)
+
+
+@never_cache
+def _porta_do_site(request):
+    """Site para quem chega, tela inicial para quem já entrou. O mesmo endereço muda ao entrar: o navegador não guarda."""
+    if not request.user.is_authenticated and request.method in ("GET", "HEAD"):
         return _pagina(request, "site/inicio.html", {"planos": site.PLANOS})
     return home(request)
 

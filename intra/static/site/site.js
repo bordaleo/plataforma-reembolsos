@@ -12,19 +12,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const fechar = () => { if (menu.matches('.menu:popover-open')) menu.hidePopover(); };
     if (menu.hidePopover) {
         menu.addEventListener('click', (e) => { if (e.target.closest('a')) fechar(); });
-        menu.addEventListener('focusout', (e) => { if (e.relatedTarget && !menu.contains(e.relatedTarget)) fechar(); });
+        menu.addEventListener('focusout', ({ relatedTarget: para }) => {
+            // O botão Menu fecha sozinho: fechar aqui antes faria o clique abrir de novo
+            if (para && !menu.contains(para) && !para.closest('[popovertarget]')) fechar();
+        });
         estreita.addEventListener('change', fechar);
     }
 
-    // Formulários. Um clique basta. Ao voltar pela seta do navegador, o botão funciona de novo
+    // Formulários. Um clique basta. O botão volta a funcionar com a seta de voltar, com Esc, que interrompe o envio,
+    // e depois de 20 segundos, para quem parou pelo navegador. O servidor não manda o mesmo pedido duas vezes
     for (const form of todos('form[method="post"]')) {
         const botao = $('button.botao', form), texto = botao.textContent;
+        let espera;
+        const soltar = () => { clearTimeout(espera); botao.removeAttribute('aria-disabled'); botao.textContent = texto; };
         form.addEventListener('submit', (e) => {
             if (botao.getAttribute('aria-disabled')) return e.preventDefault();
             botao.setAttribute('aria-disabled', 'true');
             botao.textContent = 'Enviando...';
+            espera = setTimeout(soltar, 20000);
         });
-        addEventListener('pageshow', () => { botao.removeAttribute('aria-disabled'); botao.textContent = texto; });
+        addEventListener('pageshow', soltar);
+        addEventListener('keydown', (e) => { if (e.key === 'Escape') soltar(); });
     }
     const erro = $('#erro');
     if (erro) {
@@ -58,7 +66,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const fila = todos('.ge-fila > li'), papeis = todos('[data-cp]'), VARIOS = ['alm', 'oni', 'tax'];
     const ESTADOS = {
         espera: ['Aguarda gestor', 'espera', 'está com Bruno, o gestor.'],
-        aprovado: ['Aguarda financeiro', 'espera', 'está com Carla, do financeiro.'],
+        aprovado: ['Aguarda financeiro', 'espera', 'está com o financeiro.'],
         rejeitado: ['Rejeitado pelo gestor', 'nao', 'voltou, com o motivo por escrito.'],
     };
     const estadoDe = (li) => li.dataset.estado || 'espera';
@@ -123,10 +131,10 @@ document.addEventListener('DOMContentLoaded', () => {
             foco(registro);
         };
         const faz = {
-            aprova: () => registrar('aprovado', 'Aprovado por Bruno Modelo, 23/12 às 10:42.', 'Com Carla Teste. Bruno já aprovou.'),
+            aprova: () => registrar('aprovado', 'Aprovado por Bruno Modelo, 23/12 às 10:42.', 'Com o financeiro. Bruno já aprovou.'),
             motivo: () => { avisar(''); parte(li, 'motivo'); foco(campo); },
             cancela: () => foco($('[data-faz="motivo"]', parte(li, 'escolha'))),
-            desfaz: () => { mudar(li, 'espera', 'Com Bruno Modelo'); foco($('[data-faz="aprova"]', parte(li, 'escolha'))); },
+            recomeca: () => { mudar(li, 'espera', 'Com Bruno Modelo'); foco($('[data-faz="aprova"]', parte(li, 'escolha'))); },
             proximo: () => { const p = outroEsperando(li); if (p) { abrir(p, true); foco($('.ge-linha', p)); } },
         };
         li.addEventListener('click', (e) => {

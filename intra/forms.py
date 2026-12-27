@@ -1,10 +1,12 @@
 import re
+import unicodedata
 
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from django.utils.encoding import punycode
 from .tentativas import erro_na_senha
 from . import documentos, empresa, site
 from .models import Configuracao, PerfilSolicitante
@@ -947,6 +949,21 @@ class Recado(forms.CharField):
         return super().to_python(valor).replace("\r\n", "\n")
 
 
+class EmailDoSite(forms.EmailField):
+    """O que não aparece na tela sai, porque vem junto quando se copia um e-mail e impede a resposta."""
+
+    def to_python(self, valor):
+        return "".join(c for c in super().to_python(valor) if unicodedata.category(c) != "Cf").strip()
+
+    def clean(self, valor):
+        email = super().clean(valor)
+        try:
+            punycode(email.rpartition("@")[2])  # como o envio faz: o que falha aqui nunca sairia
+        except UnicodeError:
+            raise forms.ValidationError(self.error_messages["invalid"], code="invalid")
+        return email
+
+
 class PedidoDoSiteForm(forms.Form):
     """Quem ainda não é cliente e quer falar com a Reeflua."""
 
@@ -954,7 +971,7 @@ class PedidoDoSiteForm(forms.Form):
         label="Seu nome", max_length=100, widget=forms.TextInput(attrs={"autocomplete": "name"}),
         error_messages={"required": "Escreva o seu nome."},
     )
-    email = forms.EmailField(
+    email = EmailDoSite(
         label="E-mail de trabalho", max_length=150, widget=forms.EmailInput(attrs={"autocomplete": "email"}),
         error_messages={
             "required": "Escreva o seu e-mail.", "invalid": "Informe um e-mail válido, como nome@empresa.com.br.",

@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from dataclasses import replace
 from datetime import date, timedelta
 from smtplib import SMTPException
@@ -13,7 +14,8 @@ from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.contrib.sessions.models import Session
 from django.core import mail
-from django.test import Client, override_settings
+from django.db import connection, transaction
+from django.test import Client, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
@@ -63,8 +65,12 @@ class QuemVeTest(ComSite):
         """Rejeitado pelo financeiro: se só o pagamento muda, volta ao financeiro, sem passar de novo pelo gestor."""
         inicio = self.client.get("/").content.decode()
         pedido = inicio[inicio.index("Pedido #98"):].split("</li>")[0]
-        for certo in ("Rejeitado pelo financeiro", "A chave PIX não confere.", "Com Carla Teste.", 'data-sit="aprovado"'):
+        for certo in ("Rejeitado pelo financeiro", "A chave PIX não confere.", "Com o financeiro.", 'data-sit="aprovado"'):
             self.assertIn(certo, pedido)
+
+    def test_centro_de_custo_e_do_pedido_e_nao_de_cada_despesa(self):
+        self.assertContains(
+            self.client.get("/"), "num pedido só, com o centro de custo. Cada uma leva tipo, valor e comprovante.")
 
     def test_todo_link_do_site_leva_a_algum_lugar(self):
         self.pedido()
@@ -162,7 +168,9 @@ class QuemVeTest(ComSite):
 
     @override_settings(SITE_ATIVO=False)
     def test_desligado_o_site_nao_existe(self):
-        self.assertRedirects(self.client.get("/"), "/login/?next=/")
+        raiz = self.client.get("/")
+        self.assertRedirects(raiz, "/login/?next=/")
+        self.assertNotIn("Cache-Control", raiz)  # igual a antes de o site existir
         self.assertNotContains(self.client.get("/login/"), "Conhecer a Reeflua")
         for url in (*PAGINAS, "/pedido-recebido/"):
             self.assertEqual(self.client.get(url).status_code, 404, url)
@@ -308,6 +316,16 @@ class PedidoTest(ComSite):
         self.assertEqual(self.pedido(email="a@b.example\nBcc: c@d.example").status_code, 200)
         self.assertEqual(len(mail.outbox), 1)
 
+    def test_marca_invisivel_no_email_sai_e_o_pedido_chega(self):
+        for n, email in enumerate(("helena@org.example\u200e", "helena@org.example\u202c", "\u200ehelena@org\u2060.example ")):
+            self.assertRedirects(self.pedido(email=email, recado=str(n)), "/pedido-recebido/")
+            self.assertEqual(mail.outbox[-1].reply_to, ["helena@org.example"])
+
+    def test_email_que_o_envio_recusaria_e_erro_do_campo(self):
+        resposta = self.pedido(email="helena@" + "é" * 62 + ".example")
+        self.assertEqual(resposta.context["form"].errors["email"], ["Informe um e-mail válido, como nome@empresa.com.br."])
+        self.assertRedirects(self.pedido(email="helena@organização.example"), "/pedido-recebido/")
+
     def test_texto_malicioso_aparece_como_texto(self):
         resposta = self.pedido(nome='"><script>alert(1)</script>', email="errado")
         self.assertNotContains(resposta, "<script>alert(1)")
@@ -436,6 +454,30 @@ class QuandoNaoSaiTest(ComSite):
         [linha] = TentativaAcesso.objects.all()
         self.assertEqual((linha.tipo, len(linha.chave)), (tentativas.SITE, 64))
         self.assertNotIn("@", linha.chave)
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class PedidosJuntosTest(TransactionTestCase):
+    def test_o_igual_espera_o_primeiro_gravar_e_e_recusado(self):
+        """O segundo começa com o primeiro ainda não gravado: sem esperar, não o veria, e sairiam dois e-mails."""
+        respostas = []
+
+        def segundo():
+            try:
+                respostas.append(tentativas.anotar_pedido_do_site("h@o.example", "igual"))
+            finally:
+                connection.close()
+
+        outro = threading.Thread(target=segundo)
+        with transaction.atomic():
+            anotado, recusa = tentativas.anotar_pedido_do_site("h@o.example", "igual")
+            outro.start()
+            outro.join(1)
+            self.assertEqual(respostas, [])
+        outro.join(10)
+        self.assertTrue(anotado)
+        self.assertEqual((recusa, respostas), ("", [(None, tentativas.SITE_SAINDO)]))
+        self.assertEqual(TentativaAcesso.objects.count(), 1)
 
 
 class ConfiguracaoTest(BaseReembolso):

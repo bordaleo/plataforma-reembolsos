@@ -108,7 +108,7 @@ Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tel
 
 Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo. Isso vale também no DocuSign: o envelope antigo é cancelado e vai outro.
 
-Quem ainda não assinou vê o aviso na tela de início e recebe um lembrete por e-mail a cada 7 dias, até 60 dias depois do pagamento. O sistema confere isso quando alguém abre a tela de início, no máximo uma vez por hora: se ninguém entrar, os lembretes esperam. Com o DocuSign, a plataforma não manda lembrete: ligue os dele na conta de lá.
+Quem ainda não assinou vê o aviso na tela de início e recebe um lembrete por e-mail a cada 7 dias, até 60 dias depois do pagamento. O sistema confere isso nas [tarefas de todo dia](#tarefas-de-todo-dia) e quando alguém abre a tela de início, no máximo uma vez por hora: sem o agendamento, se ninguém entrar, os lembretes esperam. Com o DocuSign, a plataforma não manda lembrete: ligue os dele na conta de lá.
 
 Pedido pago não muda de valor: é preciso desfazer o pagamento e salvar antes.
 
@@ -161,12 +161,13 @@ Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon 
 `python manage.py tarefas_do_dia` faz o que não pode depender de alguém abrir uma tela. Agende-o no servidor, uma vez por dia, com as mesmas variáveis do sistema:
 
 1. marca como pagos os pedidos cuja data programada chegou e pede as assinaturas;
-2. manda os lembretes de assinatura e os avisos de rascunho parado;
-3. faz a cópia de segurança, se `COPIA_CHAVE` e `COPIA_DESTINO` estiverem definidas e ainda não houver uma completa de hoje;
-4. diz quantos pedidos passaram do prazo de guarda. Só com `LIMPEZA_AUTOMATICA=True`, e só se houver cópia completa de hoje, ele os apaga, como `limpar_dados --confirmar`;
-5. apaga as sessões vencidas.
+2. pede de novo, por 7 dias, as assinaturas que não saíram no pagamento, como quando o DocuSign ou o e-mail está fora do ar;
+3. manda os lembretes de assinatura e os avisos de rascunho parado;
+4. faz a cópia de segurança, se `COPIA_CHAVE` e `COPIA_DESTINO` estiverem definidas. Se já houver uma completa de hoje, só confere se ela abre inteira;
+5. diz quantos pedidos passaram do prazo de guarda. Só com `LIMPEZA_AUTOMATICA=True`, e só se houver cópia completa de hoje, ele os apaga, como `limpar_dados --confirmar`;
+6. apaga as sessões vencidas.
 
-Se uma tarefa falha, as outras rodam, menos a limpeza sem cópia, e o comando termina com erro. Faça o agendador avisar. Rodar de novo no mesmo dia não repete pagamento, e-mail nem cópia. Os links dos e-mails usam o primeiro endereço `https://` de `DJANGO_CSRF_TRUSTED_ORIGINS` ou, sem ela, de `DJANGO_ALLOWED_HOSTS`.
+Se uma tarefa falha, as outras rodam, menos a limpeza sem cópia, e o comando termina com erro. Faça o agendador avisar. Rodar de novo no mesmo dia não repete pagamento, e-mail que saiu nem cópia completa; a incompleta é refeita. Os links dos e-mails usam o primeiro endereço `https://` de `DJANGO_CSRF_TRUSTED_ORIGINS` ou, sem ela, de `DJANGO_ALLOWED_HOSTS`, menos os que só valem na própria máquina.
 
 Sem o agendamento, o sistema continua como antes: confere os pagamentos quando alguém abre as listas do financeiro, e os lembretes, a tela de início.
 

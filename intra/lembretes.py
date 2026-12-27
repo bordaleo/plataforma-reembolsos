@@ -1,7 +1,7 @@
 """E-mails que saem com o passar do tempo: falta assinar, e rascunho parado que será apagado.
 
-O sistema não tem relógio próprio. Os prazos são conferidos quando alguém abre a tela de início, no máximo uma vez
-por hora, e os e-mails saem em segundo plano.
+O sistema não tem relógio próprio. Quem confere os prazos é `tarefas_do_dia`, agendado no servidor, e também quem abre a
+tela de início: no máximo uma vez por hora, com os e-mails em segundo plano.
 """
 import logging
 from datetime import timedelta
@@ -20,7 +20,8 @@ from .enderecos import url_publica
 from .models import SolicitacaoReembolso as S
 
 logger = logging.getLogger(__name__)
-CADA = timedelta(days=7)
+CADA = assinaturas.ENTRE_LEMBRETES
+FOLGA = timedelta(hours=3)  # quem roda todo dia na mesma hora não perde um dia por segundos
 DESISTE = timedelta(days=60)  # depois disso, o aviso na tela de início continua
 POR_VEZ = 20
 
@@ -31,7 +32,7 @@ def conferir(request):
 
 
 def _enviar(request, por_vez=None, desiste=None):
-    """Devolve quantos lembretes e avisos saíram e os números dos que falharam.
+    """Devolve quantos pedidos tiveram e-mail e os números daqueles em que algum e-mail falhou.
 
     `desiste`: depois de quantas falhas seguidas o e-mail é dado como fora do ar, e o resto fica para a próxima vez.
     """
@@ -40,15 +41,15 @@ def _enviar(request, por_vez=None, desiste=None):
         seguidas = 0
         for pk in list(pedidos.values_list("pk", flat=True)[:por_vez or POR_VEZ]):
             try:
-                saiu = mandar(pk, request)
+                saiu, falhou = mandar(pk, request)
             except Exception:
                 logger.exception("Erro no lembrete da solicitação #%s", pk)
-                saiu = False
-            if saiu:
-                sairam += 1
-            elif saiu is False:
+                saiu, falhou = False, True
+            sairam += saiu
+            if falhou:
                 falharam.append(pk)
-            seguidas = seguidas + 1 if saiu is False else 0
+            # Se um dos dois e-mails do pedido saiu, o servidor está no ar.
+            seguidas = seguidas + 1 if falhou and not saiu else 0
             if seguidas == desiste:
                 break
     return sairam, falharam
@@ -61,22 +62,20 @@ def _sem_assinar():
     agora = timezone.now()
     return S.objects.annotate(pedida_em=Coalesce("assinatura_pedida_em", "pago_em")).filter(
         Q(envelope_id_docusign=None) | Q(envelope_id_docusign=""),
-        pago=True, concluido=False, pago_em__gt=agora - DESISTE, pedida_em__lte=agora - CADA,
+        pago=True, concluido=False, pago_em__gt=agora - DESISTE, pedida_em__lte=agora - CADA + FOLGA,
     ).exclude(status=S.STATUS_RASCUNHO).order_by("pedida_em", "pk")
 
 
 def _lembrar_assinatura(pk, request):
-    """Devolve se saiu algum e-mail, ou None se não havia a quem mandar."""
+    """Devolve se algum e-mail saiu e se algum falhou. Quem não tem conta ativa ou e-mail não conta como falha."""
     # Quem marca primeiro manda: dois servidores não enviam o mesmo lembrete.
     if _sem_assinar().filter(pk=pk).order_by().update(assinatura_pedida_em=timezone.now()):
         sol = S.objects.get(pk=pk)
         faltam = [parte for parte in assinaturas.signatarios(sol) if not parte["assinatura"]]
-        if len(assinaturas.avisar(sol, request, lembrete=True)) == len(faltam):
-            # Nenhum e-mail saiu: tenta de novo em um dia, e não em sete.
-            S.objects.filter(pk=pk).update(assinatura_pedida_em=timezone.now() - CADA + timedelta(days=1))
-            return False if any(parte["entra"] and parte["email"] for parte in faltam) else None
-        return True
-    return None
+        podem = sum(1 for parte in faltam if parte["entra"] and parte["email"])
+        sairam = len(faltam) - len(assinaturas.avisar(sol, request, lembrete=True))
+        return sairam > 0, sairam < podem
+    return False, False
 
 
 def _parados():
@@ -85,7 +84,7 @@ def _parados():
     O que falhou espera um dia e vai para o fim da fila: não tira a vez dos outros.
     """
     return privacidade.rascunhos_parados(privacidade.UM_ANO - privacidade.AVISO_ANTES).filter(
-        Q(aviso_tentado_em=None) | Q(aviso_tentado_em__lt=timezone.now() - timedelta(days=1)),
+        Q(aviso_tentado_em=None) | Q(aviso_tentado_em__lt=timezone.now() - timedelta(days=1) + FOLGA),
         aviso_apagar_em=None, user__is_active=True,
     ).exclude(user__email="").order_by(F("aviso_tentado_em").asc(nulls_first=True), "parado_desde", "pk")
 
@@ -96,7 +95,7 @@ def _avisar_rascunho(pk, request):
     with transaction.atomic():
         S.objects.select_for_update().filter(pk=pk).first()
         if not _parados().filter(pk=pk).order_by().update(aviso_tentado_em=timezone.now()):
-            return None
+            return False, False
     sol = S.objects.select_related("user").get(pk=pk)
     sol.aviso_apagar_em = timezone.now()
     link = url_publica(request, f"{reverse('intra:reembolso')}?editar={pk}")
@@ -105,5 +104,5 @@ def _avisar_rascunho(pk, request):
         S.objects.filter(pk=pk, status=S.STATUS_RASCUNHO, rascunho_em=sol.rascunho_em).update(
             aviso_apagar_em=sol.aviso_apagar_em
         )
-        return True
-    return False
+        return True, False
+    return False, True

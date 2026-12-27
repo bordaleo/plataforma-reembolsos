@@ -1,6 +1,7 @@
 """Regras da empresa: valor do pedido, códigos de despesa, exclusão registrada, prazos de guarda e lembretes."""
 import threading
 from datetime import timedelta
+from contextlib import nullcontext
 from importlib import import_module
 from io import StringIO
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ from django.contrib import admin
 from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import connection, connections
 from django.db.models import F
 from django.test import RequestFactory, TransactionTestCase, override_settings, skipUnlessDBFeature
@@ -489,7 +490,8 @@ class PrazosTest(BaseReembolso):
                     with self.captureOnCommitCallbacks(execute=True) as depois:
                         # A gravação de cada pedido é confirmada antes de o comando terminar.
                         with patch.object(privacidade.transaction, "on_commit", side_effect=lambda f: f()):
-                            call_command("limpar_dados", "--confirmar", stdout=StringIO(), stderr=erro)
+                            with self.assertRaises(CommandError) if chamadas and not cancela else nullcontext():
+                                call_command("limpar_dados", "--confirmar", stdout=StringIO(), stderr=erro)
                     self.assertEqual((cancelar.call_count, len(depois)), (chamadas, 0))
                 self.assertFalse(S.objects.filter(pk=sol.pk).exists())
                 self.assertEqual("env-9" in erro.getvalue(), bool(chamadas) and not cancela)

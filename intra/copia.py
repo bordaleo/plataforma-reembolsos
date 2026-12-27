@@ -341,10 +341,25 @@ def listar(guarda):
     return sorted((nome for nome in nomes if NOME.fullmatch(nome)), reverse=True)
 
 
-def tem_de_hoje():
-    """Se uma cópia completa de hoje já está no destino."""
-    hoje = timezone.localdate().strftime("%Y%m%d")
-    return any(copia[1].startswith(hoje) and not copia[2] for copia in map(NOME.fullmatch, listar(destino())))
+def aproveitar_a_de_hoje():
+    """Se já há uma cópia completa de hoje, lê a cópia inteira para conferir e apaga as vencidas, como `copiar`.
+
+    Devolve se alguma vencida ficou, ou None se nenhuma cópia de hoje serve. O nome não basta: no S3, uma gravação
+    cortada já fica com ele.
+    """
+    _exigir_chave()
+    guarda, hoje = destino(), timezone.localdate().strftime("%Y%m%d")
+    for nome in listar(guarda):
+        copia = NOME.fullmatch(nome)
+        if copia[1].startswith(hoje) and not copia[2]:
+            try:
+                with guarda.open(nome, "rb") as salva:
+                    conferir(salva)
+            except Exception as erro:
+                logger.error("A cópia %s não serve (%s)", nome, motivo(erro))
+                continue
+            return _apagar_antigas(guarda, timezone.now(), nome)[1]
+    return None
 
 
 def _apagar_antigas(guarda, agora, nova):

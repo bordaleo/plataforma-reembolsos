@@ -4,6 +4,16 @@ from django.core.management.base import BaseCommand, CommandError
 from intra import copia
 
 
+class VencidaFicou(CommandError):
+    """A cópia nova está boa. O problema é outro."""
+
+    def __init__(self):
+        super().__init__(
+            "A cópia nova está boa, mas não consegui apagar as vencidas. Elas guardam dados além do prazo do aviso de "
+            "privacidade: confira a permissão de listar e apagar em COPIA_DESTINO."
+        )
+
+
 class Command(BaseCommand):
     help = __doc__
 
@@ -41,7 +51,4 @@ class Command(BaseCommand):
                 f"rode com --aceitar-faltando {len(feita['faltam'])}."
             )
         if feita["vencida_ficou"]:
-            raise CommandError(
-                "A cópia nova está boa, mas não consegui apagar as vencidas. Elas guardam dados além do prazo do aviso de "
-                "privacidade: confira a permissão de listar e apagar em COPIA_DESTINO."
-            )
+            raise VencidaFicou()

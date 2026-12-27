@@ -1,5 +1,5 @@
 """Apaga pedidos e registros depois do prazo de guarda, arquivos sem dono e nomes sem uso."""
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from intra import privacidade
 
@@ -38,5 +38,7 @@ class Command(BaseCommand):
             f"{arquivos} arquivo(s) sem dono, "
             f"{contas} nome(s) sem uso, {registros} registro(s) de consulta, de troca de acesso ou de regra, ou de pedido excluído."
         )
+        if abertos:
+            raise CommandError(f"A limpeza terminou, mas {len(abertos)} envelope(s) não foram cancelados no DocuSign.")
         if not confirmar:
             self.stdout.write("Nada foi apagado. Para apagar, use --confirmar. Não dá para desfazer.")

@@ -1,6 +1,6 @@
 """O que precisa acontecer todo dia sem ninguém abrir uma tela. Chame uma vez por dia no agendador do servidor.
 
-Pagamentos programados, lembretes por e-mail, cópia de segurança e prazo de guarda, nesta ordem. Uma falha não impede
+Pagamentos programados, assinaturas, lembretes por e-mail, cópia de segurança e prazo de guarda, nesta ordem. Uma falha não impede
 as outras tarefas, mas o comando termina com erro, para o agendador avisar.
 """
 from contextlib import contextmanager
@@ -8,10 +8,11 @@ from contextlib import contextmanager
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connection
+from django.db import DatabaseError, connection
 
-from intra import copia, decisoes, lembretes, privacidade
+from intra import copia, correio, decisoes, lembretes, privacidade
 from intra.enderecos import SemTela
+from intra.management.commands.copiar_dados import VencidaFicou
 
 LEMBRETES_POR_DIA = 300  # de cada tipo: os serviços de e-mail têm limite por dia
 FALHAS_SEGUIDAS = 10
@@ -38,8 +39,20 @@ def _um_por_vez():
         yield livre
     finally:
         if livre:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_advisory_unlock(hashtext('intra.tarefas_do_dia'))")
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_advisory_unlock(hashtext('intra.tarefas_do_dia'))")
+            except DatabaseError:
+                connection.close()  # a trava é da conexão: sai junto com ela
+
+
+def _conexao_boa():
+    """Entre uma tarefa e outra, troca a conexão que o banco derrubou. O Django só faz isso entre requisições.
+
+    A trava se perde junto, mas cada pagamento, lembrete e aviso tem a sua: outro comando no meio não repete nada.
+    """
+    if connection.connection and not connection.in_atomic_block and not connection.is_usable():
+        connection.close()
 
 
 class Command(BaseCommand):
@@ -61,6 +74,7 @@ class Command(BaseCommand):
             falharam = [
                 nome for nome, tarefa in (
                     ("Pagamentos programados", self.pagamentos),
+                    ("Assinaturas não pedidas", self.assinaturas),
                     ("Lembretes", self.lembretes),
                     ("Cópia de segurança", self.copia),
                     ("Prazo de guarda", self.guarda),
@@ -72,7 +86,9 @@ class Command(BaseCommand):
 
     def _rodar(self, nome, tarefa):
         try:
-            self.stdout.write(f"{nome}: {tarefa()}")
+            _conexao_boa()
+            with correio.uma_vez():
+                self.stdout.write(f"{nome}: {tarefa()}")
             return True
         except (Falhou, CommandError) as erro:
             self.stderr.write(f"{nome}: {erro}")
@@ -87,34 +103,47 @@ class Command(BaseCommand):
             raise Falhou(f"{erro} Nada foi feito.") from erro
 
     def pagamentos(self):
-        pagos, impedidos, falharam = decisoes.pagar_programados(self._sem_tela())
+        pagos, parados, falharam = decisoes.pagar_programados(self._sem_tela(), desiste=FALHAS_SEGUIDAS)
         texto = f"{len(pagos)} marcado(s) como pago(s)."
-        if impedidos:
-            texto += f" Não podem ser pagos, veja na tela do pedido: {_numeros(impedidos)}."
+        if parados:
+            texto += f" Quem aprovou saiu, e não podem ser pagos: {_numeros(parados)}."
         if falharam:
-            raise Falhou(f"{texto} Falhou o pagamento ou o pedido de assinatura de {_numeros(falharam)}.")
+            texto += f" Falhou o pagamento ou o pedido de assinatura de {_numeros(falharam)}."
+        if parados or falharam:
+            raise Falhou(texto)
         return texto
+
+    def assinaturas(self):
+        pedidos, faltam = decisoes.pedir_assinaturas_que_faltam(self._sem_tela(), FALHAS_SEGUIDAS)
+        if faltam:
+            raise Falhou(f"{pedidos} pedida(s) agora. Continuam sem, peça na tela do pedido: {_numeros(faltam)}.")
+        return f"{pedidos} pedida(s) agora."
 
     def lembretes(self):
         sairam, falharam = lembretes._enviar(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
         if falharam:
-            raise Falhou(f"{sairam} enviado(s). O e-mail não saiu para {_numeros(falharam)}.")
-        return f"{sairam} enviado(s)."
+            raise Falhou(f"{sairam} pedido(s) com e-mail enviado. Algum e-mail não saiu em {_numeros(falharam)}.")
+        return f"{sairam} pedido(s) com e-mail enviado."
 
     def copia(self):
         if not settings.COPIA_CHAVES_SECRETAS and not settings.COPIA_DESTINO:
             return "não está configurada (COPIA_CHAVE e COPIA_DESTINO). Nada foi copiado."
         try:
-            if copia.tem_de_hoje():
-                self.copia_de_hoje = True
-                return "a de hoje já está feita."
+            vencida_ficou = copia.aproveitar_a_de_hoje()
         except copia.NaoDeu as erro:
             raise Falhou(str(erro)) from erro
-        call_command(
-            "copiar_dados", aceitar_faltando=self.aceitar_faltando, stdout=self.stdout, stderr=self.stderr
-        )
+        try:
+            if vencida_ficou:
+                raise VencidaFicou()
+            if vencida_ficou is None:
+                call_command(
+                    "copiar_dados", aceitar_faltando=self.aceitar_faltando, stdout=self.stdout, stderr=self.stderr
+                )
+        except VencidaFicou:
+            self.copia_de_hoje = True
+            raise
         self.copia_de_hoje = True
-        return "feita."
+        return "feita." if vencida_ficou is None else "a de hoje já está feita e foi conferida de novo."
 
     def guarda(self):
         vencidos = privacidade.pedidos_vencidos().count()

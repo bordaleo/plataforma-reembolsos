@@ -176,7 +176,8 @@ class VoltaTest(ComCopia):
         cache.clear()
         cliente = Client()
         cliente.force_login(User.objects.get(username="dono"))
-        self.assertEqual(cliente.get(reverse("intra:reembolso")).status_code, 200)
+        for tela in ("home", "reembolso"):  # a inicial envia os lembretes vencidos
+            self.assertEqual(cliente.get(reverse(f"intra:{tela}")).status_code, 200)
         self.assertEqual(mail.outbox, [])
         depois = retrato()
         for tudo in (antes, depois):

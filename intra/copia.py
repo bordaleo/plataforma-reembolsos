@@ -478,7 +478,6 @@ def restaurar(abrir, aceitar_ilegiveis=False):
     with abrir() as entrada:
         lida = conferir(entrada)
     _conferir_versao(lida["migracoes"])
-    _exigir_banco_vazio()
     if lida["nao_abrem"] and not aceitar_ilegiveis:
         raise NaoDeu(
             f"DADOS_CHAVE não abre {lida['nao_abrem']} dado(s) desta cópia (CPF, PIX ou conta). Acrescente no fim da "

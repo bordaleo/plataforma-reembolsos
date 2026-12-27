@@ -1,6 +1,7 @@
 """Cópia de segurança cifrada e a volta dela."""
 import os
 import shutil
+import tarfile
 import tempfile
 import threading
 from datetime import timedelta
@@ -281,7 +282,8 @@ class CopiarTest(ComCopia):
         self.assertIn("1 arquivo(s) já faltavam", self.comando("restaurar_dados", nome, confirmar=True))
 
     def test_armazenamento_fora_do_ar_impede(self):
-        with patch.object(type(get_media_storage()), "open", side_effect=ConnectionError("fora do ar")):
+        with patch.object(copia, "get_media_storage") as guarda:
+            guarda.return_value.open.side_effect = ConnectionError("fora do ar")
             self.recusa("fora do ar", "copiar_dados")
         self.assertEqual(copia.listar(copia.destino()), [])
 
@@ -351,6 +353,31 @@ class CifraTest(SimpleTestCase):
                 cifrar.terminar()
                 aberto = copia._Decifrar(BytesIO(saida.getvalue()))
                 self.assertEqual(aberto.read(tamanho + 1), dados)
+
+    def cifrada(self, dados):
+        saida = BytesIO()
+        cifrar = copia._Cifrar(saida)
+        cifrar.write(dados)
+        cifrar.terminar()
+        return saida.getvalue()
+
+    @override_settings(COPIA_CHAVES_SECRETAS=[CHAVE])
+    def test_cortar_num_bloco_e_dizer_que_e_o_fim_nao_engana(self):
+        inteira = self.cifrada(bytes(copia.BLOCO * 2))
+        primeiro = 32 + 5 + copia.BLOCO + 16
+        self.assertEqual(inteira[32], 0)
+        with self.assertRaises(copia.NaoDeu):
+            copia._Decifrar(BytesIO(inteira[:32] + b"\x01" + inteira[33:primeiro]))
+
+    @override_settings(COPIA_CHAVES_SECRETAS=[CHAVE])
+    def test_corte_depois_do_ultimo_dado_tambem_e_visto(self):
+        pacote = BytesIO()
+        with tarfile.open(fileobj=pacote, mode="w|") as tar:
+            copia._guardar(tar, "fim.json", {})
+        inteira = self.cifrada(pacote.getvalue() + bytes(copia.BLOCO * 3))
+        self.assertEqual([nome for nome, _ in copia._membros(BytesIO(inteira))], ["fim.json"])
+        with self.assertRaises(copia.NaoDeu):
+            list(copia._membros(BytesIO(inteira[:-1])))
 
     def test_todo_arquivo_do_sistema_fica_no_mesmo_lugar(self):
         for modelo in copia._modelos():

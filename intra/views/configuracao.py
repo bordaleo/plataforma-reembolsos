@@ -10,7 +10,7 @@ from django.shortcuts import redirect, render
 
 from .. import empresa
 from ..forms import ConfiguracaoForm
-from ..models import RegraUsuario
+from ..models import MudancaRegra, RegraUsuario
 from ..permissao import tem_papel
 
 
@@ -31,11 +31,13 @@ def configuracao(request):
         raise PermissionDenied("Acesso restrito ao financeiro.")
     form = ConfiguracaoForm(request.POST or None, request.FILES or None, instance=empresa.atual())
     if request.method == "POST" and form.is_valid():
-        form.save()
+        empresa.salvar(form, request.user)
         escurecida = " A cor foi escurecida para o texto branco ficar legível." if form.cor_mudou else ""
         messages.success(request, f"Configurações salvas.{escurecida}")
         return redirect("intra:configuracao")
-    return render(request, "intra/configuracao.html", {"form": form})
+    return render(request, "intra/configuracao.html", {
+        "form": form, "trocas": MudancaRegra.objects.select_related("quem__perfil_solicitante")[:10],
+    })
 
 
 @_so_com_personalizacao

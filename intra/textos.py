@@ -12,6 +12,10 @@ _ACIMA, _ABAIXO = "\u2070\xb9\xb2\xb3\u2074-\u2079\u207b", "\u2080-\u2089\u208b"
 _RISCOS = "\u0335\u0336\u0337\u0338"  # riscam o que vem antes: mudam o sentido
 
 
+def moeda(valor):
+    return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def em_uma_linha(texto):
     """O campo de uma linha do navegador tira as quebras; sem isto, um texto antigo pareceria mudado."""
     return " ".join(re.sub(r"[\r\n]", "", texto or "").split())

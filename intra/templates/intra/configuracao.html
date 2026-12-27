@@ -23,13 +23,34 @@
         {% if marca.logo %}<label class="opcao-box">{{ form.tirar_logo }}<span><strong>Tirar o logo</strong></span></label>{% endif %}
     </section>
     <section class="card">
+        <div class="card-header"><h2>Documento</h2></div>
+        <div class="form-group">
+            <label for="id_cidade">Cidade <span class="required">*</span></label>{{ form.cidade }}{{ form.cidade.errors }}
+            <p class="form-help">Aparece antes da data, no PDF do pedido.</p>
+        </div>
+    </section>
+    <section class="card">
         <div class="card-header"><h2>Regras</h2></div>
         <label class="opcao-box">{{ form.financeiro_aprova_proprio }}<span><strong>O financeiro pode aprovar o próprio pedido</strong><small>Desmarque se houver mais de uma pessoa no financeiro. Vale para a segunda aprovação.</small></span></label>
+        <label class="opcao-box">{{ form.pessoas_diferentes }}<span><strong>Exigir duas pessoas diferentes nas aprovações</strong><small>Quem dá a primeira aprovação não pode dar a segunda. Se alguém do financeiro também for gestor, é preciso haver outra pessoa no financeiro.</small></span></label>
         <div class="form-group">
             <label for="id_limite_por_pedido">Limite por pedido (R$)</label>{{ form.limite_por_pedido }}{{ form.limite_por_pedido.errors }}
             <p class="form-help">Quem pede não consegue enviar acima deste valor. Vazio: sem limite.</p>
         </div>
+        <div class="form-group">
+            <label for="id_valor_km">Valor do km (R$) <span class="required">*</span></label>{{ form.valor_km }}{{ form.valor_km.errors }}
+            <p class="form-help">Vale para pedidos novos e rascunhos. Pedido já enviado continua com o valor que tinha.</p>
+        </div>
     </section>
     <button type="submit" class="btn btn-primary">Salvar</button>
 </form>
+
+{% if trocas %}
+<section class="card">
+    <div class="card-header"><h2>Últimas trocas de regras</h2></div>
+    <ul class="lista-simples">
+        {% for troca in trocas %}<li>{{ troca.criado_em|date:"d/m/Y H:i" }}: {{ troca.descricao }} <span class="texto-suave">({{ troca.quem.email|default:"conta excluída" }})</span></li>{% endfor %}
+    </ul>
+</section>
+{% endif %}
 {% endblock %}

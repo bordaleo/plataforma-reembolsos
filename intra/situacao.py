@@ -2,7 +2,7 @@
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
-from . import assinaturas
+from . import assinaturas, empresa
 from .models import SolicitacaoReembolso
 from .pessoas import foi_excluida
 
@@ -177,6 +177,18 @@ def aprovador_saiu(sol, alvo=""):
     return bool(quem) and not continua_pago and foi_excluida(quem)
 
 
+def _mesma_pessoa_nas_duas(sol, alvo, usuario):
+    """A mudança deixaria as duas aprovações com quem está mudando agora."""
+    _, do_gestor, do_financeiro, _ = _GRAVADO[alvo]
+    if do_gestor != S.STATUS_APROVADO or do_financeiro == S.STATUS_PENDENTE:
+        return False
+    da_a_primeira = sol.status_gestor != S.STATUS_APROVADO or aprovador_saiu(sol, alvo)
+    da_a_segunda = sol.status_gestor_admin != do_financeiro
+    primeira = usuario.pk if da_a_primeira else sol.aprovado_por_gestor_id
+    segunda = usuario.pk if da_a_segunda else sol.aprovado_por_gestor_admin_id
+    return (da_a_primeira or da_a_segunda) and primeira == segunda == usuario.pk
+
+
 def erro_da_mudanca(sol, alvo, usuario, motivo, data):
     """Por que o financeiro não pode pôr o pedido nesta situação, ou vazio."""
     if alvo == "concluido" and not sol.pago:
@@ -198,6 +210,8 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
         and (sol.status_gestor != S.STATUS_APROVADO or aprovador_saiu(sol, alvo))
     ):
         return "Você não pode aprovar o próprio pedido no lugar do gestor."
+    if empresa.atual().pessoas_diferentes and _mesma_pessoa_nas_duas(sol, alvo, usuario):
+        return "As duas aprovações precisam ser de pessoas diferentes. Outra pessoa do financeiro precisa dar a segunda."
     if alvo in REJEICOES and not motivo:
         return "É obrigatório informar o motivo da rejeição."
     if alvo == "pagamento_agendado" and (not data or data <= timezone.localdate()):

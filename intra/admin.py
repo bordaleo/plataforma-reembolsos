@@ -14,7 +14,7 @@ from django.urls import reverse
 
 from . import consultas, gestores, privacidade, tentativas
 from .emails import _enviar_email_nova_solicitacao_gestor
-from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ExclusaoPedido, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
 
 User = get_user_model()
@@ -297,6 +297,14 @@ class ConsultaDadosAdmin(admin.ModelAdmin):
 class MudancaAcessoAdmin(ConsultaDadosAdmin):
     list_display = ("criado_em", "quem", "pessoa", "o_que")
     list_filter = ("o_que", "criado_em")
+
+
+@admin.register(MudancaRegra)
+class MudancaRegraAdmin(ConsultaDadosAdmin):
+    list_display = ("criado_em", "quem", "descricao")
+    list_filter = ("criado_em",)
+    list_select_related = ("quem",)
+    search_fields = ("quem__email", "descricao")
 
 
 @admin.register(ExclusaoPedido)

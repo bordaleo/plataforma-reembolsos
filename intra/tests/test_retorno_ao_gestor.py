@@ -8,8 +8,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import decisoes, gestores, privacidade, situacao
-from intra.formulario import _duas_casas, _km_guardado, FATOR_REEMBOLSO_KM
-from intra.models import GestorAutorizado, RegraUsuario
+from intra.formulario import _duas_casas, _km_guardado
+from intra.models import GestorAutorizado, RegraUsuario, VALOR_KM_PADRAO
 
 from .base import BaseReembolso, PDF, S, User
 from .test_edicao_do_financeiro import APROVADO, PENDENTE, REJEITADO, ComFinanceiro, Edicao
@@ -124,7 +124,7 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
         sol.itens.update(tipo_despesa="DESLOCAMENTO", valor="12.00", anexo="recibo.pdf")
         S.objects.filter(pk=sol.pk).update(valor_total="12.00")
         sol.refresh_from_db()
-        km = str(sol.itens.get().valor / FATOR_REEMBOLSO_KM)
+        km = str(sol.itens.get().valor / VALOR_KM_PADRAO)
         self.assertIn("Nenhuma alteração", self.reenviar(sol, tipo_despesa_0="DESLOCAMENTO", km_0=km))
 
 
@@ -133,7 +133,7 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
         sol.itens.update(tipo_despesa="DESLOCAMENTO", valor="10.06", anexo="recibo.pdf")
         sol.refresh_from_db()
         km = _km_guardado(sol.itens.get())
-        self.assertNotEqual(_duas_casas(km * FATOR_REEMBOLSO_KM), sol.valor_total)
+        self.assertNotEqual(_duas_casas(km * VALOR_KM_PADRAO), sol.valor_total)
         self.assertIn("Nenhuma alteração", self.reenviar(sol, tipo_despesa_0="DESLOCAMENTO", km_0=str(km)))
         self.reenviar(sol, tipo_despesa_0="DESLOCAMENTO", km_0=str(km + 1))
         self.assertEqual((self.situacao_de(sol), sol.valor_total > 10), ("aguardando_gestor", True))

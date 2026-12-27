@@ -1,5 +1,5 @@
 {% extends "intra/base.html" %}
-{% load static %}
+{% load static currency_filters %}
 {% block title %}Pedir reembolso{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'css/reembolso.css' %}">{% endblock %}
 {% block content %}
@@ -22,6 +22,7 @@
     {% csrf_token %}
     <input type="hidden" name="inicio" value="1">{# com o "fim", diz se o envio chegou inteiro #}
     <input type="hidden" name="acao" id="acao-reembolso" value="">
+    <input type="hidden" name="valor_km" value="{{ valor_km|stringformat:'.2f' }}">
     {% if eh_edicao_admin and next_url %}
     <input type="hidden" name="next" value="{{ next_url }}">
     {% endif %}
@@ -281,7 +282,7 @@
         <div class="modal-header"><h2 id="deslocamento-titulo">Quantos quilômetros?</h2></div>
         <div class="modal-body">
             <div class="form-group"><label for="modal-km">Distância em km</label><input type="number" id="modal-km" min="0" step="0.01" placeholder="Ex.: 50"></div>
-            <p class="texto-suave">O valor é calculado: km × R$ 1,10.</p>
+            <p class="texto-suave">O valor é calculado: km × R$ {{ valor_km|currency_br }}.</p>
             <div class="modal-acoes"><button type="button" class="btn" data-fechar>Cancelar</button><button type="button" class="btn btn-primary" id="modal-confirmar">Confirmar</button></div>
         </div>
     </div>

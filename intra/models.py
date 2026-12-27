@@ -1,5 +1,6 @@
 import os
 import re
+from decimal import Decimal
 
 from django.db import models
 from django.conf import settings
@@ -10,6 +11,7 @@ from django.utils.deconstruct import deconstructible
 from .pessoas import conta_do_email
 from .protecao import CampoProtegido
 
+VALOR_KM_PADRAO = Decimal("1.10")
 ANEXO_REEMBOLSO_UPLOAD_PREFIX = "reembolsos/anexos/"
 ANEXO_REEMBOLSO_MAX_NOME = 100  # o disco aceita nomes de até 255 bytes, e letra com acento ocupa dois
 
@@ -329,6 +331,11 @@ class SolicitacaoReembolso(models.Model):
         related_name="pedidos_indicados",
         verbose_name="Conta do gestor",
     )
+    # O valor do km que valia no envio. Mudar a regra da empresa depois não muda um pedido já enviado.
+    valor_km = models.DecimalField(
+        "Valor do km", max_digits=4, decimal_places=2,
+        default=VALOR_KM_PADRAO, db_default=VALOR_KM_PADRAO, editable=False,
+    )
     # O valor aumentou por mão do financeiro ou depois da aprovação do gestor: ninguém decide no lugar do gestor até ele aprovar.
     # db_default: a versão anterior do sistema continua gravando se for preciso voltar.
     so_gestor_decide = models.BooleanField("Só o gestor decide", default=False, db_default=False)
@@ -606,7 +613,7 @@ class TipoDespesa(models.Model):
     exige_km = models.BooleanField(
         "Reembolso por KM",
         default=False,
-        help_text="Abre o cálculo de quilometragem (KM × R$ 1,10).",
+        help_text="Abre o cálculo de quilometragem: km vezes o valor do km.",
     )
     anexo_opcional = models.BooleanField(
         "Anexo opcional",
@@ -660,6 +667,14 @@ class Configuracao(models.Model):
     limite_por_pedido = models.DecimalField(
         "Limite por pedido", max_digits=10, decimal_places=2, null=True, blank=True
     )
+    # db_default: a versão anterior do sistema continua gravando se for preciso voltar.
+    pessoas_diferentes = models.BooleanField(
+        "Duas pessoas diferentes nas aprovações", default=False, db_default=False
+    )
+    valor_km = models.DecimalField(
+        "Valor do km", max_digits=4, decimal_places=2, default=VALOR_KM_PADRAO, db_default=VALOR_KM_PADRAO
+    )
+    cidade = models.CharField("Cidade", max_length=60, default="São Paulo", db_default="São Paulo")
     atualizado_em = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -672,6 +687,24 @@ class Configuracao(models.Model):
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+
+
+class MudancaRegra(models.Model):
+    """Regra da empresa trocada em Configurações: o que era, o que ficou e quem trocou."""
+
+    quem = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+", verbose_name="Quem trocou"
+    )
+    descricao = models.CharField("O que mudou", max_length=500)
+    criado_em = models.DateTimeField("Data", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Troca de regra"
+        verbose_name_plural = "Trocas de regras"
+        ordering = ["-criado_em", "-pk"]
+
+    def __str__(self):
+        return self.descricao
 
 
 class PedidoExclusao(models.Model):

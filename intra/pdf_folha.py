@@ -14,11 +14,10 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
 from . import documentos, empresa
-from .catalogo import FATOR_REEMBOLSO_KM
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
 from .models import CentroCusto, TipoDespesa
 from .pessoas import gestor_que_assina, nome_de
-from .textos import imprimivel
+from .textos import imprimivel, moeda
 
 LARGURA, ALTURA = A4
 MARGEM = 20 * mm
@@ -80,7 +79,7 @@ def _km_do_item(item, exige_km):
     if item.km is not None:
         return item.km
     if (item.tipo_despesa or "").strip().upper() in exige_km and item.valor is not None:
-        return (Decimal(str(item.valor)) / FATOR_REEMBOLSO_KM).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return (Decimal(str(item.valor)) / item.solicitacao.valor_km).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return None
 
 
@@ -373,7 +372,7 @@ class Folha:
         c.setFont("Helvetica", 6)
         c.drawString(x_fator, self.y - 4 * mm, "PARA REEMBOLSO DE KM:")
         fim_do_fator = self.y - 4 * mm - 3.5 * mm
-        c.drawString(x_fator, fim_do_fator, "MULTIPLICAR POR R$ 1,10")
+        c.drawString(x_fator, fim_do_fator, f"MULTIPLICAR POR {moeda(self.sol.valor_km)}")
 
         c.setFont("Helvetica", 6)
         for i, nome in enumerate(CLASSIFICACOES):
@@ -387,7 +386,7 @@ class Folha:
         c.setFont("Helvetica", 9)
         c.drawRightString(
             LARGURA - 15 * mm, self.y - 10 * mm,
-            f"São Paulo, {data.day} de {MESES[data.month - 1]} de {data.year}",
+            imprimivel(f"{empresa.atual().cidade}, {data.day} de {MESES[data.month - 1]} de {data.year}"),
         )
         self.espaco_para_assinar(MARGEM, DOCUSIGN_ANCHOR_SOLICITANTE, self.nome)
         _, gestor = gestor_que_assina(self.sol)

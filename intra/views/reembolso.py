@@ -32,6 +32,7 @@ from ..formulario import (
     _dados_recusados,
     _erros_do_pedido,
     _erros_dos_valores,
+    _km_mudou,
     _manter_centavo_do_km,
     _manter_valor_sem_mudanca,
     _parse_itens_reembolso_post,
@@ -226,7 +227,9 @@ def _mudar_situacao(sol, alvo, usuario, motivo, data):
 
 def _salvar_edicao(request, pk, next_url):
     """Relê o pedido com trava, confere se a tela ainda vale e grava tudo junto."""
-    centro_custo, itens, _, dados_pagamento = _ler_formulario(request, sol=SolicitacaoReembolso(pk=pk))
+    centro_custo, itens, _, dados_pagamento = _ler_formulario(
+        request, sol=get_object_or_404(SolicitacaoReembolso, pk=pk)
+    )
     nome_gestor = dados_pagamento["nome_gestor"]
     motivo, data = request.POST.get("motivo_rejeicao", "").strip()[:500], _data_do_pagamento(request)
     alvo = (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
@@ -511,6 +514,8 @@ def _salvar_rascunho(request, sol):
             return _conta_parada(request)
         anexos = _anexos_atuais(sol, request) if sol else {}
         sol = sol or SolicitacaoReembolso(user=request.user)
+        sol.valor_km = empresa.valor_do_km(sol)
+        km_mudou = _km_mudou(request, itens, sol.valor_km)
         alteracoes, guarda = [], False
         if sol.aprovado_em_gestor:  # pedido que já foi decidido: o que muda aqui também fica no histórico
             valor_total = _manter_centavo_do_km(itens, sol)
@@ -531,6 +536,8 @@ def _salvar_rascunho(request, sol):
             )
     for erro in erros:
         messages.warning(request, f"{erro} No rascunho ficou zero.")
+    for aviso in km_mudou:
+        messages.warning(request, aviso)
     if centro_longo:
         messages.warning(request, f"O nome do centro de custo passa de {MAIOR_CENTRO_DE_CUSTO} letras. No rascunho ficou vazio.")
     for erro in recusados.values():
@@ -566,6 +573,7 @@ def _enviar_pedido(request, editado):
             conteudo, resto = mudancas.do_pedido(
                 editado, centro_custo, itens, valor_total, dados_pagamento, request
             )
+        valor_km = empresa.valor_do_km(editado)
         volta_ao_financeiro = reenvio and _aprovacao_do_gestor_vale(editado, conteudo, dados_pagamento["nome_gestor"])
         # O gestor já tinha aprovado, e a correção pede que ele veja de novo.
         voltou = reenvio and not volta_ao_financeiro and _gestor_ja_aprovou(editado)
@@ -575,7 +583,7 @@ def _enviar_pedido(request, editado):
         erros = _erros_do_pedido(
             request, centro_custo, itens, dados_pagamento, request.user, anexos, sol=editado,
             gestor_ja_aceito=volta_ao_financeiro,
-        ) + _erro_do_limite(valor_total)
+        ) + _erro_do_limite(valor_total) + _km_mudou(request, itens, valor_km)
         if reenvio and not volta_ao_financeiro and not dados_pagamento["nome_gestor"]:
             erros.append("Informe o e-mail do gestor que vai aprovar.")
         if itens and not valor_total and not _erros_dos_valores(itens):
@@ -601,6 +609,7 @@ def _enviar_pedido(request, editado):
                 historico += " Alterações: " + "; ".join(alteracoes)
 
         sol = editado or SolicitacaoReembolso(user=request.user)
+        sol.valor_km = valor_km
         if sol.pago:  # só em rascunho antigo; o financeiro não edita rascunho, então recusar o prenderia
             HistoricoReembolso.objects.create(
                 solicitacao=sol, usuario=request.user, acao="PAGAMENTO_DESFEITO",

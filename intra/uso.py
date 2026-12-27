@@ -1,4 +1,7 @@
-"""Quantas pessoas pediram reembolso em cada mês. É a medida da mensalidade."""
+"""Quantas pessoas pediram reembolso em cada mês. É a medida da mensalidade.
+
+Quem tem a conta excluída e abre outra no mesmo mês conta duas vezes: evitar isso exigiria guardar quem saiu.
+"""
 from django.db.models import Count
 from django.utils import timezone
 

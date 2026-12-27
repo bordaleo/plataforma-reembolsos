@@ -17,6 +17,7 @@ from intra.forms import ConfiguracaoForm
 from intra.models import Configuracao, MudancaRegra, RegraUsuario, TipoDespesa
 from intra.pdf_folha import gerar_folha
 from intra.pessoas import CONTA_PARADA
+from intra.textos import nome_visivel
 
 from .base import BaseReembolso, S, User
 
@@ -192,18 +193,15 @@ class ValorDoKmTest(ComRegras):
         sol.refresh_from_db()
         self.assertEqual((sol.status, sol.valor_total), (S.STATUS_PENDENTE, Decimal("200.00")))
 
-    def test_valor_comum_que_passa_a_usar_km_nao_muda_no_rascunho(self):
+    def test_rascunho_sem_km_guardado_diz_com_que_valor_foi_salvo(self):
         self.enviar(acao="rascunho", tipo_despesa_0="PASSAGENS", valor_0="135,00", km_0="")
         sol = S.objects.get()
         TipoDespesa.objects.filter(codigo="PASSAGENS").update(exige_km=True)
         self.trocar_km("2.00")
         tela = self.client.get(reverse("intra:reembolso"), {"editar": sol.pk}).context["tela"]
-        # A tela tira o km do valor por esta taxa, a mesma que o servidor usa ao gravar.
-        self.assertNotIn("centavos_por_km", tela["solicitacao"])
-        self.enviar(acao="rascunho", editar_id=sol.pk, tipo_despesa_0="PASSAGENS", km_0=str(13500 / tela["centavosPorKm"]),
-                    valor_km="2.00")
-        sol.refresh_from_db()
-        self.assertEqual(sol.valor_total, Decimal("135.00"))
+        # Com os dois diferentes, a tela não adivinha o km: pede para escolher o tipo de novo.
+        self.assertEqual((tela["solicitacao"]["centavos_por_km"], tela["centavosPorKm"]), (135, 200))
+        self.assertIsNone(tela["solicitacao"]["itens"][0]["km"])
 
     def test_maior_km_com_o_maior_valor_cabe_no_banco(self):
         self.trocar_km("99.99")
@@ -299,6 +297,18 @@ class DuasPessoasTest(ComRegras):
         self.assertEqual(self.modificar(self.financeiro, "concluido").status_code, 302)
         self.sol.refresh_from_db()
         self.assertTrue(self.sol.concluido)
+        # Concluir pôs as duas no nome dela. Desfazer o pagamento não pode deixar que ela pague de novo sozinha.
+        for quem in (self.financeiro, self.dois):
+            for alvo in ("aguardando_pagamento", "pagamento_agendado"):
+                self.modificar(quem, alvo, data_pagamento=str(timezone.localdate() + timedelta(days=1)))
+                self.sol.refresh_from_db()
+                self.assertTrue(self.sol.pago)
+        self.modificar(self.dois, "aguardando_gestor_admin")
+        self.sol.refresh_from_db()
+        self.assertEqual((self.sol.pago, self.sol.status_gestor_admin), (False, S.STATUS_PENDENTE))
+        with self.assertRaises(decisoes.NaoPermitido):
+            decisoes.aprovar_no_financeiro(self.sol.pk, self.financeiro)
+        decisoes.aprovar_no_financeiro(self.sol.pk, self.dois)
 
     def test_conta_os_pedidos_que_ninguem_pode_decidir(self):
         decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
@@ -427,6 +437,27 @@ class TelaDeConfiguracoesTest(ComRegras):
         MudancaRegra.objects.update(criado_em=timezone.now() - timedelta(days=365 * 5 + 10))
         self.assertEqual(privacidade.contar_vencidos()[3], 1)
         self.assertEqual(privacidade.limpar_vencidos()[3], 1)
+        self.assertFalse(MudancaRegra.objects.exists())
+
+    def test_cidade_perde_o_invisivel_e_o_espaco_que_sobra(self):
+        for texto in ("Recife \u200b", "\u200b Recife", "Re\u200bcife"):
+            self.assertEqual(nome_visivel(texto), "Recife")
+        self.assertEqual(nome_visivel("São \u200b Paulo"), "São Paulo")
+
+    def test_primeira_gravacao_nao_apaga_a_de_quem_terminou_antes(self):
+        Configuracao.objects.all().delete()
+        form = ConfiguracaoForm({
+            "nome": "Bia", "cor": "#2c3e50", "cidade": "Recife", "valor_km": "3.00", "limite_por_pedido": "",
+        }, instance=empresa.atual())
+        self.assertTrue(form.is_valid())
+
+        def outra_grava(quem):
+            Configuracao.objects.create(nome="Ana", valor_km="2.00")
+            return True
+
+        with patch.object(empresa, "segurar", outra_grava):
+            self.assertEqual(empresa.salvar(form, self.financeiro, ""), empresa.TELA_VELHA)
+        self.assertEqual(Configuracao.objects.get().nome, "Ana")
         self.assertFalse(MudancaRegra.objects.exists())
 
     def test_conta_encerrada_no_meio_nao_troca_regra(self):

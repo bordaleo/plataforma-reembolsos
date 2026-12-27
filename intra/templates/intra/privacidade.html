@@ -30,6 +30,7 @@
                 <tr><td>Quem do financeiro trocou sua senha, seu e-mail ou seus dados de pagamento, e quando</td><td>Saber quem mexeu no seu cadastro. A senha, o PIX e a conta não ficam nesse registro. A plataforma tenta avisar você por e-mail; se o aviso não sair, o financeiro é orientado a contar a você. Você pode pedir esse registro ao financeiro.</td></tr>
                 <tr><td>Despesas e comprovantes</td><td>Conferir, aprovar e pagar o pedido, e comprovar o gasto depois.</td></tr>
                 <tr><td>Pedido que o financeiro ou o administrador excluiu: número, valor, situação, quem pediu, quem excluiu e quando</td><td>Saber o que foi excluído e por quem. O registro fica por {{ anos }} anos. Se a sua conta for excluída, ele deixa de dizer que o pedido era seu. O nome de quem excluiu continua até o fim desse prazo.</td></tr>
+                <tr><td>Meses em que você enviou pedido</td><td>Contar quantas pessoas usam a plataforma por mês. O financeiro vê só o total.</td></tr>
                 {% if PERSONALIZACAO_ATIVA %}<tr><td>Regra da empresa trocada em Configurações: o que mudou, quem trocou e quando</td><td>Saber quem mudou limites e aprovações. O registro fica por {{ anos }} anos, com o nome de quem trocou.</td></tr>{% endif %}
                 <tr><td>Decisões, com nome, data e hora</td><td>Mostrar quem aprovou, rejeitou ou mudou cada pedido.</td></tr>
                 <tr><td>Endereço IP e navegador, ao assinar</td><td>Comprovar a assinatura eletrônica. Ficam com o documento assinado.</td></tr>
@@ -55,6 +56,7 @@
             <li>Rascunhos e pedidos que nunca foram pagos são apagados quando a conta é excluída. Antes disso, o pedido rejeitado pode ser apagado um ano depois da rejeição, ou da última mudança nele, e o rascunho que ninguém salva há um ano, 30 dias depois de um aviso por e-mail, que aparece também em Meus reembolsos.</li>
             <li>Pedidos pagos ficam guardados por {{ anos }} anos depois da conclusão, mesmo que a conta seja excluída. Se faltou alguma assinatura, o prazo conta da data do pagamento, mesmo que o pedido mude depois. Se o pagamento foi desfeito e o pedido terminou rejeitado ou como rascunho, ele também fica, e o prazo conta do último registro no histórico. A empresa precisa deles para comprovar o pagamento. Depois do prazo, podem ser apagados.</li>
             <li>Os registros de quem abriu CPF, PIX ou conta e de quem trocou senha, e-mail ou dados de pagamento também ficam por {{ anos }} anos e depois podem ser apagados. Eles saem antes, junto com a conta excluída, se não restar nenhum pedido pago da pessoa nem pedido de colega em que ela tenha participado (por exemplo, ao decidir, alterar ou assinar).</li>
+            <li>Os meses em que você enviou pedido ficam enquanto a conta existir, mesmo que o pedido seja excluído. Quando a conta é excluída, sobra só o número, sem dizer quem foi.</li>
             <li>Quem aprovou ou assinou pedidos de colegas continua identificado neles enquanto esses pedidos existirem.</li>
         </ul>
     </section>

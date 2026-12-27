@@ -1,14 +1,19 @@
 """Contador de pessoas que pedem reembolso por mês."""
+import zipfile
 from datetime import date, datetime
 from importlib import import_module
+from io import BytesIO, StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.apps import apps
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.db import connection
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import load_workbook
 
 from intra import decisoes, privacidade, situacao, uso
 from intra.models import EnvioNoMes, HistoricoReembolso
@@ -68,6 +73,33 @@ class ContadorTest(BaseReembolso):
         self.dono.delete()
         self.assertEqual(self.contagem(), {date(2026, 12, 1): 1})
         self.assertIsNone(EnvioNoMes.objects.get().pessoa)
+
+    def test_conta_excluida_que_guarda_pedido_pago_deixa_so_o_numero(self):
+        self.enviar()
+        S.objects.update(pago=True, status=S.STATUS_CONCLUIDO, concluido=True, concluido_em=timezone.now())
+        privacidade.excluir(self.dono, self.financeiro)
+        self.dono.refresh_from_db()
+        self.assertIsNone(EnvioNoMes.objects.get().pessoa)
+        self.assertEqual(self.contagem(), {date(2026, 12, 1): 1})
+
+    def test_aviso_e_copia_dos_dados_falam_dos_meses(self):
+        self.enviar()
+        EnvioNoMes.objects.create(pessoa=self.chefe, mes=date(2026, 3, 1))
+        with zipfile.ZipFile(privacidade.copia(self.dono)) as pacote:
+            livro = load_workbook(BytesIO(pacote.read("meus-dados.xlsx")))
+        self.assertEqual([c.value for (c,) in livro["Meses com pedido"]], ["Mês", "12/2026"])
+        self.assertContains(self.client.get("/privacidade/"), "Meses em que você enviou pedido")
+
+    def test_demonstracao_ja_vem_contada(self):
+        get_user_model().objects.all().delete()
+        with patch.dict("os.environ", {"DEMO_SENHA": "senha-de-teste-9"}), override_settings(DEMO=True):
+            call_command("semear_demo", stdout=StringIO())
+        esperado = {
+            (dono, timezone.localtime(quando).date().replace(day=1))
+            for dono, quando in S.objects.values_list("user_id", "criado_em")
+        }
+        self.assertTrue(esperado)
+        self.assertEqual(set(EnvioNoMes.objects.values_list("pessoa", "mes")), esperado)
 
     def test_mostra_o_mes_e_os_doze_anteriores_com_zeros(self):
         for mes in (date(2025, 12, 1), date(2026, 1, 1), date(2027, 1, 1)):

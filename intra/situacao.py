@@ -178,7 +178,7 @@ def aprovador_saiu(sol, alvo=""):
 
 
 def _mesma_pessoa_nas_duas(sol, alvo, usuario):
-    """A mudança deixaria as duas aprovações com quem está mudando agora."""
+    """A mudança decidiria o pedido, ou desfaria o pagamento, com as duas aprovações na mesma pessoa."""
     if alvo in REJEICOES and alvo == _get_status_descritivo(sol):
         return False  # só o motivo muda
     if sol.pago and _GRAVADO[alvo][3]:
@@ -190,7 +190,9 @@ def _mesma_pessoa_nas_duas(sol, alvo, usuario):
     da_a_segunda = sol.status_gestor_admin != do_financeiro
     primeira = usuario.pk if da_a_primeira else sol.aprovado_por_gestor_id
     segunda = usuario.pk if da_a_segunda else sol.aprovado_por_gestor_admin_id
-    return (da_a_primeira or da_a_segunda) and primeira == segunda == usuario.pk
+    # O pago pode ter as duas da mesma pessoa. Desfeito o pagamento, elas voltariam a valer para pagar de novo.
+    muda = da_a_primeira or da_a_segunda or sol.pago
+    return muda and primeira is not None and primeira == segunda
 
 
 def escolhas_sem_repetir_pessoa(sol, usuario):

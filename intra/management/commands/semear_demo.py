@@ -19,6 +19,7 @@ from intra import assinaturas
 from intra.models import (
     AssinaturaReembolso,
     CentroCusto,
+    EnvioNoMes,
     ItemReembolso,
     PerfilSolicitante,
     Programa,
@@ -170,6 +171,7 @@ class Command(BaseCommand):
             anexo=_recibo(desc, valor),
         )
         S.objects.filter(pk=sol.pk).update(criado_em=data)
+        EnvioNoMes.objects.get_or_create(pessoa=dono, mes=localtime(data).date().replace(day=1))
         if etapa in ("assinar", "concluido"):
             sol.refresh_from_db()
             doc = assinaturas.preparar(sol)

@@ -323,6 +323,11 @@ class DuasPessoasTest(ComRegras):
         self.entrar(self.dois)
         for url, como in (("intra:aprovar_reembolsos", {"como": "financeiro"}), ("intra:configuracao", {})):
             self.assertContains(self.client.get(reverse(url), como), "1 pedido espera a segunda aprovação, e ninguém")
+        self.entrar(self.chefe)  # só gestor: não é ele quem resolve
+        resposta = self.client.get(reverse("intra:aprovar_reembolsos"))
+        self.assertEqual(resposta.status_code, 200)
+        self.assertNotContains(resposta, "ninguém do financeiro")
+        self.entrar(self.dois)
         Configuracao.objects.update(financeiro_aprova_proprio=False)
         self.assertEqual(decisoes.sem_quem_decida(), 2)
         Configuracao.objects.update(pessoas_diferentes=False)

@@ -191,7 +191,8 @@ def _mesma_pessoa_nas_duas(sol, alvo, usuario):
     primeira = usuario.pk if da_a_primeira else sol.aprovado_por_gestor_id
     segunda = usuario.pk if da_a_segunda else sol.aprovado_por_gestor_admin_id
     # O pago pode ter as duas da mesma pessoa. Desfeito o pagamento, elas voltariam a valer para pagar de novo.
-    muda = da_a_primeira or da_a_segunda or sol.pago
+    # Um registro antigo pode estar concluído sem a marca de pago.
+    muda = da_a_primeira or da_a_segunda or sol.pago or sol.concluido or sol.status == S.STATUS_CONCLUIDO
     return muda and primeira is not None and primeira == segunda
 
 
@@ -223,7 +224,10 @@ def erro_da_mudanca(sol, alvo, usuario, motivo, data):
     ):
         return "Você não pode aprovar o próprio pedido no lugar do gestor."
     if alvo not in escolhas_sem_repetir_pessoa(sol, usuario):
-        return "As duas aprovações precisam ser de pessoas diferentes. Outra pessoa do financeiro precisa dar a segunda."
+        return (
+            "As duas aprovações precisam ser de pessoas diferentes. "
+            "Deixe em Aguarda financeiro: quem não deu a primeira aprovação dá a segunda."
+        )
     if alvo in REJEICOES and not motivo:
         return "É obrigatório informar o motivo da rejeição."
     if alvo == "pagamento_agendado" and (not data or data <= timezone.localdate()):

@@ -70,16 +70,13 @@ def salvar(form, quem, versao_da_tela):
         if not segurar(quem):
             return CONTA_PARADA
         antes = _regras(gravada)
-        if gravada.pk:
-            form.save()
-        else:
-            try:
-                with transaction.atomic():
-                    # Só cria: sem isto, gravaria por cima da que outra pessoa acabou de criar.
-                    form.instance.save(force_insert=True)
-            except IntegrityError:
-                return TELA_VELHA
-        depois = _regras(form.instance)
+        try:
+            with transaction.atomic():
+                depois = _regras(form.save())
+        except IntegrityError:
+            if gravada.pk:
+                raise
+            return TELA_VELHA  # outra pessoa gravou a primeira configuração neste instante
         for nome, valor in depois.items():
             if valor != antes[nome]:
                 MudancaRegra.objects.create(

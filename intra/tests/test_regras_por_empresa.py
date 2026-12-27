@@ -303,6 +303,10 @@ class DuasPessoasTest(ComRegras):
                 self.modificar(quem, alvo, data_pagamento=str(timezone.localdate() + timedelta(days=1)))
                 self.sol.refresh_from_db()
                 self.assertTrue(self.sol.pago)
+        S.objects.filter(pk=self.sol.pk).update(pago=False)  # registro antigo: concluído sem a marca de pago
+        for campos in ({"concluido": False}, {"concluido": True, "status": S.STATUS_PENDENTE}):
+            S.objects.filter(pk=self.sol.pk).update(**campos)
+            self.assertContains(self.modificar(self.financeiro, "aguardando_pagamento"), DUAS)
         self.modificar(self.dois, "aguardando_gestor_admin")
         self.sol.refresh_from_db()
         self.assertEqual((self.sol.pago, self.sol.status_gestor_admin), (False, S.STATUS_PENDENTE))

@@ -685,6 +685,8 @@ class Configuracao(models.Model):
         return self.nome
 
     def save(self, *args, **kwargs):
+        # A primeira só cria. Sem isto, gravaria por cima da que outra pessoa acabou de criar.
+        kwargs.setdefault("force_insert", self.pk is None)
         self.pk = 1
         super().save(*args, **kwargs)
 

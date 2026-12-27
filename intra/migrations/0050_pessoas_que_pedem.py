@@ -19,8 +19,16 @@ def contar_os_antigos(apps, schema_editor):
         (pessoa, timezone.localtime(quando).date().replace(day=1))
         for lista in (enviados, reenviados) for pessoa, quando in lista.iterator()
     }
+    # Da conta excluída sobra só o número, como em `privacidade.excluir`.
+    contas = apps.get_model(settings.AUTH_USER_MODEL).objects.using(banco)
+    excluidas = {
+        pk for pk, nome in contas.filter(is_active=False, username__startswith="excluido-").values_list("pk", "username")
+        if nome == f"excluido-{pk}"
+    }
     envios = apps.get_model("intra", "EnvioNoMes").objects.using(banco)
-    envios.bulk_create([envios.model(pessoa_id=pessoa, mes=mes) for pessoa, mes in sorted(vistos)], batch_size=500)
+    envios.bulk_create([
+        envios.model(pessoa_id=None if pessoa in excluidas else pessoa, mes=mes) for pessoa, mes in sorted(vistos)
+    ], batch_size=500)
 
 
 class Migration(migrations.Migration):

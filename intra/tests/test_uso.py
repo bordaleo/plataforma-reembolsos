@@ -137,9 +137,12 @@ class ContadorTest(BaseReembolso):
             linha = HistoricoReembolso.objects.create(solicitacao=reenviado, usuario=quem, acao=acao)
             mes = 7 if acao == "Solicitação editada" else 6
             HistoricoReembolso.objects.filter(pk=linha.pk).update(criado_em=dia(2026, mes, 2))
+        excluida = get_user_model().objects.create(username="x", is_active=False)
+        get_user_model().objects.filter(pk=excluida.pk).update(username=f"excluido-{excluida.pk}")
+        pedido(dia(2026, 5, 2), user=excluida)
         editor = SimpleNamespace(connection=connection)
         import_module("intra.migrations.0050_pessoas_que_pedem").contar_os_antigos(apps, editor)
         self.assertEqual(set(EnvioNoMes.objects.values_list("pessoa", "mes")), {
             (self.dono.pk, date(2026, 10, 1)), (self.dono.pk, date(2026, 8, 1)),
-            (self.chefe.pk, date(2026, 12, 1)), (self.chefe.pk, date(2026, 7, 1)),
+            (self.chefe.pk, date(2026, 12, 1)), (self.chefe.pk, date(2026, 7, 1)), (None, date(2026, 5, 1)),
         })

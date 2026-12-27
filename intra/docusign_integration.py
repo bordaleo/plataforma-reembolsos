@@ -381,9 +381,11 @@ def cancelar_envelope(envelope_id, motivo="O pedido mudou."):
             json={"status": "voided", "voidedReason": motivo},
             timeout=ESPERA,
         )
-        if resposta.status_code != 200:
-            logger.warning("Envelope %s não foi cancelado: %s", envelope_id, resposta.status_code)
-        return resposta.status_code == 200
+        if resposta.status_code == 200:
+            return True
+        logger.warning("Envelope %s não foi cancelado: %s", envelope_id, resposta.status_code)
+        # O que venceu ou foi recusado por lá também não aceita cancelamento, mas ninguém mais assina.
+        return (consultar_status_envelope(envelope_id).get("status") or "").lower() in ("voided", "declined")
     except Exception:
         logger.exception("Envelope %s não foi cancelado", envelope_id)
         return False

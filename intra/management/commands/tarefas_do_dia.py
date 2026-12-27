@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DatabaseError, connection
+from django.db import Error, connection
 
 from intra import copia, correio, decisoes, lembretes, privacidade
 from intra.enderecos import SemTela
@@ -42,14 +42,14 @@ def _um_por_vez():
             try:
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT pg_advisory_unlock(hashtext('intra.tarefas_do_dia'))")
-            except DatabaseError:
+            except Error:
                 connection.close()  # a trava é da conexão: sai junto com ela
 
 
 def _conexao_boa():
     """Entre uma tarefa e outra, troca a conexão que o banco derrubou. O Django só faz isso entre requisições.
 
-    A trava se perde junto, mas cada pagamento, lembrete e aviso tem a sua: outro comando no meio não repete nada.
+    A trava se perde junto, mas cada pedido é conferido de novo na sua vez, como quando as telas trabalham ao mesmo tempo.
     """
     if connection.connection and not connection.in_atomic_block and not connection.is_usable():
         connection.close()
@@ -114,10 +114,13 @@ class Command(BaseCommand):
         return texto
 
     def assinaturas(self):
-        pedidos, faltam = decisoes.pedir_assinaturas_que_faltam(self._sem_tela(), FALHAS_SEGUIDAS)
+        pedidos, sem_aviso, faltam = decisoes.pedir_assinaturas_que_faltam(self._sem_tela())
+        texto = f"{pedidos} pedida(s) agora."
+        if sem_aviso:
+            texto += f" Alguém ficou sem o e-mail, veja no histórico: {_numeros(sem_aviso)}."
         if faltam:
-            raise Falhou(f"{pedidos} pedida(s) agora. Continuam sem, peça na tela do pedido: {_numeros(faltam)}.")
-        return f"{pedidos} pedida(s) agora."
+            raise Falhou(f"{texto} Continuam sem, peça na tela: {_numeros(faltam)}.")
+        return texto
 
     def lembretes(self):
         sairam, falharam = lembretes._enviar(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)

@@ -161,13 +161,13 @@ Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon 
 `python manage.py tarefas_do_dia` faz o que não pode depender de alguém abrir uma tela. Agende-o no servidor, uma vez por dia, com as mesmas variáveis do sistema:
 
 1. marca como pagos os pedidos cuja data programada chegou e pede as assinaturas;
-2. pede de novo, por 7 dias, as assinaturas que não saíram no pagamento, como quando o DocuSign ou o e-mail está fora do ar;
+2. pede de novo, por 7 dias, as assinaturas que não foram pedidas no pagamento. Com o DocuSign, só aponta quais são, por 60 dias: o envelope pode ter sido criado sem a resposta chegar. Confira lá e peça na tela;
 3. manda os lembretes de assinatura e os avisos de rascunho parado;
 4. faz a cópia de segurança, se `COPIA_CHAVE` e `COPIA_DESTINO` estiverem definidas. Se já houver uma completa de hoje, só confere se ela abre inteira;
 5. diz quantos pedidos passaram do prazo de guarda. Só com `LIMPEZA_AUTOMATICA=True`, e só se houver cópia completa de hoje, ele os apaga, como `limpar_dados --confirmar`;
 6. apaga as sessões vencidas.
 
-Se uma tarefa falha, as outras rodam, menos a limpeza sem cópia, e o comando termina com erro. Faça o agendador avisar. Rodar de novo no mesmo dia não repete pagamento, e-mail que saiu nem cópia completa; a incompleta é refeita. Os links dos e-mails usam o primeiro endereço `https://` de `DJANGO_CSRF_TRUSTED_ORIGINS` ou, sem ela, de `DJANGO_ALLOWED_HOSTS`, menos os que só valem na própria máquina.
+Se uma tarefa falha, as outras rodam, menos a limpeza sem cópia, e o comando termina com erro. Faça o agendador avisar. Rodar de novo no mesmo dia não repete pagamento, e-mail que saiu nem cópia completa; a incompleta é refeita. Os links dos e-mails usam o primeiro endereço `https://` com nome de `DJANGO_CSRF_TRUSTED_ORIGINS` ou, sem ela, de `DJANGO_ALLOWED_HOSTS`; sem nenhum nome, um IP. O da própria máquina não serve.
 
 Sem o agendamento, o sistema continua como antes: confere os pagamentos quando alguém abre as listas do financeiro, e os lembretes, a tela de início.
 

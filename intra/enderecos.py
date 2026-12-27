@@ -12,9 +12,14 @@ def _numero(endereco):
         return None
 
 
-def _so_nesta_maquina(endereco):
-    numero, nome = _numero(endereco), urlsplit(endereco).hostname or ""
-    return numero.is_loopback or numero.is_unspecified if numero else nome == "localhost" or nome.endswith(".localhost")
+def _serve(endereco):
+    """Se quem recebe o e-mail consegue abrir. Fora: curinga, a própria máquina e número mal escrito."""
+    if not endereco.startswith("https://") or "*" in endereco:
+        return False
+    if numero := _numero(endereco):
+        return not (numero.is_loopback or numero.is_unspecified)
+    ultima = (urlsplit(endereco).hostname or "").rstrip(".").rpartition(".")[2]
+    return ultima != "localhost" and ultima != "" and not ultima.isdigit()
 
 
 class SemTela:
@@ -24,11 +29,11 @@ class SemTela:
 
     def __init__(self):
         enderecos = [o.strip().rstrip("/") for o in settings.CSRF_TRUSTED_ORIGINS]
-        servem = [o for o in enderecos if o.startswith("https://") and "*" not in o and not _so_nesta_maquina(o)]
+        servem = [o for o in enderecos if _serve(o)]
         # Um número só serve se não houver nome: costuma ser o da rede interna do servidor.
         self.endereco = next((o for o in servem if not _numero(o)), servem[0] if servem else None)
         if not self.endereco:
-            raise ValueError("Defina DJANGO_CSRF_TRUSTED_ORIGINS com o endereço do sistema: os links dos e-mails usam o primeiro.")
+            raise ValueError("Defina DJANGO_CSRF_TRUSTED_ORIGINS com o endereço do sistema: é o que vai nos links dos e-mails.")
 
     def build_absolute_uri(self, path):
         return self.endereco + path

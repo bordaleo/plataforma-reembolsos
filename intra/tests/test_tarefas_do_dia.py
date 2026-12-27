@@ -8,6 +8,7 @@ import threading
 from datetime import timedelta
 from io import StringIO
 from smtplib import SMTPRecipientsRefused
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
@@ -20,7 +21,7 @@ from django.db import connection
 from django.test import TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 
-from intra import copia, decisoes, lembretes, privacidade
+from intra import assinaturas, copia, decisoes, docusign_integration, lembretes, privacidade
 from intra.enderecos import SemTela
 from intra.management.commands import tarefas_do_dia
 from intra.models import HistoricoReembolso, RegraUsuario
@@ -169,20 +170,52 @@ class TarefasTest(ComTarefas):
         self.addCleanup(ajuste.stop)
 
     @override_settings(ASSINATURA_PROVEDOR="docusign", **SEM_COPIA)
-    def test_docusign_fora_do_ar_e_pedido_de_novo_no_dia_seguinte(self):
+    def test_docusign_fora_do_ar_paga_e_aponta_sem_mandar_outro_envelope(self):
         pedidos = [self.agendada() for _ in range(tarefas_do_dia.FALHAS_SEGUIDAS + 2)]
-        antigo = self.sem_assinar()
-        nome = "intra.pedido_assinatura.enviar_documento_para_assinatura"
-        with patch(nome, side_effect=OSError("fora")) as enviar, self.assertLogs("intra", "ERROR"):
+        com_documento, trocado = self.sem_assinar(), self.sem_assinar()
+        for sol in (com_documento, trocado):
+            assinaturas.preparar(sol)
+        trocado.documentos_assinatura.update(substituido_em=ha(8))
+        with patch("intra.pedido_assinatura.enviar_documento_para_assinatura", side_effect=OSError("fora")) as enviar, \
+                self.assertLogs("intra", "ERROR"):
             saida = self.rodar("Com problema: Pagamentos programados, Assinaturas não pedidas.")
-        self.assertEqual(enviar.call_count, tarefas_do_dia.FALHAS_SEGUIDAS)  # os outros são pagos sem esperar o serviço
-        self.assertEqual(S.objects.filter(pago=True).count(), len(pedidos) + 1)
-        self.assertIn(f"Continuam sem, peça na tela do pedido: #{antigo.pk}.", saida)
-        S.objects.filter(pk=antigo.pk).delete()
-        self.passa(days=1)
-        with patch(nome, side_effect=[{"envelopeId": f"env-{s.pk}"} for s in pedidos]):
-            self.assertIn(f"Assinaturas não pedidas: {len(pedidos)} pedida(s)", self.rodar())
-            self.assertIn("Assinaturas não pedidas: 0 pedida(s)", self.rodar())
+            self.assertIn(f"Continuam sem, peça na tela: #{trocado.pk}.", saida)
+            self.assertEqual(enviar.call_count, tarefas_do_dia.FALHAS_SEGUIDAS)  # os outros são pagos sem esperar
+            self.assertEqual(S.objects.filter(pago=True).count(), len(pedidos) + 2)
+            self.passa(days=1)
+            saida = self.rodar("Com problema: Assinaturas não pedidas.")
+            self.assertEqual(enviar.call_count, tarefas_do_dia.FALHAS_SEGUIDAS)
+        for sol in pedidos:
+            self.assertIn(f"#{sol.pk}", saida)
+        self.assertNotIn(f"#{com_documento.pk}", saida)
+
+    @override_settings(**SEM_COPIA)
+    def test_pago_de_novo_sem_documento_e_pedido_no_dia_seguinte(self):
+        sol = self.agendada()
+        S.objects.filter(pk=sol.pk).update(assinatura_pedida_em=ha(1))  # do pagamento que foi desfeito
+        with patch("intra.assinaturas.preparar", side_effect=RuntimeError("x")), self.assertLogs("intra", "ERROR"):
+            self.rodar("Pagamentos programados.")
+            self.passa(days=1)
+            self.assertIn(f"Continuam sem, peça na tela: #{sol.pk}.", self.rodar("Assinaturas não pedidas."))
+        type(self.chefe).objects.filter(pk=self.chefe.pk).update(email="")
+        self.assertIn(f"1 pedida(s) agora. Alguém ficou sem o e-mail, veja no histórico: #{sol.pk}.", self.rodar())
+        self.assertIn("0 pedida(s) agora.", self.rodar())
+        self.assertEqual(len(mail.outbox), 1)
+
+    @override_settings(**SEM_COPIA)
+    def test_quem_pede_pela_tela_durante_a_fila_nao_gera_outro_email(self):
+        um, dois = self.sem_assinar(), self.sem_assinar()
+        S.objects.update(pago_em=ha(1))
+        pedir = decisoes._pedir_assinaturas
+
+        def no_meio(sol, request):
+            if sol.pk == um.pk:
+                pedir(dois, request)
+            return pedir(sol, request)
+
+        with patch.object(decisoes, "_pedir_assinaturas", no_meio):
+            self.rodar()
+        self.assertEqual(len(mail.outbox), 4)
 
     @override_settings(**SEM_COPIA)
     def test_parado_no_meio_do_pagamento_pede_no_dia_seguinte(self):
@@ -243,7 +276,7 @@ class TarefasTest(ComTarefas):
     def test_sem_endereco_nao_manda_link_errado_nem_paga(self):
         sol = self.agendada()
         self.sem_assinar()
-        for enderecos in ([], ["https://*.exemplo.test"], ["http://localhost:8000"], ["https://localhost", "https://127.0.0.1"]):
+        for enderecos in ([], ["https://*.exemplo.test"], ["http://localhost:8000"], ["https://localhost.", "https://127.0.0.1", "https://::1", "https://127.1"]):
             with override_settings(CSRF_TRUSTED_ORIGINS=enderecos):
                 self.assertIn("DJANGO_CSRF_TRUSTED_ORIGINS", self.rodar("Pagamentos programados, Assinaturas não pedidas, Lembretes."))
         self.assertFalse(S.objects.get(pk=sol.pk).pago)
@@ -316,6 +349,14 @@ class TarefasTest(ComTarefas):
         with patch("intra.assinaturas.cancelar_envelope", return_value=False):
             self.assertIn("env-9", self.rodar("Com problema: Prazo de guarda."))
 
+    def test_envelope_que_ja_venceu_no_docusign_nao_e_problema(self):
+        base = "intra.docusign_integration."
+        for estado, fechou in (("voided", True), ("sent", False), (None, False)):
+            with patch(base + "gerar_token", return_value="t"), patch(base + "_url_envelope", return_value="u"), \
+                    patch(base + "requests.put", return_value=SimpleNamespace(status_code=400)), \
+                    patch(base + "consultar_status_envelope", return_value={"status": estado}), self.assertLogs("intra"):
+                self.assertEqual(docusign_integration.cancelar_envelope("env-9"), fechou)
+
     def test_o_valor_da_variavel_da_limpeza(self):
         for valor, sai in (("", "False"), ("False", "False"), ("True", "True"), ("sim", "ImproperlyConfigured")):
             ambiente = {**os.environ, "LIMPEZA_AUTOMATICA": valor, "DJANGO_DEBUG": "True", "DATABASE_URL": "sqlite:///:memory:"}
@@ -334,6 +375,8 @@ class TarefasTest(ComTarefas):
         with patch.object(lembretes, "_enviar", cai):
             saida = self.rodar("Com problema: Lembretes. As outras")
         self.assertIn("Cópia feita e conferida", saida)
+        with patch.object(tarefas_do_dia.Command, "sessoes", cai):  # a última: sobra só soltar a trava
+            self.rodar("Com problema: Sessões vencidas. As outras")
 
     def test_prazo_de_guarda_so_avisa(self):
         sol = self.vencida()

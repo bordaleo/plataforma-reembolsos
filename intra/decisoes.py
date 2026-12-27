@@ -11,7 +11,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
@@ -23,7 +23,7 @@ from .emails import (
     _moeda,
 )
 from .filtros import q_concluido
-from .models import HistoricoReembolso, SolicitacaoReembolso as S
+from .models import DocumentoAssinatura, HistoricoReembolso, SolicitacaoReembolso as S
 from .pedido_assinatura import _pedir_assinaturas
 from .permissao import financeiro_ativo, pode_decidir_como_gestor
 from .pessoas import CONTA_PARADA, contas_excluidas, segurar
@@ -343,38 +343,42 @@ def pagar_programados(request, quantos=None, desiste=None):
     return pagos, parados, falharam
 
 
-def pedir_assinaturas_que_faltam(request, desiste=None):
-    """O pagamento foi gravado, mas o pedido de assinatura não saiu: serviço fora do ar, ou o sistema parou no meio.
+def pedir_assinaturas_que_faltam(request):
+    """O pagamento foi gravado, mas as assinaturas não foram pedidas: algo falhou, ou o sistema parou no meio.
 
-    Tenta durante 7 dias, e deixa de fora a última hora, que pode ser de alguém pagando agora. Devolve quantos foram
-    pedidos e os números dos que continuam sem: no DocuSign, até 60 dias depois do pagamento. No próprio sistema, depois
-    dos 7 dias quem cuida é o lembrete.
+    No próprio sistema, tenta de novo até 7 dias depois do pagamento. No DocuSign, só aponta, até 60 dias: se a resposta
+    dele se perdeu, o envelope pode existir, e pedir sozinho criaria outro igual. A última hora fica de fora, porque pode
+    ser de alguém pagando agora.
+
+    Devolve quantos foram pedidos, os números dos que ficaram com alguém sem e-mail e os dos que continuam sem pedido.
     """
-    agora = timezone.now()
-    sem_pedido = S.objects.filter(
+    agora, no_docusign = timezone.now(), settings.ASSINATURA_PROVEDOR == "docusign"
+    # O documento vigente mostra que a assinatura foi pedida aqui, mesmo que hoje o provedor seja outro.
+    vigentes = DocumentoAssinatura.objects.filter(solicitacao=OuterRef("pk"), substituido_em=None)
+    fila = S.objects.filter(
         Q(envelope_id_docusign=None) | Q(envelope_id_docusign=""), pago=True, concluido=False,
-        pago_em__lt=agora - timedelta(hours=1),
+        pago_em__lt=agora - timedelta(hours=1), pago_em__gt=agora - timedelta(days=60 if no_docusign else 7),
     ).exclude(status=S.STATUS_RASCUNHO)
-    tenta_desde = agora - timedelta(days=7)
-    if settings.ASSINATURA_PROVEDOR == "docusign":
-        # Com documento guardado, o pedido é de quando a assinatura era no próprio sistema.
-        sem_pedido = sem_pedido.filter(documentos_assinatura=None, pago_em__gt=agora - timedelta(days=60))
-    else:
-        sem_pedido = sem_pedido.filter(assinatura_pedida_em=None, pago_em__gt=tenta_desde)
-    pedidos, faltam, seguidas = 0, [], 0
-    for sol in list(sem_pedido.order_by("-pago_em", "pk")):
-        resultado = "error"
-        if sol.pago_em > tenta_desde and seguidas != desiste:
-            try:
-                resultado = _pedir_assinaturas(sol, request)[0]
-            except Exception:
-                logger.exception("Erro ao pedir de novo as assinaturas da solicitação #%s", sol.pk)
-            seguidas = seguidas + 1 if resultado == "error" else 0
-        if resultado in ("error", "sem_aviso"):
-            faltam.append(sol.pk)
-        else:
-            pedidos += 1
-    return pedidos, faltam
+    if no_docusign:
+        return 0, [], list(fila.filter(~Exists(vigentes)).order_by("pk").values_list("pk", flat=True))
+    fila = fila.filter(~Exists(vigentes) | Q(assinatura_pedida_em=None))
+    pedidos, sem_aviso, faltam = 0, [], []
+    for pk in list(fila.order_by("pago_em", "pk").values_list("pk", flat=True)):
+        sol = fila.filter(pk=pk).first()  # de novo: alguém pode ter pedido pela tela enquanto a fila andava
+        if not sol:
+            continue
+        try:
+            resultado = _pedir_assinaturas(sol, request)[0]
+        except Exception:
+            logger.exception("Erro ao pedir de novo as assinaturas da solicitação #%s", pk)
+            resultado = "error"
+        if resultado == "error":
+            faltam.append(pk)
+            continue
+        pedidos += 1
+        if resultado == "sem_aviso":
+            sem_aviso.append(pk)
+    return pedidos, sem_aviso, faltam
 
 
 def concluir(pk, user):

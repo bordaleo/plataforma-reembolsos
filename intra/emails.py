@@ -17,13 +17,10 @@ from .enderecos import url_publica
 from .models import MudancaAcesso, RegraUsuario
 from .pessoas import gestor_indicado, nome_de
 from .situacao import gestor_decidiu
+from .textos import moeda as _moeda
 
 logger = logging.getLogger(__name__)
 ASSINATURA = "Atenciosamente,\nFinanceiro"
-
-
-def _moeda(valor):
-    return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def _quando(data):
@@ -165,7 +162,14 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
     financeiro = get_user_model().objects.filter(
         is_active=True, regras_usuario__role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
     )
-    para = [email for email in financeiro.distinct().values_list("email", flat=True) if email]
+    todos = list(financeiro.distinct())
+    podem = [
+        user for user in todos
+        if not empresa.bloqueia_proprio_pedido(user, solicitacao)
+        and not empresa.bloqueia_segunda_aprovacao(user, solicitacao)
+    ]
+    # Se ninguém pode decidir, avisa todos: sem isso, o pedido ficaria parado sem ninguém saber.
+    para = [user.email for user in podem or todos if user.email]
     if not para:
         return
     if gestor_decidiu(solicitacao):
@@ -177,9 +181,11 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
         request,
         para,
         f"Nova Solicitação de Reembolso {assunto} - Aguardando Aprovação Administrativa",
-        f"{titulo}, falta sua aprovação",
+        f"{titulo}, falta sua aprovação" if podem else f"{titulo}, falta outra pessoa aprovar",
         f"{estado} - Aguardando Aprovação Administrativa",
-        "A primeira aprovação já foi feita. Confira e aprove para programar o pagamento, ou rejeite.",
+        "A primeira aprovação já foi feita. Confira e aprove para programar o pagamento, ou rejeite." if podem
+        else "Pelas regras da empresa, ninguém do financeiro pode aprovar este pedido hoje. "
+        "Dê acesso de financeiro a outra pessoa, ou troque a regra em Configurações.",
     )
 
 

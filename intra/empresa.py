@@ -7,9 +7,12 @@ from io import BytesIO
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from PIL import Image
 
-from .models import Configuracao
+from .models import Configuracao, MudancaRegra, SolicitacaoReembolso
+from .pessoas import nome_de
+from .textos import moeda
 
 LOGO_MAXIMO = 2 * 1024 * 1024
 LOGO_PIXELS = 20_000_000
@@ -21,6 +24,52 @@ def atual():
     """Configuração em uso. O objeto padrão, sem gravar nada, quando não há outra."""
     gravada = Configuracao.objects.first() if settings.PERSONALIZACAO_ATIVA else None
     return gravada or Configuracao()
+
+
+def valor_do_km(sol=None):
+    """O km do pedido que já foi enviado uma vez não muda. Pedido novo e rascunho usam o valor de hoje."""
+    if sol and sol.pk and (
+        sol.status != SolicitacaoReembolso.STATUS_RASCUNHO
+        # Devolvido e guardado como rascunho. O pedido antigo pode não ter a data, só o motivo.
+        or sol.aprovado_em_gestor or sol.motivo_rejeicao_gestor or sol.motivo_rejeicao_gestor_admin
+    ):
+        return sol.valor_km
+    return atual().valor_km
+
+
+def _regras(config):
+    """As regras que mexem em dinheiro ou em quem decide, como a pessoa lê."""
+    def sim(valor):
+        return "sim" if valor else "não"
+
+    return {
+        "Financeiro aprova o próprio pedido": sim(config.financeiro_aprova_proprio),
+        "Duas pessoas diferentes nas aprovações": sim(config.pessoas_diferentes),
+        "Limite por pedido": "sem limite" if config.limite_por_pedido is None else moeda(config.limite_por_pedido),
+        "Valor do km": moeda(config.valor_km),
+    }
+
+
+def versao(config):
+    """A tela devolve a versão que leu. Se outra pessoa salvou depois, ela não vale mais."""
+    return config.atualizado_em.isoformat() if config.pk else ""
+
+
+def salvar(form, quem, versao_da_tela):
+    """Grava e deixa registrado quem trocou cada regra. Devolve False, sem gravar, se a tela ficou velha."""
+    with transaction.atomic():
+        gravada = Configuracao.objects.select_for_update().first() or Configuracao()
+        if versao(gravada) != versao_da_tela:
+            return False
+        antes = _regras(gravada)
+        depois = _regras(form.save())
+        for nome, valor in depois.items():
+            if valor != antes[nome]:
+                MudancaRegra.objects.create(
+                    quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200],
+                    descricao=f"{nome}: {antes[nome]} → {valor}",
+                )
+    return True
 
 
 def sem_marca_propria():
@@ -65,3 +114,8 @@ def preparar_logo(arquivo):
 def bloqueia_proprio_pedido(user, sol):
     """O financeiro não dá a segunda aprovação no próprio pedido, se a empresa quiser assim."""
     return sol.user_id == user.pk and not atual().financeiro_aprova_proprio
+
+
+def bloqueia_segunda_aprovacao(user, sol):
+    """Quem deu a primeira aprovação não dá a segunda, se a empresa exigir duas pessoas."""
+    return sol.aprovado_por_gestor_id == user.pk and atual().pessoas_diferentes

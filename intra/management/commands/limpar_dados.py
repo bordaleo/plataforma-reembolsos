@@ -36,7 +36,7 @@ class Command(BaseCommand):
         self.stdout.write(
             f"{'Apagados' if confirmar else 'Seriam apagados'}: {pedidos} pedido(s) fora do prazo, "
             f"{arquivos} arquivo(s) sem dono, "
-            f"{contas} nome(s) sem uso, {registros} registro(s) de consulta, de troca de acesso ou de pedido excluído."
+            f"{contas} nome(s) sem uso, {registros} registro(s) de consulta, de troca de acesso ou de regra, ou de pedido excluído."
         )
         if not confirmar:
             self.stdout.write("Nada foi apagado. Para apagar, use --confirmar. Não dá para desfazer.")

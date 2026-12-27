@@ -39,6 +39,7 @@ from .models import (
     ConsultaDados,
     DocumentoAssinatura,
     ExclusaoPedido,
+    MudancaRegra,
     GestorAutorizado,
     HistoricoReembolso,
     ItemReembolso,
@@ -331,9 +332,10 @@ def _tirar_do_historico(email):
         )
 
 
-def tirar_email_das_exclusoes(user):
-    """Quem não tem nome aparece pelo e-mail nos pedidos que excluiu, e o e-mail sai com a conta."""
+def tirar_email_dos_registros(user):
+    """Quem não tem nome aparece pelo e-mail no que excluiu ou trocou, e o e-mail sai com a conta."""
     user.exclusoes_feitas.filter(quem_nome__contains="@").update(quem_nome="Pessoa excluída")
+    MudancaRegra.objects.filter(quem=user, quem_nome__contains="@").update(quem_nome="Pessoa excluída")
 
 
 def _tem_registro(user, fora=()):
@@ -406,7 +408,7 @@ def excluir(user, por):
         ).update(object_repr="Pessoa excluída")
 
         user.pedidos_excluidos.update(pessoa=None)
-        tirar_email_das_exclusoes(user)
+        tirar_email_dos_registros(user)
         user.regras_usuario.all().delete()
         PerfilSolicitante.objects.filter(user=user).delete()
         if _tem_registro(user):
@@ -500,8 +502,8 @@ def vencidos_por_regra():
 
 # Quem viu os dados e quem trocou a senha, o e-mail ou os dados de pagamento de cada pessoa.
 REGISTROS = (ConsultaDados, MudancaAcesso)
-# O de pedido excluído tem o mesmo prazo, mas não sai com a conta: sem ela, sobram o número, o valor e quem excluiu.
-COM_PRAZO = (*REGISTROS, ExclusaoPedido)
+# Estes têm o mesmo prazo, mas não saem com a conta: continuam dizendo o que foi feito e por quem.
+SEM_CONTA_CONTINUAM = (ExclusaoPedido, MudancaRegra)
 
 
 def _listar(armazenamento, pasta):
@@ -547,7 +549,7 @@ def contar_vencidos():
     # Os registros saem junto com a conta, mesmo dentro do prazo.
     vencidos = Q(criado_em__lt=_limite()) | Q(pessoa__in=contas)
     registros = sum(modelo.objects.filter(vencidos).count() for modelo in REGISTROS)
-    registros += ExclusaoPedido.objects.filter(criado_em__lt=_limite()).count()
+    registros += sum(modelo.objects.filter(criado_em__lt=_limite()).count() for modelo in SEM_CONTA_CONTINUAM)
     return len(pedidos), len(arquivos_sem_dono()), len(contas), registros
 
 
@@ -556,7 +558,7 @@ def limpar_vencidos(abertos=None):
 
     `abertos`: lista que recebe os envelopes que o DocuSign não cancelou.
     """
-    registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in COM_PRAZO)
+    registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in REGISTROS + SEM_CONTA_CONTINUAM)
     pedidos = 0
     for pk in list(pedidos_vencidos().values_list("pk", flat=True)):
         with transaction.atomic():

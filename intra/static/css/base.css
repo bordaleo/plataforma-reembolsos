@@ -210,6 +210,7 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--marca); 
 .form-group .error-field { border-color: var(--perigo) !important; }
 .form-help { margin: 0.3rem 0 0; color: var(--texto-suave); font-size: 0.85rem; }
 .form-curto { max-width: 620px; }
+.form-curto + .card { margin-top: 1.25rem; }
 .required { color: var(--perigo); }
 .opcao-box { display: flex; align-items: flex-start; gap: 0.7rem; margin-bottom: 0.75rem; padding: 0.8rem 0.9rem; border: 1px solid var(--linha); border-radius: var(--raio-botao); cursor: pointer; }
 .opcao-box input { flex: none; margin: 0.15rem 0 0; }

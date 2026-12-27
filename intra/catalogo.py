@@ -1,7 +1,6 @@
 """Programas, tipos de despesa e códigos oferecidos nos formulários."""
 import re
 import unicodedata
-from decimal import Decimal
 
 from .models import CentroCusto, Programa, SolicitacaoReembolso, TipoDespesa
 
@@ -98,9 +97,6 @@ def _slug_codigo_tipo_despesa(nome, pk=None):
         suffix = f"_{n}"
         slug = (base[: 30 - len(suffix)] + suffix)
         n += 1
-
-
-FATOR_REEMBOLSO_KM = Decimal("1.10")
 
 
 BANCOS_CHOICES_REEMBOLSO = [

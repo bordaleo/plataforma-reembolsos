@@ -14,7 +14,7 @@ from django.urls import reverse
 
 from . import consultas, gestores, privacidade, tentativas
 from .emails import _enviar_email_nova_solicitacao_gestor
-from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ExclusaoPedido, GestorAutorizado, MudancaAcesso, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
 
 User = get_user_model()
@@ -208,7 +208,7 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         if esperam := gestores.tirar_da_lista(obj):
             email = gestores.normalizar(obj.email)
             messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
-        privacidade.tirar_email_das_exclusoes(obj)
+        privacidade.tirar_email_dos_registros(obj)
         obj.delete()
 
 
@@ -297,6 +297,13 @@ class ConsultaDadosAdmin(admin.ModelAdmin):
 class MudancaAcessoAdmin(ConsultaDadosAdmin):
     list_display = ("criado_em", "quem", "pessoa", "o_que")
     list_filter = ("o_que", "criado_em")
+
+
+@admin.register(MudancaRegra)
+class MudancaRegraAdmin(ConsultaDadosAdmin):
+    list_display = ("criado_em", "quem_nome", "descricao")
+    list_filter = ("criado_em",)
+    search_fields = ("quem_nome", "quem__email", "descricao")
 
 
 @admin.register(ExclusaoPedido)

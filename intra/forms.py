@@ -892,10 +892,13 @@ class ConfiguracaoForm(forms.ModelForm):
 
     class Meta:
         model = Configuracao
-        fields = ["nome", "cor", "financeiro_aprova_proprio", "limite_por_pedido"]
+        fields = [
+            "nome", "cor", "cidade", "financeiro_aprova_proprio", "pessoas_diferentes", "limite_por_pedido", "valor_km",
+        ]
         widgets = {
             "cor": forms.TextInput(attrs={"type": "color"}),
             "limite_por_pedido": forms.NumberInput(attrs={"min": "0.01", "step": "0.01"}),
+            "valor_km": forms.NumberInput(attrs={"min": "0.01", "max": "99.99", "step": "0.01"}),
         }
 
     cor_mudou = False
@@ -910,6 +913,15 @@ class ConfiguracaoForm(forms.ModelForm):
         legivel = empresa.cor_legivel(cor)
         self.cor_mudou = legivel != cor
         return legivel
+
+    def clean_cidade(self):
+        return " ".join(self.cleaned_data["cidade"].split())
+
+    def clean_valor_km(self):
+        valor = self.cleaned_data["valor_km"]
+        if valor <= 0:
+            raise forms.ValidationError("O valor do km precisa ser maior que zero.")
+        return valor
 
     def clean_limite_por_pedido(self):
         limite = self.cleaned_data["limite_por_pedido"]

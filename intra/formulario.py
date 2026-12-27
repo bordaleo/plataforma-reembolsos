@@ -9,18 +9,17 @@ from django.core.validators import validate_email
 from django.urls import reverse
 from django.utils import timezone
 
-from . import comprovantes, documentos, gestores
+from . import comprovantes, documentos, empresa, gestores
 from .catalogo import (
     _contexto_tipos_despesa,
     _programas_formulario,
     _tipo_anexo_opcional,
     _tipo_exige_km,
     BANCOS_CHOICES_REEMBOLSO,
-    FATOR_REEMBOLSO_KM,
 )
-from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso
-from .situacao import _get_status_descritivo, STATUS_ADMIN_CHOICES
-from .textos import chave_de_pagamento
+from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, VALOR_KM_PADRAO
+from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
+from .textos import chave_de_pagamento, moeda
 
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
@@ -69,7 +68,7 @@ def _duas_casas(numero):
     return numero.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _ler_valor_e_km(request, idx, tipo, rascunho):
+def _ler_valor_e_km(request, idx, tipo, rascunho, valor_km):
     """Valor e km do item. No tipo que usa km, o valor é calculado aqui e o que veio da tela é ignorado."""
     usa_km = _tipo_exige_km(tipo)
     valor_da_tela = request.POST.get(f"valor_{idx}", "").strip()
@@ -83,10 +82,10 @@ def _ler_valor_e_km(request, idx, tipo, rascunho):
         return _ler_decimal(texto, "valor", MAIOR_VALOR), None
     # Quem escreve o km é o script, sempre com ponto decimal e, numa página antiga, com mais de duas casas.
     km = _ler_decimal(texto, "km", MAIOR_KM, casas_com_ponto="+")
-    return _duas_casas(km * FATOR_REEMBOLSO_KM), km
+    return _duas_casas(km * valor_km), km
 
 
-def _parse_item_reembolso_post(request, idx, numero, rascunho=False, tem_comprovante=False):
+def _parse_item_reembolso_post(request, idx, numero, valor_km, rascunho=False, tem_comprovante=False):
     """O item como foi enviado, com o `erro` de tipo, valor ou km. None se a linha está vazia e sem comprovante."""
     campos = ("tipo_despesa", "cod_despesa", "descricao", "data_despesa", "valor", "km")
     textos = {campo: request.POST.get(f"{campo}_{idx}", "").strip() for campo in campos}
@@ -111,7 +110,7 @@ def _parse_item_reembolso_post(request, idx, numero, rascunho=False, tem_comprov
             raise ValueError(f"{NOME_DO_TEXTO[longos[0]]}: use até {MAIOR_TEXTO[longos[0]]} caracteres.")
         if textos["data"] and not data_despesa and not rascunho:
             raise ValueError("a data da despesa não existe.")
-        valor, km = _ler_valor_e_km(request, idx, tipo, rascunho)
+        valor, km = _ler_valor_e_km(request, idx, tipo, rascunho, valor_km)
     except ValueError as e:
         erro = f"Item {numero}: {e}"
     return {
@@ -126,9 +125,9 @@ def _parse_item_reembolso_post(request, idx, numero, rascunho=False, tem_comprov
 
 
 def _parse_itens_reembolso_post(request, rascunho=False, sol=None):
-    guardados = _anexos_atuais(sol, request) if sol else {}
+    guardados, valor_km = _anexos_atuais(sol, request) if sol else {}, empresa.valor_do_km(sol)
     linhas = [
-        _parse_item_reembolso_post(request, idx, numero, rascunho, tem_comprovante=int(idx) in guardados)
+        _parse_item_reembolso_post(request, idx, numero, valor_km, rascunho, tem_comprovante=int(idx) in guardados)
         for numero, idx in enumerate(_coletar_indices_itens_post(request), 1)
     ]
     itens_dados = [item for item in linhas if item]
@@ -184,7 +183,7 @@ def _valor_da_tela(request, item):
 
 def _km_guardado(item):
     """Pedidos antigos não guardavam o km: ele sai do valor, como na tela."""
-    return item.km if item.km is not None else _duas_casas(item.valor / FATOR_REEMBOLSO_KM)
+    return item.km if item.km is not None else _duas_casas(item.valor / item.solicitacao.valor_km)
 
 
 def _erros_dos_valores(itens):
@@ -192,6 +191,14 @@ def _erros_dos_valores(itens):
     if sum(item["valor"] for item in itens) > MAIOR_VALOR:
         erros.append("O valor total do pedido é grande demais.")
     return erros
+
+
+def _km_mudou(request, itens, valor_km):
+    """O valor do km foi trocado com a tela aberta: o total que a pessoa viu não é o que seria gravado."""
+    da_tela = request.POST.get("valor_km") or f"{VALOR_KM_PADRAO:.2f}"  # página aberta antes desta regra existir
+    if da_tela == f"{valor_km:.2f}" or all(item["km"] is None for item in itens):
+        return []
+    return [f"O valor do km mudou para {moeda(valor_km)}. Confira o novo total."]
 
 
 def _erros_das_datas(itens, sol=None):
@@ -416,6 +423,7 @@ def _dados_da_solicitacao(sol):
         **_textos(lambda campo: getattr(sol, campo), ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO]),
         "transf_carteira_digital": sol.transf_conta_numero or "",
         "proximo_item": sol.itens.count(),
+        "centavos_por_km": int(sol.valor_km * 100),
         "itens": [
             {
                 "indice": indice,
@@ -525,7 +533,7 @@ def _build_contexto_formulario_reembolso(
             if (item.tipo_despesa or "").strip()
         ]
 
-    tipos = _contexto_tipos_despesa(incluir_codigos=incluir_tipos)
+    tipos, valor_km = _contexto_tipos_despesa(incluir_codigos=incluir_tipos), empresa.valor_do_km(solicitacao_editar)
     if dados_post:
         pedido = _dados_digitados(request, solicitacao_editar, dados_post, itens)
     else:
@@ -538,11 +546,13 @@ def _build_contexto_formulario_reembolso(
             "codigosPorPrograma": codigos_por_programa,
             "email": perfil_user.email,
             "mantemValor": eh_edicao_admin,
+            "centavosPorKm": int(valor_km * 100),
             "perfil": _dados_do_perfil(perfil),
             "solicitacao": pedido,
         },
         "programas": programas,
         "codigos": codigos_visiveis,
+        "valor_km": valor_km,
         **tipos,
         "perfil": perfil,
         "solicitacao_editar": solicitacao_editar,
@@ -562,6 +572,10 @@ def _build_contexto_formulario_reembolso(
             context["status_admin_atual"] = dados_post.get("status_descritivo")
         else:
             context["status_admin_atual"] = _get_status_descritivo(solicitacao_editar)
+        # A escolhida continua na lista: sem ela, o navegador marcaria outra sozinho.
+        podem = {context["status_admin_atual"], *escolhas_sem_repetir_pessoa(solicitacao_editar, request.user)}
+        context["status_admin_choices"] = [opcao for opcao in STATUS_ADMIN_CHOICES if opcao[0] in podem]
+        context["falta_outra_pessoa"] = len(podem) < len(STATUS_ADMIN_CHOICES)
     if dados_post is not None:
         context["dados_post"] = dados_post
     return context

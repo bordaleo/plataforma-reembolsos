@@ -85,6 +85,8 @@ def fila_do_financeiro(user):
     fila = _abertos(
         status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_PENDENTE
     ).exclude(status=S.STATUS_RASCUNHO)
+    if empresa.atual().pessoas_diferentes:
+        fila = fila.exclude(aprovado_por_gestor=user)
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
 
 
@@ -150,6 +152,8 @@ def _conferir_vez_do_financeiro(sol, user):
         raise NaoPermitido("Esta solicitação já foi processada pelo gestor administrativo.")
     if empresa.bloqueia_proprio_pedido(user, sol):
         raise NaoPermitido("Outra pessoa do financeiro precisa decidir o seu pedido.")
+    if empresa.bloqueia_segunda_aprovacao(user, sol):
+        raise NaoPermitido("Você já deu a primeira aprovação. Outra pessoa do financeiro precisa dar a segunda.")
 
 
 def _aprovar_no_financeiro(sol, user, em_lote=False):

@@ -18,6 +18,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -320,6 +321,12 @@ def destino():
     if not onde.startswith("s3://"):
         if not os.path.isabs(onde):
             raise NaoDeu("COPIA_DESTINO precisa ser o caminho inteiro da pasta, ou s3://bucket/pasta.")
+        for proibida in (settings.MEDIA_ROOT, settings.STATIC_ROOT):
+            if Path(onde).resolve().is_relative_to(Path(proibida).resolve()):
+                raise NaoDeu(
+                    "COPIA_DESTINO não pode ficar dentro da pasta dos comprovantes nem da dos arquivos do site: a limpeza "
+                    "apagaria as cópias, ou elas ficariam públicas."
+                )
         return FileSystemStorage(location=onde, file_permissions_mode=0o600, directory_permissions_mode=0o700)
     balde, _, pasta = onde.removeprefix("s3://").partition("/")
     if not balde or balde == settings.AWS_STORAGE_BUCKET_NAME:
@@ -390,6 +397,12 @@ def copiar(aceitar_faltando=0):
     """
     _exigir_chave()
     guarda, agora = destino(), timezone.now()
+    if not get_user_model()._base_manager.exists():
+        # Servidor montado de novo, com o agendador já ligado: a cópia vazia apagaria as boas quando elas vencessem.
+        raise NaoDeu(
+            "Este banco não tem nenhuma conta. Não fiz a cópia nem apaguei as antigas. Se vai restaurar uma cópia, desligue o "
+            "agendador até terminar."
+        )
     # O sorteio impede que duas cópias do mesmo segundo tenham o mesmo nome e uma apague a outra.
     nome = f"copia-{timezone.localtime(agora).strftime(DATA_NO_NOME)}-{os.urandom(3).hex()}"
     # Numa pasta, só ganha o nome de cópia depois de conferida: um corte de energia não deixa meia cópia na lista.
@@ -406,11 +419,11 @@ def copiar(aceitar_faltando=0):
             with guarda.open(gravada, "rb") as salva:
                 lida = conferir(salva)
                 if lida["fim"] != fim:
-                    raise NaoDeu("A cópia gravada não é igual à que foi feita. Ela foi apagada: rode de novo.")
+                    raise NaoDeu("A cópia gravada não é igual à que foi feita. Rode de novo.")
             if numa_pasta:
                 os.replace(guarda.path(gravada), guarda.path(nome))
-        except BaseException:
-            _apagar_sem_falhar(guarda, gravada)
+        except BaseException as erro:
+            _desfazer(guarda, [gravada], erro, f" Pode ter ficado uma cópia ruim em COPIA_DESTINO: apague {gravada}.")
             raise
     # Com arquivo faltando, uma cópia antiga pode ser o único lugar onde ele ainda está.
     apagadas, ficou = (0, False) if faltam_demais else _apagar_antigas(guarda, agora, nome)
@@ -420,11 +433,25 @@ def copiar(aceitar_faltando=0):
     }
 
 
-def _apagar_sem_falhar(guarda, nome):
-    try:
-        guarda.delete(nome)
-    except Exception as erro:  # sem o texto do erro, que traz o nome do comprovante
-        logger.error("Não consegui apagar um arquivo que esta operação gravou (%s)", motivo(erro))
+def _desfazer(guarda, nomes, erro, aviso):
+    """Apaga o que esta operação gravou. Se algum ficar, `erro.sobrou` leva o aviso para quem rodou o comando."""
+    for nome in nomes:
+        try:
+            guarda.delete(nome)
+        except Exception as outro:  # sem o texto do erro, que traz o nome do comprovante
+            logger.error("Não consegui apagar um arquivo que esta operação gravou (%s)", motivo(outro))
+            erro.sobrou = aviso
+
+
+def o_que_sobrou(erro):
+    """Para juntar à mensagem do comando: o que pode ter ficado para trás, ou nada."""
+    return getattr(erro, "sobrou", "")
+
+
+COMPROVANTE_FICOU = (
+    " Pode ter ficado arquivo desta cópia no lugar dos comprovantes, porque não consegui apagar. Antes de tentar de novo, "
+    "use um lugar vazio ou, na volta definitiva, --usar-arquivos-que-ja-estao."
+)
 
 
 # --- Conferir e restaurar ---
@@ -522,6 +549,8 @@ def _inserir(modelo, parte):
     def valor(campo, gravado):
         if isinstance(campo, protecao.CampoProtegido) and gravado is not None:
             return Value(gravado, output_field=models.TextField())  # já está cifrado
+        if isinstance(campo, models.FileField) and gravado is None:
+            return Value(None, output_field=models.TextField())  # senão o Django gravaria vazio
         return campo.to_python(gravado)
 
     objetos = [
@@ -548,12 +577,13 @@ def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
         raise NaoDeu("Já existe outro arquivo com o nome de um da cópia, e ele não foi trocado. Restaure num lugar vazio.")
     try:
         gravado = guarda.save(nome, ContentFile(dados))
-    except BaseException:
-        _apagar_sem_falhar(guarda, nome)  # o disco pode ter enchido no meio
+    except BaseException as erro:
+        _desfazer(guarda, [nome], erro, COMPROVANTE_FICOU)  # o disco pode ter enchido no meio
         raise
     if gravado != nome:
-        _apagar_sem_falhar(guarda, gravado)
-        raise NaoDeu("O armazenamento gravou um arquivo com outro nome. Restaure num lugar vazio.")
+        erro = NaoDeu("O armazenamento gravou um arquivo com outro nome. Restaure num lugar vazio.")
+        _desfazer(guarda, [gravado], erro, COMPROVANTE_FICOU)
+        raise erro
     return True
 
 
@@ -632,7 +662,6 @@ def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
                 f"A conexão com o banco falhou ({motivo(erro)}), e não sei se ele gravou. Os arquivos ficaram. Não abra "
                 "o sistema assim: comece de novo num banco novo, com --usar-arquivos-que-ja-estao."
             ) from erro
-        for nome in gravados:
-            _apagar_sem_falhar(guarda, nome)
+        _desfazer(guarda, gravados, erro, COMPROVANTE_FICOU)
         raise
     return {**lida, "agendados": agendados}

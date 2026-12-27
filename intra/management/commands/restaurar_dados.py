@@ -7,6 +7,8 @@ from django.utils import timezone
 
 from intra import copia as modulo
 
+NAO_ACHEI = "Não achei essa cópia. Sem o nome, o comando lista as que existem."
+
 
 class Command(BaseCommand):
     help = __doc__
@@ -28,14 +30,18 @@ class Command(BaseCommand):
         try:
             self._rodar(options["copia"], confirmar, options["aceitar_ilegiveis"], options["usar_arquivos_que_ja_estao"])
         except modulo.NaoDeu as erro:
-            raise CommandError(f"{erro} Nada foi gravado.") from erro
+            raise CommandError(f"{erro} {self._resultado(erro)}") from erro
         except modulo.Incerto as erro:
             raise CommandError(str(erro)) from erro
-        except FileNotFoundError as erro:
-            raise CommandError("Não achei essa cópia. Sem o nome, o comando lista as que existem.") from erro
         except Exception as erro:  # sem isto, o log do servidor receberia dados de pessoas
-            resultado = "Mas a cópia FOI restaurada." if self.gravou else "Nada foi gravado."
-            raise CommandError(f"Deu erro ({modulo.motivo(erro)}). {resultado} O erro inteiro sai com --traceback.") from erro
+            raise CommandError(f"Deu erro ({modulo.motivo(erro)}). {self._resultado(erro)} O erro inteiro sai com --traceback.") from erro
+
+    def _resultado(self, erro):
+        if self.gravou:
+            return "Mas a cópia FOI restaurada."
+        if sobrou := modulo.o_que_sobrou(erro):
+            return f"O banco ficou como estava.{sobrou}"
+        return "Nada foi gravado."
 
     def _rodar(self, nome, confirmar, aceitar_ilegiveis, usar_os_que_ja_estao):
         if not nome:
@@ -44,10 +50,13 @@ class Command(BaseCommand):
             return
 
         if not os.path.isfile(nome) and not modulo.NOME.fullmatch(nome):
-            raise FileNotFoundError
+            raise modulo.NaoDeu(NAO_ACHEI)
 
         def abrir():
-            return open(nome, "rb") if os.path.isfile(nome) else modulo.destino().open(nome, "rb")
+            try:
+                return open(nome, "rb") if os.path.isfile(nome) else modulo.destino().open(nome, "rb")
+            except FileNotFoundError as erro:
+                raise modulo.NaoDeu(NAO_ACHEI) from erro
 
         if confirmar:
             lida = modulo.restaurar(abrir, aceitar_ilegiveis, usar_os_que_ja_estao)

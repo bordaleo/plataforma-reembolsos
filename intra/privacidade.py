@@ -231,10 +231,11 @@ def anotar_no_log(o_que, pk):
     transaction.on_commit(lambda: logger.info("Excluído: %s %s", o_que, pk))
 
 
-def apagar_pedido(sol, por=None, abertos=None):
+def apagar_pedido(sol, por=None, abertos=None, anotado=False):
     """Apaga o pedido e, confirmada a gravação, os arquivos dele, e cancela o envelope que ainda espera assinatura.
 
     `por`: quem decidiu excluir, para o registro. `abertos` recebe pedido e envelope que o DocuSign não cancelou.
+    Quem apaga vários na mesma gravação anota todos antes e passa `anotado`: remover arquivos demora, e pode parar no meio.
     """
     pk, envelope = sol.pk, sol.envelope_id_docusign
 
@@ -250,7 +251,8 @@ def apagar_pedido(sol, por=None, abertos=None):
     arquivos = [(i.anexo.storage, i.anexo.name) for i in sol.itens.all() if i.anexo]
     arquivos += [(d.arquivo.storage, d.arquivo.name) for d in sol.documentos_assinatura.all()]
     sol.delete()
-    anotar_no_log("pedido", pk)
+    if not anotado:
+        anotar_no_log("pedido", pk)
     transaction.on_commit(lambda: _apagar_arquivos(arquivos))
     if envelope and (sol.status_docusign or "").lower() not in assinaturas.ENVELOPE_ENCERRADO:
         transaction.on_commit(cancelar)
@@ -396,11 +398,17 @@ def excluir(user, por):
             nome = "Pessoa excluída"
         perfil = PerfilSolicitante.objects.filter(user=user).first()
 
+        saem = []
         for sol in S.objects.select_for_update().filter(user=user).order_by("pk"):
             if ja_foi_pago(sol):
                 _completar_pagamento(sol, perfil)
             else:
-                apagar_pedido(sol, por=por)
+                saem.append(sol)
+        anotar_no_log("conta", pk)
+        for sol in saem:
+            anotar_no_log("pedido", sol.pk)
+        for sol in saem:
+            apagar_pedido(sol, por=por, anotado=True)
         # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor. No concluído sai o
         # e-mail, e quem aprovou ou assinou continua ligado pela conta, que só guarda o nome.
         emails = _emails_que_usou(user)
@@ -438,7 +446,6 @@ def excluir(user, por):
             user.save()
         else:
             user.delete()
-        anotar_no_log("conta", pk)
     return feito
 
 

@@ -85,8 +85,8 @@ if not DADOS_CHAVES_SECRETAS or DADOS_CHAVES_SECRETAS[0] == SECRET_KEY_DE_TESTE:
 COPIA_CHAVES_SECRETAS = [c.strip() for c in os.environ.get("COPIA_CHAVE", "").split(",") if c.strip()]
 if COPIA_CHAVES_SECRETAS and len(COPIA_CHAVES_SECRETAS[0]) < 32:
     raise ImproperlyConfigured("A primeira chave de COPIA_CHAVE precisa ter pelo menos 32 caracteres.")
-if set(COPIA_CHAVES_SECRETAS) & {*DADOS_CHAVES_SECRETAS, SECRET_KEY}:
-    raise ImproperlyConfigured("COPIA_CHAVE precisa ser diferente de DADOS_CHAVE e de DJANGO_SECRET_KEY.")
+if set(COPIA_CHAVES_SECRETAS) & {*DADOS_CHAVES_SECRETAS, SECRET_KEY, SECRET_KEY_DE_TESTE}:
+    raise ImproperlyConfigured("COPIA_CHAVE precisa ser diferente de DADOS_CHAVE, de DJANGO_SECRET_KEY e da chave de teste.")
 COPIA_DESTINO = os.environ.get("COPIA_DESTINO", "").strip()
 COPIA_DIAS = os.environ.get("COPIA_DIAS", "").strip() or "30"
 if not re.fullmatch(r"[0-9]{1,3}", COPIA_DIAS) or int(COPIA_DIAS) < 1:

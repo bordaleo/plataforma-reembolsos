@@ -209,6 +209,7 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
             email = gestores.normalizar(obj.email)
             messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
         privacidade.tirar_email_dos_registros(obj)
+        privacidade.anotar_no_log("conta", obj.pk)
         obj.delete()
 
 

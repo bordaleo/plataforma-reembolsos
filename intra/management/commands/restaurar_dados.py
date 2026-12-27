@@ -24,16 +24,18 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, confirmar, **options):
+        self.gravou = False
         try:
             self._rodar(options["copia"], confirmar, options["aceitar_ilegiveis"], options["usar_arquivos_que_ja_estao"])
         except modulo.NaoDeu as erro:
             raise CommandError(f"{erro} Nada foi gravado.") from erro
+        except modulo.Incerto as erro:
+            raise CommandError(str(erro)) from erro
         except FileNotFoundError as erro:
             raise CommandError("Não achei essa cópia. Sem o nome, o comando lista as que existem.") from erro
         except Exception as erro:  # sem isto, o log do servidor receberia dados de pessoas
-            raise CommandError(
-                f"Não consegui ler ou gravar ({modulo.motivo(erro)}). Nada foi gravado. O erro inteiro sai com --traceback."
-            ) from erro
+            resultado = "Mas a cópia FOI restaurada." if self.gravou else "Nada foi gravado."
+            raise CommandError(f"Deu erro ({modulo.motivo(erro)}). {resultado} O erro inteiro sai com --traceback.") from erro
 
     def _rodar(self, nome, confirmar, aceitar_ilegiveis, usar_os_que_ja_estao):
         if not nome:
@@ -49,6 +51,7 @@ class Command(BaseCommand):
 
         if confirmar:
             lida = modulo.restaurar(abrir, aceitar_ilegiveis, usar_os_que_ja_estao)
+            self.gravou = True
         else:
             modulo._exigir_chave()
             with abrir() as entrada:
@@ -67,8 +70,8 @@ class Command(BaseCommand):
             return
         self.stdout.write(
             "".join(
-                f"Pedido #{pk}: pagamento agendado para {data:%d/%m/%Y}. O sistema o marca como pago nessa data.\n"
-                for pk, data in modulo.agendados() if data
+                f"Pedido #{pk}: tirei o agendamento{f' de {data:%d/%m/%Y}' if data else ''}. Confira no banco se já foi pago.\n"
+                for pk, data in lida["agendados"]
             )
             + "O que aconteceu depois da cópia não está nela. Siga o fim do roteiro do README antes de abrir o sistema."
         )

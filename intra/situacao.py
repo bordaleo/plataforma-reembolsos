@@ -18,6 +18,7 @@ def _formatar_acao_historico(acao):
         "REJEICAO_GESTOR_ADMIN": "Rejeição pelo Gestor Administrativo",
         "PAGAMENTO_REALIZADO": "Pagamento Realizado",
         "PAGAMENTO_DESFEITO": "Pagamento Desfeito",
+        "PROGRAMACAO_RETIRADA": "Agendamento Retirado",
         "CONCLUSAO_DESFEITA": "Conclusão Desfeita",
         "CONCLUSAO": "Conclusão",
     }

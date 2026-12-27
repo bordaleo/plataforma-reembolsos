@@ -9,8 +9,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
-            "--aceitar-faltando", action="store_true",
-            help="Apaga as cópias vencidas mesmo com comprovante ou documento faltando, e não termina com erro.",
+            "--aceitar-faltando", type=int, default=0, metavar="QUANTOS",
+            help="Quantos comprovantes ou documentos já se perderam de vez. Até esse número, o comando segue sem erro.",
         )
 
     def handle(self, *args, aceitar_faltando, **options):
@@ -25,14 +25,23 @@ class Command(BaseCommand):
             f"{sum(feita['linhas'].values())} registro(s) e {feita['arquivos']} arquivo(s). "
             f"Cópias vencidas apagadas: {feita['apagadas']}."
         )
+        if feita["nao_abrem"]:
+            self.stderr.write(
+                f"DADOS_CHAVE não abre {feita['nao_abrem']} dado(s) pessoais. A cópia os leva como estão: confira se a "
+                "chave é a mesma do sistema."
+            )
         if feita["faltam"]:
-            aviso = (
+            self.stderr.write(
                 f"{len(feita['faltam'])} arquivo(s) não foram achados e ficaram fora: {', '.join(feita['faltam'][:20])}"
                 + (" e outros." if len(feita["faltam"]) > 20 else ".")
             )
-            if not aceitar_faltando:
-                raise CommandError(
-                    f"{aviso} Nenhuma cópia antiga foi apagada: eles podem estar nela. Se eles se perderam mesmo, "
-                    "rode com --aceitar-faltando."
-                )
-            self.stderr.write(aviso)
+        if feita["faltam_demais"]:
+            raise CommandError(
+                "Nenhuma cópia antiga foi apagada: os arquivos que faltam podem estar nela. Se eles se perderam mesmo, "
+                f"rode com --aceitar-faltando {len(feita['faltam'])}."
+            )
+        if feita["vencida_ficou"]:
+            raise CommandError(
+                "A cópia nova está boa, mas não consegui apagar as vencidas. Elas guardam dados além do prazo do aviso de "
+                "privacidade: confira a permissão de listar e apagar em COPIA_DESTINO."
+            )

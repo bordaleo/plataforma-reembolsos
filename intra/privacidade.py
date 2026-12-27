@@ -226,6 +226,11 @@ def ja_foi_pago(sol):
     return sol.pago or sol.concluido or sol.historico.filter(acao__in=PAGAMENTO).exists()
 
 
+def anotar_no_log(o_que, pk):
+    """Só o número, fora do banco: se o banco se perder e uma cópia voltar, é daqui que sai o que excluir de novo."""
+    transaction.on_commit(lambda: logger.info("Excluído: %s %s", o_que, pk))
+
+
 def apagar_pedido(sol, por=None, abertos=None):
     """Apaga o pedido e, confirmada a gravação, os arquivos dele, e cancela o envelope que ainda espera assinatura.
 
@@ -245,6 +250,7 @@ def apagar_pedido(sol, por=None, abertos=None):
     arquivos = [(i.anexo.storage, i.anexo.name) for i in sol.itens.all() if i.anexo]
     arquivos += [(d.arquivo.storage, d.arquivo.name) for d in sol.documentos_assinatura.all()]
     sol.delete()
+    anotar_no_log("pedido", pk)
     transaction.on_commit(lambda: _apagar_arquivos(arquivos))
     if envelope and (sol.status_docusign or "").lower() not in assinaturas.ENVELOPE_ENCERRADO:
         transaction.on_commit(cancelar)
@@ -377,7 +383,8 @@ def excluir(user, por):
         gestores.travar(user.email, *dela.values_list("email", flat=True))
         ligados = Q(user=user) | _indicado(user) | Q(aprovado_por_gestor=user)
         list(S.objects.select_for_update().filter(ligados).order_by("pk"))
-        user = User.objects.select_for_update().filter(pk=user.pk).first()
+        pk = user.pk
+        user = User.objects.select_for_update().filter(pk=pk).first()
         if not user or foi_excluida(user):
             raise NaoPodeExcluir("Esta pessoa já foi excluída.")
         motivos = impedimentos(user, por)
@@ -431,6 +438,7 @@ def excluir(user, por):
             user.save()
         else:
             user.delete()
+        anotar_no_log("conta", pk)
     return feito
 
 

@@ -10,18 +10,20 @@ from io import BytesIO, StringIO
 from unittest.mock import patch
 
 from botocore.exceptions import NoCredentialsError
+from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.management import CommandError, call_command
-from django.db import DatabaseError, connection, models
+from django.db import DEFAULT_DB_ALIAS, DatabaseError, OperationalError, connection, connections, models
 from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import assinaturas, copia, privacidade, protecao
+from base import settings as configuracao_do_projeto
+from intra import assinaturas, copia, decisoes, privacidade, protecao
 from intra.models import (
     AssinaturaReembolso,
     CentroCusto,
@@ -85,6 +87,7 @@ class ComCopia(TransactionTestCase):
 
     def comando(self, nome, *args, **opcoes):
         saida, erro = StringIO(), StringIO()
+        self.avisos = erro
         call_command(nome, *args, stdout=saida, stderr=erro, **opcoes)
         return saida.getvalue() + erro.getvalue()
 
@@ -294,14 +297,60 @@ class RecusaTest(ComCopia):
             with self.subTest(nome):
                 self.recusa("Não achei essa cópia", "restaurar_dados", nome)
 
-    def test_mostra_os_pagamentos_agendados(self):
+    def test_agendado_volta_sem_a_data_para_nao_ser_pago_sozinho(self):
         S.objects.filter(pk=self.pago.pk).update(
-            pago=False, status=S.STATUS_PAGAMENTO_AGENDADO, data_pagamento_programada="2027-01-15"
+            pago=False, pago_em=None, status=S.STATUS_PAGAMENTO_AGENDADO, data_pagamento_programada="2020-01-15"
         )
+        outro = self.aprovada(status=S.STATUS_CONCLUIDO, concluido=True, pago=True, data_pagamento_programada="2020-01-16")
         nome = self.copiar()
         self.esvaziar()
         saida = self.comando("restaurar_dados", nome, confirmar=True)
-        self.assertIn(f"Pedido #{self.pago.pk}: pagamento agendado para 15/01/2027", saida)
+        self.assertIn(f"Pedido #{self.pago.pk}: tirei o agendamento de 15/01/2020", saida)
+        self.assertNotIn(f"#{outro.pk}", saida)
+        cache.clear()
+        cliente = Client()
+        cliente.force_login(User.objects.get(username="financeiro"))
+        self.assertEqual(cliente.get(reverse("intra:aprovar_reembolsos"), {"como": "financeiro"}).status_code, 200)
+        volta = S.objects.get(pk=self.pago.pk)
+        self.assertEqual((volta.pago, volta.status), (False, S.STATUS_AGUARDANDO_PAGAMENTO))
+        self.assertIn(volta, decisoes.fila_de_pagamento(User.objects.get(username="financeiro")))
+        self.assertFalse(privacidade.ja_foi_pago(volta))  # ainda pode ser excluído
+        self.assertEqual(str(S.objects.get(pk=outro.pk).data_pagamento_programada), "2020-01-16")
+
+    def test_conexao_que_cai_ao_confirmar_nao_apaga_os_arquivos(self):
+        self.esvaziar()
+        banco = type(connections[DEFAULT_DB_ALIAS])
+        confirmar = banco._commit
+
+        def gravou_e_caiu(conexao):
+            confirmar(conexao)
+            raise OperationalError("caiu")
+
+        with patch.object(banco, "_commit", gravou_e_caiu), self.assertRaises(CommandError) as recusa:
+            self.comando("restaurar_dados", self.nome, confirmar=True)
+        self.assertNotIn("Nada foi gravado", str(recusa.exception))
+        self.assertEqual((S.objects.count(), len(self.arquivos())), (1, 2))
+
+    def test_erro_depois_de_restaurar_diz_que_restaurou(self):
+        self.esvaziar()
+        with patch("intra.management.commands.restaurar_dados.timezone.localtime", side_effect=OSError(32, "fechado")):
+            with self.assertRaisesMessage(CommandError, "a cópia FOI restaurada"):
+                self.comando("restaurar_dados", self.nome, confirmar=True)
+        self.assertTrue(S.objects.exists())
+
+    def test_copia_que_abre_mas_nao_bate_com_a_contagem(self):
+        guardar = copia._guardar
+        for mexer in (
+            lambda fim: fim["linhas"].update({"auth.User": 99}), lambda fim: fim.update(arquivos=1),
+        ):
+            def mexido(pacote, nome, dados):
+                if nome == "fim.json":
+                    dados = {**dados, "linhas": dict(dados["linhas"])}
+                    mexer(dados)
+                guardar(pacote, nome, dados)
+
+            with patch.object(copia, "_guardar", mexido):
+                self.recusa("incompleta ou danificada", "copiar_dados")
 
     def test_outra_versao(self):
         self.esvaziar()
@@ -364,6 +413,53 @@ class CopiarTest(ComCopia):
                 self.comando("copiar_dados")
         self.assertEqual((len(os.listdir(self.pasta)), copia.listar(copia.destino())), (1, []))
 
+    def test_mais_arquivos_faltando_do_que_o_aceito(self):
+        shutil.rmtree(self.media)
+        os.mkdir(self.media)
+        self.recusa("--aceitar-faltando 2", "copiar_dados", aceitar_faltando=1)
+
+    def test_prazo_da_empresa_e_vencida_que_nao_sai(self):
+        nome = f"copia-{timezone.localtime(timezone.now() - timedelta(days=8)).strftime(copia.DATA_NO_NOME)}-abc123.reeflua"
+        open(os.path.join(self.pasta, nome), "wb").close()
+        self.comando("copiar_dados")
+        self.assertIn(nome, os.listdir(self.pasta))
+        with override_settings(COPIA_DIAS=7):
+            for onde in ("delete", "listdir"):
+                falha = patch.object(FileSystemStorage, onde, side_effect=OSError(13, "sem acesso"))
+                with falha, self.assertLogs("intra.copia"):
+                    self.recusa("não consegui apagar as vencidas", "copiar_dados")
+            self.comando("copiar_dados")
+        self.assertNotIn(nome, os.listdir(self.pasta))
+
+    def test_avisa_quando_a_chave_dos_dados_nao_e_a_do_sistema(self):
+        self.assertNotIn("DADOS_CHAVE", self.comando("copiar_dados"))
+        with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
+            self.assertIn("DADOS_CHAVE não abre", self.comando("copiar_dados"))
+
+    def test_marca_da_chave_que_falta(self):
+        antiga = settings.DADOS_CHAVES_SECRETAS[0]
+        with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA, antiga]):  # antes de rodar trocar_chave
+            nome = self.copiar()
+        self.esvaziar()
+        with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
+            self.recusa(f"de marca {copia.marca(antiga).hex()}.", "restaurar_dados", nome, confirmar=True)
+
+    def test_nome_do_comprovante_nao_vai_para_o_log(self):
+        for biblioteca in ("boto3", "storages"):
+            self.assertEqual(configuracao_do_projeto.LOGGING["loggers"][biblioteca]["level"], "WARNING")
+
+    def test_exclusoes_ficam_no_log_so_com_o_numero(self):
+        outra = self.pessoa("outra")
+        pedido = self.solicitacao(user=outra)
+        S.objects.filter(pk=pedido.pk).update(status=S.STATUS_REJEITADO)
+        numeros = outra.pk, pedido.pk
+        with self.assertLogs("intra.privacidade", "INFO") as registro:
+            privacidade.excluir(outra, por=self.financeiro)
+        texto = " ".join(registro.output)
+        self.assertIn(f"Excluído: conta {numeros[0]}", texto)
+        self.assertIn(f"Excluído: pedido {numeros[1]}", texto)
+        self.assertNotIn("outra", texto)
+
     def test_erro_do_s3_vira_mensagem(self):
         for comando in ("copiar_dados", "restaurar_dados"):
             with patch.object(copia, "destino", side_effect=NoCredentialsError()):
@@ -378,10 +474,11 @@ class CopiarTest(ComCopia):
         os.remove(self.item.anexo.path)
         velha = os.path.join(self.pasta, "copia-20200101-000000-abc123.reeflua")
         open(velha, "wb").close()
-        self.recusa(f"{ItemReembolso._meta.verbose_name} {self.item.pk}", "copiar_dados")
+        self.recusa("--aceitar-faltando 1", "copiar_dados")
+        self.assertIn(f"{ItemReembolso._meta.verbose_name} {self.item.pk}", self.avisos.getvalue())
         self.assertTrue(os.path.exists(velha))  # o arquivo pode estar só nela
         os.remove(os.path.join(self.pasta, self.nome_da_copia()))
-        aviso = self.comando("copiar_dados", aceitar_faltando=True)
+        aviso = self.comando("copiar_dados", aceitar_faltando=1)
         self.assertIn("1 arquivo(s) não foram achados", aviso)
         self.assertNotIn("recibo", aviso)
         self.assertFalse(os.path.exists(velha))
@@ -445,9 +542,10 @@ class CopiarTest(ComCopia):
             guarda = copia.destino()
         self.assertEqual((guarda.bucket_name, guarda.location), ("copias", "acme"))
         self.assertTrue(guarda.max_memory_size)
+        self.assertFalse(guarda.file_overwrite)
 
     def test_o_aviso_de_privacidade_fala_das_copias(self):
-        self.assertContains(self.client.get("/privacidade/"), "apagadas depois de 30 dias")
+        self.assertContains(self.client.get("/privacidade/"), "saem depois de 30 dias")
         with override_settings(COPIA_CHAVES_SECRETAS=[]):
             self.assertNotContains(self.client.get("/privacidade/"), "cópias de segurança")
 

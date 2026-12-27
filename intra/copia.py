@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.apps import apps
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.sessions.models import Session
@@ -37,7 +38,7 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 
 from . import protecao
-from .models import SolicitacaoReembolso, TentativaAcesso, TipoDespesa, get_media_storage
+from .models import HistoricoReembolso, SolicitacaoReembolso, TentativaAcesso, TipoDespesa, get_media_storage
 
 logger = logging.getLogger(__name__)
 MARCA = b"REEFLUA-COPIA-1\n"
@@ -48,6 +49,10 @@ LINHAS_POR_PARTE = 500
 NOME = re.compile(r"copia-(\d{8}-\d{6})-[0-9a-f]{6}\.reeflua")
 PARCIAL = ".parcial"
 DATA_NO_NOME = "%Y%m%d-%H%M%S"
+
+
+class Incerto(Exception):
+    """A conexão caiu na hora de confirmar: não dá para saber se o banco gravou."""
 
 
 class NaoDeu(Exception):
@@ -276,7 +281,7 @@ def _escrever(saida, agora):
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             _guardar(pacote, "inicio.json", {
                 "criada_em": agora.isoformat(), "migracoes": _migracoes(),
-                "marca_dos_dados": marca(settings.DADOS_CHAVES_SECRETAS[0]).hex(),
+                "chaves_dos_dados": [marca(chave).hex() for chave in settings.DADOS_CHAVES_SECRETAS],
             })
             for modelo in _modelos():
                 total = 0
@@ -337,14 +342,14 @@ def listar(guarda):
 
 
 def _apagar_antigas(guarda, agora, nova):
-    """Só depois que a nova foi conferida. Devolve quantas saíram."""
+    """Só depois que a nova foi conferida. Devolve quantas saíram e se alguma vencida pode ter ficado."""
     try:
         nomes = guarda.listdir("")[1]
     except Exception:  # a cópia nova já está boa
         logger.exception("Não consegui listar as cópias antigas")
-        return 0
+        return 0, True
     limite = timezone.localtime(agora - timedelta(days=settings.COPIA_DIAS)).strftime(DATA_NO_NOME)
-    apagadas = 0
+    apagadas, ficou = 0, False
     for nome in nomes:
         copia = NOME.fullmatch(nome.removesuffix(PARCIAL))
         if copia and nome != nova and copia[1] < limite:
@@ -352,12 +357,16 @@ def _apagar_antigas(guarda, agora, nova):
                 guarda.delete(nome)
                 apagadas += 1
             except Exception:
+                ficou = True
                 logger.exception("Não consegui apagar a cópia antiga %s", nome)
-    return apagadas
+    return apagadas, ficou
 
 
-def copiar(aceitar_faltando=False):
-    """Faz a cópia, lê de volta para conferir e só então apaga as vencidas."""
+def copiar(aceitar_faltando=0):
+    """Faz a cópia, lê de volta para conferir e só então apaga as vencidas.
+
+    `aceitar_faltando`: quantos arquivos já se sabe que se perderam.
+    """
     _exigir_chave()
     guarda, agora = destino(), timezone.now()
     # O sorteio impede que duas cópias do mesmo segundo tenham o mesmo nome e uma apague a outra.
@@ -372,7 +381,8 @@ def copiar(aceitar_faltando=False):
         try:
             guarda.save(gravada, File(arquivo))
             with guarda.open(gravada, "rb") as salva:
-                if conferir(salva)["fim"] != fim:
+                lida = conferir(salva)
+                if lida["fim"] != fim:
                     raise NaoDeu("A cópia gravada não é igual à que foi feita. Ela foi apagada: rode de novo.")
             if numa_pasta:
                 os.replace(guarda.path(gravada), guarda.path(nome))
@@ -380,8 +390,12 @@ def copiar(aceitar_faltando=False):
             _apagar_sem_falhar(guarda, gravada)
             raise
     # Com arquivo faltando, uma cópia antiga pode ser o único lugar onde ele ainda está.
-    apagadas = 0 if fim["faltam"] and not aceitar_faltando else _apagar_antigas(guarda, agora, nome)
-    return {"nome": nome, "tamanho": tamanho, "apagadas": apagadas, **fim}
+    faltam_demais = len(fim["faltam"]) > aceitar_faltando
+    apagadas, ficou = (0, False) if faltam_demais else _apagar_antigas(guarda, agora, nome)
+    return {
+        "nome": nome, "tamanho": tamanho, "apagadas": apagadas, "vencida_ficou": ficou,
+        "faltam_demais": faltam_demais, "nao_abrem": lida["nao_abrem"], **fim,
+    }
 
 
 def _apagar_sem_falhar(guarda, nome):
@@ -521,12 +535,33 @@ def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
     return True
 
 
-def agendados():
-    """Número e data dos pagamentos agendados, que o sistema marca como pagos sozinho quando a data chega."""
-    return list(
-        SolicitacaoReembolso.objects.filter(status=SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO, pago=False)
-        .order_by("data_pagamento_programada", "pk").values_list("pk", "data_pagamento_programada")
+def _tirar_agendamentos():
+    """Volta os agendados para "aguardando pagamento" e devolve o número e a data de cada um.
+
+    Senão o sistema os marcaria como pagos sozinho, mesmo que depois da cópia tenham sido adiados, cancelados ou excluídos.
+    """
+    S = SolicitacaoReembolso
+    agendados = S.objects.filter(status=S.STATUS_PAGAMENTO_AGENDADO, pago=False).order_by("pk")
+    tirados = list(agendados.values_list("pk", "data_pagamento_programada"))
+    for pk, data in tirados:
+        HistoricoReembolso.objects.create(
+            solicitacao_id=pk, acao="PROGRAMACAO_RETIRADA",
+            descricao="Agendamento retirado na restauração da cópia de segurança"
+            + (f": estava para {data:%d/%m/%Y}." if data else "."),
+        )
+    S.objects.filter(pk__in=[pk for pk, _ in tirados]).update(
+        status=S.STATUS_AGUARDANDO_PAGAMENTO, data_pagamento_programada=None
     )
+    return tirados
+
+
+def _pode_ter_gravado():
+    """Depois de um erro, olha o banco numa conexão nova. Sem conseguir olhar, a resposta é sim."""
+    try:
+        connection.close()
+        return get_user_model()._base_manager.exists() or SolicitacaoReembolso._base_manager.exists()
+    except Exception:
+        return True
 
 
 def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
@@ -539,12 +574,18 @@ def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
         lida = conferir(entrada)
     _conferir_versao(lida["migracoes"])
     if lida["nao_abrem"] and not aceitar_ilegiveis:
+        tenho = {marca(chave).hex() for chave in settings.DADOS_CHAVES_SECRETAS}
+        faltam = [usada for usada in lida["chaves_dos_dados"] if usada not in tenho]
         raise NaoDeu(
-            f"DADOS_CHAVE não abre {lida['nao_abrem']} dado(s) desta cópia (CPF, PIX ou conta). Acrescente no fim da "
-            f"lista a chave que valia no dia da cópia, de marca {lida['marca_dos_dados']}. Se ela se perdeu, "
-            "--aceitar-ilegiveis restaura assim mesmo, e as telas que usam esses dados dão erro até serem corrigidos."
+            f"DADOS_CHAVE não abre {lida['nao_abrem']} dado(s) desta cópia (CPF, PIX ou conta). "
+            + (
+                f"Acrescente no fim da lista a chave que valia no dia da cópia, de marca {' ou '.join(faltam)}. "
+                "Se ela se perdeu, " if faltam else
+                "As chaves daquele dia já estão todas aqui: falta uma mais antiga, ou o dado já estava danificado. "
+            )
+            + "--aceitar-ilegiveis restaura assim mesmo, e as telas que usam esses dados dão erro até serem corrigidos."
         )
-    guarda, gravados, modelos = get_media_storage(), [], _modelos()
+    guarda, gravados, modelos, confirmando = get_media_storage(), [], _modelos(), False
     try:
         with transaction.atomic(durable=True):
             _exigir_banco_vazio()
@@ -560,9 +601,16 @@ def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
                             gravados.append(nome)
             for modelo in modelos:
                 _continuar_de(modelo, lida["fim"]["numeros"][modelo._meta.label])
+            agendados = _tirar_agendamentos()
             connection.check_constraints()
-    except BaseException:
+            confirmando = True
+    except BaseException as erro:
+        if confirmando and _pode_ter_gravado():
+            raise Incerto(
+                f"A conexão com o banco falhou ({motivo(erro)}), e não sei se ele gravou. Os arquivos ficaram. Não abra "
+                "o sistema assim: comece de novo num banco novo, com --usar-arquivos-que-ja-estao."
+            ) from erro
         for nome in gravados:
             _apagar_sem_falhar(guarda, nome)
         raise
-    return lida
+    return {**lida, "agendados": agendados}

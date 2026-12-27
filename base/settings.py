@@ -370,14 +370,15 @@ LOGGING = {
             'level': 'DEBUG',
             'propagate': False,
         },
+        # Em DEBUG, estes dois escrevem o nome de cada comprovante.
         'storages': {
             'handlers': ['console'],
-            'level': 'DEBUG',
+            'level': 'WARNING',
             'propagate': False,
         },
         'boto3': {
             'handlers': ['console'],
-            'level': 'DEBUG',
+            'level': 'WARNING',
             'propagate': False,
         },
     },

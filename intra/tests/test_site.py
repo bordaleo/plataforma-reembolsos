@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 from smtplib import SMTPException
@@ -12,7 +13,6 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
-from django.contrib.sessions.models import Session
 from django.core import mail
 from django.db import connection, transaction
 from django.test import Client, TransactionTestCase, override_settings, skipUnlessDBFeature
@@ -218,11 +218,32 @@ class WhatsAppTest(ComSite):
         self.assertContains(resposta, "mailto:vendas@reeflua.example")
         self.assertContains(resposta, aviso)
         self.assertEqual(len(self.links(resposta)), 3)
-        for ajuste in ({"SITE_EMAIL": ""}, {"DEMO": True}):
+
+    def test_sem_envio_de_email_o_whatsapp_entra_no_lugar_do_formulario(self):
+        for ajuste, email in (({"SITE_EMAIL": ""}, False), ({"DEMO": True}, True)):
             with self.settings(**ajuste):
-                resposta = self.pedido()
-            self.assertContains(resposta, site.SEM_EMAIL)
-            self.assertContains(resposta, aviso)
+                assinar, demonstracao = self.client.get(ASSINAR + "?plano=acompanhado"), self.client.get(DEMONSTRACAO)
+                for resposta in (assinar, demonstracao):
+                    self.assertNotContains(resposta, "<form")
+                    self.assertNotContains(resposta, "por e&#8209;mail")
+                    self.assertEqual("mailto:vendas@reeflua.example" in resposta.content.decode(), email)
+                textos = [parse_qs(urlsplit(link).query)["text"][0] for link in self.links(assinar)]
+                self.assertEqual(textos, [
+                    "Olá! Quero assinar a Reeflua. Plano Essencial (até 150 pessoas).",
+                    "Olá! Quero assinar a Reeflua. Plano Acompanhado (de 151 a 500 pessoas).",
+                    "Olá! Quero assinar a Reeflua. Plano Sob medida (mais de 500 pessoas).",
+                    "Olá! Quero assinar a Reeflua.", "Olá! Quero assinar a Reeflua."])
+                self.assertContains(assinar, 'class="on"', count=1)
+                self.assertContains(assinar, "Plano escolhido.", count=1)  # não só pela cor
+                self.assertEqual(len(self.links(demonstracao)), 2)
+
+    @override_settings(DEMO=True, SITE_WHATSAPP="")
+    def test_sem_whatsapp_sobra_o_email_e_sem_os_dois_a_tela_diz(self):
+        for url in (ASSINAR, DEMONSTRACAO):
+            self.assertContains(self.client.get(url), 'class="botao" href="mailto:vendas@reeflua.example"')
+            with self.settings(SITE_EMAIL=""):
+                resposta = self.client.get(url)
+            self.assertContains(resposta, "ainda não está ligado")
             self.assertNotContains(resposta, "mailto:")
 
     def test_privacidade_so_fala_do_whatsapp_quando_ele_existe(self):
@@ -230,6 +251,26 @@ class WhatsAppTest(ComSite):
         self.assertContains(self.client.get("/privacidade-do-site/"), frase)
         with self.settings(SITE_WHATSAPP=""):
             self.assertNotContains(self.client.get("/privacidade-do-site/"), frase)
+
+    def test_privacidade_diz_o_que_acontece_com_e_sem_formulario(self):
+        com = self.client.get("/privacidade-do-site/")
+        for certo in ("Nome, e-mail de trabalho, empresa", "dura uma hora", "até seis meses depois"):
+            self.assertContains(com, certo)
+        with self.settings(DEMO=True):
+            for url in ("/", *PAGINAS):
+                self.client = Client()
+                self.assertEqual(dict(self.client.get(url).cookies), {}, url)  # o que o aviso promete
+            sem = self.client.get("/privacidade-do-site/")
+        for certo in ("As páginas do site não criam cookies", "até seis meses depois"):
+            self.assertContains(sem, certo)
+        self.assertNotContains(sem, "formulário")
+
+    @override_settings(DEMO=True)
+    def test_privacidade_so_cita_o_canal_que_existe(self):
+        for whats, email, texto in ((NUMERO, "a@b.example", ", no WhatsApp ou no e-mail."), (NUMERO, "", ", no WhatsApp."),
+                                    ("", "a@b.example", ", no e-mail."), ("", "", ".")):
+            with self.settings(SITE_WHATSAPP=whats, SITE_EMAIL=email):
+                self.assertContains(self.client.get("/privacidade-do-site/"), f"Na própria conversa{texto} O serviço")
 
     @override_settings(SITE_WHATSAPP="")
     def test_sem_a_variavel_nada_aparece(self):
@@ -378,10 +419,11 @@ class QuandoNaoSaiTest(ComSite):
         self.assertContains(resposta, "Helena Exemplo")  # o que a pessoa escreveu continua na tela
         self.assertRedirects(self.client.get("/pedido-recebido/"), "/")
 
-    def test_sem_endereco_ou_na_demonstracao_a_tela_diz_que_nada_foi_enviado(self):
+    def test_sem_endereco_ou_na_demonstracao_nada_e_enviado_nem_confirmado(self):
         for ajuste in ({"SITE_EMAIL": ""}, {"DEMO": True}):
             with self.settings(**ajuste):
-                self.recusa(site.SEM_EMAIL)
+                self.assertNotContains(self.pedido(), "<form")
+                self.assertRedirects(self.client.get("/pedido-recebido/"), "/")
         self.assertEqual(mail.outbox, [])
         self.assertFalse(TentativaAcesso.objects.exists())
 
@@ -391,7 +433,8 @@ class QuandoNaoSaiTest(ComSite):
             self.assertContains(self.pedido(), "mailto:vendas@reeflua.example")
         with patch("django.core.mail.EmailMessage.send", return_value=0):
             self.recusa("Não conseguimos enviar")
-        self.assertFalse(TentativaAcesso.objects.exists())  # o que não saiu não gasta o limite
+        # O que não saiu não gasta o limite da pessoa nem segura o próximo, mas conta no total
+        self.assertEqual(list(TentativaAcesso.objects.values_list("chave", flat=True)), ["falhou"] * 3)
         self.assertRedirects(self.pedido(), "/pedido-recebido/")
         self.assertEqual(len(mail.outbox), 1)
 
@@ -423,23 +466,29 @@ class QuandoNaoSaiTest(ComSite):
         self.assertRedirects(self.pedido(), "/pedido-recebido/")
         self.assertEqual(len(mail.outbox), 1)
 
-    def test_sessao_que_some_no_meio_nao_fala_de_conta(self):
-        self.pedido()
+    def test_com_o_correio_parado_as_falhas_enchem_o_total(self):
+        with patch.object(tentativas, "SITE_TOTAL", 3), \
+                patch("django.core.mail.EmailMessage.send", side_effect=SMTPException) as enviar:
+            for n in range(5):
+                self.pedido(email=f"p{n}@o.example")
+            self.assertEqual(enviar.call_count, 3)
 
-        def apaga(carta, **opcoes):
-            Session.objects.all().delete()
-            return 1
-
-        with patch("django.core.mail.EmailMessage.send", apaga):
-            resposta = self.client.post(DEMONSTRACAO, {
-                "nome": "Helena", "email": "h@o.example", "empresa": "O", "pessoas": site.TAMANHOS[0]}, follow=True)
-        self.assertNotContains(resposta, "não está mais ativa")
+    def test_a_confirmacao_nao_usa_sessao_vence_em_uma_hora_e_nao_aceita_cookie_inventado(self):
+        resposta = self.pedido()
+        self.assertNotIn(settings.SESSION_COOKIE_NAME, resposta.cookies)
+        cookie = resposta.cookies["pedido_do_site"]
+        self.assertEqual((cookie["max-age"], cookie["path"], cookie["httponly"]), (3600, "/pedido-recebido/", True))
+        self.assertNotIn("helena", cookie.value.lower())
+        with patch("django.core.signing.time.time", return_value=time.time() + 3601):
+            self.assertRedirects(self.client.get("/pedido-recebido/"), "/")
+        self.client.cookies["pedido_do_site"] = "assinar 01/01/2026"
+        self.assertRedirects(self.client.get("/pedido-recebido/"), "/")
 
     def test_limite_por_pessoa_e_no_total(self):
         with patch.object(tentativas, "SITE_POR_EMAIL", 2), patch.object(tentativas, "SITE_TOTAL", 3):
             for n in range(2):
                 self.pedido(recado=str(n))
-            self.client = Client()  # a confirmação do pedido anterior fica na sessão
+            self.client = Client()  # a confirmação do pedido anterior fica no cookie
             self.recusa(site.CHEIO, recado="mais um", email="HELENA@organizacao.example")
             self.pedido(email="outra@organizacao.example")
             self.client = Client()

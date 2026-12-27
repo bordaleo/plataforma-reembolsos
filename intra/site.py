@@ -1,7 +1,8 @@
 """Site de apresentação da Reeflua: o que aparece antes do login.
 
 Só existe com SITE_ATIVO ligado. Numa instalação de cliente fica desligado, e a raiz leva ao login.
-O site não cria conta nem cobra: o pedido vai por e-mail a SITE_EMAIL, e uma pessoa responde.
+O site não cria conta nem cobra: o pedido vai por e-mail a SITE_EMAIL, e uma pessoa responde. Onde não sai e-mail,
+como na demonstração, o WhatsApp entra no lugar do formulário.
 """
 import logging
 from dataclasses import dataclass
@@ -44,28 +45,26 @@ CONVERSAS = {
     ENVIADO: "Olá! Acabei de mandar um pedido pelo site da Reeflua.",
 }
 
-SEM_EMAIL = "Este formulário ainda não está ligado. Nada foi enviado."
 SAINDO = "Este pedido já está sendo enviado. Espere um minuto antes de tentar de novo."
 CHEIO = "Recebemos muitos pedidos agora, e o seu não foi enviado. Tente de novo em uma hora."
 FALHOU = "Não conseguimos enviar. O que você escreveu continua aqui: tente de novo em alguns minutos."
 
 
 def ligado():
-    """Sem endereço, ou na demonstração, que não manda e-mail, a tela não pode dizer que enviou."""
+    """Sem endereço, ou na demonstração, que não manda e-mail, o formulário não aparece."""
     return bool(settings.SITE_EMAIL) and not settings.DEMO
 
 
-def whatsapp(tipo=""):
+def whatsapp(tipo="", plano=None):
     """Link que abre a conversa com a mensagem pronta. Vazio sem número. Nada do que a pessoa escreveu vai no endereço."""
     if not settings.SITE_WHATSAPP:
         return ""
-    return f"https://wa.me/{settings.SITE_WHATSAPP}?text={quote(CONVERSAS[tipo], safe='')}"
+    texto = CONVERSAS[tipo] + (f" Plano {plano.nome} ({plano.tamanho.lower()})." if plano else "")
+    return f"https://wa.me/{settings.SITE_WHATSAPP}?text={quote(texto, safe='')}"
 
 
 def enviar(tipo, email, campos):
     """`campos`: pares de rótulo e valor. Devolve a mensagem de erro, ou vazio se o e-mail saiu."""
-    if not ligado():
-        return SEM_EMAIL
     texto = "\n".join(f"{rotulo}: {valor}" for rotulo, valor in campos if valor)
     # O mesmo pedido, de novo, não vira outro e-mail. "Recebido" só se o primeiro já saiu.
     anotado, recusa = tentativas.anotar_pedido_do_site(email, f"{tipo}\n{texto}")
@@ -82,7 +81,7 @@ def enviar(tipo, email, campos):
         logger.exception("O pedido feito no site não saiu por e-mail")
         enviados = 0
     if not enviados:
-        tentativas.desfazer([anotado])
+        tentativas.pedido_do_site_falhou(anotado)
         return FALHOU
     tentativas.confirmar_pedido_do_site(anotado)
     return ""

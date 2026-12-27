@@ -171,6 +171,11 @@ def confirmar_pedido_do_site(anotado):
     TentativaAcesso.objects.filter(pk=anotado.pk).update(chave=anotado.chave.removesuffix("?"))
 
 
+def pedido_do_site_falhou(anotado):
+    """A pessoa pode tentar de novo, mas a falha conta no total: com o correio parado, cada envio ocupa o servidor."""
+    TentativaAcesso.objects.filter(pk=anotado.pk).update(chave="falhou")
+
+
 def desfazer(gravadas):
     TentativaAcesso.objects.filter(pk__in=[t.pk for t in gravadas]).delete()
 

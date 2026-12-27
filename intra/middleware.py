@@ -101,13 +101,12 @@ class SessaoTerminadaMiddleware:
         return self._sair(request)
 
     def _sair(self, request):
-        tinha_conta = request.user.is_authenticated  # quem só visita o site também tem sessão
-        ativa = tinha_conta and get_user_model().objects.filter(pk=request.user.pk, is_active=True).exists()
+        ativa = get_user_model().objects.filter(pk=request.user.pk, is_active=True).exists()
         logout(request)
         messages.error(
             request,
             "Sua sessão terminou enquanto a tela salvava. Entre de novo e confira se a mudança foi gravada."
-            if ativa or not tinha_conta else "Esta conta não está mais ativa.",
+            if ativa else "Esta conta não está mais ativa.",
         )
         return redirect(resolve_url(settings.LOGIN_URL))
 

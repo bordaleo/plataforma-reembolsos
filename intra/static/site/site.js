@@ -9,13 +9,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Menu do celular: abre e fecha sozinho pelo navegador; aqui, fecha ao escolher, ao sair com Tab e ao alargar
     const menu = $('#menu');
+    const abre = $('.abre-menu');
     const fechar = () => { if (menu.matches('.menu:popover-open')) menu.hidePopover(); };
     if (menu.hidePopover) {
         menu.addEventListener('click', (e) => { if (e.target.closest('a')) fechar(); });
-        menu.addEventListener('focusout', ({ relatedTarget: para }) => {
-            // O botão Menu fecha sozinho: fechar aqui antes faria o clique abrir de novo
-            if (para && !menu.contains(para) && !para.closest('[popovertarget]')) fechar();
-        });
+        // O botão Menu fecha sozinho: fechar aqui antes faria o clique abrir de novo. Quem sai dele com Tab também fecha
+        [menu, abre].forEach((e) => e.addEventListener('focusout', ({ relatedTarget: para }) => {
+            if (para && para !== abre && !menu.contains(para)) fechar();
+        }));
         estreita.addEventListener('change', fechar);
     }
 
@@ -134,7 +135,11 @@ document.addEventListener('DOMContentLoaded', () => {
             aprova: () => registrar('aprovado', 'Aprovado por Bruno Modelo, 23/12 às 10:42.', 'Com o financeiro. Bruno já aprovou.'),
             motivo: () => { avisar(''); parte(li, 'motivo'); foco(campo); },
             cancela: () => foco($('[data-faz="motivo"]', parte(li, 'escolha'))),
-            recomeca: () => { mudar(li, 'espera', 'Com Bruno Modelo'); foco($('[data-faz="aprova"]', parte(li, 'escolha'))); },
+            recomeca: () => {
+                fila.forEach((l) => { mudar(l, 'espera', 'Com Bruno Modelo'); parte(l, 'escolha'); $('input', l).value = l.dataset.motivo || ''; });
+                abrir(fila[0], true);
+                foco($('[data-faz="aprova"]', fila[0]));
+            },
             proximo: () => { const p = outroEsperando(li); if (p) { abrir(p, true); foco($('.ge-linha', p)); } },
         };
         li.addEventListener('click', (e) => {

@@ -11,7 +11,8 @@ from .. import site
 from ..forms import PedidoAssinaturaForm, PedidoDemonstracaoForm
 from .acesso import home
 
-RECEBIDO = "pedido_do_site"  # na sessão: a confirmação só abre para quem enviou
+RECEBIDO = "pedido_do_site"  # cookie assinado, sem nome nem e-mail: a confirmação só abre para quem enviou
+UMA_HORA = 60 * 60
 
 
 def _so_com_site(view):
@@ -25,7 +26,8 @@ def _so_com_site(view):
 
 
 def _pagina(request, template, contexto=None, tipo=""):
-    return render(request, template, {"whatsapp": site.whatsapp(tipo), **(contexto or {})})
+    return render(request, template, {
+        "whatsapp": site.whatsapp(tipo), "contato": settings.SITE_EMAIL, "formulario": site.ligado(), **(contexto or {})})
 
 
 def porta(request):
@@ -48,28 +50,34 @@ def planos(request):
 
 @_so_com_site
 def privacidade(request):
-    return _pagina(request, "site/privacidade.html", {"contato": settings.SITE_EMAIL})
+    return _pagina(request, "site/privacidade.html")
 
 
-def _pedido(request, tipo, formulario, template, inicial=None):
+def _pedido(request, tipo, formulario, template, contexto=None, inicial=None):
+    if not site.ligado():
+        return _pagina(request, template, contexto, tipo)
     form = formulario(request.POST or None, initial=inicial)
     erro = ""
     if request.method == "POST" and form.is_valid():
         erro = site.enviar(tipo, form.cleaned_data["email"], form.para_o_email())
         if not erro:
-            request.session[RECEBIDO] = {"tipo": tipo, "dia": localdate().strftime("%d/%m/%Y")}
-            return redirect("intra:site_recebido")
-    return _pagina(request, template, {
-        "form": form, "erro": erro, "contato": settings.SITE_EMAIL if site.ligado() else "", "planos": site.PLANOS,
-    }, tipo)
+            resposta = redirect("intra:site_recebido")
+            resposta.set_signed_cookie(
+                RECEBIDO, f"{tipo} {localdate():%d/%m/%Y}", max_age=UMA_HORA, path=resposta["Location"],
+                secure=settings.SESSION_COOKIE_SECURE, httponly=True, samesite="Lax",
+            )
+            return resposta
+    return _pagina(request, template, {"form": form, "erro": erro, **(contexto or {})}, tipo)
 
 
 @never_cache
 @_so_com_site
 def assinar(request):
-    return _pedido(
-        request, site.ASSINAR, PedidoAssinaturaForm, "site/assinar.html", {"plano": request.GET.get("plano", "")}
-    )
+    escolhido = request.GET.get("plano", "")
+    return _pedido(request, site.ASSINAR, PedidoAssinaturaForm, "site/assinar.html", {
+        "planos": site.PLANOS, "escolhido": escolhido,
+        "conversas": [(plano, site.whatsapp(site.ASSINAR, plano)) for plano in site.PLANOS],
+    }, {"plano": escolhido})
 
 
 @never_cache
@@ -81,9 +89,7 @@ def demonstracao(request):
 @never_cache
 @_so_com_site
 def recebido(request):
-    pedido = request.session.get(RECEBIDO)
-    if not pedido:
+    tipo, _, dia = request.get_signed_cookie(RECEBIDO, "", max_age=UMA_HORA).partition(" ")
+    if not dia:
         return redirect("intra:home")
-    return _pagina(request, "site/recebido.html", {
-        "assinatura": pedido["tipo"] == site.ASSINAR, "dia": pedido["dia"], "contato": settings.SITE_EMAIL,
-    }, site.ENVIADO)
+    return _pagina(request, "site/recebido.html", {"assinatura": tipo == site.ASSINAR, "dia": dia}, site.ENVIADO)

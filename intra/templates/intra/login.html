@@ -24,5 +24,6 @@
     <a href="{% url 'intra:esqueceu_acesso' %}">Primeiro acesso ou esqueceu a senha?</a>
     <a href="{% url 'intra:manual' %}">Como usar a plataforma</a>
     <a href="{% url 'intra:privacidade' %}">Aviso de privacidade</a>
+    {% if SITE_ATIVO %}<a href="{% url 'intra:home' %}">Conhecer a Reeflua</a>{% endif %}
 </div>
 {% endblock %}

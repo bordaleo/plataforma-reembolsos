@@ -16,12 +16,18 @@ from .views import (
     pagamento,
     privacidade,
     reembolso,
+    site,
 )
 
 app_name = "intra"
 
 urlpatterns = [
-    path("", acesso.home, name="home"),
+    path("", site.porta, name="home"),
+    path("planos/", site.planos, name="site_planos"),
+    path("quero-assinar/", site.assinar, name="site_assinar"),
+    path("demonstracao/", site.demonstracao, name="site_demonstracao"),
+    path("pedido-recebido/", site.recebido, name="site_recebido"),
+    path("privacidade-do-site/", site.privacidade, name="site_privacidade"),
     path("configuracao/", configuracao.configuracao, name="configuracao"),
     path("marca/logo.png", configuracao.marca_logo, name="marca_logo"),
     path("reembolso/", reembolso.reembolso, name="reembolso"),

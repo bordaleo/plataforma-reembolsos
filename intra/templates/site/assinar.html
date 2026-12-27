@@ -1,0 +1,38 @@
+{% extends "site/_base.html" %}
+{% load static %}
+{% block title %}Quero assinar | Reeflua{% endblock %}
+{% block descricao %}Escolha o plano e mande o pedido. A resposta vem por e-mail, com a proposta.{% endblock %}
+{% block content %}
+<div class="fo fo-assinar">
+    <div class="fo-t escura">
+        <h1><span>Quero </span><span>assinar</span></h1>
+        <p class="guia">Mande o pedido com o plano. A resposta vem por e&#8209;mail, com a proposta e o valor.</p>
+        <p class="fo-calma">Nada é cobrado pelo site, e o pedido não obriga a contratar.</p>
+        {% if whatsapp %}<div class="fo-zap"><p>Prefere conversar?</p>{% include "site/_whatsapp.html" with texto="Chame no WhatsApp" %}</div>{% endif %}
+    </div>
+    <form method="post" class="fo-f" novalidate>
+        {% csrf_token %}
+        {% include "site/_erro.html" %}
+        <fieldset class="escolha"{% if form.plano.errors %} aria-describedby="id_plano_error"{% endif %}>
+            <legend>Plano, pelo número de pessoas</legend>
+            {% for plano in planos %}
+            <label><input type="radio" name="plano"{% if forloop.first %} id="id_plano"{% endif %} value="{{ plano.codigo }}" required{% if form.plano.value == plano.codigo %} checked{% endif %}{% if form.plano.errors %} aria-invalid="true"{% endif %}><b>{{ plano.nome }}</b><span><small>{{ plano.antes }}</small> <strong>{{ plano.numero }}</strong> <small>pessoas</small></span></label>
+            {% endfor %}
+            {{ form.plano.errors }}
+            <p><a href="{% url 'intra:site_planos' %}">Ver o que muda em cada plano</a></p>
+        </fieldset>
+        {% include "site/_campo.html" with campo=form.nome %}
+        {% include "site/_campo.html" with campo=form.email %}
+        {% include "site/_campo.html" with campo=form.empresa %}
+        {% include "site/_campo.html" with campo=form.telefone %}
+        {% include "site/_campo.html" with campo=form.recado %}
+        {% include "site/_envio.html" with botao="Mandar pedido" %}
+    </form>
+    <div class="fo-d escura">
+        <h2>O que acontece depois</h2>
+        {% include "site/_depois.html" %}
+        <div class="fo-foto"><img src="{% static 'site/img/celular-500.webp' %}" srcset="{% static 'site/img/celular-500.webp' %} 500w, {% static 'site/img/celular-1000.webp' %} 1000w" sizes="(max-width: 900px) 340px, 34vw" width="1000" height="1020" loading="lazy" alt=""></div>
+    </div>
+</div>
+{% endblock %}
+{% block ressalva %}<p>Fotos: Unsplash. As pessoas das fotos não são clientes.</p>{% endblock %}

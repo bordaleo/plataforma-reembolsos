@@ -11,7 +11,7 @@
     {% if not marca.propria %}<div class="marca"><img class="na-tela" src="{% static 'marca/fita-clara.svg' %}" alt=""><img class="no-papel" src="{% static 'marca/fita-escura.svg' %}" alt="">Reeflua</div>{% endif %}
     <h1>Manual de uso</h1>
     <p>Como pedir, aprovar e pagar reembolsos na plataforma.</p>
-    <a href="{% url 'intra:home' %}">Ir para a plataforma</a>
+    <a href="{% url 'intra:login' %}">Ir para a plataforma</a>
     {% if not marca.propria %}<a href="{% static 'pdfs/manual-de-uso.pdf' %}">Abrir em PDF</a>{% endif %}
 </div></header>
 <main>

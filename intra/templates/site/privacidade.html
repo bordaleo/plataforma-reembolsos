@@ -1,0 +1,18 @@
+{% extends "site/_base.html" %}
+{% block title %}Privacidade do site | Reeflua{% endblock %}
+{% block descricao %}Como a Reeflua usa os dados dos formulários do site.{% endblock %}
+{% block content %}
+<div class="pv-t escura">
+    <h1>Privacidade do site</h1>
+    <p class="guia">Este aviso vale para o site e os formulários dele. O sistema de reembolsos tem <a href="{% url 'intra:privacidade' %}">um aviso próprio</a>.</p>
+</div>
+<div class="pv">
+    <section><h2>O que pedimos</h2><p>Nome, e-mail de trabalho, empresa e o plano ou o número de pessoas. Telefone e recado são opcionais.</p></section>
+    <section><h2>Para que usamos</h2><p>Para responder ao seu pedido: marcar a demonstração ou mandar a proposta. Não vendemos esses dados nem mandamos propaganda por causa deles.</p></section>
+    <section><h2>Onde ficam</h2><p>O pedido chega à Reeflua por e-mail e fica nessa caixa de entrada. Os serviços que hospedam o site e entregam o e-mail processam os dados para isso funcionar. O sistema guarda um código que não mostra quem você é, para barrar envios repetidos, e a anotação de que este navegador enviou um pedido, sem nome nem e-mail. Depois de uma hora o código perde o efeito, e o próximo envio o apaga.</p></section>
+    {% if whatsapp %}<section><h2>WhatsApp</h2><p>Se você escolher o WhatsApp, a conversa acontece lá, com o seu número visível para nós e pelas regras do próprio WhatsApp.</p></section>{% endif %}
+    <section><h2>Por quanto tempo</h2><p>Guardamos o pedido enquanto conversamos com você. Se quiser que a gente apague antes, é só pedir.</p></section>
+    <section><h2>Cookies</h2><p>Só os necessários: um protege os formulários e dura até um ano; o outro mostra que o pedido chegou e dura duas semanas. Não há cookies de propaganda nem de medição de visitas.</p></section>
+    <section><h2>Seus direitos</h2><p>Pela Lei Geral de Proteção de Dados (Lei 13.709/2018), você pode pedir uma cópia, corrigir ou apagar o que mandou. {% if contato %}Escreva para <a href="mailto:{{ contato }}">{{ contato }}</a>.{% else %}Peça respondendo ao e-mail em que falamos com você.{% endif %} Também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).</p></section>
+</div>
+{% endblock %}

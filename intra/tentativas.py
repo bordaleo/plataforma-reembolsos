@@ -22,13 +22,18 @@ from .models import TentativaAcesso
 SENHA = "senha"
 LINK = "link"
 REPETIDA = "repetida"  # a mesma senha errada em contas diferentes
+SITE = "site"  # pedidos de assinatura e de demonstração feitos no site
 TETO = "teto"  # a última vez que o primeiro acesso parou no limite de contas novas
 JANELAS = {
     SENHA: timedelta(minutes=15),
     LINK: timedelta(minutes=15),
     REPETIDA: timedelta(hours=24),
     TETO: timedelta(hours=24),
+    SITE: timedelta(hours=1),
 }
+SITE_POR_EMAIL, SITE_TOTAL = 5, 60
+SITE_SAIU, SITE_SAINDO, SITE_CHEIO = "saiu", "saindo", "cheio"
+SITE_ESPERA = timedelta(minutes=1)  # depois disso, um envio interrompido no meio não segura o próximo
 LIMITES = {SENHA: 10, LINK: 5, REPETIDA: 10}
 AVISO = "Muitas tentativas. Espere 15 minutos e tente de novo."
 # Igual para todos: citar o financeiro só na conta dele revelaria quem é.
@@ -126,6 +131,34 @@ def teto_cheio_em():
     """Quando o primeiro acesso parou no limite pela última vez, ou None se faz mais de um dia."""
     ultima = _recentes(TETO).order_by("-criada_em").first()
     return ultima and ultima.criada_em
+
+
+def anotar_pedido_do_site(email, conteudo):
+    """Devolve o que anotou e o motivo da recusa: um dos dois vem vazio.
+
+    Guarda só marcas, sem o e-mail nem o texto. O "?" no fim é de quem ainda não saiu: veja `confirmar_pedido_do_site`.
+    """
+    _apagar_velhas()
+    da_pessoa = _marca("site", _chave(email))
+    chave = da_pessoa + _marca("site", conteudo)
+    recentes = _recentes(SITE)
+    anotado = TentativaAcesso.objects.create(tipo=SITE, chave=chave + "?")
+    if recentes.filter(chave=chave).exists():
+        desfazer([anotado])
+        return None, SITE_SAIU
+    # Confere já com a própria gravada: dos que chegam juntos, só o primeiro sai, e ninguém passa do limite.
+    iguais = recentes.filter(chave=chave + "?", pk__lt=anotado.pk, criada_em__gt=timezone.now() - SITE_ESPERA)
+    if iguais.exists():
+        desfazer([anotado])
+        return None, SITE_SAINDO
+    if recentes.count() > SITE_TOTAL or recentes.filter(chave__startswith=da_pessoa).count() > SITE_POR_EMAIL:
+        desfazer([anotado])
+        return None, SITE_CHEIO
+    return anotado, ""
+
+
+def confirmar_pedido_do_site(anotado):
+    TentativaAcesso.objects.filter(pk=anotado.pk).update(chave=anotado.chave.removesuffix("?"))
 
 
 def desfazer(gravadas):

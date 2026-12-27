@@ -10,6 +10,8 @@ from io import BytesIO, StringIO
 from unittest.mock import patch
 
 from django.contrib.sessions.models import Session
+from django.core import mail
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, models
@@ -25,6 +27,7 @@ from intra.models import (
     ItemReembolso,
     PerfilSolicitante,
     RegraUsuario,
+    TentativaAcesso,
     TipoDespesa,
     get_media_storage,
 )
@@ -149,13 +152,37 @@ class VoltaTest(ComCopia):
         self.assertEqual(item.anexo.read(), grande)
         item.anexo.close()
 
-    def test_sessao_nao_entra(self):
+    def test_entradas_e_senhas_erradas_nao_voltam(self):
         Client().force_login(self.dono)
+        TentativaAcesso.objects.create(tipo="senha", chave="x")
         self.assertTrue(Session.objects.exists())
         nome = self.copiar()
         self.esvaziar()
         self.comando("restaurar_dados", nome, confirmar=True)
-        self.assertFalse(Session.objects.exists())
+        self.assertFalse(Session.objects.exists() or TentativaAcesso.objects.exists())
+
+    def test_nenhuma_tabela_fica_de_fora_sem_querer(self):
+        with connection.cursor() as cursor:
+            tabelas = set(connection.introspection.table_names(cursor))
+        copiadas = {modelo._meta.db_table for modelo in copia._modelos()}
+        self.assertEqual(tabelas - copiadas, {"django_session", "intra_tentativaacesso", "django_migrations"})
+
+    def test_restaurar_nao_manda_email_nem_muda_o_que_conta(self):
+        nome = self.copiar()
+        self.esvaziar()
+        mail.outbox.clear()
+        self.comando("restaurar_dados", nome, confirmar=True)
+        antes = retrato()
+        cache.clear()
+        cliente = Client()
+        cliente.force_login(User.objects.get(username="dono"))
+        self.assertEqual(cliente.get(reverse("intra:reembolso")).status_code, 200)
+        self.assertEqual(mail.outbox, [])
+        depois = retrato()
+        for tudo in (antes, depois):
+            for conta in tudo["auth_user"]:
+                conta.pop("last_login")
+        self.assertEqual(depois, antes)
 
     def test_sem_confirmar_so_confere(self):
         nome = self.copiar()
@@ -215,7 +242,9 @@ class RecusaTest(ComCopia):
         estragos = {
             "vazio": b"", "outro arquivo": b"%PDF" + inteiro[4:], "sem o fim": inteiro[:-1], "metade": inteiro[:meio],
             "um byte trocado": inteiro[:meio] + bytes([inteiro[meio] ^ 1]) + inteiro[meio + 1:], "sobra": inteiro + b"x",
-            "sem a marca de fim": inteiro[:32] + b"\x00" + inteiro[33:],
+            "sem a marca de fim": inteiro[:36] + b"\x00" + inteiro[37:],
+            "sal trocado": inteiro[:20] + bytes([inteiro[20] ^ 1]) + inteiro[21:],
+            "marca da chave trocada": inteiro[:16] + bytes([inteiro[16] ^ 1]) + inteiro[17:],
         }
         for motivo, dados in estragos.items():
             with self.subTest(motivo):
@@ -231,7 +260,7 @@ class RecusaTest(ComCopia):
 
     def test_falha_no_meio_desfaz_banco_e_arquivos(self):
         self.esvaziar()
-        with patch.object(copia, "_continuar_de", side_effect=OSError("disco cheio")):
+        with patch.object(copia, "_continuar_de", side_effect=OSError(28, "disco cheio", "comprovante-da-maria.pdf")):
             self.recusa("disco cheio", "restaurar_dados", self.nome, confirmar=True)
         self.assertEqual(self.arquivos(), {})
         self.comando("restaurar_dados", self.nome, confirmar=True)
@@ -262,7 +291,7 @@ class CopiarTest(ComCopia):
         velha, recente = antiga(31), antiga(29)
         open(os.path.join(self.pasta, "copia-antiga.txt"), "wb").close()
         for onde in ("conferir", "_escrever"):
-            with patch.object(copia, onde, side_effect=OSError("sem espaço")):
+            with patch.object(copia, onde, side_effect=OSError(28, "sem espaço")):
                 self.recusa("sem espaço", "copiar_dados")
             self.assertEqual(copia.listar(copia.destino()), [recente, velha])
         nova = self.copiar()
@@ -276,14 +305,22 @@ class CopiarTest(ComCopia):
 
     def test_arquivo_perdido_nao_impede_a_copia(self):
         os.remove(self.item.anexo.path)
-        self.assertIn(self.item.anexo.name, self.comando("copiar_dados"))
+        velha = os.path.join(self.pasta, "copia-20200101-000000.reeflua")
+        open(velha, "wb").close()
+        self.recusa(f"{ItemReembolso._meta.verbose_name} {self.item.pk}", "copiar_dados")
+        self.assertTrue(os.path.exists(velha))  # o arquivo pode estar só nela
+        os.remove(os.path.join(self.pasta, self.nome_da_copia()))
+        aviso = self.comando("copiar_dados", aceitar_faltando=True)
+        self.assertIn("1 arquivo(s) não foram achados", aviso)
+        self.assertNotIn("recibo", aviso)
+        self.assertFalse(os.path.exists(velha))
         nome = self.nome_da_copia()
         self.esvaziar()
         self.assertIn("1 arquivo(s) já faltavam", self.comando("restaurar_dados", nome, confirmar=True))
 
     def test_armazenamento_fora_do_ar_impede(self):
         with patch.object(copia, "get_media_storage") as guarda:
-            guarda.return_value.open.side_effect = ConnectionError("fora do ar")
+            guarda.return_value.open.side_effect = ConnectionError(1, "fora do ar")
             self.recusa("fora do ar", "copiar_dados")
         self.assertEqual(copia.listar(copia.destino()), [])
 
@@ -302,7 +339,7 @@ class CopiarTest(ComCopia):
         with patch.object(copia, "_escrever", side_effect=DatabaseError("não deu\nDETAIL: (email)=(dono@example.test)")):
             with self.assertRaises(CommandError) as recusa:
                 self.comando("copiar_dados")
-        self.assertIn("não deu", str(recusa.exception))
+        self.assertIn("DatabaseError", str(recusa.exception))
         self.assertNotIn("dono@", str(recusa.exception))
 
     @skipUnlessDBFeature("has_select_for_update")
@@ -364,10 +401,10 @@ class CifraTest(SimpleTestCase):
     @override_settings(COPIA_CHAVES_SECRETAS=[CHAVE])
     def test_cortar_num_bloco_e_dizer_que_e_o_fim_nao_engana(self):
         inteira = self.cifrada(bytes(copia.BLOCO * 2))
-        primeiro = 32 + 5 + copia.BLOCO + 16
-        self.assertEqual(inteira[32], 0)
+        primeiro = copia.TAMANHO_DO_INICIO + 5 + copia.BLOCO + 16
+        self.assertEqual(inteira[36], 0)
         with self.assertRaises(copia.NaoDeu):
-            copia._Decifrar(BytesIO(inteira[:32] + b"\x01" + inteira[33:primeiro]))
+            copia._Decifrar(BytesIO(inteira[:36] + b"\x01" + inteira[37:primeiro]))
 
     @override_settings(COPIA_CHAVES_SECRETAS=[CHAVE])
     def test_corte_depois_do_ultimo_dado_tambem_e_visto(self):

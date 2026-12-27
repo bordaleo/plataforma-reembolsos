@@ -151,7 +151,9 @@ Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon 
 
 `python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. O comando não roda sozinho: agende-o no servidor, uma vez por dia. Cada cópia leva todos os arquivos de novo; conte com esse espaço.
 
-Guarde fora do servidor `COPIA_CHAVE` e `DADOS_CHAVE`, longe das cópias. Sem a primeira, a cópia não abre; sem a segunda, CPF, PIX e contas não voltam. Ao trocar uma delas, guarde a antiga enquanto houver cópia feita com ela.
+Se algum comprovante não for achado, a cópia é feita sem ele, o comando termina com erro e nenhuma cópia antiga é apagada.
+
+Guarde fora do servidor `COPIA_CHAVE` e `DADOS_CHAVE`, longe das cópias: guardadas só nele, somem junto com ele. Cada cópia leva a marca das duas chaves, e o comando diz qual falta. Sem a primeira, a cópia não abre; sem a segunda, CPF, PIX e contas não voltam. Ao trocar uma delas, guarde a antiga enquanto houver cópia feita com ela.
 
 Para restaurar:
 
@@ -159,8 +161,14 @@ Para restaurar:
 2. Prepare um banco vazio, com a mesma versão do sistema do dia da cópia, e rode só `python manage.py migrate`. Não crie nenhuma conta.
 3. `python manage.py restaurar_dados` lista as cópias. `python manage.py restaurar_dados <cópia>` abre uma, lê tudo e diz se está inteira, sem gravar nada.
 4. `python manage.py restaurar_dados <cópia> --confirmar` restaura. Se algo falhar, nada fica gravado. Arquivo que já existe e é igual fica como está; se for diferente, o comando para.
-5. Antes de abrir às pessoas, confira no banco os pagamentos feitos depois da cópia, que voltam como não pagos, e exclua de novo as contas e os pedidos excluídos depois dela.
+5. O que aconteceu depois da cópia não está nela. Antes de abrir às pessoas:
+   - Confira no banco os pagamentos feitos depois dela, que voltam como não pagos. Pagamento agendado com data vencida é marcado como pago na primeira tela aberta, e lembretes por e-mail podem se repetir.
+   - Exclua de novo as contas e os pedidos excluídos depois dela. Se o banco antigo ainda abrir, a lista está no painel administrativo dele, em "Pedidos excluídos" e "Pedidos de exclusão". Se não abrir, confira os e-mails trocados com quem pediu.
+   - As senhas voltam às daquele dia. Um link de nova senha pedido antes da cópia pode voltar a valer, até 24 horas depois de pedido: se a cópia é de menos de um dia, espere esse prazo.
+   - Com DocuSign, confira lá os pedidos enviados ou assinados depois dela: o sistema não os conhece, e pedir de novo cria outro documento.
 6. Ligue o sistema. Todos precisam entrar de novo.
+
+No plano grátis do Render o comando não roda dentro do servidor, e o disco se perde a cada publicação. Rode num servidor ou serviço agendado que alcance o banco e os arquivos, com outro bucket como destino.
 
 Teste a volta num banco separado de tempos em tempos: cópia que nunca foi restaurada não é garantia.
 

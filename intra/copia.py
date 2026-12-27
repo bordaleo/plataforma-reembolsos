@@ -36,11 +36,12 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 
 from . import protecao
-from .models import SolicitacaoReembolso, get_media_storage
+from .models import SolicitacaoReembolso, TentativaAcesso, get_media_storage
 
 logger = logging.getLogger(__name__)
 MARCA = b"REEFLUA-COPIA-1\n"
 CONTEXTO = b"reembolsos:copia-de-seguranca:1"  # não mude: outra derivação não abre as cópias já feitas
+TAMANHO_DO_INICIO = len(MARCA) + 4 + 16  # a marca da chave e o sal
 BLOCO = 1024 * 1024
 LINHAS_POR_PARTE = 500
 NOME = re.compile(r"copia-(\d{8}-\d{6})\.reeflua")
@@ -51,9 +52,13 @@ class NaoDeu(Exception):
     """A cópia ou a volta não foi feita. O texto já serve para mostrar a quem rodou o comando."""
 
 
-def primeira_linha(erro):
-    """O PostgreSQL põe nas outras linhas o dado que causou o erro, e o texto vai para o log do servidor."""
-    return (str(erro).splitlines() or [type(erro).__name__])[0]
+def motivo(erro):
+    """O erro sem dado de ninguém: vai para o log do servidor.
+
+    O texto do banco traz o dado que causou o erro, e o do disco, o nome do comprovante.
+    """
+    detalhe = getattr(erro, "strerror", None) or getattr(erro.__cause__, "pgcode", None)
+    return type(erro).__name__ + (f", {detalhe}" if detalhe else "")
 
 
 DANIFICADA = "A cópia está incompleta ou danificada. Use outra."
@@ -64,6 +69,11 @@ DANIFICADA = "A cópia está incompleta ou danificada. Use outra."
 
 def _cofre(chave, sal):
     return AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=sal, info=CONTEXTO).derive(chave.encode()))
+
+
+def marca(chave):
+    """Diz qual chave foi usada, sem revelar a chave."""
+    return HKDF(algorithm=hashes.SHA256(), length=4, salt=None, info=CONTEXTO + b":marca").derive(chave.encode())
 
 
 def _numero(ordem, fim):
@@ -77,8 +87,10 @@ class _Cifrar:
     def __init__(self, saida):
         sal = os.urandom(16)
         self.saida, self.guardado, self.ordem = saida, bytearray(), 0
-        self.cofre = _cofre(settings.COPIA_CHAVES_SECRETAS[0], sal)
-        saida.write(MARCA + sal)
+        chave = settings.COPIA_CHAVES_SECRETAS[0]
+        self.cofre = _cofre(chave, sal)
+        self.inicio = MARCA + marca(chave) + sal  # vai junto em cada bloco: mudar o começo também impede de abrir
+        saida.write(self.inicio)
 
     def write(self, dados):
         self.guardado += dados
@@ -88,7 +100,7 @@ class _Cifrar:
         return len(dados)
 
     def _bloco(self, dados, fim):
-        cifrado = self.cofre.encrypt(_numero(self.ordem, fim), dados, MARCA)
+        cifrado = self.cofre.encrypt(_numero(self.ordem, fim), dados, self.inicio)
         self.saida.write(struct.pack(">?I", fim, len(cifrado)) + cifrado)
         self.ordem += 1
 
@@ -101,23 +113,24 @@ class _Decifrar:
 
     def __init__(self, entrada):
         self.entrada, self.aberto, self.ordem, self.acabou = entrada, bytearray(), 0, False
-        inicio = entrada.read(len(MARCA) + 16)
-        if len(inicio) != len(MARCA) + 16 or not inicio.startswith(MARCA):
+        self.inicio = inicio = entrada.read(TAMANHO_DO_INICIO)
+        if len(inicio) != TAMANHO_DO_INICIO or not inicio.startswith(MARCA):
             raise NaoDeu("Este arquivo não é uma cópia de segurança desta plataforma.")
-        self.cofres = [_cofre(chave, inicio[len(MARCA):]) for chave in settings.COPIA_CHAVES_SECRETAS]
+        usada = inicio[len(MARCA):len(MARCA) + 4]
+        chaves = [chave for chave in settings.COPIA_CHAVES_SECRETAS if marca(chave) == usada]
+        if not chaves:
+            raise NaoDeu(
+                f"COPIA_CHAVE não abre esta cópia. Ela foi feita com a chave de marca {usada.hex()}, e a de agora tem "
+                f"{', '.join(marca(chave).hex() for chave in settings.COPIA_CHAVES_SECRETAS)}."
+            )
+        self.cofre = _cofre(chaves[0], inicio[-16:])
         self._bloco()
 
     def _abrir(self, fim, cifrado):
-        for cofre in self.cofres:
-            try:
-                aberto = cofre.decrypt(_numero(self.ordem, fim), cifrado, MARCA)
-            except InvalidTag:
-                continue
-            self.cofres = [cofre]
-            return aberto
-        if self.ordem == 0:
-            raise NaoDeu("COPIA_CHAVE não abre esta cópia, ou o arquivo está danificado. Use a chave do dia em que ela foi feita.")
-        raise NaoDeu(DANIFICADA)
+        try:
+            return self.cofre.decrypt(_numero(self.ordem, fim), cifrado, self.inicio)
+        except InvalidTag as erro:
+            raise NaoDeu(DANIFICADA) from erro
 
     def _bloco(self):
         cabeca = self.entrada.read(5)
@@ -144,11 +157,15 @@ class _Decifrar:
 # --- O que entra ---
 
 
+# Entradas abertas e senhas erradas recentes não voltam: depois da restauração, todos entram de novo.
+NAO_ENTRAM = (Session, TentativaAcesso)
+
+
 def _modelos():
-    """Todas as tabelas do sistema, menos as sessões: depois da volta, todos entram de novo."""
+    """Todas as tabelas do sistema, menos NAO_ENTRAM. Uma tabela nova entra sozinha."""
     return [
         m for m in apps.get_models(include_auto_created=True)
-        if m._meta.managed and not m._meta.proxy and m is not Session
+        if m._meta.managed and not m._meta.proxy and m not in NAO_ENTRAM
     ]
 
 
@@ -185,12 +202,13 @@ def _partes_da_tabela(modelo):
         ultimo = lote[-1][0]
 
 
-def _nomes_dos_arquivos():
-    return sorted({
-        nome
+def _arquivos():
+    """Nome de cada arquivo e onde ele é usado. O nome pode ter o de uma pessoa: não o mostre."""
+    return {
+        nome: f"{modelo._meta.verbose_name} {pk}"
         for modelo in _modelos() for campo in _campos(modelo) if isinstance(campo, models.FileField)
-        for nome in modelo._base_manager.exclude(**{campo.name: ""}).values_list(campo.name, flat=True) if nome
-    })
+        for pk, nome in modelo._base_manager.exclude(**{campo.name: ""}).values_list("pk", campo.name) if nome
+    }
 
 
 def _migracoes():
@@ -254,22 +272,25 @@ def _escrever(saida, agora):
             if connection.vendor == "postgresql":
                 with connection.cursor() as cursor:  # todas as tabelas como estavam no mesmo instante
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            _guardar(pacote, "inicio.json", {"criada_em": agora.isoformat(), "migracoes": _migracoes()})
+            _guardar(pacote, "inicio.json", {
+                "criada_em": agora.isoformat(), "migracoes": _migracoes(),
+                "marca_dos_dados": marca(settings.DADOS_CHAVES_SECRETAS[0]).hex(),
+            })
             for modelo in _modelos():
                 total = 0
                 for numero, parte in enumerate(_partes_da_tabela(modelo), 1):
                     _guardar(pacote, f"banco/{modelo._meta.label}/{numero:06}.json", parte)
                     total += len(parte["linhas"])
                 linhas[modelo._meta.label] = total
-            nomes = _nomes_dos_arquivos()
+            onde = _arquivos()
             numeros = {modelo._meta.label: _ultimo_numero(modelo) for modelo in _modelos()}
         guarda = get_media_storage()
-        for nome in nomes:
+        for nome in sorted(onde):
             try:
                 with guarda.open(nome, "rb") as arquivo:
                     dados = arquivo.read()
             except FileNotFoundError:  # apagado agora, ou já perdido: o resto da cópia vale
-                faltam.append(nome)
+                faltam.append(onde[nome])
                 continue
             _guardar(pacote, f"arquivos/{nome}", dados)
             arquivos += 1
@@ -324,7 +345,7 @@ def _apagar_antigas(guarda, agora, nova):
     return apagadas
 
 
-def copiar():
+def copiar(aceitar_faltando=False):
     """Faz a cópia, lê de volta para conferir e só então apaga as vencidas."""
     _exigir_chave()
     guarda, agora = destino(), timezone.now()
@@ -346,14 +367,16 @@ def copiar():
         except BaseException:
             _apagar_sem_falhar(guarda, nome)
             raise
-    return {"nome": nome, "tamanho": tamanho, "apagadas": _apagar_antigas(guarda, agora, nome), **fim}
+    # Com arquivo faltando, uma cópia antiga pode ser o único lugar onde ele ainda está.
+    apagadas = 0 if fim["faltam"] and not aceitar_faltando else _apagar_antigas(guarda, agora, nome)
+    return {"nome": nome, "tamanho": tamanho, "apagadas": apagadas, **fim}
 
 
 def _apagar_sem_falhar(guarda, nome):
     try:
         guarda.delete(nome)
     except Exception:
-        logger.exception("Não consegui apagar %s", nome)
+        logger.exception("Não consegui apagar um arquivo que esta operação gravou")
 
 
 # --- Conferir e restaurar ---
@@ -461,11 +484,11 @@ def _devolver_arquivo(guarda, nome, dados):
         with guarda.open(nome, "rb") as atual:
             if atual.read() == dados:
                 return False
-        raise NaoDeu(f"Já existe outro arquivo com o nome {nome}, e ele não foi trocado. Restaure num lugar vazio.")
+        raise NaoDeu("Já existe outro arquivo com o nome de um da cópia, e ele não foi trocado. Restaure num lugar vazio.")
     gravado = guarda.save(nome, ContentFile(dados))
     if gravado != nome:
         _apagar_sem_falhar(guarda, gravado)
-        raise NaoDeu(f"Não consegui gravar {nome} com o mesmo nome.")
+        raise NaoDeu("O armazenamento gravou um arquivo com outro nome. Restaure num lugar vazio.")
     return True
 
 
@@ -481,14 +504,14 @@ def restaurar(abrir, aceitar_ilegiveis=False):
     if lida["nao_abrem"] and not aceitar_ilegiveis:
         raise NaoDeu(
             f"DADOS_CHAVE não abre {lida['nao_abrem']} dado(s) desta cópia (CPF, PIX ou conta). Acrescente no fim da "
-            "lista a chave que valia no dia da cópia. Se ela se perdeu, --aceitar-ilegiveis restaura assim mesmo, e "
-            "as telas que usam esses dados dão erro até serem corrigidos."
+            f"lista a chave que valia no dia da cópia, de marca {lida['marca_dos_dados']}. Se ela se perdeu, "
+            "--aceitar-ilegiveis restaura assim mesmo, e as telas que usam esses dados dão erro até serem corrigidos."
         )
     guarda, gravados, modelos = get_media_storage(), [], _modelos()
     try:
         with transaction.atomic(durable=True):
             _exigir_banco_vazio()
-            for modelo in [*modelos, Session]:  # o que as migrações criam também está na cópia
+            for modelo in [*modelos, *NAO_ENTRAM]:  # o que as migrações criam também está na cópia
                 modelo._base_manager.all()._raw_delete(connection.alias)
             with abrir() as entrada:
                 for nome, dados in _membros(entrada):

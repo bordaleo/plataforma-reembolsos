@@ -3,7 +3,6 @@ import os
 from datetime import datetime
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DatabaseError
 from django.utils import timezone
 
 from intra import copia as modulo
@@ -24,8 +23,12 @@ class Command(BaseCommand):
             self._rodar(options["copia"], confirmar, aceitar_ilegiveis)
         except modulo.NaoDeu as erro:
             raise CommandError(f"{erro} Nada foi gravado.") from erro
-        except (OSError, DatabaseError) as erro:
-            raise CommandError(f"Não consegui ler ou gravar ({modulo.primeira_linha(erro)}). Nada foi gravado.") from erro
+        except FileNotFoundError as erro:
+            raise CommandError("Não achei essa cópia. Sem o nome, o comando lista as que existem.") from erro
+        except Exception as erro:  # sem isto, o log do servidor receberia dados de pessoas
+            raise CommandError(
+                f"Não consegui ler ou gravar ({modulo.motivo(erro)}). Nada foi gravado. O erro inteiro sai com --traceback."
+            ) from erro
 
     def _rodar(self, nome, confirmar, aceitar_ilegiveis):
         if not nome:
@@ -55,8 +58,5 @@ class Command(BaseCommand):
             self.stdout.write("Nada foi gravado. Para restaurar num banco vazio, use --confirmar.")
             return
         self.stdout.write(
-            "O que aconteceu depois da cópia não está nela. Antes de abrir o sistema às pessoas:\n"
-            "- confira no banco os pagamentos feitos depois dessa data: aqui eles aparecem como não pagos;\n"
-            "- exclua de novo as contas e os pedidos excluídos depois dessa data;\n"
-            "- reinicie o sistema. Todos precisam entrar de novo."
+            "O que aconteceu depois da cópia não está nela. Siga o fim do roteiro do README antes de abrir o sistema."
         )

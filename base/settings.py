@@ -92,6 +92,11 @@ COPIA_DIAS = os.environ.get("COPIA_DIAS", "").strip() or "30"
 if not re.fullmatch(r"[0-9]{1,3}", COPIA_DIAS) or int(COPIA_DIAS) < 1:
     raise ImproperlyConfigured("COPIA_DIAS precisa ser um número inteiro de dias, de 1 a 999.")
 COPIA_DIAS = int(COPIA_DIAS)
+# `tarefas_do_dia` apaga sozinho o que passou do prazo de guarda? Sem isto, só avisa.
+LIMPEZA_AUTOMATICA = os.environ.get("LIMPEZA_AUTOMATICA", "").strip().lower()
+if LIMPEZA_AUTOMATICA not in ("", "true", "false"):
+    raise ImproperlyConfigured("LIMPEZA_AUTOMATICA precisa ser True ou False.")
+LIMPEZA_AUTOMATICA = LIMPEZA_AUTOMATICA == "true"
 
 # Quem responde por dados pessoais (e-mail ou telefone) e por quantos anos os pedidos pagos
 # ficam guardados. O prazo é decisão da empresa; depois dele, `limpar_dados` pode apagar.

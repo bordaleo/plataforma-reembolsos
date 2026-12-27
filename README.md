@@ -147,7 +147,7 @@ Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
 * **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos, ou que já estiveram pagos, ficam até o fim do prazo de guarda.
-* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade) vale para os pedidos pagos e conta da conclusão ou, se faltou assinatura, da data do pagamento, mesmo que o pedido mude depois. O pago sem essas datas, de versões antigas, não é apagado: o comando o mostra à parte. O rejeitado que nunca foi pago vence 1 ano depois da rejeição, ou do último registro no histórico. O rascunho nunca pago que ninguém salva há 1 ano vence 30 dias depois do aviso a quem o fez, por e-mail e em Meus reembolsos; se o aviso não sair, ele fica. O sistema confere os avisos quando alguém abre a tela de início, no máximo uma vez por hora. `python manage.py limpar_dados` mostra o que venceu, com o número de cada pedido, e `--confirmar` apaga. Nada é apagado sozinho.
+* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade) vale para os pedidos pagos e conta da conclusão ou, se faltou assinatura, da data do pagamento, mesmo que o pedido mude depois. O pago sem essas datas, de versões antigas, não é apagado: o comando o mostra à parte. O rejeitado que nunca foi pago vence 1 ano depois da rejeição, ou do último registro no histórico. O rascunho nunca pago que ninguém salva há 1 ano vence 30 dias depois do aviso a quem o fez, por e-mail e em Meus reembolsos; se o aviso não sair, ele fica. O sistema confere os avisos quando alguém abre a tela de início, no máximo uma vez por hora. `python manage.py limpar_dados` mostra o que venceu, com o número de cada pedido, e `--confirmar` apaga. Nada é apagado sozinho, a não ser com `LIMPEZA_AUTOMATICA=True` em `tarefas_do_dia`.
 * **Pedidos excluídos**: quando o financeiro ou o administrador exclui um pedido, ou a conta de quem o fez é excluída, fica registrado quem excluiu, qual, de quem, o valor, a situação e quando. O registro aparece no cadastro da pessoa e no painel de administração.
 
 Cópias no DocuSign e as que o servidor fizer do banco não são apagadas por aqui. As de `copiar_dados` saem depois de `COPIA_DIAS` dias, quando houver uma nova completa, e até lá guardam o que foi apagado. O envelope que ainda espera assinatura é cancelado quando o pedido é apagado; se o DocuSign não cancelar, o comando diz qual é.
@@ -156,11 +156,25 @@ Cópias no DocuSign e as que o servidor fizer do banco não são apagadas por aq
 
 Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon S3 em produção, com configuração baseada em variáveis de ambiente.
 
+### Tarefas de todo dia
+
+`python manage.py tarefas_do_dia` faz o que não pode depender de alguém abrir uma tela. Agende-o no servidor, uma vez por dia, com as mesmas variáveis do sistema:
+
+1. marca como pagos os pedidos cuja data programada chegou e pede as assinaturas;
+2. manda os lembretes de assinatura e os avisos de rascunho parado;
+3. faz a cópia de segurança, se `COPIA_CHAVE` e `COPIA_DESTINO` estiverem definidas e ainda não houver uma completa de hoje;
+4. diz quantos pedidos passaram do prazo de guarda. Só com `LIMPEZA_AUTOMATICA=True`, e só se houver cópia completa de hoje, ele os apaga, como `limpar_dados --confirmar`;
+5. apaga as sessões vencidas.
+
+Se uma tarefa falha, as outras rodam, menos a limpeza sem cópia, e o comando termina com erro. Faça o agendador avisar. Rodar de novo no mesmo dia não repete pagamento, e-mail nem cópia. Os links dos e-mails usam o primeiro endereço `https://` de `DJANGO_CSRF_TRUSTED_ORIGINS` ou, sem ela, de `DJANGO_ALLOWED_HOSTS`.
+
+Sem o agendamento, o sistema continua como antes: confere os pagamentos quando alguém abre as listas do financeiro, e os lembretes, a tela de início.
+
 ### Cópia de segurança
 
-`python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. O comando não roda sozinho: agende-o no servidor, uma vez por dia. Cada cópia leva todos os arquivos de novo; conte com esse espaço.
+`python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. Para rodar sozinho todo dia, veja [Tarefas de todo dia](#tarefas-de-todo-dia). Cada cópia leva todos os arquivos de novo; conte com esse espaço.
 
-Se algum comprovante não for achado, a cópia é feita sem ele, o comando termina com erro e nenhuma cópia antiga é apagada, porque ele pode estar nela. Se ele se perdeu de vez, use `--aceitar-faltando` com a quantidade já perdida. O comando também termina com erro se não conseguir apagar as vencidas. Faça o agendador avisar quando houver erro.
+Se algum comprovante não for achado, a cópia é feita sem ele, com "incompleta" no nome, o comando termina com erro e nenhuma cópia antiga é apagada, porque ele pode estar nela. Se ele se perdeu de vez, use `--aceitar-faltando` com a quantidade já perdida. O comando também termina com erro se não conseguir apagar as vencidas. Faça o agendador avisar quando houver erro.
 
 Defina `COPIA_CHAVE`, `COPIA_DESTINO` e `COPIA_DIAS` também no servidor do sistema, mesmo que a cópia rode em outro lugar: é daí que o aviso de privacidade tira o prazo.
 

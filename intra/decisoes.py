@@ -296,9 +296,17 @@ def pagar_ou_agendar(pk, user, request, data=None, em_lote=False, versao=None):
 
 
 def processar_pagamentos_programados(request):
-    """Marca como pagos os pedidos cuja data chegou. Roda no máximo uma vez por minuto."""
-    if not cache.add("processar_pagamentos_programados", True, 60):
-        return
+    """Quando alguém abre as listas: até 10 pedidos, no máximo uma vez por minuto."""
+    if cache.add("processar_pagamentos_programados", True, 60):
+        pagar_programados(request, 10)
+
+
+def pagar_programados(request, quantos=None):
+    """Marca como pagos os pedidos cuja data chegou. Devolve os números: pagos, sem poder pagar e com falha.
+
+    Está em "com falha" também o que foi pago e ficou sem o pedido de assinatura.
+    """
+    pagos, impedidos, falharam = [], [], []
     vencidos = S.objects.filter(
         data_pagamento_programada__lte=timezone.localdate(),
         pago=False, concluido=False,
@@ -307,8 +315,8 @@ def processar_pagamentos_programados(request):
         status=S.STATUS_PAGAMENTO_AGENDADO,
     ).exclude(
         aprovado_por_gestor__in=contas_excluidas()  # não pode ser pago; não ocupa a vez dos outros
-    ).order_by("data_pagamento_programada", "pk").values_list("pk", flat=True)[:10]
-    for pk in vencidos:
+    ).order_by("data_pagamento_programada", "pk").values_list("pk", flat=True)[:quantos]
+    for pk in list(vencidos):
         try:
             with transaction.atomic():
                 sol = travar(pk)
@@ -316,11 +324,15 @@ def processar_pagamentos_programados(request):
                 if sol.status != S.STATUS_PAGAMENTO_AGENDADO or not data or data > timezone.localdate():
                     continue  # alguém mudou a data ou a situação enquanto isso
                 _marcar_paga(sol, None, f"Paga automaticamente na data programada, {data:%d/%m/%Y}.")
-            _pedir_assinaturas(sol, request)
+            pagos.append(pk)
+            if _pedir_assinaturas(sol, request)[0] in ("error", "sem_aviso"):
+                falharam.append(pk)
         except NaoPermitido:
-            continue
+            impedidos.append(pk)
         except Exception:
             logger.exception("Erro no pagamento programado da solicitação #%s", pk)
+            falharam.append(pk)
+    return pagos, impedidos, falharam
 
 
 def concluir(pk, user):

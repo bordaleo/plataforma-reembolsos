@@ -46,7 +46,7 @@ CONTEXTO = b"reembolsos:copia-de-seguranca:1"  # não mude: outra derivação n�
 TAMANHO_DO_INICIO = len(MARCA) + 4 + 16  # a marca da chave e o sal
 BLOCO = 1024 * 1024
 LINHAS_POR_PARTE = 500
-NOME = re.compile(r"copia-(\d{8}-\d{6})-[0-9a-f]{6}\.reeflua")
+NOME = re.compile(r"copia-(\d{8}-\d{6})-[0-9a-f]{6}(-incompleta)?\.reeflua")
 PARCIAL = ".parcial"
 DATA_NO_NOME = "%Y%m%d-%H%M%S"
 
@@ -341,6 +341,12 @@ def listar(guarda):
     return sorted((nome for nome in nomes if NOME.fullmatch(nome)), reverse=True)
 
 
+def tem_de_hoje():
+    """Se uma cópia completa de hoje já está no destino."""
+    hoje = timezone.localdate().strftime("%Y%m%d")
+    return any(copia[1].startswith(hoje) and not copia[2] for copia in map(NOME.fullmatch, listar(destino())))
+
+
 def _apagar_antigas(guarda, agora, nova):
     """Só depois que a nova foi conferida. Devolve quantas saíram e se alguma vencida pode ter ficado."""
     try:
@@ -370,12 +376,14 @@ def copiar(aceitar_faltando=0):
     _exigir_chave()
     guarda, agora = destino(), timezone.now()
     # O sorteio impede que duas cópias do mesmo segundo tenham o mesmo nome e uma apague a outra.
-    nome = f"copia-{timezone.localtime(agora).strftime(DATA_NO_NOME)}-{os.urandom(3).hex()}.reeflua"
+    nome = f"copia-{timezone.localtime(agora).strftime(DATA_NO_NOME)}-{os.urandom(3).hex()}"
     # Numa pasta, só ganha o nome de cópia depois de conferida: um corte de energia não deixa meia cópia na lista.
     numa_pasta = isinstance(guarda, FileSystemStorage)
-    gravada = nome + PARCIAL if numa_pasta else nome
     with tempfile.TemporaryFile() as arquivo:  # já cifrado: nada aberto vai para o disco
         fim = _escrever(arquivo, agora)
+        faltam_demais = len(fim["faltam"]) > aceitar_faltando
+        nome += "-incompleta.reeflua" if faltam_demais else ".reeflua"
+        gravada = nome + PARCIAL if numa_pasta else nome
         tamanho = arquivo.tell()
         arquivo.seek(0)
         try:
@@ -390,7 +398,6 @@ def copiar(aceitar_faltando=0):
             _apagar_sem_falhar(guarda, gravada)
             raise
     # Com arquivo faltando, uma cópia antiga pode ser o único lugar onde ele ainda está.
-    faltam_demais = len(fim["faltam"]) > aceitar_faltando
     apagadas, ficou = (0, False) if faltam_demais else _apagar_antigas(guarda, agora, nome)
     return {
         "nome": nome, "tamanho": tamanho, "apagadas": apagadas, "vencida_ficou": ficou,

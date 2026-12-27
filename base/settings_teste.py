@@ -9,6 +9,7 @@ import tempfile
 # Antes de ler o settings: os testes não dependem do que está no ambiente.
 os.environ.update(
     DJANGO_DEBUG="True", DADOS_CHAVE="", DATABASE_URL="", COPIA_CHAVE="", COPIA_DESTINO="", COPIA_DIAS="",
+    LIMPEZA_AUTOMATICA="",
     SITE_ATIVO="", SITE_EMAIL="", SITE_WHATSAPP="",
 )
 

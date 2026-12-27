@@ -30,13 +30,28 @@ def conferir(request):
         segundo_plano.depois(_enviar, request)
 
 
-def _enviar(request):
+def _enviar(request, por_vez=None, desiste=None):
+    """Devolve quantos lembretes e avisos saíram e os números dos que falharam.
+
+    `desiste`: depois de quantas falhas seguidas o e-mail é dado como fora do ar, e o resto fica para a próxima vez.
+    """
+    sairam, falharam = 0, []
     for pedidos, mandar in ((_sem_assinar(), _lembrar_assinatura), (_parados(), _avisar_rascunho)):
-        for pk in list(pedidos.values_list("pk", flat=True)[:POR_VEZ]):
+        seguidas = 0
+        for pk in list(pedidos.values_list("pk", flat=True)[:por_vez or POR_VEZ]):
             try:
-                mandar(pk, request)
+                saiu = mandar(pk, request)
             except Exception:
                 logger.exception("Erro no lembrete da solicitação #%s", pk)
+                saiu = False
+            if saiu:
+                sairam += 1
+            elif saiu is False:
+                falharam.append(pk)
+            seguidas = seguidas + 1 if saiu is False else 0
+            if seguidas == desiste:
+                break
+    return sairam, falharam
 
 
 def _sem_assinar():
@@ -51,6 +66,7 @@ def _sem_assinar():
 
 
 def _lembrar_assinatura(pk, request):
+    """Devolve se saiu algum e-mail, ou None se não havia a quem mandar."""
     # Quem marca primeiro manda: dois servidores não enviam o mesmo lembrete.
     if _sem_assinar().filter(pk=pk).order_by().update(assinatura_pedida_em=timezone.now()):
         sol = S.objects.get(pk=pk)
@@ -58,6 +74,9 @@ def _lembrar_assinatura(pk, request):
         if len(assinaturas.avisar(sol, request, lembrete=True)) == len(faltam):
             # Nenhum e-mail saiu: tenta de novo em um dia, e não em sete.
             S.objects.filter(pk=pk).update(assinatura_pedida_em=timezone.now() - CADA + timedelta(days=1))
+            return False if any(parte["entra"] and parte["email"] for parte in faltam) else None
+        return True
+    return None
 
 
 def _parados():
@@ -77,7 +96,7 @@ def _avisar_rascunho(pk, request):
     with transaction.atomic():
         S.objects.select_for_update().filter(pk=pk).first()
         if not _parados().filter(pk=pk).order_by().update(aviso_tentado_em=timezone.now()):
-            return
+            return None
     sol = S.objects.select_related("user").get(pk=pk)
     sol.aviso_apagar_em = timezone.now()
     link = url_publica(request, f"{reverse('intra:reembolso')}?editar={pk}")
@@ -86,3 +105,5 @@ def _avisar_rascunho(pk, request):
         S.objects.filter(pk=pk, status=S.STATUS_RASCUNHO, rascunho_em=sol.rascunho_em).update(
             aviso_apagar_em=sol.aviso_apagar_em
         )
+        return True
+    return False

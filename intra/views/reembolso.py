@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, situacao
+from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, situacao, uso
 from ..catalogo import _tipos_despesa_labels
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url
 from ..emails import (
@@ -621,6 +621,7 @@ def _enviar_pedido(request, editado):
             _reabrir(sol, volta_ao_financeiro)
             sol.so_gestor_decide = sol.so_gestor_decide or aumentou
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
+        uso.contar_envio(request.user)
         if historico:
             HistoricoReembolso.objects.create(
                 solicitacao=sol, acao="Solicitação editada", descricao=historico, usuario=request.user

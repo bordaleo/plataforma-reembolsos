@@ -709,6 +709,24 @@ class MudancaRegra(models.Model):
         return self.descricao
 
 
+class EnvioNoMes(models.Model):
+    """Uma linha por pessoa em cada mês em que enviou pedido. Fica mesmo que o pedido ou a conta saiam."""
+
+    pessoa = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+", verbose_name="Quem pediu"
+    )
+    mes = models.DateField("Mês", help_text="Sempre o dia 1.")
+
+    class Meta:
+        verbose_name = "Pessoa que pediu no mês"
+        verbose_name_plural = "Pessoas que pediram por mês"
+        ordering = ["-mes"]
+        constraints = [models.UniqueConstraint(fields=["pessoa", "mes"], name="uma_vez_por_mes")]
+
+    def __str__(self):
+        return f"{self.mes:%m/%Y}"
+
+
 class PedidoExclusao(models.Model):
     """Pedido de exclusão dos dados pessoais e a resposta. Prova que foi atendido."""
 

@@ -8,7 +8,7 @@ from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 
-from .. import empresa
+from .. import empresa, uso
 from ..forms import ConfiguracaoForm
 from ..models import MudancaRegra, RegraUsuario
 from ..permissao import tem_papel
@@ -45,6 +45,7 @@ def configuracao(request):
     return render(request, "intra/configuracao.html", {
         # Depois de um erro, a tela continua com a versão que leu.
         "form": form, "versao": request.POST.get("versao", versao), "trocas": MudancaRegra.objects.all()[:10],
+        "uso": uso.por_mes(),
     })
 
 

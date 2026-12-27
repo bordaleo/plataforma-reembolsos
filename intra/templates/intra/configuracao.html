@@ -46,6 +46,14 @@
     <button type="submit" class="btn btn-primary">Salvar</button>
 </form>
 
+<section class="card">
+    <div class="card-header"><h2>Pessoas que pediram reembolso</h2><p>Quem enviou ao menos um pedido no mês conta uma vez, mesmo que ele seja rejeitado ou excluído. Rascunho não conta.</p></div>
+    <table class="tabela">
+        <thead><tr><th scope="col">Mês</th><th scope="col" class="valor">Pessoas</th></tr></thead>
+        <tbody>{% for linha in uso %}<tr><td>{{ linha.mes|date:"m/Y" }}{% if forloop.first %} (até agora){% endif %}</td><td class="valor">{{ linha.pessoas }}</td></tr>{% endfor %}</tbody>
+    </table>
+</section>
+
 {% if trocas %}
 <section class="card">
     <div class="card-header"><h2>Últimas trocas de regras</h2></div>

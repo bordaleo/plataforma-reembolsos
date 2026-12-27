@@ -224,7 +224,7 @@ class RecusaTest(ComCopia):
         self.recusa("já tem dados", "restaurar_dados", self.nome, confirmar=True)
         for criar in (
             lambda: Configuracao.objects.create(nome="Outra"),
-            lambda: GestorAutorizado.objects.create(email="g@example.test", nome="G"),
+            lambda: GestorAutorizado.objects.create(email="g@example.test"),
             lambda: CentroCusto.objects.create(nome="Centro"),
             lambda: EnvioNoMes.objects.create(pessoa=None, mes="2026-12-01"),
         ):

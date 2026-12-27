@@ -207,17 +207,19 @@ def _em_uso(nome):
     )
 
 
-def _apagar_arquivos(arquivos):
-    """Devolve quantos foram apagados."""
+def _apagar_arquivos(arquivos, ficaram=None):
+    """Devolve quantos foram apagados. `ficaram`: lista que recebe um item por arquivo que não saiu."""
     apagados = 0
     for armazenamento, nome in arquivos:
         try:
             if not _em_uso(nome):
                 armazenamento.delete(nome)
                 apagados += 1
-        except Exception:
-            # Fica sem dono, e `limpar_dados` tenta de novo.
-            logger.exception("Não consegui apagar um arquivo")
+        except Exception as erro:
+            # Fica sem dono, e `limpar_dados` tenta de novo. O texto do erro traz o nome do comprovante.
+            logger.error("Não consegui apagar um arquivo (%s)", type(erro).__name__)
+            if ficaram is not None:
+                ficaram.append(nome)
     return apagados
 
 
@@ -231,16 +233,21 @@ def anotar_no_log(o_que, pk):
     transaction.on_commit(lambda: logger.info("Excluído: %s %s", o_que, pk))
 
 
-def apagar_pedido(sol, por=None, abertos=None, anotado=False):
+def apagar_pedido(sol, por=None, abertos=None, anotado=False, ficaram=None):
     """Apaga o pedido e, confirmada a gravação, os arquivos dele, e cancela o envelope que ainda espera assinatura.
 
-    `por`: quem decidiu excluir, para o registro. `abertos` recebe pedido e envelope que o DocuSign não cancelou.
+    `por`: quem decidiu excluir, para o registro. `abertos` recebe pedido e envelope que o DocuSign não cancelou, e
+    `ficaram`, os arquivos que não saíram.
     Quem apaga vários na mesma gravação anota todos antes e passa `anotado`: remover arquivos demora, e pode parar no meio.
     """
     pk, envelope = sol.pk, sol.envelope_id_docusign
 
     def cancelar():
-        if not assinaturas.cancelar_no_docusign(pk, envelope, motivo="O pedido foi apagado.") and abertos is not None:
+        # Aqui, o envelope que todos já assinaram também não tem o que cancelar.
+        fechado = assinaturas.cancelar_no_docusign(
+            pk, envelope, motivo="O pedido foi apagado.", bastam=assinaturas.ENVELOPE_ENCERRADO
+        )
+        if not fechado and abertos is not None:
             abertos.append((pk, envelope))
 
     if por:
@@ -253,7 +260,7 @@ def apagar_pedido(sol, por=None, abertos=None, anotado=False):
     sol.delete()
     if not anotado:
         anotar_no_log("pedido", pk)
-    transaction.on_commit(lambda: _apagar_arquivos(arquivos))
+    transaction.on_commit(lambda: _apagar_arquivos(arquivos, ficaram))
     if envelope and (sol.status_docusign or "").lower() not in assinaturas.ENVELOPE_ENCERRADO:
         transaction.on_commit(cancelar)
 
@@ -574,10 +581,11 @@ def contar_vencidos():
     return len(pedidos), len(arquivos_sem_dono()), len(contas), registros
 
 
-def limpar_vencidos(abertos=None):
+def limpar_vencidos(abertos=None, ficaram=None, sem_dono=True):
     """Apaga o que venceu. Devolve quantos pedidos, arquivos, nomes e registros foram apagados.
 
-    `abertos`: lista que recebe os envelopes que o DocuSign não cancelou.
+    `abertos`: lista que recebe os envelopes que o DocuSign não cancelou. `ficaram`: os arquivos que não saíram.
+    `sem_dono`: se apaga também os arquivos que nenhum pedido usa. Eles não estão em cópia de segurança nenhuma.
     """
     registros = sum(m.objects.filter(criado_em__lt=_limite()).delete()[0] for m in REGISTROS + SEM_CONTA_CONTINUAM)
     pedidos = 0
@@ -585,9 +593,9 @@ def limpar_vencidos(abertos=None):
         with transaction.atomic():
             # Confere de novo com o pedido travado: ele pode ter sido reaberto durante a limpeza.
             if S.objects.select_for_update().filter(pk=pk) and (sol := pedidos_vencidos().filter(pk=pk).first()):
-                apagar_pedido(sol, abertos=abertos)
+                apagar_pedido(sol, abertos=abertos, ficaram=ficaram)
                 pedidos += 1
-    arquivos = _apagar_arquivos(arquivos_sem_dono())
+    arquivos = _apagar_arquivos(arquivos_sem_dono(), ficaram) if sem_dono else 0
     contas = contas_sem_registro()
     for conta in contas:
         _, por_tipo = conta.delete()

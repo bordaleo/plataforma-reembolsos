@@ -108,7 +108,7 @@ Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tel
 
 Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo. Isso vale também no DocuSign: o envelope antigo é cancelado e vai outro.
 
-Quem ainda não assinou vê o aviso na tela de início e recebe um lembrete por e-mail a cada 7 dias, até 60 dias depois do pagamento. O sistema confere isso quando alguém abre a tela de início, no máximo uma vez por hora: se ninguém entrar, os lembretes esperam. Com o DocuSign, a plataforma não manda lembrete: ligue os dele na conta de lá.
+Quem ainda não assinou vê o aviso na tela de início e recebe um lembrete por e-mail a cada 7 dias, até 60 dias depois do pagamento. O sistema confere isso nas [tarefas de todo dia](#tarefas-de-todo-dia) e quando alguém abre a tela de início, no máximo uma vez por hora: sem o agendamento, se ninguém entrar, os lembretes esperam. Com o DocuSign, a plataforma não manda lembrete: ligue os dele na conta de lá.
 
 Pedido pago não muda de valor: é preciso desfazer o pagamento e salvar antes.
 
@@ -147,7 +147,7 @@ Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
 * **Exclusão**: o financeiro confirma com a senha em Gestão de cadastros. Apaga cadastro, dados bancários e pedidos nunca pagos. Pedidos pagos, ou que já estiveram pagos, ficam até o fim do prazo de guarda.
-* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade) vale para os pedidos pagos e conta da conclusão ou, se faltou assinatura, da data do pagamento, mesmo que o pedido mude depois. O pago sem essas datas, de versões antigas, não é apagado: o comando o mostra à parte. O rejeitado que nunca foi pago vence 1 ano depois da rejeição, ou do último registro no histórico. O rascunho nunca pago que ninguém salva há 1 ano vence 30 dias depois do aviso a quem o fez, por e-mail e em Meus reembolsos; se o aviso não sair, ele fica. O sistema confere os avisos quando alguém abre a tela de início, no máximo uma vez por hora. `python manage.py limpar_dados` mostra o que venceu, com o número de cada pedido, e `--confirmar` apaga. Nada é apagado sozinho.
+* **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade) vale para os pedidos pagos e conta da conclusão ou, se faltou assinatura, da data do pagamento, mesmo que o pedido mude depois. O pago sem essas datas, de versões antigas, não é apagado: o comando o mostra à parte. O rejeitado que nunca foi pago vence 1 ano depois da rejeição, ou do último registro no histórico. O rascunho nunca pago que ninguém salva há 1 ano vence 30 dias depois do aviso a quem o fez, por e-mail e em Meus reembolsos; se o aviso não sair, ele fica. O sistema confere os avisos nas [tarefas de todo dia](#tarefas-de-todo-dia) e quando alguém abre a tela de início, no máximo uma vez por hora. `python manage.py limpar_dados` mostra o que venceu, com o número de cada pedido, e `--confirmar` apaga. Nada é apagado sozinho, a não ser com `LIMPEZA_AUTOMATICA=True` em `tarefas_do_dia`.
 * **Pedidos excluídos**: quando o financeiro ou o administrador exclui um pedido, ou a conta de quem o fez é excluída, fica registrado quem excluiu, qual, de quem, o valor, a situação e quando. O registro aparece no cadastro da pessoa e no painel de administração.
 
 Cópias no DocuSign e as que o servidor fizer do banco não são apagadas por aqui. As de `copiar_dados` saem depois de `COPIA_DIAS` dias, quando houver uma nova completa, e até lá guardam o que foi apagado. O envelope que ainda espera assinatura é cancelado quando o pedido é apagado; se o DocuSign não cancelar, o comando diz qual é.
@@ -156,9 +156,24 @@ Cópias no DocuSign e as que o servidor fizer do banco não são apagadas por aq
 
 Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon S3 em produção, com configuração baseada em variáveis de ambiente.
 
+### Tarefas de todo dia
+
+`python manage.py tarefas_do_dia` faz o que não pode depender de alguém abrir uma tela. Agende-o no servidor, uma vez por dia, com as mesmas variáveis do sistema:
+
+1. marca como pagos os pedidos cuja data programada chegou e pede as assinaturas;
+2. pede de novo, por 7 dias, as assinaturas que não foram pedidas no pagamento. Com o DocuSign, só aponta quais são, por 60 dias: o envelope pode ter sido criado sem a resposta chegar. Confira lá e peça na tela;
+3. manda os lembretes de assinatura e os avisos de rascunho parado;
+4. faz a cópia de segurança, se `COPIA_CHAVE` e `COPIA_DESTINO` estiverem definidas;
+5. diz quantos pedidos passaram do prazo de guarda. Só com `LIMPEZA_AUTOMATICA=True`, e só se esta mesma execução fez uma cópia completa, ele os apaga. Os arquivos que nenhum pedido usa não entram em cópia nenhuma: ele só diz quantos são, e quem os apaga é `limpar_dados --confirmar`;
+6. apaga as sessões vencidas.
+
+Se uma tarefa falha, as outras rodam, menos a limpeza sem cópia, e o comando termina com erro. Faça o agendador avisar. Rodar de novo no mesmo dia não repete pagamento nem e-mail que saiu, mas faz outra cópia, que ocupa espaço. Os links dos e-mails usam o primeiro endereço `https://` com nome de `DJANGO_CSRF_TRUSTED_ORIGINS` ou, sem ela, de `DJANGO_ALLOWED_HOSTS`; sem nenhum nome, um IP. O da própria máquina não serve.
+
+Sem o agendamento, o sistema continua como antes: confere os pagamentos quando alguém abre as listas do financeiro, e os lembretes, a tela de início.
+
 ### Cópia de segurança
 
-`python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. O comando não roda sozinho: agende-o no servidor, uma vez por dia. Cada cópia leva todos os arquivos de novo; conte com esse espaço.
+`python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. Para rodar sozinho todo dia, veja [Tarefas de todo dia](#tarefas-de-todo-dia). Cada cópia leva todos os arquivos de novo; conte com esse espaço.
 
 Se algum comprovante não for achado, a cópia é feita sem ele, o comando termina com erro e nenhuma cópia antiga é apagada, porque ele pode estar nela. Se ele se perdeu de vez, use `--aceitar-faltando` com a quantidade já perdida. O número não diz quais: leia no aviso os que faltam, e baixe o número quando um pedido desses for excluído, senão outra perda passa sem erro. O comando também termina com erro se não conseguir apagar as vencidas. Faça o agendador avisar quando houver erro.
 
@@ -168,21 +183,22 @@ Guarde fora do servidor `COPIA_CHAVE` e `DADOS_CHAVE`, longe das cópias: guarda
 
 Para restaurar:
 
-1. Tire o sistema do ar e pare o agendador da cópia, para ele não copiar o banco ainda vazio.
+1. Tire o sistema do ar e pare o agendador de `tarefas_do_dia` ou de `copiar_dados`, para ele não copiar o banco ainda vazio.
 2. Prepare um banco vazio, com a mesma versão do sistema do dia da cópia, e rode só `python manage.py migrate`. Não crie contas, cadastros nem configurações: o comando recusa um banco que já tenha dados. Os tipos de despesa e grupos que as migrações criam são trocados pelos da cópia.
 3. `python manage.py restaurar_dados` lista as cópias. `python manage.py restaurar_dados <cópia>` abre uma, lê tudo e diz se está inteira, sem gravar nada.
 4. `python manage.py restaurar_dados <cópia> --confirmar` restaura. Rode um por vez: dois ao mesmo tempo podem apagar os arquivos um do outro. Se algo falhar, nada fica gravado, e o comando avisa se não conseguiu apagar algum arquivo; só se a conexão com o banco cair bem no fim o comando avisa que não sabe, e o que fazer. Se o lugar dos arquivos já tem comprovantes da cópia, o comando para; na volta definitiva, use também `--usar-arquivos-que-ja-estao`: o igual fica, e o diferente ainda faz parar.
 5. O que aconteceu depois da cópia não está nela. Antes de abrir às pessoas:
    - Exclua de novo as contas e os pedidos excluídos depois dela. O log do servidor guarda só os números, em linhas como "Excluído: conta 12" e "Excluído: pedido 34"; no sistema restaurado, o painel administrativo mostra quem é a conta com aquele número. Se o banco antigo ainda abrir, os pedidos estão também em "Pedidos excluídos", no painel dele. **Se nem o log nem o banco antigo existem mais, o sistema não tem como saber quem saiu**: procure nos e-mails e pergunte a quem administra e ao financeiro. Copiar todo dia limita isso a um dia; guarde o log fora do servidor.
+   - Os comprovantes enviados depois dela ainda estão no lugar dos arquivos, mas nenhum pedido os usa. `limpar_dados --confirmar` os apaga: antes de rodar, veja se precisa de algum.
    - Desative de novo quem foi desligado e retire os papéis que tinham sido retirados: contas e acessos voltam como estavam naquele dia, com a senha daquele dia.
    - Confira no banco os pagamentos feitos depois dela, que voltam como não pagos. O pagamento que estava agendado volta como "aguardando pagamento", para o sistema não o marcar como pago sozinho; o comando mostra quais são. Lembretes por e-mail podem se repetir.
    - Um link de nova senha enviado nas últimas 24 horas antes de tirar o sistema do ar pode voltar a valer, mesmo já usado. Espere completar 24 horas do último ou, se `DADOS_CHAVE` está definida, troque `DJANGO_SECRET_KEY`.
    - Com DocuSign, confira lá os pedidos enviados ou assinados depois dela: o sistema não os conhece, e pedir de novo cria outro documento.
-6. Ligue o sistema e religue o agendador da cópia. Todos precisam entrar de novo.
+6. Ligue o sistema e religue o agendador. Todos precisam entrar de novo.
 
 No plano grátis do Render o comando não roda dentro do servidor, e o disco se perde a cada publicação. Rode num servidor ou serviço agendado que alcance o banco e os arquivos, com outro bucket como destino.
 
-Teste a volta de tempos em tempos, porque cópia que nunca foi restaurada não é garantia. Use outro banco **e outro lugar para os arquivos** (outro bucket ou, sem S3, outra pasta do projeto): com o mesmo lugar, excluir um pedido no teste apaga o comprovante verdadeiro. Desligue o e-mail nesse ambiente.
+Teste a volta de tempos em tempos, porque cópia que nunca foi restaurada não é garantia. Use outro banco **e outro lugar para os arquivos** (outro bucket ou, sem S3, outra pasta do projeto): com o mesmo lugar, excluir um pedido no teste apaga o comprovante verdadeiro. Use também outro `COPIA_DESTINO`, e não agende nada nele. Desligue o e-mail nesse ambiente.
 
 ### Geração de documentos
 

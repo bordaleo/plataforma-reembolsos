@@ -8,7 +8,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.files.base import ContentFile
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -290,7 +290,10 @@ class PrazoTest(ComPedidos):
         ontem = (timezone.now() - timedelta(days=2)).timestamp()
         os.utime(armazenamento.path(velho), (ontem, ontem))
         with patch.object(type(armazenamento), "delete", side_effect=OSError("sem acesso")):
-            self.assertIn(" 0 arquivo(s)", self.limpar("--confirmar"))
+            saida = StringIO()
+            with self.assertRaisesMessage(CommandError, "1 arquivo(s) não foram apagados"):
+                call_command("limpar_dados", "--confirmar", stdout=saida)
+            self.assertIn(" 0 arquivo(s)", saida.getvalue())
         self.assertIn(" 1 arquivo(s)", self.limpar("--confirmar"))
 
     def test_arquivo_sem_dono_espera_um_dia(self):

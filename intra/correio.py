@@ -4,6 +4,7 @@ Os avisos saem durante a requisição. Sem isto, cada um esperaria de novo o mes
 e um lote de pagamentos poderia ser encerrado no meio. A desistência vale só para a requisição em
 que o servidor falhou: a próxima pessoa tenta de novo.
 """
+from contextlib import contextmanager
 from contextvars import ContextVar
 from smtplib import SMTPServerDisconnected
 
@@ -67,6 +68,16 @@ def nao_saiu():
     estado = _requisicao.get()
     if estado:
         estado["faltaram"] += 1
+
+
+@contextmanager
+def uma_vez():
+    """Nos comandos, o que a requisição é nas telas: se o servidor cair, os outros avisos desta vez nem tentam."""
+    anterior = _requisicao.set({"fora": False, "faltaram": 0, "recados": []})
+    try:
+        yield
+    finally:
+        _requisicao.reset(anterior)
 
 
 class CorreioMiddleware:

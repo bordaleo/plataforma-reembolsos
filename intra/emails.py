@@ -194,8 +194,8 @@ def _enviar_texto(assunto, texto, para):
         return False
     try:
         send_mail(f"{empresa.atual().nome} - {assunto}", texto, settings.DEFAULT_FROM_EMAIL, para)
-    except Exception:
-        logger.exception("Falha ao enviar e-mail: %s", assunto)
+    except Exception as erro:  # o texto do erro traz o e-mail da pessoa
+        logger.error("Falha ao enviar e-mail: %s (%s)", assunto, type(erro).__name__)
         return False
     return True
 

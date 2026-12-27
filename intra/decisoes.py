@@ -6,9 +6,12 @@ cliques ou duas pessoas ao mesmo tempo não decidem nem pagam duas vezes. Os e-m
 saem só depois que a decisão foi gravada.
 """
 import logging
+from datetime import timedelta
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
@@ -20,7 +23,7 @@ from .emails import (
     _moeda,
 )
 from .filtros import q_concluido
-from .models import HistoricoReembolso, SolicitacaoReembolso as S
+from .models import DocumentoAssinatura, HistoricoReembolso, SolicitacaoReembolso as S
 from .pedido_assinatura import _pedir_assinaturas
 from .permissao import financeiro_ativo, pode_decidir_como_gestor
 from .pessoas import CONTA_PARADA, contas_excluidas, segurar
@@ -296,19 +299,30 @@ def pagar_ou_agendar(pk, user, request, data=None, em_lote=False, versao=None):
 
 
 def processar_pagamentos_programados(request):
-    """Marca como pagos os pedidos cuja data chegou. Roda no máximo uma vez por minuto."""
-    if not cache.add("processar_pagamentos_programados", True, 60):
-        return
-    vencidos = S.objects.filter(
+    """Quando alguém abre as listas: até 10 pedidos, no máximo uma vez por minuto."""
+    if cache.add("processar_pagamentos_programados", True, 60):
+        pagar_programados(request, 10)
+
+
+def pagar_programados(request, quantos=None, desiste=None):
+    """Marca como pagos os pedidos cuja data chegou. Devolve os números: pagos, parados e com falha.
+
+    Parado é o que não pode ser pago porque o aprovador saiu. Está em "com falha" também o que foi pago e ficou sem o
+    pedido de assinatura ou sem algum e-mail. `desiste`: depois de quantas falhas seguidas os outros são pagos sem
+    pedir a assinatura agora.
+    """
+    pagos, falharam, seguidas = [], [], 0
+    chegou = S.objects.filter(
         data_pagamento_programada__lte=timezone.localdate(),
         pago=False, concluido=False,
         status_gestor=S.STATUS_APROVADO,
         status_gestor_admin=S.STATUS_APROVADO,
         status=S.STATUS_PAGAMENTO_AGENDADO,
-    ).exclude(
-        aprovado_por_gestor__in=contas_excluidas()  # não pode ser pago; não ocupa a vez dos outros
-    ).order_by("data_pagamento_programada", "pk").values_list("pk", flat=True)[:10]
-    for pk in vencidos:
+    )
+    # Quem saiu não ocupa a vez dos outros.
+    parados = list(chegou.filter(aprovado_por_gestor__in=contas_excluidas()).values_list("pk", flat=True))
+    vencidos = chegou.exclude(pk__in=parados).order_by("data_pagamento_programada", "pk").values_list("pk", flat=True)[:quantos]
+    for pk in list(vencidos):
         try:
             with transaction.atomic():
                 sol = travar(pk)
@@ -316,11 +330,56 @@ def processar_pagamentos_programados(request):
                 if sol.status != S.STATUS_PAGAMENTO_AGENDADO or not data or data > timezone.localdate():
                     continue  # alguém mudou a data ou a situação enquanto isso
                 _marcar_paga(sol, None, f"Paga automaticamente na data programada, {data:%d/%m/%Y}.")
-            _pedir_assinaturas(sol, request)
+            pagos.append(pk)
+            resultado = "error" if seguidas == desiste else _pedir_assinaturas(sol, request)[0]
+            if resultado == "error" or getattr(sol, "email_falhou", False):
+                falharam.append(pk)
+            if seguidas != desiste:
+                seguidas = seguidas + 1 if resultado == "error" else 0
         except NaoPermitido:
             continue
         except Exception:
             logger.exception("Erro no pagamento programado da solicitação #%s", pk)
+            falharam.append(pk)
+    return pagos, parados, falharam
+
+
+def pedir_assinaturas_que_faltam(request):
+    """O pagamento foi gravado, mas as assinaturas não foram pedidas: algo falhou, ou o sistema parou no meio.
+
+    No próprio sistema, tenta de novo até 7 dias depois do pagamento. No DocuSign, só aponta, até 60 dias: se a resposta
+    dele se perdeu, o envelope pode existir, e pedir sozinho criaria outro igual. A última hora fica de fora, porque pode
+    ser de alguém pagando agora.
+
+    Devolve quantos foram pedidos, os números daqueles em que algum e-mail falhou e os dos que continuam sem pedido.
+    """
+    agora, no_docusign = timezone.now(), settings.ASSINATURA_PROVEDOR == "docusign"
+    # O documento vigente mostra que a assinatura foi pedida aqui, mesmo que hoje o provedor seja outro.
+    vigentes = DocumentoAssinatura.objects.filter(solicitacao=OuterRef("pk"), substituido_em=None)
+    fila = S.objects.filter(
+        Q(envelope_id_docusign=None) | Q(envelope_id_docusign=""), pago=True, concluido=False,
+        pago_em__lt=agora - timedelta(hours=1), pago_em__gt=agora - timedelta(days=60 if no_docusign else 7),
+    ).exclude(status=S.STATUS_RASCUNHO)
+    if no_docusign:
+        return 0, [], list(fila.filter(~Exists(vigentes)).order_by("pk").values_list("pk", flat=True))
+    fila = fila.filter(~Exists(vigentes) | Q(assinatura_pedida_em=None))
+    pedidos, sem_email, faltam = 0, [], []
+    for pk in list(fila.order_by("pago_em", "pk").values_list("pk", flat=True)):
+        sol = fila.filter(pk=pk).first()  # de novo: alguém pode ter pedido pela tela enquanto a fila andava
+        if not sol:
+            continue
+        try:
+            resultado = _pedir_assinaturas(sol, request)[0]
+        except Exception:
+            logger.exception("Erro ao pedir de novo as assinaturas da solicitação #%s", pk)
+            resultado = "error"
+        if resultado == "error":
+            faltam.append(pk)
+            continue
+        pedidos += 1
+        if getattr(sol, "email_falhou", False):
+            sem_email.append(pk)
+    return pedidos, sem_email, faltam
 
 
 def concluir(pk, user):

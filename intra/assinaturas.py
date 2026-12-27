@@ -13,6 +13,7 @@ import logging
 import re
 import secrets
 from io import BytesIO
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -56,6 +57,9 @@ TERMO = (
 
 ENVELOPE_ENCERRADO = ("completed", "signed", "declined", "voided")
 NAO_AGUARDA = "Esta solicitação não está aguardando assinatura."
+
+
+ENTRE_LEMBRETES = timedelta(days=7)
 
 
 class ErroAssinatura(Exception):
@@ -179,14 +183,16 @@ def preparar(sol):
 
 
 def avisar(sol, request, lembrete=False):
-    """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado."""
+    """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado.
+
+    `sol.email_falhou` diz se algum envio falhou. Não ter conta ativa ou e-mail não é falha: não há a quem mandar.
+    """
+    sol.email_falhou = False
     SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
     link = url_publica(request, reverse("intra:reembolso_assinar", args=[sol.pk]))
     valor = f"{sol.valor_total:.2f}".replace(".", ",")
-    sem_aviso = []
-    for parte in signatarios(sol):
-        if parte["assinatura"]:
-            continue
+    sem_aviso, faltam = [], [parte for parte in signatarios(sol) if not parte["assinatura"]]
+    for parte in faltam:
         if not parte["entra"] or not parte["email"]:  # sem conta ativa, não teria como assinar
             sem_aviso.append(parte["nome"])
             continue
@@ -202,10 +208,16 @@ def avisar(sol, request, lembrete=False):
                 settings.DEFAULT_FROM_EMAIL,
                 [parte["email"]],
             )
-        except Exception:
-            # O botão "Assinar agora" continua disponível no sistema.
-            logger.exception("Falha ao avisar assinatura da solicitação #%s", sol.pk)
+        except Exception as erro:
+            # O botão "Assinar agora" continua disponível no sistema. O texto do erro traz o e-mail da pessoa.
+            logger.error("Falha ao avisar assinatura da solicitação #%s (%s)", sol.pk, type(erro).__name__)
             sem_aviso.append(parte["nome"])
+            sol.email_falhou = True
+    if faltam and len(sem_aviso) == len(faltam):
+        # Nenhum e-mail saiu: o lembrete tenta de novo em um dia, e não em sete.
+        SolicitacaoReembolso.objects.filter(pk=sol.pk).update(
+            assinatura_pedida_em=timezone.now() - ENTRE_LEMBRETES + timedelta(days=1)
+        )
     return sem_aviso
 
 
@@ -285,12 +297,12 @@ def retrato(sol):
     ]
 
 
-def cancelar_no_docusign(pk, envelope, user=None, **motivo):
+def cancelar_no_docusign(pk, envelope, user=None, **opcoes):
     """Se o DocuSign não cancelar, alguém ainda pode assinar o documento errado: fica no histórico e na tela.
 
     Devolve se cancelou.
     """
-    if cancelar_envelope(envelope, **motivo):
+    if cancelar_envelope(envelope, **opcoes):
         return True
     correio.recado(
         f"O envelope {envelope} da solicitação #{pk} não vale mais e não foi cancelado no DocuSign. Cancele por lá."

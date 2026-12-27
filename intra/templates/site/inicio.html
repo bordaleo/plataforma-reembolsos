@@ -1,0 +1,163 @@
+{% extends "site/_base.html" %}
+{% load static %}
+{% block title %}Reeflua: plataforma de reembolsos para empresas{% endblock %}
+{% block cor %}#30567a{% endblock %}
+{% block content %}
+<section class="ab" aria-labelledby="t-ab">
+    <span class="ab-ceu"></span>
+    <h1 id="t-ab"><span class="l1">Quem gastou </span><span class="l2">na rua </span><span>recebe </span><span class="l4">de volta.</span></h1>
+    <div class="ab-diz">
+        <p class="ab-oque">Plataforma de reembolsos para empresas.</p>
+        <p class="ab-sub"><span>A equipe pede. </span><span>O gestor e o financeiro aprovam. </span><span>A empresa paga pelo próprio banco.</span></p>
+        <div class="ab-bts"><a class="botao branco" href="{% url 'intra:site_demonstracao' %}">Agendar demonstração</a><a class="botao vazado" href="#planos">Ver planos</a></div>
+    </div>
+    <picture>
+        <source media="(max-width: 900px)" srcset="{% static 'site/img/quem-700.webp' %} 700w, {% static 'site/img/quem-1100.webp' %} 1100w" sizes="125vw" width="1100" height="767">
+        <img class="ab-quem" src="{% static 'site/img/quem-1100.webp' %}" srcset="{% static 'site/img/quem-700.webp' %} 700w, {% static 'site/img/quem-1100.webp' %} 1100w, {% static 'site/img/quem-1750.webp' %} 1750w" sizes="105svh" width="1750" height="1220" alt="Mulher de capacete, de costas, segura contra o céu azul um recibo da Reeflua: pedido #131, de Ana Exemplo, Comercial, visita a cliente, R$ 312,70, falta 0,00." fetchpriority="high">
+    </picture>
+</section>
+
+<section class="pa" id="como-funciona" aria-labelledby="t-pa">
+    <div class="pa-t"><h2 id="t-pa"><span>Um reembolso, </span><span>quatro passos.</span></h2><p class="so-js">Toque num passo e veja a tela.</p></div>
+    <ol class="pa-l">
+        <li data-passo="1" class="on">
+            <button type="button" class="pa-b" data-ir="1" aria-controls="pa1"><span class="pa-v">Pedir</span><small>A equipe</small><img src="{% static 'site/img/pede-300.webp' %}" width="300" height="343" loading="lazy" alt=""></button>
+            <div class="pa-c" id="pa1">
+                <h3>Pedir</h3>
+                <img class="pa-f" src="{% static 'site/img/pede-900.webp' %}" width="900" height="1029" loading="lazy" alt="Mulher sorri olhando a tela do notebook que segura.">
+                <p class="pa-d"><b>A equipe</b>Junta as despesas num pedido só, com o centro de custo. Cada uma leva tipo, valor e comprovante.</p>
+                <div class="cartao tl" role="group" aria-label="Exemplo da tela">
+                    <p class="tl-t">Pedir reembolso</p>
+                    <ul><li><span>Almoço com cliente</span><b>138,20</b></li><li><span>Ônibus até o cliente</span><b>90,00</b></li><li><span>Táxi com material</span><b>84,50</b></li></ul>
+                    <p class="tl-v"><span>Total</span><b>R$ 312,70</b></p>
+                    <button type="button" class="botao" data-segue="2">Enviar pedido</button>
+                </div>
+            </div>
+        </li>
+        <li data-passo="2">
+            <button type="button" class="pa-b" data-ir="2" aria-controls="pa2"><span class="pa-v">Conferir</span><small>Gestor e financeiro</small><img src="{% static 'site/img/confere-300.webp' %}" width="300" height="402" loading="lazy" alt=""></button>
+            <div class="pa-c" id="pa2">
+                <h3>Conferir</h3>
+                <img class="pa-f" src="{% static 'site/img/confere-715.webp' %}" width="715" height="959" loading="lazy" alt="Mulher de camisa listrada, com um notebook no braço, olha para baixo com atenção.">
+                <p class="pa-d"><b>Gestor e financeiro</b>Primeiro o gestor, depois o financeiro. Se algo não passa, volta com o motivo, para corrigir e reenviar.</p>
+                <div class="cartao tl" role="group" aria-label="Exemplo da tela">
+                    <p class="tl-t">Pedido #131</p>
+                    <ul><li><span>Gestor</span><span class="sit ok">Aprovou em 23/12</span></li><li><span>Financeiro</span><span class="sit espera">Aguarda financeiro</span></li></ul>
+                    <p class="tl-v"><span>Total</span><b>R$ 312,70</b></p>
+                    <button type="button" class="botao" data-segue="3">Aprovar</button>
+                </div>
+            </div>
+        </li>
+        <li data-passo="3">
+            <button type="button" class="pa-b" data-ir="3" aria-controls="pa3"><span class="pa-v">Pagar</span><small>O financeiro</small><img src="{% static 'site/img/paga-300.webp' %}" width="300" height="273" loading="lazy" alt=""></button>
+            <div class="pa-c" id="pa3">
+                <h3>Pagar</h3>
+                <img class="pa-f" src="{% static 'site/img/paga-708.webp' %}" width="708" height="644" loading="lazy" alt="Homem sorri olhando para baixo.">
+                <p class="pa-d"><b>O financeiro</b>Paga pelo banco da empresa e registra aqui. A Reeflua não faz PIX nem guarda dinheiro.</p>
+                <div class="cartao tl" role="group" aria-label="Exemplo da tela">
+                    <p class="tl-t">Pagar pedido #131</p>
+                    <ul><li><span>Financeiro</span><span class="sit ok">Aprovou em 23/12</span></li><li><span>Data do pagamento</span><b>23/12/2026</b></li></ul>
+                    <p class="tl-v"><span>Valor</span><b>R$ 312,70</b></p>
+                    <button type="button" class="botao" data-segue="4">Registrar pagamento</button>
+                </div>
+            </div>
+        </li>
+        <li data-passo="4">
+            <button type="button" class="pa-b" data-ir="4" aria-controls="pa4"><span class="pa-v">Assinar</span><small>Quem pediu e o gestor</small><img src="{% static 'site/img/assina-300.webp' %}" width="300" height="343" loading="lazy" alt=""></button>
+            <div class="pa-c" id="pa4">
+                <h3>Assinar</h3>
+                <img class="pa-f" src="{% static 'site/img/assina-560.webp' %}" srcset="{% static 'site/img/assina-560.webp' %} 560w, {% static 'site/img/assina-1000.webp' %} 1000w" sizes="(max-width: 900px) 66vw, 35vw" width="1000" height="1144" loading="lazy" alt="Mulher ruiva de blazer claro ri, com um tablet nas mãos.">
+                <p class="pa-d"><b>Quem pediu e o gestor</b>Com o dinheiro na conta, os dois assinam no sistema. O PDF fica guardado com os comprovantes.</p>
+                <div class="cartao tl" role="group" aria-label="Exemplo da tela">
+                    <p class="tl-t">Pedido #131 pago</p>
+                    <ul><li><span>Quem pediu<small>Assinou em 24/12</small></span><svg class="tl-r" viewBox="40 0 140 44" aria-hidden="true"><path pathLength="1" d="M54 30C62 8 74 2 76 8c2 8-16 24-10 26 7 2 12-16 18-16 5 0-3 14 3 14 7 0 8-15 14-15 5 0-2 14 4 14 6 0 7-9 13-11 6-2 2 10 9 9 10-1 16-12 40-14"/></svg></li><li><span>Gestor<small>Assinou em 24/12</small></span><svg class="tl-r" viewBox="40 0 140 44" aria-hidden="true"><path pathLength="1" d="M48 34C58 10 66 0 70 5c4 6-12 22-14 30 10-14 22-22 25-17 2 5-9 14-3 16 9 2 14-18 21-17 6 1-5 15 2 16 8 0 12-14 19-14 5 1-1 11 6 11 12-1 22-14 46-18M60 41c34-7 66-9 104-8"/></svg></li></ul>
+                    <p class="tl-v tl-fim"><span>Falta</span><b>R$ 0,00</b></p>
+                    <button type="button" class="botao vazado" data-segue="1">Ver desde o começo</button>
+                </div>
+            </div>
+        </li>
+    </ol>
+</section>
+
+<section class="ge" id="gestor" aria-labelledby="t-ge">
+    <div class="ge-prova varios" id="ge-prova" aria-live="polite">
+        <div class="cp" data-cp="alm"><p class="cp-nome">Restaurante Exemplo</p><p class="cp-sub">Cupom da mesa 12</p><p class="cp-l"><span>2 pratos do dia</span><span>104,00</span></p><p class="cp-l"><span>2 sucos</span><span>21,60</span></p><p class="cp-l"><span>Serviço</span><span>12,60</span></p><p class="cp-t"><span>Total</span><strong>138,20</strong></p><i class="cp-bar"></i></div>
+        <div class="cp cp-oni" data-cp="oni" hidden><p class="cp-nome">Viação Modelo</p><p class="cp-sub">Bilhete de passagem</p><p class="cp-l"><span>Ida</span><span>45,00</span></p><p class="cp-l"><span>Volta</span><span>45,00</span></p><p class="cp-t"><span>Total</span><strong>90,00</strong></p></div>
+        <div class="cp cp-tax" data-cp="tax" hidden><p class="cp-nome">Recibo de táxi</p><p class="cp-sub">Corrida com material</p><p class="cp-l"><span>Bandeirada</span><span>6,50</span></p><p class="cp-l"><span>Percurso</span><span>78,00</span></p><p class="cp-t"><span>Total</span><strong>84,50</strong></p><svg class="cp-ass" viewBox="0 0 190 70" aria-hidden="true"><path d="M14 46C26 12 40 8 38 26c-2 16-14 30-18 24-4-8 24-26 34-24 8 2-8 22 0 24 8 0 14-24 22-24 6 2-6 22 2 24 10 0 12-30 24-28 8 4-10 26 0 28 14 2 22-20 60-26M30 60c40-6 80-8 128-6"/></svg></div>
+        <div class="cp-corte" data-cp="est" role="img" aria-label="Foto cortada: não dá para ler o valor do estacionamento" hidden><div class="cp"><p class="cp-nome">Estacionamento Teste</p><p class="cp-sub">Entrada 09:10, saída 11:42</p><p class="cp-l"><span>2 horas e fração</span><span>20,16</span></p><p class="cp-t"><span>Total</span><strong>20,16</strong></p><i class="cp-bar"></i></div></div>
+        <div class="cp" data-cp="pap" hidden><p class="cp-nome">Papelaria Exemplo</p><p class="cp-sub">Material de treinamento</p><p class="cp-l"><span>30 blocos</span><span>96,00</span></p><p class="cp-l"><span>30 canetas</span><span>43,59</span></p><p class="cp-t"><span>Total</span><strong>139,59</strong></p><i class="cp-bar"></i></div>
+        <div class="cp cp-oni" data-cp="ped" hidden><p class="cp-nome">Pedágio Modelo</p><p class="cp-sub">Dois comprovantes</p><p class="cp-l"><span>Ida</span><span>16,00</span></p><p class="cp-l"><span>Volta</span><span>16,00</span></p><p class="cp-t"><span>Total</span><strong>32,00</strong></p></div>
+    </div>
+    <div class="ge-t">
+        <h2 id="t-ge">Bruno decide com o comprovante na frente.</h2>
+        <p>Quatro pedidos esperam o gestor. <span class="so-js">Abra um, veja o papel e resolva ali mesmo.</span> Cada decisão fica com nome, data e hora.</p>
+    </div>
+    <div class="cartao ge-tela" role="group" aria-label="Exemplo da fila de pedidos do gestor">
+        <div class="ge-cab"><b>Aprovar reembolsos</b><span id="ge-conta">4 aguardando</span></div>
+        <ul class="ge-fila">
+            <li class="on" data-quem="Ana">
+                <button type="button" class="ge-linha" disabled><span class="ge-n"><b>Ana Exemplo</b><small>#131, Comercial</small></span><span class="sit espera">Aguarda gestor</span><strong>R$ 312,70</strong></button>
+                <div class="ge-abre"><ul class="ge-desp"><li><button type="button" data-ver="alm" aria-pressed="true" disabled><span>Almoço com cliente</span><b>138,20</b></button></li><li><button type="button" data-ver="oni" aria-pressed="false" disabled><span>Ônibus até o cliente</span><b>90,00</b></button></li><li><button type="button" data-ver="tax" aria-pressed="false" disabled><span>Táxi com material</span><b>84,50</b></button></li></ul></div>
+            </li>
+            <li data-quem="Diego" data-motivo="A foto do comprovante saiu cortada.">
+                <button type="button" class="ge-linha" disabled><span class="ge-n"><b>Diego Amostra</b><small>#59, Comercial</small></span><span class="sit espera">Aguarda gestor</span><strong>R$ 20,16</strong></button>
+                <div class="ge-abre"><ul class="ge-desp"><li><button type="button" data-ver="est" aria-pressed="true" disabled><span>Estacionamento</span><b>20,16</b></button></li></ul></div>
+            </li>
+            <li data-quem="Marina">
+                <button type="button" class="ge-linha" disabled><span class="ge-n"><b>Marina Tavares</b><small>#46, Atendimento</small></span><span class="sit espera">Aguarda gestor</span><strong>R$ 139,59</strong></button>
+                <div class="ge-abre"><ul class="ge-desp"><li><button type="button" data-ver="pap" aria-pressed="true" disabled><span>Material de treinamento</span><b>139,59</b></button></li></ul></div>
+            </li>
+            <li data-quem="Rafael">
+                <button type="button" class="ge-linha" disabled><span class="ge-n"><b>Rafael Modelo</b><small>#47, Comercial</small></span><span class="sit espera">Aguarda gestor</span><strong>R$ 32,00</strong></button>
+                <div class="ge-abre"><ul class="ge-desp"><li><button type="button" data-ver="ped" aria-pressed="true" disabled><span>Pedágio, ida e volta</span><b>32,00</b></button></li></ul></div>
+            </li>
+        </ul>
+        <div class="ge-ve so-js"><p role="status"><span id="ge-quem">O que Ana vê agora:</span> <b id="ge-estado">está com Bruno, o gestor.</b></p><a href="#ana" id="ge-ana">Ver no celular da Ana</a></div>
+    </div>
+    <template id="decisao">
+        <div class="ge-dec">
+            <div class="ge-bts" data-parte="escolha"><button type="button" class="botao recusar" data-faz="motivo">Rejeitar</button><button type="button" class="botao" data-faz="aprova">Aprovar</button></div>
+            <form data-parte="motivo" novalidate hidden><div class="campo"><label>Por que o pedido volta?</label><input maxlength="120" autocomplete="off"><p class="errorlist" role="alert"></p></div><div class="ge-bts"><button type="button" class="botao vazado" data-faz="cancela">Cancelar</button><button type="submit" class="botao recusar">Rejeitar pedido</button></div></form>
+            <div class="ge-feito" data-parte="feito" hidden><p class="ge-reg" tabindex="-1"></p><div class="ge-bts"><button type="button" class="botao vazado" data-faz="recomeca">Recomeçar o exemplo</button><button type="button" class="botao" data-faz="proximo">Próximo pedido</button></div></div>
+        </div>
+    </template>
+</section>
+
+<section class="an" id="ana" aria-labelledby="t-an">
+    <picture><source media="(max-width: 900px)" srcset="{% static 'site/img/taxi-cel-900.webp' %}" width="900" height="960"><img class="an-foto" src="{% static 'site/img/taxi-1200.webp' %}" srcset="{% static 'site/img/taxi-1200.webp' %} 1200w, {% static 'site/img/taxi-2000.webp' %} 2000w" sizes="100vw" width="2000" height="1333" loading="lazy" alt="Vista do banco de trás de um táxi, com o motorista ao volante e o sol entrando pelo para-brisa."></picture>
+    <div class="an-diz">
+        <h2 id="t-an"><span>E Ana não </span><span>precisa </span><span>perguntar.</span></h2>
+        <p>Ela vê no celular com quem o pedido está. Abre no navegador, sem instalar aplicativo.</p>
+    </div>
+    <div class="fone" role="group" aria-label="Exemplo da tela Meus reembolsos no celular da Ana">
+        <div class="fone-tela">
+            <div class="fone-topo" aria-hidden="true"><i class="fone-menu"></i><img src="{% static 'marca/fita-clara.svg' %}" width="71" height="38" alt=""><b>Reeflua</b><svg class="fone-sino" viewBox="0 0 24 24"><path d="M6 17V10.500a6 6 0 0 1 12 0V17l1.500 1.500h-15zM10 21h4"/></svg><i class="fone-a">A</i></div>
+            <div class="fone-corpo">
+                <p class="fone-t">Meus reembolsos</p>
+                <p class="fone-s">Seus pedidos e com quem cada um está agora.</p>
+                <ul class="fone-lista">
+                    <li class="fone-131" id="fone131"><p class="fone-l"><b>Pedido #131</b><b>R$ 312,70</b></p><p>Comercial · 22/12/2026</p><p class="sit espera" aria-live="polite">Aguarda gestor</p><p class="fone-obs" aria-live="polite">Com Bruno Modelo</p><ul class="fone-desp" id="fone-desp" hidden><li><span>Almoço com cliente</span>138,20</li><li><span>Ônibus até o cliente</span>90,00</li><li><span>Táxi com material</span>84,50</li></ul><p class="fone-b"><button type="button" id="fone-ver" aria-expanded="false" aria-controls="fone-desp"><span>Ver</span><span class="so-leitor"> despesas do pedido #131</span></button><button type="button" class="cheio" id="fone-corrige" hidden>Corrigir<span class="so-leitor"> o pedido #131</span></button></p></li>
+                    <li><p class="fone-l"><b>Pedido #112</b><b>R$ 412,00</b></p><p>Comercial · 17/12/2026</p><p class="sit roxo">Aguarda assinatura</p><p class="fone-obs" aria-live="polite">Falta: Ana Exemplo, Bruno Modelo</p><p class="fone-b"><button type="button" class="cheio" data-pronto="Assinado por Ana" data-obs="Falta: Bruno Modelo">Assinar<span class="so-leitor"> o pedido #112</span></button></p></li>
+                    <li><p class="fone-l"><b>Pedido #98</b><b>R$ 46,80</b></p><p>Comercial · 11/12/2026</p><p class="sit nao" aria-live="polite">Rejeitado pelo financeiro</p><p class="fone-obs" aria-live="polite">A chave PIX não confere.</p><p class="fone-b"><button type="button" class="cheio" data-pronto="Reenviado" data-obs="Chave PIX corrigida. Com o financeiro." data-sit="aprovado">Corrigir<span class="so-leitor"> o pedido #98</span></button></p></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="pl" id="planos" aria-labelledby="t-pl">
+    <div class="pl-t"><h2 id="t-pl">O sistema é inteiro em todos os planos.</h2><p>O que muda é o tamanho da equipe e quanto a gente faz com vocês no começo. Nada é cobrado pelo site.</p></div>
+    {% include "site/_degraus.html" %}
+</section>
+
+<section class="fi" aria-labelledby="t-fi">
+    <img class="fi-foto" src="{% static 'site/img/riso-1200.webp' %}" srcset="{% static 'site/img/riso-800.webp' %} 800w, {% static 'site/img/riso-1200.webp' %} 1200w, {% static 'site/img/riso-1620.webp' %} 1620w" sizes="(max-width: 600px) 62vw, (max-width: 900px) 100vw, 66vw" width="1620" height="1080" loading="lazy" alt="Rosto de uma pessoa de óculos, rindo, visto de perto.">
+    <div class="cartao fi-pago" role="group" aria-label="O mesmo pedido, concluído"><p class="fi-l"><b>Pedido #131</b><span class="sit ok">Concluído</span></p><p class="fi-val"><small>R$</small> 312,70</p><p>Pago em 23/12, assinado em 24/12</p></div>
+    <div class="fi-diz">
+        <h2 id="t-fi"><span>O próximo </span><span>reembolso </span><span>pode ser </span><span>assim.</span></h2>
+        <p>Numa conversa, mostramos um pedido inteiro, do comprovante à assinatura.</p>
+        <div class="bts"><a class="botao branco" href="{% url 'intra:site_demonstracao' %}">Agendar demonstração</a>{% include "site/_whatsapp.html" %}</div>
+    </div>
+</section>
+{% endblock %}
+{% block ressalva %}<p>Pessoas e valores dos exemplos são fictícios. Fotos: Unsplash. As pessoas das fotos não são clientes.</p>{% endblock %}

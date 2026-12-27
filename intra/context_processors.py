@@ -12,6 +12,7 @@ from .models import GestorAutorizado, PedidoExclusao, RegraUsuario, PerfilSolici
 def demonstracao(request):
     return {
         "DEMO": settings.DEMO,
+        "SITE_ATIVO": settings.SITE_ATIVO,
         "PERSONALIZACAO_ATIVA": settings.PERSONALIZACAO_ATIVA,
         "marca": marca(),
     }

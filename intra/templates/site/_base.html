@@ -1,0 +1,45 @@
+{% load static %}<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %}</title>
+    <meta name="description" content="{% block descricao %}Plataforma de reembolsos para empresas. A equipe pede com os comprovantes, o gestor e o financeiro aprovam, a empresa paga pelo próprio banco e os dois lados assinam.{% endblock %}">
+    {# Sai quando o site for publicado no endereço definitivo. #}
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="{% block cor %}#2c3e50{% endblock %}">
+    <link rel="icon" href="{% static 'marca/icone.svg' %}" type="image/svg+xml">
+    <link rel="preload" href="{% static 'site/letras/bricolage.woff2' %}" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="{% static 'site/letras/instrument.woff2' %}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{% static 'site/site.css' %}">
+    {# Sem defer: marca a página antes de ela aparecer, e o que só funciona com script não pisca. #}
+    <script src="{% static 'site/site.js' %}"></script>
+</head>
+{% url 'intra:home' as inicio %}
+{% with pagina=request.resolver_match.url_name %}
+<body{% if pagina == 'home' %} class="inicial"{% endif %}>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+<header class="topo">
+    <a class="marca" href="{{ inicio }}"><img src="{% static 'marca/fita-clara.svg' %}" alt="" width="71" height="38">Reeflua</a>
+    <button type="button" class="abre-menu" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Principal">
+        {% if not user.is_authenticated %}<a href="{{ inicio }}#como-funciona">Como funciona</a>{% endif %}
+        <a href="{% if pagina == 'home' %}#planos{% else %}{% url 'intra:site_planos' %}{% endif %}"{% if pagina == 'site_planos' %} aria-current="page"{% endif %}>Planos</a>
+        <a class="entrar" href="{% url 'intra:login' %}">{% if user.is_authenticated %}Voltar ao sistema{% else %}Entrar{% endif %}</a>
+        {% if pagina != 'site_demonstracao' %}<a class="botao branco" href="{% url 'intra:site_demonstracao' %}">Agendar demonstração</a>{% endif %}
+    </nav>
+</header>
+<main id="conteudo">{% block content %}{% endblock %}</main>
+<footer class="rodape">
+    <a class="marca" href="{{ inicio }}"><img src="{% static 'marca/fita-clara.svg' %}" alt="" width="71" height="38">Reeflua</a>
+    <nav aria-label="Rodapé">
+        <a href="{% url 'intra:site_planos' %}">Planos</a>
+        <a href="{% url 'intra:site_privacidade' %}">Privacidade</a>
+        <a href="{% url 'intra:login' %}">{% if user.is_authenticated %}Voltar ao sistema{% else %}Entrar{% endif %}</a>
+        {% if whatsapp %}<a href="{{ whatsapp }}" target="_blank" rel="noopener">WhatsApp<span class="so-leitor"> (abre em outra aba)</span></a>{% endif %}
+    </nav>
+    {% block ressalva %}{% endblock %}
+</footer>
+</body>
+{% endwith %}
+</html>

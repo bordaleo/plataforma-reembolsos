@@ -1,0 +1,36 @@
+{% extends "site/_base.html" %}
+{% load static %}
+{% block title %}Agendar demonstração | Reeflua{% endblock %}
+{% block descricao %}Uma conversa por vídeo, com o sistema aberto na tela.{% endblock %}
+{% block content %}
+<div class="fo fo-demonstracao">
+    <div class="fo-t escura">
+        <h1><span>Agendar </span><span>demonstração</span></h1>
+        <p class="guia">Uma conversa por vídeo, com o sistema aberto na tela.</p>
+        <p class="fo-calma">Escrevemos por e&#8209;mail para combinar o dia e a hora.</p>
+        {% if whatsapp %}<div class="fo-zap"><p>Prefere conversar?</p>{% include "site/_whatsapp.html" with texto="Chame no WhatsApp" %}</div>{% endif %}
+    </div>
+    <form method="post" class="fo-f" novalidate>
+        {% csrf_token %}
+        {% include "site/_erro.html" %}
+        {% include "site/_campo.html" with campo=form.nome %}
+        {% include "site/_campo.html" with campo=form.email %}
+        {% include "site/_campo.html" with campo=form.empresa %}
+        {% include "site/_campo.html" with campo=form.pessoas %}
+        {% include "site/_campo.html" with campo=form.telefone %}
+        {% include "site/_campo.html" with campo=form.recado %}
+        {% include "site/_envio.html" with botao="Agendar demonstração" %}
+    </form>
+    <div class="fo-d escura">
+        <h2>O que vamos mostrar</h2>
+        <ul class="fo-mostra">
+            <li>Um pedido, do comprovante à assinatura</li>
+            <li>As duas aprovações e o que acontece quando algo volta</li>
+            <li>Os gastos separados por centro de custo, no painel</li>
+        </ul>
+        <p>Já sabe o que precisa? <a href="{% url 'intra:site_planos' %}">Vá direto aos planos</a>.</p>
+        <div class="fo-foto"><img src="{% static 'site/img/notebook-480.webp' %}" srcset="{% static 'site/img/notebook-480.webp' %} 480w, {% static 'site/img/notebook-960.webp' %} 960w" sizes="(max-width: 900px) 300px, 32vw" width="960" height="1096" loading="lazy" alt=""></div>
+    </div>
+</div>
+{% endblock %}
+{% block ressalva %}<p>Fotos: Unsplash. As pessoas das fotos não são clientes.</p>{% endblock %}

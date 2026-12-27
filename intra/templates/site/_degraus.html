@@ -1,0 +1,13 @@
+{# Os planos em degraus de recibo. Usa `planos`; na inicial e na página de planos. #}
+<div class="pl-degraus">
+    {% for plano in planos %}
+    <article class="pl-{{ forloop.counter }}">
+        <h3>{{ plano.nome }}</h3>
+        <p class="pl-n"><small>{{ plano.antes }} </small>{{ plano.numero }}</p>
+        <p class="pl-g">pessoas</p>
+        <p class="pl-d">{{ plano.comeco }}</p>
+        <div><p class="pl-v">{{ plano.preco|default:"Valor na proposta" }}</p>
+        <a class="botao{% if not forloop.first %} branco{% endif %}" href="{% url 'intra:site_assinar' %}?plano={{ plano.codigo }}">Quero assinar<span class="so-leitor"> o plano {{ plano.nome }}</span></a></div>
+    </article>
+    {% endfor %}
+</div>

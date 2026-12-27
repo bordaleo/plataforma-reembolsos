@@ -1,0 +1,1 @@
+{% if contato or whatsapp %} Se preferir, {% if contato %}escreva para <a href="mailto:{{ contato }}">{{ contato }}</a>{% endif %}{% if contato and whatsapp %} ou {% endif %}{% if whatsapp %}<a href="{{ whatsapp }}" target="_blank" rel="noopener">chame no WhatsApp<span class="so-leitor"> (abre em outra aba)</span></a>{% endif %}.{% endif %}

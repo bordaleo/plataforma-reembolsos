@@ -6,6 +6,7 @@ from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 
+from django.contrib.admin import site
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.exceptions import PermissionDenied
@@ -17,7 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from intra import admin, privacidade
-from intra.models import MudancaAcesso, PerfilSolicitante, RegraUsuario
+from intra.models import MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario
 
 from .base import SENHA, BaseReembolso
 
@@ -211,6 +212,16 @@ class ContasDoPainelTest(BaseReembolso):
         for args in ((), ("--confirmar",)):
             self.assertIn(" 2 registro(s)", limpar(*args))
         self.assertEqual(list(MudancaAcesso.objects.all()), [nova])
+
+    def test_todas_as_listas_do_painel_abrem(self):
+        MudancaRegra.objects.create(quem=self.financeiro, quem_nome="Financeiro", descricao="km: de 1 para 2")
+        User.objects.filter(pk=self.raiz.pk).update(is_staff=True)
+        self.client.force_login(User.objects.get(pk=self.raiz.pk))
+        for modelo in site._registry:
+            with self.subTest(modelo._meta.label):
+                lista = reverse(f"admin:{modelo._meta.app_label}_{modelo._meta.model_name}_changelist")
+                self.assertEqual(self.client.get(lista, {"q": "a"}).status_code, 200)
+                self.assertEqual(self.client.get(lista).status_code, 200)
 
     def test_painel_so_consulta_o_registro(self):
         User.objects.filter(pk=self.raiz.pk).update(is_staff=True)

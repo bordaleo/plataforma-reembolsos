@@ -303,6 +303,7 @@ class MudancaAcessoAdmin(ConsultaDadosAdmin):
 class MudancaRegraAdmin(ConsultaDadosAdmin):
     list_display = ("criado_em", "quem_nome", "descricao")
     list_filter = ("criado_em",)
+    list_select_related = ("quem",)
     search_fields = ("quem_nome", "quem__email", "descricao")
 
 

@@ -140,9 +140,12 @@ class ContadorTest(BaseReembolso):
         excluida = get_user_model().objects.create(username="x", is_active=False)
         get_user_model().objects.filter(pk=excluida.pk).update(username=f"excluido-{excluida.pk}")
         pedido(dia(2026, 5, 2), user=excluida)
+        parecida = get_user_model().objects.create(username="excluido-outra", is_active=False)
+        pedido(dia(2026, 4, 2), user=parecida)
         editor = SimpleNamespace(connection=connection)
         import_module("intra.migrations.0050_pessoas_que_pedem").contar_os_antigos(apps, editor)
         self.assertEqual(set(EnvioNoMes.objects.values_list("pessoa", "mes")), {
             (self.dono.pk, date(2026, 10, 1)), (self.dono.pk, date(2026, 8, 1)),
             (self.chefe.pk, date(2026, 12, 1)), (self.chefe.pk, date(2026, 7, 1)), (None, date(2026, 5, 1)),
+            (parecida.pk, date(2026, 4, 1)),
         })

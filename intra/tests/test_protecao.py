@@ -352,6 +352,12 @@ class ChaveNoAmbienteTest(SimpleTestCase):
             cwd=settings.BASE_DIR, capture_output=True, text=True,
         )
 
+    def test_chave_da_copia_nao_pode_ser_a_que_esta_no_codigo(self):
+        ambiente = {"DJANGO_DEBUG": "True", "DJANGO_SECRET_KEY": "s" * 50}
+        for chave, sai in ((settings.SECRET_KEY_DE_TESTE, "da chave de teste"), ("c" * 32, "")):
+            self.assertIn(sai, self.ler(**ambiente, COPIA_CHAVE=chave).stderr)
+            self.assertEqual(bool(self.ler(**ambiente, COPIA_CHAVE=chave).stderr), bool(sai))
+
     def test_prazo_de_guarda_e_de_pelo_menos_um_ano(self):
         local = {"DJANGO_DEBUG": "True", "mostrar": "s.PRAZO_GUARDA_ANOS"}
         for prazo, anos in (("", "5"), (" 7 ", "7"), ("1", "1")):

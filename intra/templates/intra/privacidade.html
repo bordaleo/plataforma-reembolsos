@@ -58,6 +58,7 @@
             <li>Os registros de quem abriu CPF, PIX ou conta e de quem trocou senha, e-mail ou dados de pagamento também ficam por {{ anos }} anos e depois podem ser apagados. Eles saem antes, junto com a conta excluída, se não restar nenhum pedido pago da pessoa nem pedido de colega em que ela tenha participado (por exemplo, ao decidir, alterar ou assinar).</li>
             <li>Os meses em que você enviou pedido ficam enquanto a conta existir, mesmo que o pedido seja excluído. Quando a conta é excluída, sobra só o número, sem dizer quem foi.</li>
             <li>Quem aprovou ou assinou pedidos de colegas continua identificado neles enquanto esses pedidos existirem.</li>
+            {% if dias_das_copias %}<li>As cópias de segurança são cifradas e saem depois de {{ dias_das_copias }} dias, assim que houver uma nova completa. O que for apagado na plataforma continua nelas até lá.</li>{% endif %}
         </ul>
     </section>
     <section>

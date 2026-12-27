@@ -7,7 +7,10 @@ import os
 import tempfile
 
 # Antes de ler o settings: os testes não dependem do que está no ambiente.
-os.environ.update(DJANGO_DEBUG="True", DADOS_CHAVE="", DATABASE_URL="", SITE_ATIVO="", SITE_EMAIL="", SITE_WHATSAPP="")
+os.environ.update(
+    DJANGO_DEBUG="True", DADOS_CHAVE="", DATABASE_URL="", COPIA_CHAVE="", COPIA_DESTINO="", COPIA_DIAS="",
+    SITE_ATIVO="", SITE_EMAIL="", SITE_WHATSAPP="",
+)
 
 from .settings import *  # noqa: E402,F401,F403
 

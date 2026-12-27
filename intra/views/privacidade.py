@@ -22,6 +22,7 @@ def aviso(request):
     return render(request, "intra/privacidade.html", {
         "contato": settings.PRIVACIDADE_CONTATO,
         "anos": settings.PRAZO_GUARDA_ANOS,
+        "dias_das_copias": settings.COPIA_DIAS if settings.COPIA_CHAVES_SECRETAS and settings.COPIA_DESTINO else None,
         "docusign": settings.ASSINATURA_PROVEDOR == "docusign",
     })
 

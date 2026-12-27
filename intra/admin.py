@@ -188,23 +188,36 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         with transaction.atomic():
             pks = list(queryset.values_list("pk", flat=True))
             contas = _segurar_para_apagar(request.user, pks)
-            pagos, apagadas = [], 0
+            pagos, saem = [], []
             # A própria conta sai por último: o registro de cada exclusão aponta para ela.
             for conta in sorted((contas[pk] for pk in pks if pk in contas), key=lambda c: c.pk == request.user.pk):
                 if any(privacidade.ja_foi_pago(sol) for sol in conta.solicitacoes_reembolso.all()):
                     pagos.append(conta.get_username())
                 else:
-                    self.registrar(request, conta)
-                    self.delete_model(request, conta)
-                    apagadas += 1
-        self.contar(request, apagadas)
+                    saem.append(conta)
+            for conta in saem:
+                self._anotar(conta)
+            for conta in saem:
+                self.registrar(request, conta)
+                self._apagar(request, conta)
+        self.contar(request, len(saem))
         if pagos:
             messages.warning(request, f"Têm pedido pago agora há pouco e continuam: {', '.join(pagos)}.")
 
     def delete_model(self, request, obj):
+        self._anotar(obj)
+        self._apagar(request, obj)
+
+    def _anotar(self, obj):
+        """Antes de apagar qualquer coisa: remover arquivos demora, e pode parar no meio."""
+        privacidade.anotar_no_log("conta", obj.pk)
+        for pk in obj.solicitacoes_reembolso.order_by("pk").values_list("pk", flat=True):
+            privacidade.anotar_no_log("pedido", pk)
+
+    def _apagar(self, request, obj):
         """Os pedidos saem um a um, para ficar registrado quem os excluiu. A autorização de gestor sai junto."""
         for sol in obj.solicitacoes_reembolso.order_by("pk"):
-            privacidade.apagar_pedido(sol, por=request.user)
+            privacidade.apagar_pedido(sol, por=request.user, anotado=True)
         if esperam := gestores.tirar_da_lista(obj):
             email = gestores.normalizar(obj.email)
             messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
@@ -361,15 +374,18 @@ class SolicitacaoReembolsoAdmin(ExcluiEmLote, RegistraConsulta, admin.ModelAdmin
         """Em lote, o Django apaga sem travar: um pedido pago nesse meio-tempo sairia, ou a tela daria erro."""
         with transaction.atomic():
             escolhidos = SolicitacaoReembolso.objects.filter(pk__in=list(queryset.values_list("pk", flat=True)))
-            pagos, apagados = [], 0
+            pagos, saem = [], []
             for sol in escolhidos.select_for_update().order_by("pk"):
                 if privacidade.ja_foi_pago(sol):
                     pagos.append(f"#{sol.pk}")
                 else:
-                    self.registrar(request, sol)
-                    privacidade.apagar_pedido(sol, por=request.user)
-                    apagados += 1
-        self.contar(request, apagados)
+                    saem.append(sol)
+            for sol in saem:
+                privacidade.anotar_no_log("pedido", sol.pk)
+            for sol in saem:
+                self.registrar(request, sol)
+                privacidade.apagar_pedido(sol, por=request.user, anotado=True)
+        self.contar(request, len(saem))
         if pagos:
             messages.warning(request, f"Pagos agora há pouco, continuam guardados: {', '.join(pagos)}.")
 

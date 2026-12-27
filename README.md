@@ -93,7 +93,7 @@ plataforma-reembolsos/
 
 ### Personalização por empresa
 
-Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer se pode aprovar o próprio pedido e limitar o valor por pedido. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada.
+Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer a cidade que sai no PDF e trocar as regras: se pode aprovar o próprio pedido, se as duas aprovações precisam ser de pessoas diferentes, o limite por pedido e o valor do km. Cada troca de regra fica registrada com quem trocou. Pedido já enviado continua com o valor do km que tinha. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada.
 
 ### Assinatura eletrônica
 

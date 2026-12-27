@@ -25,7 +25,7 @@ class Command(BaseCommand):
         except modulo.NaoDeu as erro:
             raise CommandError(f"{erro} Nada foi gravado.") from erro
         except (OSError, DatabaseError) as erro:
-            raise CommandError(f"Não consegui ler ou gravar ({erro}). Nada foi gravado.") from erro
+            raise CommandError(f"Não consegui ler ou gravar ({modulo.primeira_linha(erro)}). Nada foi gravado.") from erro
 
     def _rodar(self, nome, confirmar, aceitar_ilegiveis):
         if not nome:

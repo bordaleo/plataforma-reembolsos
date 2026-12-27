@@ -14,7 +14,7 @@ class Command(BaseCommand):
         except copia.NaoDeu as erro:
             raise CommandError(str(erro)) from erro
         except (OSError, DatabaseError) as erro:
-            raise CommandError(f"A cópia não foi feita ({erro}).") from erro
+            raise CommandError(f"A cópia não foi feita ({copia.primeira_linha(erro)}).") from erro
         self.stdout.write(
             f"Cópia feita e conferida: {feita['nome']} ({feita['tamanho'] / 1024 / 1024:.1f} MB), com "
             f"{sum(feita['linhas'].values())} registro(s) e {feita['arquivos']} arquivo(s). "

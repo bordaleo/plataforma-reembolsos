@@ -2,6 +2,7 @@
 import os
 import shutil
 import tempfile
+import threading
 from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
@@ -10,8 +11,8 @@ from unittest.mock import patch
 from django.contrib.sessions.models import Session
 from django.core.files.base import ContentFile
 from django.core.management import CommandError, call_command
-from django.db import connection, models
-from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
+from django.db import DatabaseError, connection, models
+from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
@@ -294,6 +295,37 @@ class CopiarTest(ComCopia):
         self.recusa("não abre 1 dado", "restaurar_dados", nome, confirmar=True)
         self.comando("restaurar_dados", nome, confirmar=True, aceitar_ilegiveis=True)
         self.assertEqual(retrato(), antes)
+
+    def test_erro_do_banco_nao_mostra_o_dado(self):
+        with patch.object(copia, "_escrever", side_effect=DatabaseError("não deu\nDETAIL: (email)=(dono@example.test)")):
+            with self.assertRaises(CommandError) as recusa:
+                self.comando("copiar_dados")
+        self.assertIn("não deu", str(recusa.exception))
+        self.assertNotIn("dono@", str(recusa.exception))
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_quem_grava_durante_a_copia_nao_a_deixa_pela_metade(self):
+        guardar, linhas = copia._guardar, []
+
+        def gravar():
+            try:
+                self.solicitacao(user=User.objects.create_user("no-meio", "meio@example.test"))
+            finally:
+                connection.close()
+
+        def no_meio(pacote, nome, dados):
+            guardar(pacote, nome, dados)
+            if nome.startswith("banco/auth.User/"):  # as contas já saíram, os pedidos ainda não
+                linhas.append(threading.Thread(target=gravar))
+                linhas[-1].start()
+                linhas[-1].join(20)
+
+        with patch.object(copia, "_guardar", no_meio):
+            nome = self.copiar()
+        self.assertEqual((len(linhas), S.objects.count()), (1, 2))
+        self.esvaziar()
+        self.comando("restaurar_dados", nome, confirmar=True)
+        self.assertEqual((S.objects.count(), User.objects.filter(username="no-meio").exists()), (1, False))
 
     def test_destino(self):
         for onde, texto in (("", "Defina COPIA_DESTINO"), ("pasta", "caminho inteiro"), ("s3://", "bucket só"), ("s3://anexos/x", "bucket só")):

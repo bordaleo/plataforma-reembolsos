@@ -51,6 +51,11 @@ class NaoDeu(Exception):
     """A cópia ou a volta não foi feita. O texto já serve para mostrar a quem rodou o comando."""
 
 
+def primeira_linha(erro):
+    """O PostgreSQL põe nas outras linhas o dado que causou o erro, e o texto vai para o log do servidor."""
+    return (str(erro).splitlines() or [type(erro).__name__])[0]
+
+
 DANIFICADA = "A cópia está incompleta ou danificada. Use outra."
 
 

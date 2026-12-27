@@ -101,7 +101,7 @@ TAREFAS_NA_HORA = False  # os testes rodam na hora o que aqui vai para segundo p
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").strip().lower() == "true"
 
 # Site de apresentação da Reeflua antes do login. Só na instalação da própria Reeflua: na de um cliente fica
-# desligado, e a raiz leva ao login. SITE_EMAIL recebe os pedidos; sem ele, o formulário diz que nada foi enviado.
+# desligado, e a raiz leva ao login. SITE_EMAIL recebe os pedidos; sem ele, o formulário não aparece.
 SITE_ATIVO = os.environ.get("SITE_ATIVO", "").strip().lower()
 if SITE_ATIVO not in ("", "true", "false"):
     raise ImproperlyConfigured("SITE_ATIVO precisa ser True ou False.")

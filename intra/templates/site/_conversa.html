@@ -1,0 +1,30 @@
+{# No lugar do formulário, quando a instalação não manda e-mail: a conversa já abre com a mensagem pronta. #}
+<div class="fo-f fo-conversa">
+    {% if whatsapp %}
+    {% if conversas %}
+    <h2>Toque no plano</h2>
+    <p>A conversa abre no WhatsApp com a mensagem pronta. É só enviar.</p>
+    <ul class="escolha">
+        {% for plano, link in conversas %}
+        <li><a href="{{ link }}" target="_blank" rel="noopener"{% if plano.codigo == escolhido %} class="on"{% endif %}><b>{{ plano.nome }}</b><span><small>{{ plano.antes }}</small> <strong>{{ plano.numero }}</strong> <small>pessoas</small></span><span class="so-leitor"> Chamar no WhatsApp (abre em outra aba)</span></a></li>
+        {% endfor %}
+    </ul>
+    <p><a href="{% url 'intra:site_planos' %}">Ver o que muda em cada plano</a></p>
+    <p class="fo-ou">Ainda não sabe o plano?</p>
+    {% else %}
+    <h2>Combine pelo WhatsApp</h2>
+    <p>A conversa abre com a mensagem pronta. É só enviar, e combinamos o dia e a hora por lá.</p>
+    <p>Se puder, conte também:</p>
+    <ul class="fo-conte"><li>o nome da empresa</li><li>quantas pessoas vão usar</li><li>os dias e horários bons para vocês</li></ul>
+    {% endif %}
+    {% include "site/_whatsapp.html" with classe="botao zap" %}
+    {% if contato %}<p class="nota">Prefere e&#8209;mail? Escreva para <a href="mailto:{{ contato }}">{{ contato }}</a>.</p>{% endif %}
+    {% elif contato %}
+    <h2>Escreva para nós</h2>
+    <p>{% if conversas %}Conte o nome da empresa e o plano.{% else %}Conte o nome da empresa e os dias e horários bons para vocês.{% endif %}</p>
+    <a class="botao" href="mailto:{{ contato }}">{{ contato }}</a>
+    {% else %}
+    <h2>Ainda não está ligado</h2>
+    <p>O contato por esta página ainda não está ligado. Tente de novo outro dia.</p>
+    {% endif %}
+</div>

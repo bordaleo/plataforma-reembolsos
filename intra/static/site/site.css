@@ -260,10 +260,10 @@ html:not(.js) .so-js { display: none; }
 .ge-ve a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 .ge-ve a:hover { color: var(--menta); }
 .cartao .ge-ve a:focus-visible { outline-color: var(--menta); }
-@media (min-width: 1101px) {
-    .ge-feito { display: flex; align-items: center; gap: 16px; }
-    .ge-feito .ge-reg { flex: 1; margin: 0; }
-    .ge-feito .botao { flex: none; }
+@media (min-width: 1201px) {
+    .ge-feito.aprovado { display: flex; align-items: center; gap: 16px; }
+    .ge-feito.aprovado .ge-reg { flex: 1; margin: 0; }
+    .ge-feito.aprovado .botao { flex: none; }
 }
 
 /* an: o celular da Ana. Ele nasce na faixa clara, que separa esta foto escura da fila do gestor */
@@ -521,6 +521,13 @@ html:not(.js) .fone-b { display: none; }
 .fo-f > .campo:first-of-type { margin-top: 0; }
 .fo-f > .botao { width: 100%; min-height: 60px; margin-top: 28px; }
 .fo-f [id] { scroll-margin-top: 64px; }
+.fo-conversa h2 { font-size: var(--t2); line-height: 1; }
+.fo-conversa > p { margin-top: 14px; }
+.fo-conversa > .escolha { margin: 26px 0 0; list-style: none; }
+.fo-conversa .fo-ou { margin-top: 28px; font-weight: 600; }
+.fo-conversa .fo-ou + .botao { margin-top: 12px; }
+.fo-conte { margin-top: 6px; padding-left: 1.2em; list-style: disc; }
+.fo-conte li { padding: 3px 0; }
 .nota { margin-top: 14px; color: var(--suave); font-size: 1rem; }
 .robo { position: absolute; left: -99rem; }
 .erro { margin-bottom: 24px; padding: 14px 18px; border-left: 5px solid var(--ruim); background: #f8ebe9; color: #7d1a13; font-weight: 600; line-height: 1.45; }
@@ -528,19 +535,20 @@ html:not(.js) .fone-b { display: none; }
 .erro li a { display: inline-flex; align-items: center; min-height: 44px; }
 /* os planos, em pequeno: o escolhido ganha a cor do degrau */
 .escolha { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
-.escolha label { position: relative; display: grid; align-content: space-between; gap: 18px; min-height: 164px; padding: 14px 14px 16px; border: 2px solid var(--contorno); border-radius: var(--r); line-height: 1.25; cursor: pointer; }
+.escolha :is(label, li a) { position: relative; display: grid; align-content: space-between; gap: 18px; min-height: 164px; padding: 14px 14px 16px; border: 2px solid var(--contorno); border-radius: var(--r); line-height: 1.25; cursor: pointer; }
 .escolha b { min-width: 0; padding-right: 26px; font-size: min(1.0625rem, 18px); overflow-wrap: break-word; }
 .escolha input { position: absolute; right: 12px; top: 14px; width: 22px; height: 22px; accent-color: var(--verde); }
 .escolha :is(small, strong) { display: block; }
 .escolha small { font-size: min(1rem, 20px); }
 .escolha strong { font: 800 46px/1 var(--titulo); letter-spacing: -.05em; }
-.escolha label:hover { background: var(--cinza); }
-.escolha label:has(:checked) { border-color: var(--verde); background: var(--verde); color: #fff; }
+.escolha :is(label, li a):hover { background: var(--cinza); }
+.escolha :is(label:has(:checked), a.on) { border-color: var(--verde); background: var(--verde); color: #fff; }
 .escolha label:has(:checked) input { accent-color: #fff; }
 .escolha label:has(:focus-visible) { outline: 3px solid var(--tinta); outline-offset: 3px; }
 .escolha label:has([aria-invalid]) { border-color: var(--ruim); }
 .escolha input:focus-visible { outline: 0; }
 .escolha :is(.errorlist, p) { grid-column: 1/-1; }
+.escolha li a { color: inherit; text-decoration: none; }
 .escolha p a { display: inline-flex; align-items: center; min-height: 44px; }
 
 /* re: pedido recebido */
@@ -577,12 +585,13 @@ html:not(.js) .fone-b { display: none; }
 }
 @media (max-width: 600px), (min-width: 901px) and (max-width: 1240px) {
     .escolha { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-    .escolha label { grid-template-columns: 22px minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 12px; min-height: 58px; padding: 8px 14px; }
+    .escolha :is(label, li a) { grid-template-columns: 22px minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 12px; min-height: 58px; padding: 8px 14px; }
+    .escolha li a { grid-template-columns: minmax(0, 1fr) auto; }
     .escolha input { position: static; }
     .escolha b { padding: 0; }
     .escolha :is(small, strong) { display: inline; }
     .escolha strong { font-size: 26px; }
-    .escolha label small:last-child { display: none; }
+    .escolha :is(label, li a) small:last-child { display: none; }
 }
 @media (max-width: 480px) { /* uma linha por vez: o que cabe a vocês e, embaixo, o que cabe à Reeflua */
     .depois :is(tbody, tr, td) { display: block; }
@@ -600,7 +609,7 @@ html:not(.js) .fone-b { display: none; }
     .tt ul { grid-template-columns: 1fr; }
 }
 @media (max-width: 360px) {
-    .escolha label { gap: 8px; padding-inline: 10px; }
+    .escolha :is(label, li a) { gap: 8px; padding-inline: 10px; }
     .escolha b, .escolha small { font-size: min(.9375rem, 15px); }
     .escolha strong { font-size: 22px; }
 }

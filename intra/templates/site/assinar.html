@@ -1,15 +1,16 @@
 {% extends "site/_base.html" %}
 {% load static %}
 {% block title %}Quero assinar | Reeflua{% endblock %}
-{% block descricao %}Escolha o plano e mande o pedido. A resposta vem por e-mail, com a proposta.{% endblock %}
+{% block descricao %}Escolha o plano e mande o pedido. A resposta vem com a proposta e o valor.{% endblock %}
 {% block content %}
 <div class="fo fo-assinar">
     <div class="fo-t escura">
         <h1><span>Quero </span><span>assinar</span></h1>
-        <p class="guia">Mande o pedido com o plano. A resposta vem por e&#8209;mail, com a proposta e o valor.</p>
+        <p class="guia">{% if formulario %}Mande o pedido com o plano. A resposta vem por e&#8209;mail, com a proposta e o valor.{% else %}Escolha o plano e fale com a gente. A resposta vem com a proposta e o valor.{% endif %}</p>
         <p class="fo-calma">Nada é cobrado pelo site, e o pedido não obriga a contratar.</p>
-        {% if whatsapp %}<div class="fo-zap"><p>Prefere conversar?</p>{% include "site/_whatsapp.html" with texto="Chame no WhatsApp" %}</div>{% endif %}
+        {% if whatsapp and formulario %}<div class="fo-zap"><p>Prefere conversar?</p>{% include "site/_whatsapp.html" with texto="Chame no WhatsApp" %}</div>{% endif %}
     </div>
+    {% if formulario %}
     <form method="post" class="fo-f" novalidate>
         {% csrf_token %}
         {% include "site/_erro.html" %}
@@ -28,6 +29,7 @@
         {% include "site/_campo.html" with campo=form.recado %}
         {% include "site/_envio.html" with botao="Mandar pedido" %}
     </form>
+    {% else %}{% include "site/_conversa.html" %}{% endif %}
     <div class="fo-d escura">
         <h2>O que acontece depois</h2>
         {% include "site/_depois.html" %}

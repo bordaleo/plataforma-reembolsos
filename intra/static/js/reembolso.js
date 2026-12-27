@@ -1246,7 +1246,7 @@
                     // Pedidos antigos não guardavam o km: ele sai do valor.
                     var km = item.km !== null
                         ? centesimos(item.km)
-                        : Math.round(valorCentavos * 100 / (TELA.solicitacao.centavos_por_km || CENTAVOS_POR_KM));
+                        : Math.round(valorCentavos * 100 / CENTAVOS_POR_KM);
                     if (kmEl && (km > 0 || item.km !== null)) kmEl.value = (km / 100).toFixed(2);
                     if (valorEl) valorEl.readOnly = true;
                     if (!TELA.mantemValor) valorCentavos = centavosDoKm(km);

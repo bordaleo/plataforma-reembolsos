@@ -3,6 +3,7 @@
 {% block content %}
 <h1 class="page-title">Configurações</h1>
 <p class="page-intro">A marca da empresa e as regras de aprovação.</p>
+{% include "intra/_sem_quem_decida.html" %}
 
 <form method="post" enctype="multipart/form-data" class="form-curto">
     {% csrf_token %}

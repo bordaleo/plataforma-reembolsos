@@ -181,6 +181,8 @@ def _mesma_pessoa_nas_duas(sol, alvo, usuario):
     """A mudança deixaria as duas aprovações com quem está mudando agora."""
     if alvo in REJEICOES and alvo == _get_status_descritivo(sol):
         return False  # só o motivo muda
+    if sol.pago and _GRAVADO[alvo][3]:
+        return False  # já foi pago: não há decisão nova, só o andamento
     _, do_gestor, do_financeiro, _ = _GRAVADO[alvo]
     if do_gestor != S.STATUS_APROVADO or do_financeiro == S.STATUS_PENDENTE:
         return False

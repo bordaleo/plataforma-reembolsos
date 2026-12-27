@@ -423,7 +423,6 @@ def _dados_da_solicitacao(sol):
         **_textos(lambda campo: getattr(sol, campo), ["centro_custo", "nome_gestor", *CAMPOS_DE_PAGAMENTO]),
         "transf_carteira_digital": sol.transf_conta_numero or "",
         "proximo_item": sol.itens.count(),
-        "centavos_por_km": int(sol.valor_km * 100),
         "itens": [
             {
                 "indice": indice,

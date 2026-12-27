@@ -7,11 +7,11 @@ from io import BytesIO
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from PIL import Image
 
 from .models import Configuracao, MudancaRegra, SolicitacaoReembolso
-from .pessoas import nome_de
+from .pessoas import CONTA_PARADA, nome_de, segurar
 from .textos import moeda
 
 LOGO_MAXIMO = 2 * 1024 * 1024
@@ -55,21 +55,35 @@ def versao(config):
     return config.atualizado_em.isoformat() if config.pk else ""
 
 
+TELA_VELHA = (
+    "As configurações mudaram enquanto esta tela estava aberta. "
+    "Nada foi gravado: confira os valores de agora e faça a sua mudança de novo."
+)
+
+
 def salvar(form, quem, versao_da_tela):
-    """Grava e deixa registrado quem trocou cada regra. Devolve False, sem gravar, se a tela ficou velha."""
+    """Grava e deixa registrado quem trocou cada regra. Devolve por que não gravou, ou vazio."""
     with transaction.atomic():
         gravada = Configuracao.objects.select_for_update().first() or Configuracao()
         if versao(gravada) != versao_da_tela:
-            return False
+            return TELA_VELHA
+        if not segurar(quem):
+            return CONTA_PARADA
         antes = _regras(gravada)
-        depois = _regras(form.save())
+        try:
+            with transaction.atomic():
+                depois = _regras(form.save())
+        except IntegrityError:
+            if gravada.pk:
+                raise
+            return TELA_VELHA  # outra pessoa gravou a primeira configuração neste instante
         for nome, valor in depois.items():
             if valor != antes[nome]:
                 MudancaRegra.objects.create(
                     quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200],
                     descricao=f"{nome}: {antes[nome]} → {valor}",
                 )
-    return True
+    return ""
 
 
 def sem_marca_propria():

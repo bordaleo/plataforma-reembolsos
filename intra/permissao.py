@@ -2,12 +2,21 @@
 
 Fonte única: PDF, comprovantes, detalhe e cadastros perguntam aqui.
 """
+from django.contrib.auth import get_user_model
+
 from .models import AssinaturaReembolso, RegraUsuario, SolicitacaoReembolso
 from .pessoas import conta_que_assina_como_gestor
 
 
 def tem_papel(user, papel):
     return user.is_authenticated and user.regras_usuario.filter(role=papel).exists()
+
+
+def financeiro_ativo():
+    """As contas do financeiro que podem entrar."""
+    return get_user_model().objects.filter(
+        is_active=True, regras_usuario__role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
+    ).distinct()
 
 
 def pode_mudar_entrada(user, pessoa):

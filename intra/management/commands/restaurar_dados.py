@@ -18,9 +18,14 @@ class Command(BaseCommand):
             "--aceitar-ilegiveis", action="store_true", help="Restaura mesmo que DADOS_CHAVE não abra algum CPF, PIX ou conta."
         )
 
-    def handle(self, *args, confirmar, aceitar_ilegiveis, **options):
+        parser.add_argument(
+            "--usar-arquivos-que-ja-estao", action="store_true",
+            help="Aceita que comprovantes da cópia já estejam no lugar dos arquivos. Nunca use num teste.",
+        )
+
+    def handle(self, *args, confirmar, **options):
         try:
-            self._rodar(options["copia"], confirmar, aceitar_ilegiveis)
+            self._rodar(options["copia"], confirmar, options["aceitar_ilegiveis"], options["usar_arquivos_que_ja_estao"])
         except modulo.NaoDeu as erro:
             raise CommandError(f"{erro} Nada foi gravado.") from erro
         except FileNotFoundError as erro:
@@ -30,17 +35,20 @@ class Command(BaseCommand):
                 f"Não consegui ler ou gravar ({modulo.motivo(erro)}). Nada foi gravado. O erro inteiro sai com --traceback."
             ) from erro
 
-    def _rodar(self, nome, confirmar, aceitar_ilegiveis):
+    def _rodar(self, nome, confirmar, aceitar_ilegiveis, usar_os_que_ja_estao):
         if not nome:
             nomes = modulo.listar(modulo.destino())
             self.stdout.write("\n".join(nomes) or "Nenhuma cópia em COPIA_DESTINO.")
             return
 
+        if not os.path.isfile(nome) and not modulo.NOME.fullmatch(nome):
+            raise FileNotFoundError
+
         def abrir():
             return open(nome, "rb") if os.path.isfile(nome) else modulo.destino().open(nome, "rb")
 
         if confirmar:
-            lida = modulo.restaurar(abrir, aceitar_ilegiveis)
+            lida = modulo.restaurar(abrir, aceitar_ilegiveis, usar_os_que_ja_estao)
         else:
             modulo._exigir_chave()
             with abrir() as entrada:
@@ -58,5 +66,9 @@ class Command(BaseCommand):
             self.stdout.write("Nada foi gravado. Para restaurar num banco vazio, use --confirmar.")
             return
         self.stdout.write(
-            "O que aconteceu depois da cópia não está nela. Siga o fim do roteiro do README antes de abrir o sistema."
+            "".join(
+                f"Pedido #{pk}: pagamento agendado para {data:%d/%m/%Y}. O sistema o marca como pago nessa data.\n"
+                for pk, data in modulo.agendados() if data
+            )
+            + "O que aconteceu depois da cópia não está nela. Siga o fim do roteiro do README antes de abrir o sistema."
         )

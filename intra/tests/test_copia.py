@@ -9,10 +9,12 @@ from decimal import Decimal
 from io import BytesIO, StringIO
 from unittest.mock import patch
 
+from botocore.exceptions import NoCredentialsError
 from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.cache import cache
 from django.core.files.base import ContentFile
+from django.core.files.storage import FileSystemStorage
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, models
 from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
@@ -198,12 +200,13 @@ class VoltaTest(ComCopia):
         nome = self.copiar()
         self.esvaziar(arquivos=False)
         antes = self.arquivos()
-        self.comando("restaurar_dados", nome, confirmar=True)
+        self.recusa("já tem arquivos desta cópia", "restaurar_dados", nome, confirmar=True)
+        self.comando("restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
         self.assertEqual(self.arquivos(), antes)
         self.esvaziar(arquivos=False)
         with open(os.path.join(self.media, *self.item.anexo.name.split("/")), "wb") as arquivo:
             arquivo.write(b"outro")
-        self.recusa("Já existe outro arquivo", "restaurar_dados", nome, confirmar=True)
+        self.recusa("Já existe outro arquivo", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
 
 
 class RecusaTest(ComCopia):
@@ -254,6 +257,37 @@ class RecusaTest(ComCopia):
                 self.recusa("", "restaurar_dados", self.nome, confirmar=True)
                 self.assertFalse(User.objects.exists())
 
+    def test_disco_cheio_no_meio_de_um_comprovante(self):
+        self.esvaziar()
+
+        def pela_metade(guarda, nome, conteudo):
+            os.makedirs(os.path.dirname(guarda.path(nome)), exist_ok=True)
+            with open(guarda.path(nome), "wb") as arquivo:
+                arquivo.write(conteudo.read()[:5])
+            raise OSError(28, "disco cheio")
+
+        with patch.object(FileSystemStorage, "_save", pela_metade):
+            self.recusa("disco cheio", "restaurar_dados", self.nome, confirmar=True)
+            self.assertEqual(self.arquivos(), {})
+            with patch.object(FileSystemStorage, "delete", side_effect=OSError(13, "sem acesso", "recibo.pdf")):
+                with self.assertLogs("intra.copia") as registro, self.assertRaises(CommandError):
+                    self.comando("restaurar_dados", self.nome, confirmar=True)
+        self.assertNotIn("recibo", str(registro.output))
+
+    def test_nome_que_nao_existe(self):
+        for nome in ("../nada.reeflua", self.pasta, "copia-20200101-000000-abc123.reeflua"):
+            with self.subTest(nome):
+                self.recusa("Não achei essa cópia", "restaurar_dados", nome)
+
+    def test_mostra_os_pagamentos_agendados(self):
+        S.objects.filter(pk=self.pago.pk).update(
+            pago=False, status=S.STATUS_PAGAMENTO_AGENDADO, data_pagamento_programada="2027-01-15"
+        )
+        nome = self.copiar()
+        self.esvaziar()
+        saida = self.comando("restaurar_dados", nome, confirmar=True)
+        self.assertIn(f"Pedido #{self.pago.pk}: pagamento agendado para 15/01/2027", saida)
+
     def test_outra_versao(self):
         self.esvaziar()
         with patch.object(copia, "_migracoes", return_value=["intra.0001_initial"]):
@@ -285,11 +319,13 @@ class CopiarTest(ComCopia):
     def test_vencidas_saem_so_quando_a_nova_da_certo(self):
         def antiga(dias):
             quando = timezone.localtime(timezone.now() - timedelta(days=dias)).strftime(copia.DATA_NO_NOME)
-            nome = f"copia-{quando}.reeflua"
+            nome = f"copia-{quando}-abc123.reeflua"
             open(os.path.join(self.pasta, nome), "wb").close()
             return nome
 
         velha, recente = antiga(31), antiga(29)
+        resto = velha + copia.PARCIAL
+        open(os.path.join(self.pasta, resto), "wb").close()
         open(os.path.join(self.pasta, "copia-antiga.txt"), "wb").close()
         for onde in ("conferir", "_escrever"):
             with patch.object(copia, onde, side_effect=OSError(28, "sem espaço")):
@@ -298,6 +334,25 @@ class CopiarTest(ComCopia):
         nova = self.copiar()
         self.assertEqual(copia.listar(copia.destino()), [nova, recente])
         self.assertIn("copia-antiga.txt", os.listdir(self.pasta))
+        self.assertNotIn(resto, os.listdir(self.pasta))
+
+    def test_duas_no_mesmo_segundo_ficam_as_duas(self):
+        agora = timezone.now()
+        with patch.object(copia.timezone, "now", return_value=agora):
+            self.comando("copiar_dados")
+            self.comando("copiar_dados")
+        self.assertEqual(len(copia.listar(copia.destino())), 2)
+
+    def test_queda_no_meio_nao_deixa_meia_copia_na_lista(self):
+        with patch.object(copia, "conferir", side_effect=SystemExit), patch.object(copia, "_apagar_sem_falhar"):
+            with self.assertRaises(SystemExit):
+                self.comando("copiar_dados")
+        self.assertEqual((len(os.listdir(self.pasta)), copia.listar(copia.destino())), (1, []))
+
+    def test_erro_do_s3_vira_mensagem(self):
+        for comando in ("copiar_dados", "restaurar_dados"):
+            with patch.object(copia, "destino", side_effect=NoCredentialsError()):
+                self.recusa("NoCredentialsError", comando)
 
     def test_copia_gravada_errada_nao_fica(self):
         with patch.object(copia, "conferir", return_value={"fim": {}}):
@@ -306,7 +361,7 @@ class CopiarTest(ComCopia):
 
     def test_arquivo_perdido_nao_impede_a_copia(self):
         os.remove(self.item.anexo.path)
-        velha = os.path.join(self.pasta, "copia-20200101-000000.reeflua")
+        velha = os.path.join(self.pasta, "copia-20200101-000000-abc123.reeflua")
         open(velha, "wb").close()
         self.recusa(f"{ItemReembolso._meta.verbose_name} {self.item.pk}", "copiar_dados")
         self.assertTrue(os.path.exists(velha))  # o arquivo pode estar só nela
@@ -374,6 +429,7 @@ class CopiarTest(ComCopia):
         with override_settings(COPIA_DESTINO="s3://copias/acme/", AWS_STORAGE_BUCKET_NAME="anexos"):
             guarda = copia.destino()
         self.assertEqual((guarda.bucket_name, guarda.location), ("copias", "acme"))
+        self.assertTrue(guarda.max_memory_size)
 
     def test_o_aviso_de_privacidade_fala_das_copias(self):
         self.assertContains(self.client.get("/privacidade/"), "apagadas depois de 30 dias")

@@ -44,7 +44,8 @@ CONTEXTO = b"reembolsos:copia-de-seguranca:1"  # não mude: outra derivação n�
 TAMANHO_DO_INICIO = len(MARCA) + 4 + 16  # a marca da chave e o sal
 BLOCO = 1024 * 1024
 LINHAS_POR_PARTE = 500
-NOME = re.compile(r"copia-(\d{8}-\d{6})\.reeflua")
+NOME = re.compile(r"copia-(\d{8}-\d{6})-[0-9a-f]{6}\.reeflua")
+PARCIAL = ".parcial"
 DATA_NO_NOME = "%Y%m%d-%H%M%S"
 
 
@@ -319,7 +320,10 @@ def destino():
         raise NaoDeu("COPIA_DESTINO precisa de um bucket só para as cópias: o que apagar os comprovantes levaria as duas coisas.")
     from storages.backends.s3boto3 import S3Boto3Storage
 
-    return S3Boto3Storage(bucket_name=balde, location=pasta.strip("/"), file_overwrite=False)
+    return S3Boto3Storage(
+        bucket_name=balde, location=pasta.strip("/"), file_overwrite=False,
+        max_memory_size=10 * BLOCO,  # sem isto, ler a cópia de volta a poria inteira na memória
+    )
 
 
 def listar(guarda):
@@ -333,10 +337,16 @@ def listar(guarda):
 
 def _apagar_antigas(guarda, agora, nova):
     """Só depois que a nova foi conferida. Devolve quantas saíram."""
+    try:
+        nomes = guarda.listdir("")[1]
+    except Exception:  # a cópia nova já está boa
+        logger.exception("Não consegui listar as cópias antigas")
+        return 0
     limite = timezone.localtime(agora - timedelta(days=settings.COPIA_DIAS)).strftime(DATA_NO_NOME)
     apagadas = 0
-    for nome in listar(guarda):
-        if nome != nova and NOME.fullmatch(nome)[1] < limite:
+    for nome in nomes:
+        copia = NOME.fullmatch(nome.removesuffix(PARCIAL))
+        if copia and nome != nova and copia[1] < limite:
             try:
                 guarda.delete(nome)
                 apagadas += 1
@@ -349,23 +359,24 @@ def copiar(aceitar_faltando=False):
     """Faz a cópia, lê de volta para conferir e só então apaga as vencidas."""
     _exigir_chave()
     guarda, agora = destino(), timezone.now()
-    nome = f"copia-{timezone.localtime(agora).strftime(DATA_NO_NOME)}.reeflua"
-    if guarda.exists(nome):
-        raise NaoDeu("Já existe uma cópia feita neste segundo. Rode de novo.")
+    # O sorteio impede que duas cópias do mesmo segundo tenham o mesmo nome e uma apague a outra.
+    nome = f"copia-{timezone.localtime(agora).strftime(DATA_NO_NOME)}-{os.urandom(3).hex()}.reeflua"
+    # Numa pasta, só ganha o nome de cópia depois de conferida: um corte de energia não deixa meia cópia na lista.
+    numa_pasta = isinstance(guarda, FileSystemStorage)
+    gravada = nome + PARCIAL if numa_pasta else nome
     with tempfile.TemporaryFile() as arquivo:  # já cifrado: nada aberto vai para o disco
         fim = _escrever(arquivo, agora)
         tamanho = arquivo.tell()
         arquivo.seek(0)
         try:
-            gravada = guarda.save(nome, File(arquivo))
-            if gravada != nome:
-                guarda.delete(gravada)
-                raise NaoDeu("Outra cópia foi feita ao mesmo tempo. Rode de novo.")
-            with guarda.open(nome, "rb") as salva:
+            guarda.save(gravada, File(arquivo))
+            with guarda.open(gravada, "rb") as salva:
                 if conferir(salva)["fim"] != fim:
                     raise NaoDeu("A cópia gravada não é igual à que foi feita. Ela foi apagada: rode de novo.")
+            if numa_pasta:
+                os.replace(guarda.path(gravada), guarda.path(nome))
         except BaseException:
-            _apagar_sem_falhar(guarda, nome)
+            _apagar_sem_falhar(guarda, gravada)
             raise
     # Com arquivo faltando, uma cópia antiga pode ser o único lugar onde ele ainda está.
     apagadas = 0 if fim["faltam"] and not aceitar_faltando else _apagar_antigas(guarda, agora, nome)
@@ -375,8 +386,8 @@ def copiar(aceitar_faltando=False):
 def _apagar_sem_falhar(guarda, nome):
     try:
         guarda.delete(nome)
-    except Exception:
-        logger.exception("Não consegui apagar um arquivo que esta operação gravou")
+    except Exception as erro:  # sem o texto do erro, que traz o nome do comprovante
+        logger.error("Não consegui apagar um arquivo que esta operação gravou (%s)", motivo(erro))
 
 
 # --- Conferir e restaurar ---
@@ -478,21 +489,39 @@ def _inserir(modelo, parte):
         modelo._base_manager._insert(objetos[i:i + lote], fields=campos, using=connection.alias, raw=True)
 
 
-def _devolver_arquivo(guarda, nome, dados):
-    """Grava com o mesmo nome. Devolve se gravou; o que já está lá, igual, fica."""
+def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
+    """Grava com o mesmo nome. Devolve se gravou; o que já está lá, igual, só fica se quem restaura pediu."""
     if guarda.exists(nome):
+        if not usar_os_que_ja_estao:
+            raise NaoDeu(
+                "O lugar dos arquivos já tem arquivos desta cópia. Se isto é um teste, use outro bucket ou outra pasta: "
+                "excluir um pedido no teste apagaria o comprovante verdadeiro. Se é a volta definitiva, rode com "
+                "--usar-arquivos-que-ja-estao."
+            )
         with guarda.open(nome, "rb") as atual:
             if atual.read() == dados:
                 return False
         raise NaoDeu("Já existe outro arquivo com o nome de um da cópia, e ele não foi trocado. Restaure num lugar vazio.")
-    gravado = guarda.save(nome, ContentFile(dados))
+    try:
+        gravado = guarda.save(nome, ContentFile(dados))
+    except BaseException:
+        _apagar_sem_falhar(guarda, nome)  # o disco pode ter enchido no meio
+        raise
     if gravado != nome:
         _apagar_sem_falhar(guarda, gravado)
         raise NaoDeu("O armazenamento gravou um arquivo com outro nome. Restaure num lugar vazio.")
     return True
 
 
-def restaurar(abrir, aceitar_ilegiveis=False):
+def agendados():
+    """Número e data dos pagamentos agendados, que o sistema marca como pagos sozinho quando a data chega."""
+    return list(
+        SolicitacaoReembolso.objects.filter(status=SolicitacaoReembolso.STATUS_PAGAMENTO_AGENDADO, pago=False)
+        .order_by("data_pagamento_programada", "pk").values_list("pk", "data_pagamento_programada")
+    )
+
+
+def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
     """Põe a cópia neste banco vazio. Se algo falhar, o banco e os arquivos ficam como estavam.
 
     `abrir` devolve a cópia aberta do começo: ela é lida inteira antes de gravar qualquer coisa.
@@ -519,7 +548,7 @@ def restaurar(abrir, aceitar_ilegiveis=False):
                         _inserir(_modelo_da_parte(nome), json.loads(dados))
                     elif nome.startswith("arquivos/"):
                         nome = nome.removeprefix("arquivos/")
-                        if _devolver_arquivo(guarda, nome, dados):
+                        if _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
                             gravados.append(nome)
             for modelo in modelos:
                 _continuar_de(modelo, lida["fim"]["numeros"][modelo._meta.label])

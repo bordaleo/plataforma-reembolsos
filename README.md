@@ -160,9 +160,9 @@ Para restaurar:
 1. Tire o sistema do ar.
 2. Prepare um banco vazio, com a mesma versão do sistema do dia da cópia, e rode só `python manage.py migrate`. Não crie nenhuma conta.
 3. `python manage.py restaurar_dados` lista as cópias. `python manage.py restaurar_dados <cópia>` abre uma, lê tudo e diz se está inteira, sem gravar nada.
-4. `python manage.py restaurar_dados <cópia> --confirmar` restaura. Se algo falhar, nada fica gravado. Arquivo que já existe e é igual fica como está; se for diferente, o comando para.
+4. `python manage.py restaurar_dados <cópia> --confirmar` restaura. Se algo falhar, nada fica gravado. Se o lugar dos arquivos já tem comprovantes da cópia, o comando para; na volta definitiva, use também `--usar-arquivos-que-ja-estao`: o igual fica, e o diferente ainda faz parar.
 5. O que aconteceu depois da cópia não está nela. Antes de abrir às pessoas:
-   - Confira no banco os pagamentos feitos depois dela, que voltam como não pagos. Pagamento agendado com data vencida é marcado como pago na primeira tela aberta, e lembretes por e-mail podem se repetir.
+   - Confira no banco os pagamentos feitos depois dela, que voltam como não pagos. Os agendados voltam com a data daquele dia, e o sistema os marca como pagos quando ela chega ou, se já passou, assim que o financeiro abre as listas. O comando mostra quais são: confira cada um e desfaça na tela do pedido os que não foram pagos. Lembretes por e-mail podem se repetir.
    - Exclua de novo as contas e os pedidos excluídos depois dela. Se o banco antigo ainda abrir, a lista está no painel administrativo dele, em "Pedidos excluídos" e "Pedidos de exclusão". Se não abrir, confira os e-mails trocados com quem pediu.
    - As senhas voltam às daquele dia. Um link de nova senha pedido antes da cópia pode voltar a valer, até 24 horas depois de pedido: se a cópia é de menos de um dia, espere esse prazo.
    - Com DocuSign, confira lá os pedidos enviados ou assinados depois dela: o sistema não os conhece, e pedir de novo cria outro documento.
@@ -170,7 +170,7 @@ Para restaurar:
 
 No plano grátis do Render o comando não roda dentro do servidor, e o disco se perde a cada publicação. Rode num servidor ou serviço agendado que alcance o banco e os arquivos, com outro bucket como destino.
 
-Teste a volta num banco separado de tempos em tempos: cópia que nunca foi restaurada não é garantia.
+Teste a volta de tempos em tempos, porque cópia que nunca foi restaurada não é garantia. Use outro banco **e outro lugar para os arquivos** (outro bucket ou, sem S3, outra pasta do projeto): com o mesmo lugar, excluir um pedido no teste apaga o comprovante verdadeiro. Desligue o e-mail nesse ambiente.
 
 ### Geração de documentos
 

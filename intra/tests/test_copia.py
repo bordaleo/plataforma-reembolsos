@@ -87,8 +87,10 @@ class ComCopia(TransactionTestCase):
         return saida.getvalue() + erro.getvalue()
 
     def copiar(self):
+        antes = set(copia.listar(copia.destino()))
         self.comando("copiar_dados")
-        return copia.listar(copia.destino())[0]
+        (nova,) = set(copia.listar(copia.destino())) - antes
+        return nova
 
     def esvaziar(self, arquivos=True):
         call_command("flush", interactive=False, verbosity=0)

@@ -1,0 +1,51 @@
+{% extends "site/_base.html" %}
+{% load static %}
+{% block title %}Planos | Reeflua{% endblock %}
+{% block descricao %}Três planos por número de pessoas. O sistema é o mesmo em todos; muda a ajuda para começar.{% endblock %}
+{% block content %}
+<section class="pl" aria-labelledby="t-pl">
+    <div class="pl-t"><h1 id="t-pl">Quantas pessoas vão usar?</h1><p>O sistema é o mesmo nos três planos. Muda o tamanho da equipe e a ajuda para começar.</p></div>
+    <h2 class="so-leitor">Os três planos</h2>
+    {% include "site/_degraus.html" %}
+</section>
+
+<section class="tt escura" aria-labelledby="t-tt">
+    <img class="tt-foto" src="{% static 'site/img/amarela-600.webp' %}" srcset="{% static 'site/img/amarela-600.webp' %} 600w, {% static 'site/img/amarela-1200.webp' %} 1200w" sizes="(max-width: 900px) min(72vw, 380px), min(40vw, 600px)" width="1200" height="1433" loading="lazy" alt="">
+    <div class="tt-diz">
+        <h2 id="t-tt">Todos os planos têm tudo.</h2>
+        <ul>
+            <li><b>Duas aprovações</b>Gestor e depois financeiro</li>
+            <li><b>Assinatura no sistema</b>PDF guardado com os comprovantes</li>
+            <li><b>Celular e computador</b>No navegador, sem aplicativo</li>
+            <li><b>Painel</b>Por centro de custo, tipo, situação e período</li>
+            <li><b>Exportação</b>Excel e PowerPoint</li>
+            <li><b>Dados cifrados</b>CPF, chave PIX e conta, no banco de dados</li>
+        </ul>
+    </div>
+</section>
+
+<section class="dp" aria-labelledby="t-dp">
+    <div><h2 id="t-dp">Depois de “Quero assinar”</h2><p class="guia">Nada é cobrado pelo site, e o pedido não obriga a contratar.</p></div>
+    {% include "site/_depois.html" %}
+</section>
+
+<section class="du" aria-labelledby="t-du">
+    <h2 id="t-du">Dúvidas</h2>
+    <dl>
+        <div><dt>Quanto custa?</dt><dd>O valor vai na proposta, conforme o número de pessoas e a ajuda para começar.</dd></div>
+        <div><dt>A Reeflua faz o PIX?</dt><dd>Não. O financeiro paga pelo banco da empresa e registra o pagamento no pedido.</dd></div>
+        <div><dt>Quem cria as contas da equipe?</dt><dd>A do financeiro, nós criamos com vocês no começo. As outras pessoas informam o e&#8209;mail de trabalho na tela de entrada e recebem um link para criar a senha. O financeiro autoriza quem aprova como gestor.</dd></div>
+        <div><dt>Precisa instalar aplicativo?</dt><dd>Não. A Reeflua abre no navegador do computador e do celular.</dd></div>
+    </dl>
+</section>
+
+<section class="ve escura" aria-labelledby="t-ve">
+    <div class="ve-diz">
+        <h2 id="t-ve">Veja funcionando antes de escolher.</h2>
+        <p class="guia">A gente mostra o sistema por vídeo e ajuda a achar o plano certo.</p>
+        <div class="bts"><a class="botao branco" href="{% url 'intra:site_demonstracao' %}">Agendar demonstração</a>{% include "site/_whatsapp.html" %}</div>
+    </div>
+    <img class="ve-foto" src="{% static 'site/img/sorriso-520.webp' %}" srcset="{% static 'site/img/sorriso-520.webp' %} 520w, {% static 'site/img/sorriso-1040.webp' %} 1040w" sizes="(max-width: 900px) min(72vw, 380px), min(38vw, 520px)" width="1040" height="967" loading="lazy" alt="">
+</section>
+{% endblock %}
+{% block ressalva %}<p>Fotos: Unsplash. As pessoas das fotos não são clientes.</p>{% endblock %}

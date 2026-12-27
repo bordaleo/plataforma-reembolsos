@@ -1,0 +1,8 @@
+{% if erro or form.errors %}
+<div class="erro" role="alert" tabindex="-1" id="erro">
+    {% if erro %}<p>{{ erro }}{% include "site/_fale.html" %}</p>
+    {% elif form.non_field_errors %}{% for e in form.non_field_errors %}<p>{{ e }}{% include "site/_fale.html" %}</p>{% endfor %}
+    {% else %}<p>Nada foi enviado ainda. Confira:</p>
+    <ul>{% for campo in form %}{% if campo.errors %}<li><a href="#{{ campo.auto_id }}">{{ campo.label }}</a></li>{% endif %}{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}

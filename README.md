@@ -74,6 +74,7 @@ plataforma-reembolsos/
 │   ├── formulario.py           # Leitura e gravação do formulário de reembolso
 │   ├── catalogo.py             # Programas, tipos de despesa e códigos
 │   ├── empresa.py              # Nome, logo, cor e regras da empresa
+│   ├── site.py                 # Site de apresentação: planos e pedidos de quem ainda não é cliente
 │   ├── emails.py               # E-mails de cada etapa
 │   ├── pedido_assinatura.py    # O que acontece depois do pagamento
 │   ├── forms.py                # Formulários e validações
@@ -90,6 +91,14 @@ plataforma-reembolsos/
 ```
 
 ## Decisões técnicas
+
+### Site de apresentação
+
+Pronto, mas desligado. Com `SITE_ATIVO=True`, quem não entrou vê o site no endereço principal: apresentação, planos, pedido de assinatura e pedido de demonstração. Quem já entrou continua na tela inicial. Sem a variável, o endereço principal leva ao login e as páginas do site respondem 404. É para a instalação da própria Reeflua, não para a de um cliente.
+
+Os pedidos vão por e-mail a `SITE_EMAIL`, com o visitante no "Responder para". O site não cria conta nem cobra. Sem esse endereço, ou com `DEMO=True`, o formulário avisa que nada foi enviado. O limite é de 5 pedidos por e-mail e 60 no total por hora. Nomes, tamanhos e preços dos planos ficam em `intra/site.py`.
+
+Com `SITE_WHATSAPP` (55, DDD e número), as páginas do site ganham o botão que abre a conversa no WhatsApp com uma mensagem pronta. É o link comum do WhatsApp: o site não manda mensagem nem guarda nada. Sem a variável, o botão não aparece.
 
 ### Personalização por empresa
 

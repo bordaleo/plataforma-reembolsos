@@ -1,12 +1,14 @@
 import re
+import unicodedata
 
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from django.utils.encoding import punycode
 from .tentativas import erro_na_senha
-from . import documentos, empresa
+from . import documentos, empresa, site
 from .models import Configuracao, PerfilSolicitante
 from .gestores import erro_na_troca
 from .textos import chave_de_pagamento, nome_visivel
@@ -942,3 +944,100 @@ class ConfiguracaoForm(forms.ModelForm):
         elif self.cleaned_data["tirar_logo"]:
             self.instance.logo = None
         return super().save(commit)
+
+
+class Recado(forms.CharField):
+    def to_python(self, valor):
+        """O navegador conta a quebra de linha como um caractere e envia dois."""
+        return super().to_python(valor).replace("\r\n", "\n")
+
+
+class EmailDoSite(forms.EmailField):
+    """O que não aparece na tela sai, porque vem junto quando se copia um e-mail e impede a resposta."""
+
+    def to_python(self, valor):
+        return "".join(c for c in super().to_python(valor) if unicodedata.category(c) != "Cf").strip()
+
+    def clean(self, valor):
+        email = super().clean(valor)
+        try:
+            punycode(email.rpartition("@")[2])  # como o envio faz: o que falha aqui nunca sairia
+        except UnicodeError:
+            raise forms.ValidationError(self.error_messages["invalid"], code="invalid")
+        return email
+
+
+class PedidoDoSiteForm(forms.Form):
+    """Quem ainda não é cliente e quer falar com a Reeflua."""
+
+    nome = forms.CharField(
+        label="Seu nome", max_length=100, widget=forms.TextInput(attrs={"autocomplete": "name"}),
+        error_messages={"required": "Escreva o seu nome."},
+    )
+    email = EmailDoSite(
+        label="E-mail de trabalho", max_length=150, widget=forms.EmailInput(attrs={"autocomplete": "email"}),
+        error_messages={
+            "required": "Escreva o seu e-mail.", "invalid": "Informe um e-mail válido, como nome@empresa.com.br.",
+        },
+    )
+    empresa = forms.CharField(
+        label="Empresa ou organização", max_length=150, widget=forms.TextInput(attrs={"autocomplete": "organization"}),
+        error_messages={"required": "Escreva o nome da empresa."},
+    )
+    telefone = forms.CharField(
+        label="Telefone", max_length=30, required=False, widget=forms.TextInput(attrs={"type": "tel", "autocomplete": "tel"})
+    )
+    recado = Recado(
+        label="Quer contar algo?", max_length=1000, required=False, widget=forms.Textarea(attrs={"rows": 3})
+    )
+    # Fica escondido: só um robô preenche. Quem cair aqui por engano lê o erro, em vez de um falso "recebido".
+    confirmacao = forms.CharField(required=False, widget=forms.TextInput(attrs={"tabindex": "-1", "autocomplete": "off"}))
+
+    def _visivel(self, campo):
+        """Uma linha só, com alguma letra: o texto vai num e-mail em que cada linha é um campo."""
+        texto = nome_visivel(self.cleaned_data.get(campo))
+        if not texto:
+            raise forms.ValidationError(self.fields[campo].error_messages["required"])
+        return texto
+
+    def clean_nome(self):
+        return self._visivel("nome")
+
+    def clean_empresa(self):
+        return self._visivel("empresa")
+
+    def clean_telefone(self):
+        return " ".join(self.cleaned_data["telefone"].split())
+
+    def clean(self):
+        if self.cleaned_data.get("confirmacao"):
+            raise forms.ValidationError("Não conseguimos enviar. Recarregue a página e preencha de novo.")
+        return super().clean()
+
+    def para_o_email(self):
+        """Pares de rótulo e valor, na ordem em que aparecem na tela. O recado vai por último, porque pode ter várias linhas."""
+        nomes = [n for n in self.fields if n not in ("confirmacao", "recado")]
+        return [(self.fields[n].label, self._mostrar(n)) for n in nomes] + [("Recado", self.cleaned_data["recado"])]
+
+    def _mostrar(self, nome):
+        valor = self.cleaned_data[nome]
+        return dict(self.fields[nome].choices).get(valor, valor) if hasattr(self.fields[nome], "choices") else valor
+
+
+class PedidoAssinaturaForm(PedidoDoSiteForm):
+    plano = forms.ChoiceField(
+        label="Plano",
+        choices=[(p.codigo, f"{p.nome} ({p.tamanho.lower()})") for p in site.PLANOS],
+        widget=forms.RadioSelect,
+        error_messages={"required": "Escolha um plano. Dá para mudar depois, na conversa."},
+    )
+    field_order = ["plano", "nome", "email", "empresa", "telefone", "recado", "confirmacao"]
+
+
+class PedidoDemonstracaoForm(PedidoDoSiteForm):
+    pessoas = forms.ChoiceField(
+        label="Número de pessoas na equipe",
+        choices=[("", "Escolha"), *((t, t) for t in site.TAMANHOS)],
+        error_messages={"required": "Escolha o número de pessoas."},
+    )
+    field_order = ["nome", "email", "empresa", "pessoas", "telefone", "recado", "confirmacao"]

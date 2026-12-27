@@ -112,6 +112,20 @@ TAREFAS_NA_HORA = False  # os testes rodam na hora o que aqui vai para segundo p
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").strip().lower() == "true"
 
+# Site de apresentação da Reeflua antes do login. Só na instalação da própria Reeflua: na de um cliente fica
+# desligado, e a raiz leva ao login. SITE_EMAIL recebe os pedidos; sem ele, o formulário diz que nada foi enviado.
+SITE_ATIVO = os.environ.get("SITE_ATIVO", "").strip().lower()
+if SITE_ATIVO not in ("", "true", "false"):
+    raise ImproperlyConfigured("SITE_ATIVO precisa ser True ou False.")
+SITE_ATIVO = SITE_ATIVO == "true"
+SITE_EMAIL = os.environ.get("SITE_EMAIL", "").strip()
+if SITE_EMAIL and not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+", SITE_EMAIL):
+    raise ImproperlyConfigured("SITE_EMAIL precisa ser um endereço de e-mail só.")
+# WhatsApp do site, com país e DDD. Vazio: nenhum botão aparece. Sem o 55, o link abriria conversa com outro número.
+SITE_WHATSAPP = re.sub(r"[\s+()-]", "", os.environ.get("SITE_WHATSAPP", ""))
+if SITE_WHATSAPP and not re.fullmatch(r"55[1-9]{2}[0-9]{8,9}", SITE_WHATSAPP):
+    raise ImproperlyConfigured("SITE_WHATSAPP precisa ser um número só, com 55 e DDD, como 5511900000000.")
+
 
 # POST em HTTPS (Render, etc.): informe a URL pública com esquema, separada por vírgula se houver mais de uma.
 # Ex.: DJANGO_CSRF_TRUSTED_ORIGINS=https://sua-app.onrender.com

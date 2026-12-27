@@ -7,7 +7,10 @@ import os
 import tempfile
 
 # Antes de ler o settings: os testes não dependem do que está no ambiente.
-os.environ.update(DJANGO_DEBUG="True", DADOS_CHAVE="", DATABASE_URL="", COPIA_CHAVE="", COPIA_DESTINO="", COPIA_DIAS="")
+os.environ.update(
+    DJANGO_DEBUG="True", DADOS_CHAVE="", DATABASE_URL="", COPIA_CHAVE="", COPIA_DESTINO="", COPIA_DIAS="",
+    SITE_ATIVO="", SITE_EMAIL="", SITE_WHATSAPP="",
+)
 
 from .settings import *  # noqa: E402,F401,F403
 
@@ -43,6 +46,9 @@ DADOS_CHAVES_SECRETAS = ["texto fixo dos testes, sem valor fora daqui"]
 DEMO = False
 TAREFAS_NA_HORA = True
 PERSONALIZACAO_ATIVA = False
+SITE_ATIVO = False
+SITE_EMAIL = ""
+SITE_WHATSAPP = ""
 ASSINATURA_PROVEDOR = "interno"
 DOCUSIGN_INTEGRATION_KEY = ""
 DOCUSIGN_USER_ID = ""

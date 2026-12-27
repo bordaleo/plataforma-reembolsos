@@ -1,0 +1,29 @@
+{% extends "site/_base.html" %}
+{% load static %}
+{% block title %}Pedido recebido | Reeflua{% endblock %}
+{% block content %}
+<div class="re escura">
+    <div class="re-diz">
+        <h1><span>Seu pedido </span><span>chegou.</span></h1>
+        <p class="guia">{% if assinatura %}A próxima mensagem é nossa: a proposta, com o valor, vai para o e&#8209;mail que você informou.{% else %}A próxima mensagem é nossa: escrevemos para o e&#8209;mail que você informou, para combinar o dia e a hora.{% endif %}</p>
+        <p>Se a resposta não aparecer, olhe também a caixa de spam.{% if contato %} Errou o e&#8209;mail ou quer falar antes? Escreva para <a href="mailto:{{ contato }}">{{ contato }}</a>{% if whatsapp %} ou chame no WhatsApp{% endif %}.{% endif %}</p>
+        <div class="bts">{% if assinatura %}<a class="botao branco" href="{% url 'intra:home' %}">Voltar ao início</a>{% else %}<a class="botao branco" href="{% url 'intra:site_planos' %}">Ver planos</a>{% endif %}{% include "site/_whatsapp.html" %}</div>
+    </div>
+    <div class="cp re-papel">
+        <img src="{% static 'marca/fita-escura.svg' %}" alt="" width="71" height="38">
+        <p class="cp-nome">{% if assinatura %}Pedido de assinatura{% else %}Pedido de demonstração{% endif %}</p>
+        <p class="cp-sub">Enviado em {{ dia }}</p>
+        <p>O que vem agora</p>
+        <ol>
+            {% if assinatura %}
+            <li><b>Proposta</b>Mandamos por e-mail</li>
+            <li><b>Contrato</b>Assinado por vocês e por nós</li>
+            <li><b>Primeiro acesso</b>O financeiro entra e a equipe cria a própria senha</li>
+            {% else %}
+            <li><b>Dia e hora</b>Combinamos por e-mail</li>
+            <li><b>Demonstração</b>Por vídeo, com o sistema aberto na tela</li>
+            {% endif %}
+        </ol>
+    </div>
+</div>
+{% endblock %}

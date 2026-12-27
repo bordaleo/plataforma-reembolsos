@@ -225,7 +225,7 @@ class RecusaTest(ComCopia):
         for criar in (
             lambda: Configuracao.objects.create(nome="Outra"),
             lambda: GestorAutorizado.objects.create(email="g@example.test"),
-            lambda: CentroCusto.objects.create(="Centro"),
+            lambda: CentroCusto.objects.create(DESCRICAO="Centro"),
             lambda: EnvioNoMes.objects.create(pessoa=None, mes="2026-12-01"),
         ):
             self.esvaziar()

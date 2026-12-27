@@ -6,6 +6,7 @@
 
 <form method="post" enctype="multipart/form-data" class="form-curto">
     {% csrf_token %}
+    <input type="hidden" name="versao" value="{{ versao }}">
     {{ form.non_field_errors }}
     <section class="card">
         <div class="card-header"><h2>Marca</h2><p>Aparece na entrada, no menu, nos e-mails e no PDF do pedido.</p></div>
@@ -48,8 +49,8 @@
 {% if trocas %}
 <section class="card">
     <div class="card-header"><h2>Últimas trocas de regras</h2></div>
-    <ul class="lista-simples">
-        {% for troca in trocas %}<li>{{ troca.criado_em|date:"d/m/Y H:i" }}: {{ troca.descricao }} <span class="texto-suave">({{ troca.quem.email|default:"conta excluída" }})</span></li>{% endfor %}
+    <ul>
+        {% for troca in trocas %}<li>{{ troca.criado_em|date:"d/m/Y H:i" }}: {{ troca.descricao }} <span class="texto-suave">({{ troca.quem_nome }})</span></li>{% endfor %}
     </ul>
 </section>
 {% endif %}

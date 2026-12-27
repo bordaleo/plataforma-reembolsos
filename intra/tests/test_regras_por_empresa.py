@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 from pypdf import PdfReader
 
-from intra import decisoes, empresa, situacao
+from intra import decisoes, empresa, privacidade, situacao
 from intra.models import Configuracao, MudancaRegra, RegraUsuario, TipoDespesa
 from intra.pdf_folha import gerar_folha
 
@@ -162,6 +162,18 @@ class ValorDoKmTest(ComRegras):
         sol.refresh_from_db()
         self.assertEqual((sol.status, sol.valor_total), (S.STATUS_PENDENTE, Decimal("135.00")))
 
+    def test_devolvido_antigo_sem_a_data_da_decisao_tambem_mantem(self):
+        self.enviar()
+        sol = S.objects.get()
+        S.objects.filter(pk=sol.pk).update(
+            status=S.STATUS_REJEITADO, status_gestor=S.STATUS_REJEITADO, motivo_rejeicao_gestor="corrigir"
+        )
+        self.trocar_km("2.00")
+        self.enviar(acao="rascunho", editar_id=sol.pk)
+        self.enviar(editar_id=sol.pk)
+        sol.refresh_from_db()
+        self.assertEqual((sol.status, sol.valor_total), (S.STATUS_PENDENTE, Decimal("135.00")))
+
     def test_rascunho_passa_para_o_valor_novo_e_avisa(self):
         self.enviar(acao="rascunho")
         sol = S.objects.get()
@@ -270,13 +282,50 @@ class DuasPessoasTest(ComRegras):
         self.financeiro.regras_usuario.all().delete()
         decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
         self.assertEqual(mail.outbox[-1].to, [self.dois.email])
+        self.assertIn("Dê acesso de financeiro a outra pessoa", mail.outbox[-1].body)
+        self.assertNotIn("falta sua aprovação", mail.outbox[-1].body)
+
+    def test_primeira_aprovacao_em_modificar_avisa_quem_da_a_segunda(self):
+        self.modificar(self.financeiro, "aguardando_gestor_admin")
+        self.assertIn([self.dois.email], [m.to for m in mail.outbox])
+        with override_settings(PERSONALIZACAO_ATIVA=False):  # desligada, só quem pediu é avisado, como antes
+            outro = self.solicitacao(nome_gestor=self.dois.email)
+            outro.itens.update(tipo_despesa="PASSAGENS", data_despesa="2026-01-10")
+            self.sol, mail.outbox = outro, []
+            self.modificar(self.financeiro, "aguardando_gestor_admin")
+            self.assertNotIn(self.dois.email, [para for m in mail.outbox for para in m.to])
+
+    def test_modificar_so_oferece_o_que_a_pessoa_pode(self):
+        def opcoes(quem):
+            tela = self.entrar(quem).get(reverse("intra:reembolso_admin_editar", args=[self.sol.pk]))
+            return {opcao[0] for opcao in tela.context["status_admin_choices"]}, tela.context["falta_outra_pessoa"]
+
+        decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
+        do_primeiro, faltam = opcoes(self.dois)
+        self.assertEqual(do_primeiro, {"aguardando_gestor", "aguardando_gestor_admin", "rejeitado_gestor"})
+        self.assertTrue(faltam)
+        todas = {alvo for alvo, _ in situacao.STATUS_ADMIN_CHOICES}
+        self.assertEqual(opcoes(self.financeiro), (todas, False))
+        with override_settings(PERSONALIZACAO_ATIVA=False):
+            self.assertEqual(opcoes(self.dois), (todas, False))
+
+    def test_corrigir_o_motivo_nao_conta_como_nova_decisao(self):
+        decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
+        decisoes.rejeitar_no_financeiro(self.sol.pk, self.financeiro, "errado")
+        User.objects.filter(pk=self.dois.pk).update(is_active=False, username=f"excluido-{self.dois.pk}")
+        resposta = self.modificar(
+            self.financeiro, "rejeitado_gestor_admin", motivo_rejeicao="certo", nome_gestor=self.chefe.email
+        )
+        self.assertEqual(resposta.status_code, 302)
+        self.sol.refresh_from_db()
+        self.assertEqual(self.sol.motivo_rejeicao_gestor_admin, "certo")
 
 
 @LIGADA
 class TelaDeConfiguracoesTest(ComRegras):
     def salvar(self, quem=None, **campos):
         return self.entrar(quem or self.financeiro).post(reverse("intra:configuracao"), {
-            "nome": "Acme", "cor": "#2c3e50", "cidade": "Recife", "financeiro_aprova_proprio": "on",
+            "versao": empresa.versao(empresa.atual()), "nome": "Acme", "cor": "#2c3e50", "cidade": "Recife", "financeiro_aprova_proprio": "on",
             "pessoas_diferentes": "on", "limite_por_pedido": "", "valor_km": "1.35", **campos,
         })
 
@@ -290,6 +339,35 @@ class TelaDeConfiguracoesTest(ComRegras):
             ("Limite por pedido: sem limite → R$ 1.500,00", self.financeiro.pk),
         })
         self.assertContains(self.client.get(reverse("intra:configuracao")), "R$ 1,35 → R$ 1,50")
+
+    def test_tela_velha_nao_desfaz_a_troca_de_outra_pessoa(self):
+        velha = self.entrar(self.financeiro).get(reverse("intra:configuracao")).context["versao"]
+        outra = self.pessoa("outra", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        self.salvar(outra, valor_km="2.00")
+        recusada = self.salvar(versao=velha, valor_km="", nome="Acme SA")  # o erro do formulário não renova a tela
+        self.assertEqual(recusada.context["versao"], velha)
+        for versao in (velha, ""):
+            resposta = self.salvar(versao=versao, nome="Acme SA")
+            self.assertIn("Outra pessoa mudou as configurações", self.avisos(self.client.get(resposta.url)))
+        config = empresa.atual()
+        self.assertEqual((config.nome, config.valor_km), ("Acme", Decimal("2.00")))
+        self.assertEqual(MudancaRegra.objects.get().quem, outra)
+
+    def test_o_nome_de_quem_trocou_fica_ate_o_prazo(self):
+        outra = self.pessoa("outra", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        self.salvar(outra, valor_km="2.00")
+        troca = MudancaRegra.objects.get()
+        nome = troca.quem_nome
+        self.assertTrue(nome)
+        privacidade.excluir(outra, self.financeiro)
+        troca.refresh_from_db()
+        self.assertEqual((troca.quem, troca.quem_nome), (None, "Pessoa excluída" if "@" in nome else nome))
+        self.assertContains(self.entrar(self.financeiro).get(reverse("intra:configuracao")), troca.quem_nome)
+        self.assertEqual(privacidade.contar_vencidos()[3], 0)
+        MudancaRegra.objects.update(criado_em=timezone.now() - timedelta(days=365 * 5 + 10))
+        self.assertEqual(privacidade.contar_vencidos()[3], 1)
+        self.assertEqual(privacidade.limpar_vencidos()[3], 1)
+        self.assertFalse(MudancaRegra.objects.exists())
 
     def test_primeira_gravacao_compara_com_o_padrao(self):
         Configuracao.objects.all().delete()

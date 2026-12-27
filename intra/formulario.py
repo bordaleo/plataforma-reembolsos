@@ -18,7 +18,7 @@ from .catalogo import (
     BANCOS_CHOICES_REEMBOLSO,
 )
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, VALOR_KM_PADRAO
-from .situacao import _get_status_descritivo, STATUS_ADMIN_CHOICES
+from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
 from .textos import chave_de_pagamento, moeda
 
 logger = logging.getLogger(__name__)
@@ -572,6 +572,10 @@ def _build_contexto_formulario_reembolso(
             context["status_admin_atual"] = dados_post.get("status_descritivo")
         else:
             context["status_admin_atual"] = _get_status_descritivo(solicitacao_editar)
+        # A escolhida continua na lista: sem ela, o navegador marcaria outra sozinho.
+        podem = {context["status_admin_atual"], *escolhas_sem_repetir_pessoa(solicitacao_editar, request.user)}
+        context["status_admin_choices"] = [opcao for opcao in STATUS_ADMIN_CHOICES if opcao[0] in podem]
+        context["falta_outra_pessoa"] = len(podem) < len(STATUS_ADMIN_CHOICES)
     if dados_post is not None:
         context["dados_post"] = dados_post
     return context

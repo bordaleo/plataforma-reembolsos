@@ -11,6 +11,7 @@ from django.db import transaction
 from PIL import Image
 
 from .models import Configuracao, MudancaRegra, SolicitacaoReembolso
+from .pessoas import nome_de
 from .textos import moeda
 
 LOGO_MAXIMO = 2 * 1024 * 1024
@@ -27,7 +28,11 @@ def atual():
 
 def valor_do_km(sol=None):
     """O km do pedido que já foi enviado uma vez não muda. Pedido novo e rascunho usam o valor de hoje."""
-    if sol and sol.pk and (sol.status != SolicitacaoReembolso.STATUS_RASCUNHO or sol.aprovado_em_gestor):
+    if sol and sol.pk and (
+        sol.status != SolicitacaoReembolso.STATUS_RASCUNHO
+        # Devolvido e guardado como rascunho. O pedido antigo pode não ter a data, só o motivo.
+        or sol.aprovado_em_gestor or sol.motivo_rejeicao_gestor or sol.motivo_rejeicao_gestor_admin
+    ):
         return sol.valor_km
     return atual().valor_km
 
@@ -45,14 +50,26 @@ def _regras(config):
     }
 
 
-def salvar(form, quem):
-    """Grava as configurações e deixa registrado quem trocou cada regra."""
+def versao(config):
+    """A tela devolve a versão que leu. Se outra pessoa salvou depois, ela não vale mais."""
+    return config.atualizado_em.isoformat() if config.pk else ""
+
+
+def salvar(form, quem, versao_da_tela):
+    """Grava e deixa registrado quem trocou cada regra. Devolve False, sem gravar, se a tela ficou velha."""
     with transaction.atomic():
-        antes = _regras(Configuracao.objects.select_for_update().first() or Configuracao())
+        gravada = Configuracao.objects.select_for_update().first() or Configuracao()
+        if versao(gravada) != versao_da_tela:
+            return False
+        antes = _regras(gravada)
         depois = _regras(form.save())
         for nome, valor in depois.items():
             if valor != antes[nome]:
-                MudancaRegra.objects.create(quem=quem, descricao=f"{nome}: {antes[nome]} → {valor}")
+                MudancaRegra.objects.create(
+                    quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200],
+                    descricao=f"{nome}: {antes[nome]} → {valor}",
+                )
+    return True
 
 
 def sem_marca_propria():

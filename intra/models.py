@@ -695,6 +695,8 @@ class MudancaRegra(models.Model):
     quem = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+", verbose_name="Quem trocou"
     )
+    # Fica até o registro vencer, mesmo que a conta saia antes.
+    quem_nome = models.CharField("Nome de quem trocou", max_length=200)
     descricao = models.CharField("O que mudou", max_length=500)
     criado_em = models.DateTimeField("Data", auto_now_add=True)
 

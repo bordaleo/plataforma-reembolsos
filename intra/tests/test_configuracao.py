@@ -133,7 +133,7 @@ class DesligadaTest(ComEmpresa):
 @LIGADA
 class LigadaTest(ComEmpresa):
     def dados(self, **campos):
-        return {"nome": "Nova", "cor": "#123456", "financeiro_aprova_proprio": "on", "limite_por_pedido": "", "cidade": "Recife",
+        return {"versao": empresa.versao(empresa.atual()), "nome": "Nova", "cor": "#123456", "financeiro_aprova_proprio": "on", "limite_por_pedido": "", "cidade": "Recife",
                 "valor_km": "1.10", **campos}
 
     def test_so_o_financeiro_abre(self):

@@ -181,9 +181,11 @@ def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
         request,
         para,
         f"Nova Solicitação de Reembolso {assunto} - Aguardando Aprovação Administrativa",
-        f"{titulo}, falta sua aprovação",
+        f"{titulo}, falta sua aprovação" if podem else f"{titulo}, falta outra pessoa aprovar",
         f"{estado} - Aguardando Aprovação Administrativa",
-        "A primeira aprovação já foi feita. Confira e aprove para programar o pagamento, ou rejeite.",
+        "A primeira aprovação já foi feita. Confira e aprove para programar o pagamento, ou rejeite." if podem
+        else "Pelas regras da empresa, ninguém do financeiro pode aprovar este pedido hoje. "
+        "Dê acesso de financeiro a outra pessoa, ou troque a regra em Configurações.",
     )
 
 

@@ -252,7 +252,7 @@ class ExclusaoRegistradaTest(BaseReembolso):
         raiz = User.objects.create_superuser("raiz", "", SENHA)
         privacidade.apagar_pedido(self.aprovada(), por=raiz)
         self.assertEqual(ExclusaoPedido.objects.first().quem_nome, "raiz")
-        privacidade.tirar_email_das_exclusoes(raiz)
+        privacidade.tirar_email_dos_registros(raiz)
         self.assertEqual(ExclusaoPedido.objects.first().quem_nome, "raiz")
 
     def test_registro_sobrevive_a_conta_e_sai_no_prazo(self):

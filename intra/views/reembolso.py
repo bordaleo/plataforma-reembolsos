@@ -357,6 +357,8 @@ def _salvar_edicao(request, pk, next_url):
         _enviar_email_aprovacao_final(sol, aprovado=True)
     elif sol.status_gestor == sol.STATUS_APROVADO != gestor_antes:
         _enviar_email_aprovacao_gestor(sol, aprovado=True, pelo_financeiro=not foi_o_gestor)
+        if empresa.atual().pessoas_diferentes:  # quem modificou não pode terminar: outra pessoa precisa saber
+            _enviar_email_nova_solicitacao_gestor_admin(sol, request)
     aviso_gestor = ""
     if sol.status_gestor == SolicitacaoReembolso.STATUS_PENDENTE and nome_gestor:
         if not gestores.pode_aprovar(nome_gestor):

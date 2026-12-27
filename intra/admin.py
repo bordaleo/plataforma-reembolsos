@@ -208,7 +208,7 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         if esperam := gestores.tirar_da_lista(obj):
             email = gestores.normalizar(obj.email)
             messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
-        privacidade.tirar_email_das_exclusoes(obj)
+        privacidade.tirar_email_dos_registros(obj)
         obj.delete()
 
 
@@ -301,10 +301,9 @@ class MudancaAcessoAdmin(ConsultaDadosAdmin):
 
 @admin.register(MudancaRegra)
 class MudancaRegraAdmin(ConsultaDadosAdmin):
-    list_display = ("criado_em", "quem", "descricao")
+    list_display = ("criado_em", "quem_nome", "descricao")
     list_filter = ("criado_em",)
-    list_select_related = ("quem",)
-    search_fields = ("quem__email", "descricao")
+    search_fields = ("quem_nome", "quem__email", "descricao")
 
 
 @admin.register(ExclusaoPedido)

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from django.contrib.sessions.models import Session
 from django.core import mail
+from django.core.cache import cache
 from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import TransactionTestCase, override_settings, skipUnlessDBFeature
@@ -98,6 +99,14 @@ class TarefasTest(ComTarefas):
         self.assertEqual(len(mail.outbox), 27)
         self.assertEqual(HistoricoReembolso.objects.count(), registros)
         self.assertEqual(len(copia.listar(copia.destino())), 1)
+
+    def test_a_tela_continua_fazendo_poucos_por_vez(self):
+        for _ in range(12):
+            self.agendada()
+        cache.clear()
+        for _ in range(2):
+            decisoes.processar_pagamentos_programados(SemTela())
+        self.assertEqual(S.objects.filter(pago=True).count(), 10)
 
     def test_a_falha_de_uma_nao_impede_as_outras(self):
         alvos = {
@@ -235,4 +244,7 @@ class TarefasTest(ComTarefas):
             self.rodar()
         self.assertEqual(saidas, ["Outro tarefas_do_dia está rodando. Este não fez nada.\n"])
         self.assertEqual(len(mail.outbox), 2)
-        self.assertIn("nenhum pedido", self.rodar())  # a trava foi solta
+        linha = threading.Thread(target=outro)  # em outra conexão, para ver que a trava foi solta
+        linha.start()
+        linha.join(30)
+        self.assertIn("nenhum pedido", saidas[1])

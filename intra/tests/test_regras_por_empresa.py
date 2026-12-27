@@ -248,7 +248,10 @@ class DuasPessoasTest(ComRegras):
         self.assertEqual(self.sol.aprovado_por_gestor, self.financeiro)
         for nova in ("aguardando_pagamento", "rejeitado_gestor_admin"):
             with self.subTest(nova):
-                self.assertContains(self.modificar(self.financeiro, nova, motivo_rejeicao="x"), DUAS)
+                recusada = self.modificar(self.financeiro, nova, motivo_rejeicao="x")
+                self.assertContains(recusada, DUAS)
+                # A escolha recusada continua marcada, e não outra no lugar dela.
+                self.assertContains(recusada, f'<option value="{nova}" selected>')
         self.sol.refresh_from_db()
         self.assertEqual(self.sol.status_gestor_admin, S.STATUS_PENDENTE)
         self.assertEqual(self.modificar(self.dois, "aguardando_pagamento").status_code, 302)
@@ -357,17 +360,23 @@ class TelaDeConfiguracoesTest(ComRegras):
         outra = self.pessoa("outra", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
         self.salvar(outra, valor_km="2.00")
         troca = MudancaRegra.objects.get()
-        nome = troca.quem_nome
-        self.assertTrue(nome)
+        self.assertEqual(troca.quem_nome, outra.perfil_solicitante.nome_solicitante)
         privacidade.excluir(outra, self.financeiro)
         troca.refresh_from_db()
-        self.assertEqual((troca.quem, troca.quem_nome), (None, "Pessoa excluída" if "@" in nome else nome))
+        self.assertEqual((troca.quem, troca.quem_nome), (None, outra.perfil_solicitante.nome_solicitante))
         self.assertContains(self.entrar(self.financeiro).get(reverse("intra:configuracao")), troca.quem_nome)
         self.assertEqual(privacidade.contar_vencidos()[3], 0)
         MudancaRegra.objects.update(criado_em=timezone.now() - timedelta(days=365 * 5 + 10))
         self.assertEqual(privacidade.contar_vencidos()[3], 1)
         self.assertEqual(privacidade.limpar_vencidos()[3], 1)
         self.assertFalse(MudancaRegra.objects.exists())
+
+    def test_quem_trocou_sem_ter_nome_nao_deixa_o_email(self):
+        outra = self.pessoa("outra", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        outra.perfil_solicitante.delete()
+        MudancaRegra.objects.create(quem=outra, quem_nome=outra.email, descricao="x")
+        privacidade.excluir(outra, self.financeiro)
+        self.assertEqual(MudancaRegra.objects.get().quem_nome, "Pessoa excluída")
 
     def test_primeira_gravacao_compara_com_o_padrao(self):
         Configuracao.objects.all().delete()

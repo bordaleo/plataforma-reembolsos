@@ -15,7 +15,7 @@ from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.cache import cache
 from django.core.files.base import ContentFile
-from django.core.files.storage import FileSystemStorage
+from django.core.files.storage import FileSystemStorage, InMemoryStorage
 from django.core.management import CommandError, call_command
 from django.db import DEFAULT_DB_ALIAS, DatabaseError, OperationalError, connection, connections, models
 from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
@@ -296,6 +296,12 @@ class RecusaTest(ComCopia):
         self.assertIn("O banco ficou como estava. Pode ter ficado arquivo", str(recusa.exception))
         self.assertNotIn("Nada foi gravado", str(recusa.exception))
 
+    def test_armazenamento_que_troca_o_nome(self):
+        self.esvaziar()
+        with patch.object(FileSystemStorage, "get_available_name", lambda guarda, nome, max_length=None: f"{nome}_x"):
+            self.recusa("gravou um arquivo com outro nome", "restaurar_dados", self.nome, confirmar=True)
+        self.assertEqual(self.arquivos(), {})
+
     def test_nome_que_nao_existe(self):
         for nome in ("../nada.reeflua", self.pasta, "copia-20200101-000000-abc123.reeflua"):
             with self.subTest(nome):
@@ -479,6 +485,17 @@ class CopiarTest(ComCopia):
             with patch.object(FileSystemStorage, "delete", side_effect=OSError(13, "x")), self.assertLogs("intra.copia"):
                 self.recusa("Pode ter ficado uma cópia ruim em COPIA_DESTINO: apague copia-", "copiar_dados")
 
+    def test_no_s3_a_copia_reprovada_tambem_sai(self):
+        """Lá não há o nome provisório: o arquivo já nasce com nome de cópia."""
+        balde = InMemoryStorage()
+        with patch.object(copia, "destino", return_value=balde):
+            self.comando("copiar_dados")
+            boa = copia.listar(balde)
+            self.assertEqual(len(boa), 1)
+            with patch.object(copia, "conferir", side_effect=copia.NaoDeu(copia.DANIFICADA)):
+                self.recusa("incompleta ou danificada", "copiar_dados")
+            self.assertEqual(balde.listdir("")[1], boa)
+
     def test_banco_sem_conta_nao_apaga_a_copia_boa(self):
         boa = self.copiar()
         velha = f"copia-{timezone.localtime(timezone.now() - timedelta(days=31)).strftime(copia.DATA_NO_NOME)}-abc123.reeflua"
@@ -590,6 +607,8 @@ class CopiarTest(ComCopia):
         for onde, texto in (("", "Defina COPIA_DESTINO"), ("pasta", "caminho inteiro"), ("s3://", "bucket só"), ("s3://anexos/x", "bucket só")):
             with self.subTest(onde), override_settings(COPIA_DESTINO=onde, AWS_STORAGE_BUCKET_NAME="anexos"):
                 self.recusa(texto, "copiar_dados")
+        guarda = copia.destino()  # só quem roda o sistema lê a pasta
+        self.assertEqual((guarda.file_permissions_mode, guarda.directory_permissions_mode), (0o600, 0o700))
         with override_settings(COPIA_DESTINO="s3://copias/acme/", AWS_STORAGE_BUCKET_NAME="anexos"):
             guarda = copia.destino()
         self.assertEqual((guarda.bucket_name, guarda.location), ("copias", "acme"))

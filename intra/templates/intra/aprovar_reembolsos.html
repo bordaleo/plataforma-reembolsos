@@ -4,6 +4,7 @@
 {% block content %}
 <h1 class="page-title">Aprovar reembolsos</h1>
 <p class="page-intro">{{ page_obj.paginator.count }} pedido{{ page_obj.paginator.count|pluralize }} esperando você.</p>
+{% include "intra/_sem_quem_decida.html" %}
 {% if filas %}
 <nav class="abas" aria-label="Filas">
     {% for fila in filas %}<a href="?como={{ fila.id }}"{% if fila.id == como %} aria-current="page"{% endif %}>{{ fila.nome }} ({{ fila.total }})</a>{% endfor %}

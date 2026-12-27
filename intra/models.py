@@ -685,6 +685,8 @@ class Configuracao(models.Model):
         return self.nome
 
     def save(self, *args, **kwargs):
+        # A primeira só cria. Sem isto, gravaria por cima da que outra pessoa acabou de criar.
+        kwargs.setdefault("force_insert", self.pk is None)
         self.pk = 1
         super().save(*args, **kwargs)
 
@@ -707,6 +709,24 @@ class MudancaRegra(models.Model):
 
     def __str__(self):
         return self.descricao
+
+
+class EnvioNoMes(models.Model):
+    """Uma linha por pessoa em cada mês em que enviou pedido. Fica mesmo que o pedido ou a conta saiam."""
+
+    pessoa = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+", verbose_name="Quem pediu"
+    )
+    mes = models.DateField("Mês", help_text="Sempre o dia 1.")
+
+    class Meta:
+        verbose_name = "Pessoa que pediu no mês"
+        verbose_name_plural = "Pessoas que pediram por mês"
+        ordering = ["-mes"]
+        constraints = [models.UniqueConstraint(fields=["pessoa", "mes"], name="uma_vez_por_mes")]
+
+    def __str__(self):
+        return f"{self.mes:%m/%Y}"
 
 
 class PedidoExclusao(models.Model):

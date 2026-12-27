@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, situacao
+from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, situacao, uso
 from ..catalogo import _tipos_despesa_labels
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url
 from ..emails import (
@@ -357,8 +357,8 @@ def _salvar_edicao(request, pk, next_url):
         _enviar_email_aprovacao_final(sol, aprovado=True)
     elif sol.status_gestor == sol.STATUS_APROVADO != gestor_antes:
         _enviar_email_aprovacao_gestor(sol, aprovado=True, pelo_financeiro=not foi_o_gestor)
-        if empresa.atual().pessoas_diferentes:  # quem modificou não pode terminar: outra pessoa precisa saber
-            _enviar_email_nova_solicitacao_gestor_admin(sol, request)
+    if muda_situacao and alvo == "aguardando_gestor_admin" and empresa.atual().pessoas_diferentes:
+        _enviar_email_nova_solicitacao_gestor_admin(sol, request)  # quem modificou pode não ser quem dá a segunda
     aviso_gestor = ""
     if sol.status_gestor == SolicitacaoReembolso.STATUS_PENDENTE and nome_gestor:
         if not gestores.pode_aprovar(nome_gestor):
@@ -621,6 +621,7 @@ def _enviar_pedido(request, editado):
             _reabrir(sol, volta_ao_financeiro)
             sol.so_gestor_decide = sol.so_gestor_decide or aumentou
         _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, anexos)
+        uso.contar_envio(request.user)
         if historico:
             HistoricoReembolso.objects.create(
                 solicitacao=sol, acao="Solicitação editada", descricao=historico, usuario=request.user

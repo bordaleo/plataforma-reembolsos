@@ -915,7 +915,10 @@ class ConfiguracaoForm(forms.ModelForm):
         return legivel
 
     def clean_cidade(self):
-        return " ".join(self.cleaned_data["cidade"].split())
+        cidade = nome_visivel(self.cleaned_data["cidade"])
+        if not cidade:
+            raise forms.ValidationError("Informe a cidade.")
+        return cidade
 
     def clean_valor_km(self):
         valor = self.cleaned_data["valor_km"]

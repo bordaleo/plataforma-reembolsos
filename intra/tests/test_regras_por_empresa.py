@@ -1,17 +1,23 @@
 """Valor do km, cidade e duas pessoas nas aprovações: cada empresa escolhe, e desligado nada muda."""
+import threading
 from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
+from unittest.mock import patch
 
 from django.core import mail
-from django.test import RequestFactory, override_settings
+from django.db import connection
+from django.test import Client, RequestFactory, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 from pypdf import PdfReader
 
 from intra import decisoes, empresa, privacidade, situacao
+from intra.forms import ConfiguracaoForm
 from intra.models import Configuracao, MudancaRegra, RegraUsuario, TipoDespesa
 from intra.pdf_folha import gerar_folha
+from intra.pessoas import CONTA_PARADA
+from intra.textos import nome_visivel
 
 from .base import BaseReembolso, S, User
 
@@ -144,7 +150,7 @@ class ValorDoKmTest(ComRegras):
         self.assertIn(" 100 135,00 ", f" {' '.join(texto_do_pdf(sol).split())} ")
         self.entrar(self.financeiro)
         tela = self.client.get(reverse("intra:reembolso_admin_editar", args=[sol.pk])).context["tela"]
-        self.assertEqual(tela["solicitacao"]["centavos_por_km"], 135)
+        self.assertEqual(tela["centavosPorKm"], 135)
         self.enviar_edicao(sol, descricao_0="outra")
         item = sol.itens.get()
         self.assertEqual((item.descricao, item.valor, item.km), ("outra", Decimal("135.00"), None))
@@ -186,6 +192,16 @@ class ValorDoKmTest(ComRegras):
         self.enviar(editar_id=sol.pk, valor_km="2.00")
         sol.refresh_from_db()
         self.assertEqual((sol.status, sol.valor_total), (S.STATUS_PENDENTE, Decimal("200.00")))
+
+    def test_rascunho_sem_km_guardado_diz_com_que_valor_foi_salvo(self):
+        self.enviar(acao="rascunho", tipo_despesa_0="PASSAGENS", valor_0="135,00", km_0="")
+        sol = S.objects.get()
+        TipoDespesa.objects.filter(codigo="PASSAGENS").update(exige_km=True)
+        self.trocar_km("2.00")
+        tela = self.client.get(reverse("intra:reembolso"), {"editar": sol.pk}).context["tela"]
+        # Com os dois diferentes, a tela não adivinha o km: pede para escolher o tipo de novo.
+        self.assertEqual((tela["solicitacao"]["centavos_por_km"], tela["centavosPorKm"]), (135, 200))
+        self.assertIsNone(tela["solicitacao"]["itens"][0]["km"])
 
     def test_maior_km_com_o_maior_valor_cabe_no_banco(self):
         self.trocar_km("99.99")
@@ -266,6 +282,56 @@ class DuasPessoasTest(ComRegras):
         resposta = self.modificar(self.financeiro, "aguardando_pagamento", nome_gestor=self.chefe.email)
         self.assertContains(resposta, DUAS)
 
+    def test_devolver_a_segunda_aprovacao_avisa_quem_pode_dar(self):
+        decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
+        decisoes.aprovar_no_financeiro(self.sol.pk, self.financeiro)
+        mail.outbox = []
+        self.assertEqual(self.modificar(self.financeiro, "aguardando_gestor_admin").status_code, 302)
+        self.assertEqual([m.to for m in mail.outbox], [[self.financeiro.email]])
+        mail.outbox = []
+        self.modificar(self.financeiro, "aguardando_gestor_admin", descricao_0="só o texto")
+        self.assertEqual(mail.outbox, [])
+
+    def test_pago_antigo_sem_decisoes_pode_ser_concluido(self):
+        S.objects.filter(pk=self.sol.pk).update(status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS, pago=True, pago_em=timezone.now())
+        self.assertEqual(self.modificar(self.financeiro, "concluido").status_code, 302)
+        self.sol.refresh_from_db()
+        self.assertTrue(self.sol.concluido)
+        # Concluir pôs as duas no nome dela. Desfazer o pagamento não pode deixar que ela pague de novo sozinha.
+        for quem in (self.financeiro, self.dois):
+            for alvo in ("aguardando_pagamento", "pagamento_agendado"):
+                self.modificar(quem, alvo, data_pagamento=str(timezone.localdate() + timedelta(days=1)))
+                self.sol.refresh_from_db()
+                self.assertTrue(self.sol.pago)
+        S.objects.filter(pk=self.sol.pk).update(pago=False)  # registro antigo: concluído sem a marca de pago
+        for campos in ({"concluido": False}, {"concluido": True, "status": S.STATUS_PENDENTE}):
+            S.objects.filter(pk=self.sol.pk).update(**campos)
+            self.assertContains(self.modificar(self.financeiro, "aguardando_pagamento"), DUAS)
+        self.modificar(self.dois, "aguardando_gestor_admin")
+        self.sol.refresh_from_db()
+        self.assertEqual((self.sol.pago, self.sol.status_gestor_admin), (False, S.STATUS_PENDENTE))
+        with self.assertRaises(decisoes.NaoPermitido):
+            decisoes.aprovar_no_financeiro(self.sol.pk, self.financeiro)
+        decisoes.aprovar_no_financeiro(self.sol.pk, self.dois)
+
+    def test_conta_os_pedidos_que_ninguem_pode_decidir(self):
+        decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
+        do_dois = self.solicitacao(user=self.dois, status_gestor=S.STATUS_APROVADO, aprovado_por_gestor=self.chefe)
+        self.assertEqual(decisoes.sem_quem_decida(), 0)
+        User.objects.filter(pk=self.financeiro.pk).update(is_active=False)
+        self.assertEqual(decisoes.sem_quem_decida(), 1)
+        self.entrar(self.dois)
+        for url, como in (("intra:aprovar_reembolsos", {"como": "financeiro"}), ("intra:configuracao", {})):
+            self.assertContains(self.client.get(reverse(url), como), "1 pedido espera a segunda aprovação, e ninguém")
+        Configuracao.objects.update(financeiro_aprova_proprio=False)
+        self.assertEqual(decisoes.sem_quem_decida(), 2)
+        Configuracao.objects.update(pessoas_diferentes=False)
+        self.assertEqual(decisoes.sem_quem_decida(), 1)
+        Configuracao.objects.update(financeiro_aprova_proprio=True)
+        self.assertEqual(decisoes.sem_quem_decida(), 0)
+        self.assertNotContains(self.client.get(reverse("intra:aprovar_reembolsos")), "ninguém do financeiro")
+        self.assertTrue(do_dois.pk)
+
     def test_pedido_que_ja_tinha_as_duas_da_mesma_pessoa_segue(self):
         """A regra foi ligada depois: não há aprovação nova, só o andamento."""
         S.objects.filter(pk=self.sol.pk).update(
@@ -280,6 +346,12 @@ class DuasPessoasTest(ComRegras):
     def test_o_aviso_vai_so_a_quem_pode_decidir(self):
         decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
         self.assertEqual(mail.outbox[-1].to, [self.financeiro.email])
+
+    def test_duas_contas_com_o_mesmo_email_recebem_um_aviso_so(self):
+        copia = self.pessoa("copia", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        User.objects.filter(pk=copia.pk).update(email=self.financeiro.email.upper())
+        decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
+        self.assertEqual([e.lower() for e in mail.outbox[-1].to], [self.financeiro.email])
 
     def test_sem_outra_pessoa_no_financeiro_o_aviso_vai_a_todos(self):
         self.financeiro.regras_usuario.all().delete()
@@ -351,7 +423,7 @@ class TelaDeConfiguracoesTest(ComRegras):
         self.assertEqual(recusada.context["versao"], velha)
         for versao in (velha, ""):
             resposta = self.salvar(versao=versao, nome="Acme SA")
-            self.assertIn("Outra pessoa mudou as configurações", self.avisos(self.client.get(resposta.url)))
+            self.assertIn("As configurações mudaram", self.avisos(self.client.get(resposta.url)))
         config = empresa.atual()
         self.assertEqual((config.nome, config.valor_km), ("Acme", Decimal("2.00")))
         self.assertEqual(MudancaRegra.objects.get().quem, outra)
@@ -371,6 +443,37 @@ class TelaDeConfiguracoesTest(ComRegras):
         self.assertEqual(privacidade.limpar_vencidos()[3], 1)
         self.assertFalse(MudancaRegra.objects.exists())
 
+    def test_cidade_perde_o_invisivel_e_o_espaco_que_sobra(self):
+        for texto in ("Recife \u200b", "\u200b Recife", "Re\u200bcife"):
+            self.assertEqual(nome_visivel(texto), "Recife")
+        self.assertEqual(nome_visivel("São \u200b Paulo"), "São Paulo")
+
+    def test_primeira_gravacao_nao_apaga_a_de_quem_terminou_antes(self):
+        Configuracao.objects.all().delete()
+        form = ConfiguracaoForm({
+            "nome": "Bia", "cor": "#2c3e50", "cidade": "Recife", "valor_km": "3.00", "limite_por_pedido": "",
+        }, instance=empresa.atual())
+        self.assertTrue(form.is_valid())
+
+        def outra_grava(quem):
+            Configuracao.objects.create(nome="Ana", valor_km="2.00")
+            return True
+
+        with patch.object(empresa, "segurar", outra_grava):
+            self.assertEqual(empresa.salvar(form, self.financeiro, ""), empresa.TELA_VELHA)
+        self.assertEqual(Configuracao.objects.get().nome, "Ana")
+        self.assertFalse(MudancaRegra.objects.exists())
+
+    def test_conta_encerrada_no_meio_nao_troca_regra(self):
+        tela = {"versao": empresa.versao(empresa.atual())}
+        form = ConfiguracaoForm({
+            "nome": "Acme", "cor": "#2c3e50", "cidade": "Recife", "valor_km": "9.00", "limite_por_pedido": "",
+        }, instance=empresa.atual())
+        self.assertTrue(form.is_valid())
+        User.objects.filter(pk=self.financeiro.pk).update(is_active=False)
+        self.assertEqual(empresa.salvar(form, self.financeiro, tela["versao"]), CONTA_PARADA)
+        self.assertEqual(empresa.atual().valor_km, Decimal("1.35"))
+
     def test_quem_trocou_sem_ter_nome_nao_deixa_o_email(self):
         outra = self.pessoa("outra", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
         outra.perfil_solicitante.delete()
@@ -386,7 +489,7 @@ class TelaDeConfiguracoesTest(ComRegras):
     def test_recusa_valores_ruins(self):
         for campos in (
             {"valor_km": ""}, {"valor_km": "0"}, {"valor_km": "-1"}, {"valor_km": "100"}, {"valor_km": "1.234"},
-            {"valor_km": "NaN"}, {"valor_km": "9" * 5000}, {"cidade": ""}, {"cidade": "   "}, {"cidade": "x" * 61},
+            {"valor_km": "NaN"}, {"valor_km": "9" * 5000}, {"cidade": ""}, {"cidade": "   "}, {"cidade": "x" * 61}, {"cidade": "\u200b\u3164"},
         ):
             with self.subTest(str(campos)[:40]):
                 self.assertEqual(self.salvar(**campos).status_code, 200)
@@ -399,3 +502,42 @@ class TelaDeConfiguracoesTest(ComRegras):
         self.client.logout()
         self.assertEqual(self.client.post(reverse("intra:configuracao"), {"valor_km": "9"}).status_code, 302)
         self.assertEqual(Configuracao.objects.get().valor_km, Decimal("1.35"))
+
+
+@LIGADA
+@skipUnlessDBFeature("has_select_for_update")
+class AoMesmoTempoTest(TransactionTestCase):
+    """Duas pessoas gravam a primeira configuração juntas: uma vale, a outra é avisada."""
+
+    pessoa = BaseReembolso.pessoa
+
+    def test_primeira_gravacao(self):
+        pessoas = [self.pessoa(nome, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO) for nome in ("ana", "bia")]
+        clientes = [Client(), Client()]
+        for cliente, pessoa in zip(clientes, pessoas):
+            cliente.force_login(pessoa)
+        barreira, codigos = threading.Barrier(2, timeout=20), []
+        gravar = Configuracao.save
+
+        def juntos(config, *args, **kwargs):
+            barreira.wait()  # as duas já viram que não há configuração
+            gravar(config, *args, **kwargs)
+
+        def salvar(cliente, km):
+            try:
+                codigos.append(cliente.post(reverse("intra:configuracao"), {
+                    "versao": "", "nome": "Acme", "cor": "#2c3e50", "cidade": "Recife", "limite_por_pedido": "",
+                    "valor_km": km,
+                }).status_code)
+            finally:
+                connection.close()
+
+        with patch.object(Configuracao, "save", juntos):
+            linhas = [threading.Thread(target=salvar, args=par) for par in zip(clientes, ("2.00", "3.00"))]
+            for linha in linhas:
+                linha.start()
+            for linha in linhas:
+                linha.join(30)
+        self.assertEqual(codigos, [302, 302])
+        troca = MudancaRegra.objects.get(descricao__startswith="Valor do km")
+        self.assertIn(f"{Configuracao.objects.get().valor_km:.2f}".replace(".", ","), troca.descricao)

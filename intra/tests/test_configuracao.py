@@ -193,6 +193,13 @@ class LigadaTest(ComEmpresa):
         self.assertIsNone(Configuracao.objects.get().logo)
         self.assertContains(self.client.get("/"), 'class="marca-inicial"')
 
+    def test_logo_entra_ja_na_primeira_gravacao(self):
+        Configuracao.objects.all().delete()
+        self.entrar(self.financeiro)
+        logo = SimpleUploadedFile("logo.png", png("blue", (2000, 400)))
+        self.client.post(reverse("intra:configuracao"), self.dados(versao="", novo_logo=logo))
+        self.assertTrue(Configuracao.objects.get().logo)
+
     def test_recusa_valores_ruins(self):
         self.entrar(self.financeiro)
         ruins = [

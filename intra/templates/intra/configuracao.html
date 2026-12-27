@@ -3,6 +3,7 @@
 {% block content %}
 <h1 class="page-title">Configurações</h1>
 <p class="page-intro">A marca da empresa e as regras de aprovação.</p>
+{% include "intra/_sem_quem_decida.html" %}
 
 <form method="post" enctype="multipart/form-data" class="form-curto">
     {% csrf_token %}
@@ -45,6 +46,14 @@
     </section>
     <button type="submit" class="btn btn-primary">Salvar</button>
 </form>
+
+<section class="card">
+    <div class="card-header"><h2>Pessoas que pediram reembolso</h2><p>Quem enviou ao menos um pedido no mês conta uma vez, mesmo que ele seja rejeitado ou excluído. Rascunho não conta.</p></div>
+    <table class="tabela">
+        <thead><tr><th scope="col">Mês</th><th scope="col" class="valor">Pessoas</th></tr></thead>
+        <tbody>{% for linha in uso %}<tr><td>{{ linha.mes|date:"m/Y" }}{% if forloop.first %} (até agora){% endif %}</td><td class="valor">{{ linha.pessoas }}</td></tr>{% endfor %}</tbody>
+    </table>
+</section>
 
 {% if trocas %}
 <section class="card">

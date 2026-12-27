@@ -6,7 +6,6 @@ import logging
 from email.mime.image import MIMEImage
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.mail import EmailMultiAlternatives, send_mail
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -14,7 +13,8 @@ from django.utils.timezone import localtime
 
 from . import correio, empresa
 from .enderecos import url_publica
-from .models import MudancaAcesso, RegraUsuario
+from .models import MudancaAcesso
+from .permissao import financeiro_ativo
 from .pessoas import gestor_indicado, nome_de
 from .situacao import gestor_decidiu
 from .textos import moeda as _moeda
@@ -159,17 +159,15 @@ def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor, vo
 
 def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):
     """Avisa o financeiro que um pedido espera a segunda aprovação."""
-    financeiro = get_user_model().objects.filter(
-        is_active=True, regras_usuario__role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
-    )
-    todos = list(financeiro.distinct())
+    todos = list(financeiro_ativo())
     podem = [
         user for user in todos
         if not empresa.bloqueia_proprio_pedido(user, solicitacao)
         and not empresa.bloqueia_segunda_aprovacao(user, solicitacao)
     ]
     # Se ninguém pode decidir, avisa todos: sem isso, o pedido ficaria parado sem ninguém saber.
-    para = [user.email for user in podem or todos if user.email]
+    # Contas antigas podem ter o mesmo e-mail.
+    para = list({user.email.lower(): user.email for user in podem or todos if user.email}.values())
     if not para:
         return
     if gestor_decidiu(solicitacao):
@@ -241,9 +239,7 @@ def avisar_exclusao_pedida(request, pessoa):
         "Pedido de exclusão de dados",
         f"Olá,\n\n{nome_de(pessoa)} pediu a exclusão dos dados pessoais.\n\n"
         f"Veja o que será apagado e responda em:\n{link}",
-        get_user_model().objects.filter(
-            is_active=True, regras_usuario__role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO
-        ).values_list("email", flat=True),
+        financeiro_ativo().values_list("email", flat=True),
     )
     if not saiu:
         correio.nao_saiu()

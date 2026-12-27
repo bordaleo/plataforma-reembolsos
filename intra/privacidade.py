@@ -38,6 +38,7 @@ from .models import (
     AssinaturaReembolso,
     ConsultaDados,
     DocumentoAssinatura,
+    EnvioNoMes,
     ExclusaoPedido,
     MudancaRegra,
     GestorAutorizado,
@@ -149,6 +150,10 @@ def _planilha(user, pedidos):
         AssinaturaReembolso.objects.filter(usuario=user).values_list(
             "documento__solicitacao_id", "assinado_em", "nome", "email", "ip", "navegador"
         ),
+    )
+    _aba(
+        livro, "Meses com pedido", ["Mês"],
+        [[f"{mes:%m/%Y}"] for mes in EnvioNoMes.objects.filter(pessoa=user).values_list("mes", flat=True)],
     )
     saida = BytesIO()
     livro.save(saida)
@@ -408,6 +413,7 @@ def excluir(user, por):
         ).update(object_repr="Pessoa excluída")
 
         user.pedidos_excluidos.update(pessoa=None)
+        EnvioNoMes.objects.filter(pessoa=user).update(pessoa=None)
         tirar_email_dos_registros(user)
         user.regras_usuario.all().delete()
         PerfilSolicitante.objects.filter(user=user).delete()

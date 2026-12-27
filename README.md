@@ -93,7 +93,7 @@ plataforma-reembolsos/
 
 ### Personalização por empresa
 
-Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer a cidade que sai no PDF e trocar as regras: se pode aprovar o próprio pedido, se as duas aprovações precisam ser de pessoas diferentes, o limite por pedido e o valor do km. Cada troca de regra fica registrada com quem trocou. Pedido já enviado continua com o valor do km que tinha. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada.
+Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer a cidade que sai no PDF e trocar as regras: se pode aprovar o próprio pedido, se as duas aprovações precisam ser de pessoas diferentes, o limite por pedido e o valor do km. Cada troca de regra fica registrada com quem trocou. Pedido já enviado continua com o valor do km que tinha. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada. A mesma tela mostra quantas pessoas enviaram pedido em cada mês.
 
 ### Assinatura eletrônica
 
@@ -236,6 +236,10 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
 Para voltar só à versão anterior ao registro de trocas de senha e e-mail, rode antes `python manage.py migrate intra 0036`: isso apaga esse registro. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
 
 Para voltar à versão em que o pedido devolvido pelo financeiro sempre passa de novo pelo gestor, tire o sistema do ar e rode antes `python manage.py migrate intra 0037`. Não volte só o código: ao publicar de novo a versão atual, uma aprovação guardada poderia valer para outro valor. O comando apaga essas aprovações, o registro de pedidos excluídos e as datas dos avisos e lembretes.
+
+Para voltar só à versão anterior à contagem de pessoas por mês, rode antes `python manage.py migrate intra 0049`: isso apaga a contagem. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem já enviou pedido. Ao publicar de novo a versão atual, a contagem é refeita só com os pedidos que ainda existem.
+
+Para voltar à versão anterior às regras por empresa, tire o sistema do ar e rode antes `python manage.py migrate intra 0048`. O comando apaga a contagem, o registro das trocas de regras, a cidade, a exigência de duas pessoas, o valor do km da empresa e o de cada pedido. Limite por pedido, nome, logo, cor e a regra do próprio pedido continuam. Ao publicar de novo a versão atual, a cidade volta a São Paulo, a exigência de duas pessoas volta desligada e todos os pedidos voltam com R$ 1,10: anote antes as regras e confira os pedidos feitos com outro valor.
 
 #### Trazer os dados de um sistema anterior
 

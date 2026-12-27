@@ -22,7 +22,7 @@ from .emails import (
 from .filtros import q_concluido
 from .models import HistoricoReembolso, SolicitacaoReembolso as S
 from .pedido_assinatura import _pedir_assinaturas
-from .permissao import pode_decidir_como_gestor
+from .permissao import financeiro_ativo, pode_decidir_como_gestor
 from .pessoas import CONTA_PARADA, contas_excluidas, segurar
 from .situacao import aprovador_saiu, versao as versao_atual
 
@@ -80,14 +80,29 @@ def fila_do_gestor(user):
     )
 
 
-def fila_do_financeiro(user):
-    """Pedidos aprovados pelo gestor que esperam a segunda aprovação desta pessoa."""
-    fila = _abertos(
+def _esperam_o_financeiro():
+    return _abertos(
         status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_PENDENTE
     ).exclude(status=S.STATUS_RASCUNHO)
+
+
+def fila_do_financeiro(user):
+    """Pedidos aprovados pelo gestor que esperam a segunda aprovação desta pessoa."""
+    fila = _esperam_o_financeiro()
     if empresa.atual().pessoas_diferentes:
         fila = fila.exclude(aprovado_por_gestor=user)
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
+
+
+def sem_quem_decida():
+    """Quantos pedidos esperam a segunda aprovação e, pelas regras da empresa, ninguém do financeiro pode dar."""
+    regras = empresa.atual()
+    if regras.financeiro_aprova_proprio and not regras.pessoas_diferentes:
+        return 0
+    parados = set(_esperam_o_financeiro().values_list("pk", flat=True))
+    for user in financeiro_ativo():
+        parados -= set(fila_do_financeiro(user).values_list("pk", flat=True))
+    return len(parados)
 
 
 def fila_de_pagamento(user):

@@ -24,6 +24,7 @@ def em_uma_linha(texto):
 def nome_visivel(texto):
     """Um nome numa linha só, sem caracteres invisíveis. Vazio se não sobrar letra nem número."""
     limpo = "".join(c for c in " ".join((texto or "").split()) if unicodedata.category(c) not in ("Cc", "Cf"))
+    limpo = " ".join(limpo.split())  # o que saiu podia estar entre dois espaços
     # Os quatro contam como letra, mas aparecem em branco.
     return limpo if any(c.isalnum() and c not in "\u115f\u1160\u3164\uffa0" for c in limpo) else ""
 

@@ -504,7 +504,7 @@ class AoMesmoTempoTest(Painel, DuasConexoes):
                 erros = self.durante(
                     lambda: self.apagar_conta(gestora, lote=lote, cliente=self.cliente(self.raiz)),  # noqa: B023
                     lambda: decisoes.decidir_como_gestor(sol.pk, gestora, True, None),  # noqa: B023
-                    (UserAdminComRegras, "delete_model"), antes=True,
+                    (UserAdminComRegras, "_apagar"), antes=True,
                 )
                 self.assertEqual(erros, ["A sua conta não está mais ativa."])
                 self.assertFalse(User.objects.filter(pk=gestora.pk).exists())
@@ -572,7 +572,7 @@ class AoMesmoTempoTest(Painel, DuasConexoes):
                 erros = self.durante(
                     lambda: self.apagar_conta(antigo, lote=lote, cliente=self.cliente(self.raiz)),  # noqa: B023
                     lambda: self.cliente(self.financeiro).post(self.url(sol), self.tela(sol, nome_gestor=antigo.email)),  # noqa: B023
-                    (UserAdminComRegras, "delete_model"),
+                    (UserAdminComRegras, "_apagar"),
                 )
                 self.assertEqual(erros, [])
                 self.assertNotEqual(lista().get(antigo.email), AUTORIZADO)

@@ -122,6 +122,8 @@ class VoltaTest(ComCopia):
         sai = self.solicitacao()
         sai_pk = sai.pk
         privacidade.apagar_pedido(sai, por=self.financeiro)
+        sem_anexo = ItemReembolso.objects.create(solicitacao=self.pago, tipo_despesa="X", descricao="antigo", valor=1)
+        ItemReembolso.objects.filter(pk=sem_anexo.pk).update(anexo=None)
         antes, arquivos = retrato(), self.arquivos()
         self.assertEqual(len(arquivos), 2)
         nome = self.copiar()
@@ -288,14 +290,19 @@ class RecusaTest(ComCopia):
             self.recusa("disco cheio", "restaurar_dados", self.nome, confirmar=True)
             self.assertEqual(self.arquivos(), {})
             with patch.object(FileSystemStorage, "delete", side_effect=OSError(13, "sem acesso", "recibo.pdf")):
-                with self.assertLogs("intra.copia") as registro, self.assertRaises(CommandError):
+                with self.assertLogs("intra.copia") as registro, self.assertRaises(CommandError) as recusa:
                     self.comando("restaurar_dados", self.nome, confirmar=True)
-        self.assertNotIn("recibo", str(registro.output))
+        self.assertNotIn("recibo", str(registro.output) + str(recusa.exception))
+        self.assertIn("O banco ficou como estava. Pode ter ficado arquivo", str(recusa.exception))
+        self.assertNotIn("Nada foi gravado", str(recusa.exception))
 
     def test_nome_que_nao_existe(self):
         for nome in ("../nada.reeflua", self.pasta, "copia-20200101-000000-abc123.reeflua"):
             with self.subTest(nome):
                 self.recusa("Não achei essa cópia", "restaurar_dados", nome)
+        # Outra coisa que falta, como a pasta temporária do servidor, não é a cópia.
+        with patch.object(copia, "conferir", side_effect=FileNotFoundError(2, "No usable temporary directory")):
+            self.recusa("Deu erro (FileNotFoundError", "restaurar_dados", self.nome)
 
     def test_agendado_volta_sem_a_data_para_nao_ser_pago_sozinho(self):
         S.objects.filter(pk=self.pago.pk).update(
@@ -408,7 +415,7 @@ class CopiarTest(ComCopia):
         self.assertEqual(len(copia.listar(copia.destino())), 2)
 
     def test_queda_no_meio_nao_deixa_meia_copia_na_lista(self):
-        with patch.object(copia, "conferir", side_effect=SystemExit), patch.object(copia, "_apagar_sem_falhar"):
+        with patch.object(copia, "conferir", side_effect=SystemExit), patch.object(copia, "_desfazer"):
             with self.assertRaises(SystemExit):
                 self.comando("copiar_dados")
         self.assertEqual((len(os.listdir(self.pasta)), copia.listar(copia.destino())), (1, []))
@@ -468,7 +475,52 @@ class CopiarTest(ComCopia):
     def test_copia_gravada_errada_nao_fica(self):
         with patch.object(copia, "conferir", return_value={"fim": {}}):
             self.recusa("não é igual", "copiar_dados")
-        self.assertEqual(copia.listar(copia.destino()), [])
+            self.assertEqual(os.listdir(self.pasta), [])
+            with patch.object(FileSystemStorage, "delete", side_effect=OSError(13, "x")), self.assertLogs("intra.copia"):
+                self.recusa("Pode ter ficado uma cópia ruim em COPIA_DESTINO: apague copia-", "copiar_dados")
+
+    def test_banco_sem_conta_nao_apaga_a_copia_boa(self):
+        boa = self.copiar()
+        velha = f"copia-{timezone.localtime(timezone.now() - timedelta(days=31)).strftime(copia.DATA_NO_NOME)}-abc123.reeflua"
+        os.rename(os.path.join(self.pasta, boa), os.path.join(self.pasta, velha))
+        self.esvaziar()
+        self.recusa("não tem nenhuma conta", "copiar_dados")
+        self.assertEqual(os.listdir(self.pasta), [velha])
+        self.comando("restaurar_dados", velha, confirmar=True)
+        self.assertTrue(S.objects.exists())
+
+    def test_destino_dentro_da_pasta_dos_comprovantes(self):
+        for onde in (self.media, os.path.join(self.media, "reembolsos", "..", "x"), str(settings.STATIC_ROOT / "copias")):
+            with self.subTest(onde), override_settings(COPIA_DESTINO=onde):
+                self.recusa("dentro da pasta dos comprovantes", "copiar_dados")
+
+    def test_exclusoes_vao_para_o_log_antes_de_remover_arquivos(self):
+        raiz = User.objects.create_superuser("raiz", "raiz@example.test", SENHA)
+        cliente = Client()
+        cliente.force_login(raiz)
+
+        def gente():
+            pessoa = self.pessoa(f"sai{User.objects.count()}")
+            for _ in range(2):
+                self.solicitacao(user=pessoa, status=S.STATUS_REJEITADO).itens.get().anexo.save("r.pdf", ContentFile(PDF))
+            return pessoa
+
+        def no_painel(modelo, pks, acao="delete_selected"):
+            cliente.post(reverse(f"admin:{modelo}_changelist"), {"action": acao, "_selected_action": pks, "post": "yes"})
+
+        um, dois, tres, quatro, cinco = (gente() for _ in range(5))
+        casos = (
+            (3, lambda: privacidade.excluir(um, por=self.financeiro)),
+            (3, lambda: cliente.post(reverse("admin:auth_user_delete", args=[dois.pk]), {"post": "yes"})),
+            (6, lambda: no_painel("auth_user", [tres.pk, quatro.pk])),
+            (2, lambda: no_painel("intra_solicitacaoreembolso", list(cinco.solicitacoes_reembolso.values_list("pk", flat=True)))),
+        )
+        for linhas, apagar in casos:
+            ordem = []
+            with patch.object(privacidade.logger, "info", side_effect=lambda *a: ordem.append("log")), \
+                    patch.object(FileSystemStorage, "delete", side_effect=lambda *a: ordem.append("arquivo")):
+                apagar()
+            self.assertEqual(ordem, ["log"] * linhas + ["arquivo"] * (linhas // 3 * 2 or 2))
 
     def test_arquivo_perdido_nao_impede_a_copia(self):
         os.remove(self.item.anexo.path)

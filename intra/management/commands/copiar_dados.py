@@ -17,9 +17,11 @@ class Command(BaseCommand):
         try:
             feita = copia.copiar(aceitar_faltando)
         except copia.NaoDeu as erro:
-            raise CommandError(str(erro)) from erro
+            raise CommandError(f"{erro}{copia.o_que_sobrou(erro)}") from erro
         except Exception as erro:  # sem isto, o log do servidor receberia dados de pessoas
-            raise CommandError(f"A cópia não foi feita ({copia.motivo(erro)}). O erro inteiro sai com --traceback.") from erro
+            raise CommandError(
+                f"A cópia não foi feita ({copia.motivo(erro)}).{copia.o_que_sobrou(erro)} O erro inteiro sai com --traceback."
+            ) from erro
         self.stdout.write(
             f"Cópia feita e conferida: {feita['nome']} ({feita['tamanho'] / 1024 / 1024:.1f} MB), com "
             f"{sum(feita['linhas'].values())} registro(s) e {feita['arquivos']} arquivo(s). "

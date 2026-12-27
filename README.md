@@ -160,7 +160,7 @@ Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon 
 
 `python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. O comando não roda sozinho: agende-o no servidor, uma vez por dia. Cada cópia leva todos os arquivos de novo; conte com esse espaço.
 
-Se algum comprovante não for achado, a cópia é feita sem ele, o comando termina com erro e nenhuma cópia antiga é apagada, porque ele pode estar nela. Se ele se perdeu de vez, use `--aceitar-faltando` com a quantidade já perdida. O comando também termina com erro se não conseguir apagar as vencidas. Faça o agendador avisar quando houver erro.
+Se algum comprovante não for achado, a cópia é feita sem ele, o comando termina com erro e nenhuma cópia antiga é apagada, porque ele pode estar nela. Se ele se perdeu de vez, use `--aceitar-faltando` com a quantidade já perdida. O número não diz quais: leia no aviso os que faltam, e baixe o número quando um pedido desses for excluído, senão outra perda passa sem erro. O comando também termina com erro se não conseguir apagar as vencidas. Faça o agendador avisar quando houver erro.
 
 Defina `COPIA_CHAVE`, `COPIA_DESTINO` e `COPIA_DIAS` também no servidor do sistema, mesmo que a cópia rode em outro lugar: é daí que o aviso de privacidade tira o prazo.
 
@@ -168,17 +168,17 @@ Guarde fora do servidor `COPIA_CHAVE` e `DADOS_CHAVE`, longe das cópias: guarda
 
 Para restaurar:
 
-1. Tire o sistema do ar.
+1. Tire o sistema do ar e pare o agendador da cópia, para ele não copiar o banco ainda vazio.
 2. Prepare um banco vazio, com a mesma versão do sistema do dia da cópia, e rode só `python manage.py migrate`. Não crie contas, cadastros nem configurações: o comando recusa um banco que já tenha dados. Os tipos de despesa e grupos que as migrações criam são trocados pelos da cópia.
 3. `python manage.py restaurar_dados` lista as cópias. `python manage.py restaurar_dados <cópia>` abre uma, lê tudo e diz se está inteira, sem gravar nada.
-4. `python manage.py restaurar_dados <cópia> --confirmar` restaura. Se algo falhar, nada fica gravado; só se a conexão com o banco cair bem no fim o comando avisa que não sabe, e o que fazer. Se o lugar dos arquivos já tem comprovantes da cópia, o comando para; na volta definitiva, use também `--usar-arquivos-que-ja-estao`: o igual fica, e o diferente ainda faz parar.
+4. `python manage.py restaurar_dados <cópia> --confirmar` restaura. Rode um por vez: dois ao mesmo tempo podem apagar os arquivos um do outro. Se algo falhar, nada fica gravado, e o comando avisa se não conseguiu apagar algum arquivo; só se a conexão com o banco cair bem no fim o comando avisa que não sabe, e o que fazer. Se o lugar dos arquivos já tem comprovantes da cópia, o comando para; na volta definitiva, use também `--usar-arquivos-que-ja-estao`: o igual fica, e o diferente ainda faz parar.
 5. O que aconteceu depois da cópia não está nela. Antes de abrir às pessoas:
    - Exclua de novo as contas e os pedidos excluídos depois dela. O log do servidor guarda só os números, em linhas como "Excluído: conta 12" e "Excluído: pedido 34"; no sistema restaurado, o painel administrativo mostra quem é a conta com aquele número. Se o banco antigo ainda abrir, os pedidos estão também em "Pedidos excluídos", no painel dele. **Se nem o log nem o banco antigo existem mais, o sistema não tem como saber quem saiu**: procure nos e-mails e pergunte a quem administra e ao financeiro. Copiar todo dia limita isso a um dia; guarde o log fora do servidor.
    - Desative de novo quem foi desligado e retire os papéis que tinham sido retirados: contas e acessos voltam como estavam naquele dia, com a senha daquele dia.
    - Confira no banco os pagamentos feitos depois dela, que voltam como não pagos. O pagamento que estava agendado volta como "aguardando pagamento", para o sistema não o marcar como pago sozinho; o comando mostra quais são. Lembretes por e-mail podem se repetir.
    - Um link de nova senha enviado nas últimas 24 horas antes de tirar o sistema do ar pode voltar a valer, mesmo já usado. Espere completar 24 horas do último ou, se `DADOS_CHAVE` está definida, troque `DJANGO_SECRET_KEY`.
    - Com DocuSign, confira lá os pedidos enviados ou assinados depois dela: o sistema não os conhece, e pedir de novo cria outro documento.
-6. Ligue o sistema. Todos precisam entrar de novo.
+6. Ligue o sistema e religue o agendador da cópia. Todos precisam entrar de novo.
 
 No plano grátis do Render o comando não roda dentro do servidor, e o disco se perde a cada publicação. Rode num servidor ou serviço agendado que alcance o banco e os arquivos, com outro bucket como destino.
 

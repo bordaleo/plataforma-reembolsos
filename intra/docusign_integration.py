@@ -372,8 +372,12 @@ def reenviar_envelope_docusign(envelope_id):
     return response.json() if response.text else {}
 
 
-def cancelar_envelope(envelope_id, motivo="O pedido mudou."):
-    """O documento mudou: ninguém deve assinar o antigo. Devolve se deu certo: aqui ele já não vale."""
+def cancelar_envelope(envelope_id, motivo="O pedido mudou.", bastam=("voided", "declined")):
+    """O documento mudou: ninguém deve assinar o antigo. Devolve se deu certo: aqui ele já não vale.
+
+    `bastam`: situações em que não há mais o que cancelar. Assinado por todos não entra, porque o que vale é outro
+    documento, e alguém precisa saber.
+    """
     try:
         resposta = requests.put(
             _url_envelope(envelope_id),
@@ -385,7 +389,7 @@ def cancelar_envelope(envelope_id, motivo="O pedido mudou."):
             return True
         logger.warning("Envelope %s não foi cancelado: %s", envelope_id, resposta.status_code)
         # O que venceu ou foi recusado por lá também não aceita cancelamento, mas ninguém mais assina.
-        return (consultar_status_envelope(envelope_id).get("status") or "").lower() in ("voided", "declined")
+        return (consultar_status_envelope(envelope_id).get("status") or "").lower() in bastam
     except Exception:
         logger.exception("Envelope %s não foi cancelado", envelope_id)
         return False

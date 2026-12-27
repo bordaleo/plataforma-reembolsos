@@ -183,7 +183,11 @@ def preparar(sol):
 
 
 def avisar(sol, request, lembrete=False):
-    """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado."""
+    """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado.
+
+    `sol.email_falhou` diz se algum envio falhou. Não ter conta ativa ou e-mail não é falha: não há a quem mandar.
+    """
+    sol.email_falhou = False
     SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
     link = url_publica(request, reverse("intra:reembolso_assinar", args=[sol.pk]))
     valor = f"{sol.valor_total:.2f}".replace(".", ",")
@@ -208,6 +212,7 @@ def avisar(sol, request, lembrete=False):
             # O botão "Assinar agora" continua disponível no sistema. O texto do erro traz o e-mail da pessoa.
             logger.error("Falha ao avisar assinatura da solicitação #%s (%s)", sol.pk, type(erro).__name__)
             sem_aviso.append(parte["nome"])
+            sol.email_falhou = True
     if faltam and len(sem_aviso) == len(faltam):
         # Nenhum e-mail saiu: o lembrete tenta de novo em um dia, e não em sete.
         SolicitacaoReembolso.objects.filter(pk=sol.pk).update(
@@ -292,12 +297,12 @@ def retrato(sol):
     ]
 
 
-def cancelar_no_docusign(pk, envelope, user=None, **motivo):
+def cancelar_no_docusign(pk, envelope, user=None, **opcoes):
     """Se o DocuSign não cancelar, alguém ainda pode assinar o documento errado: fica no histórico e na tela.
 
     Devolve se cancelou.
     """
-    if cancelar_envelope(envelope, **motivo):
+    if cancelar_envelope(envelope, **opcoes):
         return True
     correio.recado(
         f"O envelope {envelope} da solicitação #{pk} não vale mais e não foi cancelado no DocuSign. Cancele por lá."

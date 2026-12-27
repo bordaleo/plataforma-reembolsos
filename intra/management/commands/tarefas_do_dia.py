@@ -1,8 +1,9 @@
 """O que precisa acontecer todo dia sem ninguém abrir uma tela. Chame uma vez por dia no agendador do servidor.
 
-Pagamentos programados, assinaturas, lembretes por e-mail, cópia de segurança e prazo de guarda, nesta ordem. Uma falha não impede
-as outras tarefas, mas o comando termina com erro, para o agendador avisar.
+Pagamentos programados, assinaturas, lembretes por e-mail, cópia de segurança e prazo de guarda, nesta ordem. Uma falha
+não impede as outras tarefas, mas o comando termina com erro, para o agendador avisar.
 """
+import traceback
 from contextlib import contextmanager
 
 from django.conf import settings
@@ -23,7 +24,7 @@ class Falhou(Exception):
 
 
 def _numeros(pks):
-    return ", ".join(f"#{pk}" for pk in pks[:20]) + (" e outros" if len(pks) > 20 else "")
+    return ", ".join(f"#{pk}" for pk in pks[:20]) + (f" e outros, {len(pks)} no total" if len(pks) > 20 else "")
 
 
 @contextmanager
@@ -63,10 +64,10 @@ class Command(BaseCommand):
             "--aceitar-faltando", type=int, default=0, metavar="QUANTOS", help="O mesmo de copiar_dados."
         )
 
-    def handle(self, *args, aceitar_faltando, **options):
+    def handle(self, *args, aceitar_faltando, traceback=False, **options):
         if settings.DEMO:
             raise CommandError("Na demonstração, este comando não roda.")
-        self.aceitar_faltando, self.copia_de_hoje = aceitar_faltando, False
+        self.aceitar_faltando, self.erro_inteiro, self.copia_boa = aceitar_faltando, traceback, False
         with _um_por_vez() as livre:
             if not livre:
                 self.stdout.write("Outro tarefas_do_dia está rodando. Este não fez nada.")
@@ -92,9 +93,15 @@ class Command(BaseCommand):
             return True
         except (Falhou, CommandError) as erro:
             self.stderr.write(f"{nome}: {erro}")
+            self._mostrar_inteiro()
         except Exception as erro:  # o texto do erro pode ter dado de pessoa
-            self.stderr.write(f"{nome}: deu erro ({copia.motivo(erro)}).")
+            self.stderr.write(f"{nome}: deu erro ({copia.motivo(erro)}). O erro inteiro sai com --traceback.")
+            self._mostrar_inteiro()
         return False
+
+    def _mostrar_inteiro(self):
+        if self.erro_inteiro:
+            self.stderr.write(traceback.format_exc())
 
     def _sem_tela(self):
         try:
@@ -114,12 +121,14 @@ class Command(BaseCommand):
         return texto
 
     def assinaturas(self):
-        pedidos, sem_aviso, faltam = decisoes.pedir_assinaturas_que_faltam(self._sem_tela())
+        pedidos, sem_email, faltam = decisoes.pedir_assinaturas_que_faltam(self._sem_tela())
         texto = f"{pedidos} pedida(s) agora."
-        if sem_aviso:
-            texto += f" Alguém ficou sem o e-mail, veja no histórico: {_numeros(sem_aviso)}."
+        if sem_email:
+            texto += f" Algum e-mail não saiu em {_numeros(sem_email)}."
         if faltam:
-            raise Falhou(f"{texto} Continuam sem, peça na tela: {_numeros(faltam)}.")
+            texto += f" Continuam sem, peça na tela: {_numeros(faltam)}."
+        if sem_email or faltam:
+            raise Falhou(texto)
         return texto
 
     def lembretes(self):
@@ -132,21 +141,12 @@ class Command(BaseCommand):
         if not settings.COPIA_CHAVES_SECRETAS and not settings.COPIA_DESTINO:
             return "não está configurada (COPIA_CHAVE e COPIA_DESTINO). Nada foi copiado."
         try:
-            vencida_ficou = copia.aproveitar_a_de_hoje()
-        except copia.NaoDeu as erro:
-            raise Falhou(str(erro)) from erro
-        try:
-            if vencida_ficou:
-                raise VencidaFicou()
-            if vencida_ficou is None:
-                call_command(
-                    "copiar_dados", aceitar_faltando=self.aceitar_faltando, stdout=self.stdout, stderr=self.stderr
-                )
+            call_command("copiar_dados", aceitar_faltando=self.aceitar_faltando, stdout=self.stdout, stderr=self.stderr)
         except VencidaFicou:
-            self.copia_de_hoje = True
+            self.copia_boa = True
             raise
-        self.copia_de_hoje = True
-        return "feita." if vencida_ficou is None else "a de hoje já está feita e foi conferida de novo."
+        self.copia_boa = True
+        return "feita."
 
     def guarda(self):
         vencidos = privacidade.pedidos_vencidos().count()
@@ -154,9 +154,10 @@ class Command(BaseCommand):
             if not vencidos:
                 return "nenhum pedido passou do prazo."
             return f"{vencidos} pedido(s) passaram do prazo. Veja quais com limpar_dados; nada foi apagado."
-        if not self.copia_de_hoje:
-            raise Falhou("nada foi apagado, porque não há cópia de segurança boa de hoje.")
-        call_command("limpar_dados", confirmar=True, stdout=self.stdout, stderr=self.stderr)
+        # Só vale a cópia feita agora, por este comando: outra do mesmo destino pode ser de outro banco.
+        if not self.copia_boa:
+            raise Falhou("nada foi apagado, porque esta execução não fez uma cópia de segurança completa.")
+        call_command("limpar_dados", confirmar=True, deixar_sem_dono=True, stdout=self.stdout, stderr=self.stderr)
         return "limpeza feita."
 
     def sessoes(self):

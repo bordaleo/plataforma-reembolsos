@@ -72,9 +72,8 @@ def _lembrar_assinatura(pk, request):
     if _sem_assinar().filter(pk=pk).order_by().update(assinatura_pedida_em=timezone.now()):
         sol = S.objects.get(pk=pk)
         faltam = [parte for parte in assinaturas.signatarios(sol) if not parte["assinatura"]]
-        podem = sum(1 for parte in faltam if parte["entra"] and parte["email"])
-        sairam = len(faltam) - len(assinaturas.avisar(sol, request, lembrete=True))
-        return sairam > 0, sairam < podem
+        sem_aviso = assinaturas.avisar(sol, request, lembrete=True)
+        return len(sem_aviso) < len(faltam), getattr(sol, "email_falhou", False)
     return False, False
 
 

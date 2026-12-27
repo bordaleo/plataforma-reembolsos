@@ -47,7 +47,7 @@ CONTEXTO = b"reembolsos:copia-de-seguranca:1"  # não mude: outra derivação n�
 TAMANHO_DO_INICIO = len(MARCA) + 4 + 16  # a marca da chave e o sal
 BLOCO = 1024 * 1024
 LINHAS_POR_PARTE = 500
-NOME = re.compile(r"copia-(\d{8}-\d{6})-[0-9a-f]{6}(-incompleta)?\.reeflua")
+NOME = re.compile(r"copia-(\d{8}-\d{6})-[0-9a-f]{6}\.reeflua")
 PARCIAL = ".parcial"
 DATA_NO_NOME = "%Y%m%d-%H%M%S"
 
@@ -348,27 +348,6 @@ def listar(guarda):
     return sorted((nome for nome in nomes if NOME.fullmatch(nome)), reverse=True)
 
 
-def aproveitar_a_de_hoje():
-    """Se já há uma cópia completa de hoje, lê a cópia inteira para conferir e apaga as vencidas, como `copiar`.
-
-    Devolve se alguma vencida ficou, ou None se nenhuma cópia de hoje serve. O nome não basta: no S3, uma gravação
-    cortada já fica com ele.
-    """
-    _exigir_chave()
-    guarda, hoje = destino(), timezone.localdate().strftime("%Y%m%d")
-    for nome in listar(guarda):
-        copia = NOME.fullmatch(nome)
-        if copia[1].startswith(hoje) and not copia[2]:
-            try:
-                with guarda.open(nome, "rb") as salva:
-                    conferir(salva)
-            except Exception as erro:
-                logger.error("A cópia %s não serve (%s)", nome, motivo(erro))
-                continue
-            return _apagar_antigas(guarda, timezone.now(), nome)[1]
-    return None
-
-
 def _apagar_antigas(guarda, agora, nova):
     """Só depois que a nova foi conferida. Devolve quantas saíram e se alguma vencida pode ter ficado."""
     try:
@@ -404,14 +383,12 @@ def copiar(aceitar_faltando=0):
             "agendador até terminar."
         )
     # O sorteio impede que duas cópias do mesmo segundo tenham o mesmo nome e uma apague a outra.
-    nome = f"copia-{timezone.localtime(agora).strftime(DATA_NO_NOME)}-{os.urandom(3).hex()}"
+    nome = f"copia-{timezone.localtime(agora).strftime(DATA_NO_NOME)}-{os.urandom(3).hex()}.reeflua"
     # Numa pasta, só ganha o nome de cópia depois de conferida: um corte de energia não deixa meia cópia na lista.
     numa_pasta = isinstance(guarda, FileSystemStorage)
+    gravada = nome + PARCIAL if numa_pasta else nome
     with tempfile.TemporaryFile() as arquivo:  # já cifrado: nada aberto vai para o disco
         fim = _escrever(arquivo, agora)
-        faltam_demais = len(fim["faltam"]) > aceitar_faltando
-        nome += "-incompleta.reeflua" if faltam_demais else ".reeflua"
-        gravada = nome + PARCIAL if numa_pasta else nome
         tamanho = arquivo.tell()
         arquivo.seek(0)
         try:
@@ -426,6 +403,7 @@ def copiar(aceitar_faltando=0):
             _desfazer(guarda, [gravada], erro, f" Pode ter ficado uma cópia ruim em COPIA_DESTINO: apague {gravada}.")
             raise
     # Com arquivo faltando, uma cópia antiga pode ser o único lugar onde ele ainda está.
+    faltam_demais = len(fim["faltam"]) > aceitar_faltando
     apagadas, ficou = (0, False) if faltam_demais else _apagar_antigas(guarda, agora, nome)
     return {
         "nome": nome, "tamanho": tamanho, "apagadas": apagadas, "vencida_ficou": ficou,

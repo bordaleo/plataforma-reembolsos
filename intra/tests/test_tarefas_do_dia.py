@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import timedelta
 from io import StringIO
 from smtplib import SMTPRecipientsRefused
@@ -15,16 +16,17 @@ from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.cache import cache
+from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 
-from intra import assinaturas, copia, decisoes, docusign_integration, lembretes, privacidade
+from intra import assinaturas, copia, decisoes, docusign_integration, emails, lembretes, privacidade
 from intra.enderecos import SemTela
 from intra.management.commands import tarefas_do_dia
-from intra.models import HistoricoReembolso, RegraUsuario
+from intra.models import HistoricoReembolso, ItemReembolso, RegraUsuario
 
 from .base import BaseReembolso, S
 
@@ -101,10 +103,10 @@ class TarefasTest(ComTarefas):
 
         registros = HistoricoReembolso.objects.count()
         saida = self.rodar()
-        self.assertIn("a de hoje já está feita", saida)
+        self.assertIn("Cópia feita e conferida", saida)
         self.assertEqual(len(mail.outbox), 27)
         self.assertEqual(HistoricoReembolso.objects.count(), registros)
-        self.assertEqual(len(copia.listar(copia.destino())), 1)
+        self.assertEqual(len(copia.listar(copia.destino())), 2)  # a do dia pode ser de outro banco: faz sempre a sua
 
     def test_a_tela_continua_fazendo_poucos_por_vez(self):
         for _ in range(12):
@@ -198,7 +200,7 @@ class TarefasTest(ComTarefas):
             self.passa(days=1)
             self.assertIn(f"Continuam sem, peça na tela: #{sol.pk}.", self.rodar("Assinaturas não pedidas."))
         type(self.chefe).objects.filter(pk=self.chefe.pk).update(email="")
-        self.assertIn(f"1 pedida(s) agora. Alguém ficou sem o e-mail, veja no histórico: #{sol.pk}.", self.rodar())
+        self.assertIn("1 pedida(s) agora.", self.rodar())  # não ter e-mail não é falha
         self.assertIn("0 pedida(s) agora.", self.rodar())
         self.assertEqual(len(mail.outbox), 1)
 
@@ -289,6 +291,7 @@ class TarefasTest(ComTarefas):
         for enderecos, certo in (
             (["https://localhost", "https://10.0.0.5", "https://certo.example.test"], "https://certo.example.test"),
             (["https://localhost", "https://10.0.0.5"], "https://10.0.0.5"),
+            (["https://certo.example.test:8443/login/?a=1"], "https://certo.example.test:8443"),
         ):
             with override_settings(CSRF_TRUSTED_ORIGINS=enderecos):
                 self.assertEqual(SemTela().endereco, certo)
@@ -306,36 +309,109 @@ class TarefasTest(ComTarefas):
             with override_settings(**{falta: SEM_COPIA[falta]}):
                 self.assertIn("Defina COPIA_", self.rodar("Com problema: Cópia de segurança."))
 
-    def test_copia_incompleta_nao_conta_como_a_de_hoje(self):
-        sol = self.sem_assinar()
-        item = sol.itens.get()
-        type(item).objects.filter(pk=item.pk).update(anexo="reembolsos/anexos/perdido.pdf")
-        for _ in range(2):
-            self.rodar("Com problema: Cópia de segurança.")
-        self.assertTrue(all("-incompleta" in nome for nome in copia.listar(copia.destino())))
+    def anexar(self, sol=None, dias=0):
+        """Guarda um comprovante. Sem pedido, ele fica sem dono."""
+        guarda = ItemReembolso._meta.get_field("anexo").storage
+        nome = guarda.save("reembolsos/anexos/nome-da-pessoa.pdf", ContentFile(b"%PDF-1.4"))
+        self.addCleanup(FileSystemStorage.delete, guarda, nome)
+        os.utime(guarda.path(nome), (time.time() - dias * 86400,) * 2)
+        if sol:
+            ItemReembolso.objects.filter(solicitacao=sol).update(anexo=nome)
+        return guarda, nome
+
+    @override_settings(LIMPEZA_AUTOMATICA=True)
+    def test_arquivo_sem_dono_fica_para_a_limpeza_a_mao(self):
+        guarda, solto = self.anexar(dias=3)
+        dela = self.anexar(self.vencida())[1]
+        self.assertIn("1 arquivo(s) que nenhum pedido usa ficaram", self.rodar())
+        self.assertEqual([guarda.exists(nome) for nome in (solto, dela)], [True, False])
+        call_command("limpar_dados", confirmar=True, stdout=StringIO())
+        self.assertFalse(guarda.exists(solto))
+
+    @override_settings(LIMPEZA_AUTOMATICA=True)
+    def test_arquivo_que_nao_sai_e_erro_sem_o_nome_dele(self):
+        guarda, nome = self.anexar(self.vencida())
+        with patch.object(type(guarda), "delete", side_effect=PermissionError(nome)), self.assertLogs("intra", "ERROR") as log:
+            saida = self.rodar("Com problema: Prazo de guarda.")
+        self.assertIn("1 arquivo(s) não foram apagados", saida)
+        self.assertNotIn("nome-da-pessoa", saida + "".join(log.output))
+
+    @override_settings(LIMPEZA_AUTOMATICA=True)
+    def test_copia_boa_feita_antes_nao_libera_a_limpeza(self):
+        call_command("copiar_dados", stdout=StringIO())  # a de outro banco, no mesmo destino, tem a mesma cara
+        sol = self.vencida()
+        with patch.object(copia, "copiar", side_effect=OSError(28, "cheio")):
+            self.rodar("Com problema: Cópia de segurança, Prazo de guarda.")
+        self.assertTrue(S.objects.filter(pk=sol.pk).exists())
+
+    @override_settings(LIMPEZA_AUTOMATICA=True)
+    def test_copia_incompleta_nao_libera_a_limpeza(self):
+        sol, perdida = self.vencida(), self.sem_assinar()
+        ItemReembolso.objects.filter(solicitacao=perdida).update(anexo="reembolsos/anexos/perdido.pdf")
+        self.rodar("Com problema: Cópia de segurança, Prazo de guarda.")
+        self.assertTrue(S.objects.filter(pk=sol.pk).exists())
         self.rodar(aceitar_faltando=1)
-        self.assertIn("a de hoje já está feita", self.rodar())
-
-    def test_copia_de_ontem_nao_conta(self):
-        ontem = timezone.localtime(ha(1)).strftime(copia.DATA_NO_NOME)
-        open(os.path.join(self.pasta, f"copia-{ontem}-abc123.reeflua"), "wb").close()
-        self.assertIn("Cópia feita e conferida", self.rodar())
-
-    def test_copia_danificada_de_hoje_nao_libera_a_limpeza(self):
-        sol, hoje = self.vencida(), timezone.localtime().strftime(copia.DATA_NO_NOME)
-        open(os.path.join(self.pasta, f"copia-{hoje}-abc123.reeflua"), "wb").close()
-        with override_settings(LIMPEZA_AUTOMATICA=True), self.assertLogs("intra.copia", "ERROR"):
-            with patch.object(copia, "copiar", side_effect=OSError(28, "cheio")):
-                self.rodar("Com problema: Cópia de segurança, Prazo de guarda.")
-            self.assertTrue(S.objects.filter(pk=sol.pk).exists())
-            self.assertIn("Cópia feita e conferida", self.rodar())  # faz outra
         self.assertFalse(S.objects.filter(pk=sol.pk).exists())
+
+    @override_settings(LIMPEZA_AUTOMATICA=True)
+    def test_banco_sem_conta_nao_apaga_nada(self):
+        call_command("copiar_dados", stdout=StringIO())
+        guarda, solto = self.anexar(dias=3)
+        type(self.dono).objects.all().delete()
+        self.rodar("Com problema: Cópia de segurança, Prazo de guarda.")
+        self.assertTrue(guarda.exists(solto))
+        self.assertEqual(len(copia.listar(copia.destino())), 1)
+
+    @override_settings(**SEM_COPIA)
+    def test_assinatura_pedida_sem_o_email_sair_e_erro(self):
+        sol = self.sem_assinar()
+        S.objects.filter(pk=sol.pk).update(pago_em=ha(1))
+        with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")), self.assertLogs("intra", "ERROR"):
+            saida = self.rodar("Com problema: Assinaturas não pedidas.")
+        self.assertIn(f"1 pedida(s) agora. Algum e-mail não saiu em #{sol.pk}.", saida)
+
+    @override_settings(**SEM_COPIA)
+    def test_uma_sem_email_e_outra_que_recebe_espera_os_sete_dias(self):
+        type(self.chefe).objects.filter(pk=self.chefe.pk).update(email="")
+        self.sem_assinar()
+        self.rodar()
+        self.assertEqual(len(mail.outbox), 1)
+        self.passa(days=1)
+        self.rodar()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_aviso_que_nao_saiu_vai_para_o_log_sem_o_endereco(self):
+        erro = SMTPRecipientsRefused({"dono@example.test": (550, b"nao")})
+        with patch("intra.emails.send_mail", side_effect=erro), self.assertLogs("intra", "ERROR") as log:
+            self.assertFalse(emails._enviar_texto("Assunto", "texto", ["dono@example.test"]))
+        self.assertNotIn("dono@", "".join(log.output))
+
+    @override_settings(LIMPEZA_AUTOMATICA=True)
+    def test_envelope_ja_assinado_so_basta_quando_o_pedido_e_apagado(self):
+        sol = self.vencida()
+        S.objects.filter(pk=sol.pk).update(envelope_id_docusign="env-9", status_docusign="sent")
+        base = "intra.docusign_integration."
+        with patch(base + "gerar_token", return_value="t"), patch(base + "_url_envelope", return_value="u"), \
+                patch(base + "requests.put", return_value=SimpleNamespace(status_code=400)), \
+                patch(base + "consultar_status_envelope", return_value={"status": "completed"}), self.assertLogs("intra"):
+            self.assertFalse(assinaturas.cancelar_no_docusign(sol.pk, "env-9"))  # o pedido só mudou: alguém precisa saber
+            self.rodar()
+        self.assertFalse(S.objects.filter(pk=sol.pk).exists())
+
+    def test_erro_inteiro_so_com_traceback(self):
+        with patch.object(lembretes, "_enviar", side_effect=RuntimeError("detalhe")):
+            self.assertNotIn("detalhe", self.rodar("Lembretes."))
+            self.assertIn("RuntimeError: detalhe", self.rodar("Lembretes.", traceback=True))
+
+    def test_muitos_numeros_dizem_o_total(self):
+        self.assertEqual(tarefas_do_dia._numeros([7] * 20).count("#7"), 20)
+        self.assertTrue(tarefas_do_dia._numeros([7] * 23).endswith("#7 e outros, 23 no total"))
 
     @override_settings(LIMPEZA_AUTOMATICA=True, COPIA_DIAS=30)
     def test_copia_vencida_que_nao_sai_avisa_sempre_e_nao_segura_a_limpeza(self):
         velha = f"copia-{timezone.localtime(ha(40)).strftime(copia.DATA_NO_NOME)}-abc123.reeflua"
         open(os.path.join(self.pasta, velha), "wb").close()
-        for _ in range(2):  # com a cópia nova e com a que já estava feita
+        for _ in range(2):
             sol = self.vencida()
             with patch.object(FileSystemStorage, "delete", side_effect=PermissionError), self.assertLogs("intra.copia", "ERROR"):
                 self.assertIn("não consegui apagar as vencidas", self.rodar("Com problema: Cópia de segurança. As"))
@@ -384,11 +460,11 @@ class TarefasTest(ComTarefas):
         self.assertIn("1 pedido(s) passaram do prazo", self.rodar())
         self.assertTrue(S.objects.filter(pk=sol.pk).exists())
 
-    def test_limpeza_ligada_so_apaga_com_copia_de_hoje(self):
+    def test_limpeza_ligada_so_apaga_com_copia_feita_agora(self):
         sol = self.vencida()
         with override_settings(LIMPEZA_AUTOMATICA=True):
             with override_settings(**SEM_COPIA):
-                self.assertIn("não há cópia de segurança boa de hoje", self.rodar("Com problema: Prazo de guarda."))
+                self.assertIn("esta execução não fez uma cópia de segurança completa", self.rodar("Com problema: Prazo de guarda."))
             with patch.object(copia, "copiar", side_effect=OSError(28, "cheio")):
                 self.rodar("Com problema: Cópia de segurança, Prazo de guarda.")
             self.assertTrue(S.objects.filter(pk=sol.pk).exists())

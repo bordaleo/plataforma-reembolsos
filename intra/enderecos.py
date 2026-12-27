@@ -28,7 +28,9 @@ class SemTela:
     user = None
 
     def __init__(self):
-        enderecos = [o.strip().rstrip("/") for o in settings.CSRF_TRUSTED_ORIGINS]
+        # Só até o nome e a porta: um caminho, como /login/, estragaria o link.
+        partes = [urlsplit(o.strip()) for o in settings.CSRF_TRUSTED_ORIGINS]
+        enderecos = [f"{p.scheme}://{p.netloc}" for p in partes]
         servem = [o for o in enderecos if _serve(o)]
         # Um número só serve se não houver nome: costuma ser o da rede interna do servidor.
         self.endereco = next((o for o in servem if not _numero(o)), servem[0] if servem else None)

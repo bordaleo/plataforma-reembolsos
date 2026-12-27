@@ -6,7 +6,7 @@
     <p>A conversa abre no WhatsApp com a mensagem pronta. É só enviar.</p>
     <ul class="escolha">
         {% for plano, link in conversas %}
-        <li><a href="{{ link }}" target="_blank" rel="noopener"{% if plano.codigo == escolhido %} class="on"{% endif %}><b>{{ plano.nome }}</b><span><small>{{ plano.antes }}</small> <strong>{{ plano.numero }}</strong> <small>pessoas</small></span><span class="so-leitor"> Chamar no WhatsApp (abre em outra aba)</span></a></li>
+        <li><a href="{{ link }}" target="_blank" rel="noopener"{% if plano.codigo == escolhido %} class="on"{% endif %}><b>{{ plano.nome }}</b><span><small>{{ plano.antes }}</small> <strong>{{ plano.numero }}</strong> <small>pessoas</small></span><span class="so-leitor">{% if plano.codigo == escolhido %} Plano escolhido.{% endif %} Chamar no WhatsApp (abre em outra aba)</span></a></li>
         {% endfor %}
     </ul>
     <p><a href="{% url 'intra:site_planos' %}">Ver o que muda em cada plano</a></p>

@@ -524,6 +524,7 @@ html:not(.js) .fone-b { display: none; }
 .fo-conversa h2 { font-size: var(--t2); line-height: 1; }
 .fo-conversa > p { margin-top: 14px; }
 .fo-conversa > .escolha { margin: 26px 0 0; list-style: none; }
+.fo-conversa .botao { white-space: normal; overflow-wrap: anywhere; } /* um e-mail comprido cabe no celular */
 .fo-conversa .fo-ou { margin-top: 28px; font-weight: 600; }
 .fo-conversa .fo-ou + .botao { margin-top: 12px; }
 .fo-conte { margin-top: 6px; padding-left: 1.2em; list-style: disc; }
@@ -535,13 +536,14 @@ html:not(.js) .fone-b { display: none; }
 .erro li a { display: inline-flex; align-items: center; min-height: 44px; }
 /* os planos, em pequeno: o escolhido ganha a cor do degrau */
 .escolha { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
-.escolha :is(label, li a) { position: relative; display: grid; align-content: space-between; gap: 18px; min-height: 164px; padding: 14px 14px 16px; border: 2px solid var(--contorno); border-radius: var(--r); line-height: 1.25; cursor: pointer; }
-.escolha b { min-width: 0; padding-right: 26px; font-size: min(1.0625rem, 18px); overflow-wrap: break-word; }
+.escolha :where(label, li a) { position: relative; display: grid; align-content: space-between; gap: 18px; min-height: 164px; padding: 14px 14px 16px; border: 2px solid var(--contorno); border-radius: var(--r); line-height: 1.25; cursor: pointer; }
+.escolha b { min-width: 0; font-size: min(1.0625rem, 18px); overflow-wrap: break-word; }
+.escolha label b { padding-right: 26px; } /* o lugar da bolinha */
 .escolha input { position: absolute; right: 12px; top: 14px; width: 22px; height: 22px; accent-color: var(--verde); }
 .escolha :is(small, strong) { display: block; }
 .escolha small { font-size: min(1rem, 20px); }
 .escolha strong { font: 800 46px/1 var(--titulo); letter-spacing: -.05em; }
-.escolha :is(label, li a):hover { background: var(--cinza); }
+.escolha :where(label, li a):hover { background: var(--cinza); }
 .escolha :is(label:has(:checked), a.on) { border-color: var(--verde); background: var(--verde); color: #fff; }
 .escolha label:has(:checked) input { accent-color: #fff; }
 .escolha label:has(:focus-visible) { outline: 3px solid var(--tinta); outline-offset: 3px; }
@@ -583,15 +585,15 @@ html:not(.js) .fone-b { display: none; }
     .fo-d { padding-top: 48px; }
     .re { padding-top: 48px; }
 }
-@media (max-width: 600px), (min-width: 901px) and (max-width: 1240px) {
+@media (max-width: 600px), (min-width: 901px) and (max-width: 1320px) {
     .escolha { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-    .escolha :is(label, li a) { grid-template-columns: 22px minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 12px; min-height: 58px; padding: 8px 14px; }
+    .escolha :where(label, li a) { grid-template-columns: 22px minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 12px; min-height: 58px; padding: 8px 14px; }
     .escolha li a { grid-template-columns: minmax(0, 1fr) auto; }
     .escolha input { position: static; }
-    .escolha b { padding: 0; }
+    .escolha label b { padding: 0; }
     .escolha :is(small, strong) { display: inline; }
     .escolha strong { font-size: 26px; }
-    .escolha :is(label, li a) small:last-child { display: none; }
+    .escolha :where(label, li a) small:last-child { display: none; }
 }
 @media (max-width: 480px) { /* uma linha por vez: o que cabe a vocês e, embaixo, o que cabe à Reeflua */
     .depois :is(tbody, tr, td) { display: block; }
@@ -609,7 +611,7 @@ html:not(.js) .fone-b { display: none; }
     .tt ul { grid-template-columns: 1fr; }
 }
 @media (max-width: 360px) {
-    .escolha :is(label, li a) { gap: 8px; padding-inline: 10px; }
+    .escolha :where(label, li a) { gap: 8px; padding-inline: 10px; }
     .escolha b, .escolha small { font-size: min(.9375rem, 15px); }
     .escolha strong { font-size: 22px; }
 }

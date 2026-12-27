@@ -234,6 +234,7 @@ class WhatsAppTest(ComSite):
                     "Olá! Quero assinar a Reeflua. Plano Sob medida (mais de 500 pessoas).",
                     "Olá! Quero assinar a Reeflua.", "Olá! Quero assinar a Reeflua."])
                 self.assertContains(assinar, 'class="on"', count=1)
+                self.assertContains(assinar, "Plano escolhido.", count=1)  # não só pela cor
                 self.assertEqual(len(self.links(demonstracao)), 2)
 
     @override_settings(DEMO=True, SITE_WHATSAPP="")
@@ -263,6 +264,13 @@ class WhatsAppTest(ComSite):
         for certo in ("As páginas do site não criam cookies", "até seis meses depois"):
             self.assertContains(sem, certo)
         self.assertNotContains(sem, "formulário")
+
+    @override_settings(DEMO=True)
+    def test_privacidade_so_cita_o_canal_que_existe(self):
+        for whats, email, texto in ((NUMERO, "a@b.example", ", no WhatsApp ou no e-mail."), (NUMERO, "", ", no WhatsApp."),
+                                    ("", "a@b.example", ", no e-mail."), ("", "", ".")):
+            with self.settings(SITE_WHATSAPP=whats, SITE_EMAIL=email):
+                self.assertContains(self.client.get("/privacidade-do-site/"), f"Na própria conversa{texto} O serviço")
 
     @override_settings(SITE_WHATSAPP="")
     def test_sem_a_variavel_nada_aparece(self):
@@ -480,7 +488,7 @@ class QuandoNaoSaiTest(ComSite):
         with patch.object(tentativas, "SITE_POR_EMAIL", 2), patch.object(tentativas, "SITE_TOTAL", 3):
             for n in range(2):
                 self.pedido(recado=str(n))
-            self.client = Client()  # a confirmação do pedido anterior fica na sessão
+            self.client = Client()  # a confirmação do pedido anterior fica no cookie
             self.recusa(site.CHEIO, recado="mais um", email="HELENA@organizacao.example")
             self.pedido(email="outra@organizacao.example")
             self.client = Client()

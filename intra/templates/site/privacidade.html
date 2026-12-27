@@ -16,7 +16,7 @@
     {% if formulario %}
     <section><h2>Onde ficam</h2><p>O pedido chega à Reeflua por e-mail e fica nessa caixa de entrada. Os serviços que hospedam o site e entregam o e-mail processam os dados para isso funcionar. O sistema guarda só um código que não mostra quem você é, para barrar envios repetidos. Depois de uma hora o código perde o efeito, e o próximo envio o apaga.</p></section>
     {% else %}
-    <section><h2>Onde ficam</h2><p>Na própria conversa{% if contato %}, no WhatsApp ou no e-mail{% endif %}. O serviço que hospeda o site processa os dados de acesso, como o endereço de internet, para as páginas abrirem.</p></section>
+    <section><h2>Onde ficam</h2><p>Na própria conversa{% if whatsapp and contato %}, no WhatsApp ou no e-mail{% elif whatsapp %}, no WhatsApp{% elif contato %}, no e-mail{% endif %}. O serviço que hospeda o site processa os dados de acesso, como o endereço de internet, para as páginas abrirem.</p></section>
     {% endif %}
     {% if whatsapp %}<section><h2>WhatsApp</h2><p>Se você escolher o WhatsApp, a conversa acontece lá, com o seu número visível para nós e pelas regras do próprio WhatsApp.</p></section>{% endif %}
     <section><h2>Por quanto tempo</h2><p>Enquanto conversamos com você. Se não fecharmos contrato, apagamos até seis meses depois da última mensagem. Se quiser que a gente apague antes, é só pedir.</p></section>

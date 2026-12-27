@@ -247,9 +247,9 @@ class ExclusaoRegistradaTest(BaseReembolso):
                 else:
                     painel = admin.site._registry[User]
                     numero = outro.pk
-                    with self.assertLogs("intra.privacidade", "INFO") as registro, self.captureOnCommitCallbacks(execute=True):
+                    with self.assertLogs("intra.privacidade", "INFO") as log, self.captureOnCommitCallbacks(execute=True):
                         painel.delete_model(SimpleNamespace(user=self.financeiro), outro)
-                    self.assertIn(f"Excluído: conta {numero}", str(registro.output))
+                    self.assertIn(f"Excluído: conta {numero}", str(log.output))
                 registro.refresh_from_db()
                 self.assertEqual(registro.quem_nome, "Pessoa excluída")
         raiz = User.objects.create_superuser("raiz", "", SENHA)

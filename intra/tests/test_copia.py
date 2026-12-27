@@ -1,0 +1,327 @@
+"""Cópia de segurança cifrada e a volta dela."""
+import os
+import shutil
+import tempfile
+from datetime import timedelta
+from decimal import Decimal
+from io import BytesIO, StringIO
+from unittest.mock import patch
+
+from django.contrib.sessions.models import Session
+from django.core.files.base import ContentFile
+from django.core.management import CommandError, call_command
+from django.db import connection, models
+from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from intra import assinaturas, copia, privacidade, protecao
+from intra.models import (
+    AssinaturaReembolso,
+    Configuracao,
+    EnvioNoMes,
+    ItemReembolso,
+    PerfilSolicitante,
+    RegraUsuario,
+    TipoDespesa,
+    get_media_storage,
+)
+
+from .base import PDF, SENHA, BaseReembolso, S, User
+
+CHAVE = "chave de copia usada so nos testes, sem valor"
+OUTRA = "outra chave de copia usada so nos testes, sem valor"
+
+
+def retrato():
+    """Tudo o que está gravado, lido direto do banco, menos as sessões."""
+    tudo = {}
+    with connection.cursor() as cursor:
+        for modelo in copia._modelos():
+            tabela, chave = modelo._meta.db_table, modelo._meta.pk.column
+            cursor.execute(f'SELECT * FROM "{tabela}" ORDER BY "{chave}"')
+            nomes = [c[0] for c in cursor.description]
+            tudo[tabela] = [
+                {n: bytes(v) if isinstance(v, memoryview) else v for n, v in zip(nomes, linha)} for linha in cursor.fetchall()
+            ]
+    return tudo
+
+
+class ComCopia(TransactionTestCase):
+    pessoa, solicitacao, aprovada = BaseReembolso.pessoa, BaseReembolso.solicitacao, BaseReembolso.aprovada
+
+    def setUp(self):
+        self.pasta, self.media = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.pasta, True)
+        self.addCleanup(shutil.rmtree, self.media, True)
+        ajustes = override_settings(COPIA_CHAVES_SECRETAS=[CHAVE], COPIA_DESTINO=self.pasta, COPIA_DIAS=30, MEDIA_ROOT=self.media)
+        ajustes.enable()
+        self.addCleanup(ajustes.disable)
+
+        self.dono = self.pessoa("dono")
+        self.chefe = self.pessoa("chefe", RegraUsuario.ROLE_GESTOR)
+        self.financeiro = self.pessoa("financeiro", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        self.pago = self.aprovada(
+            pago=True, pago_em=timezone.now(), status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS, aprovado_por_gestor=self.chefe,
+            valor_total=Decimal("1234.56"),
+        )
+        self.item = self.pago.itens.get()
+        self.item.anexo.save("recibo ção.pdf", ContentFile(PDF))
+        doc = assinaturas.preparar(self.pago)
+        assinaturas.assinar(self.pago, self.dono, doc.sha256, "192.0.2.1", "Navegador")
+        Configuracao.objects.create(nome="Acme", logo=b"\x89PNG\x00\xff", valor_km="1.35")
+        TipoDespesa.objects.create(codigo="COPIA", nome="Tipo do teste")
+        EnvioNoMes.objects.create(pessoa=self.dono, mes="2026-12-01")
+        EnvioNoMes.objects.create(pessoa=None, mes="2026-12-01")
+
+    def comando(self, nome, *args, **opcoes):
+        saida, erro = StringIO(), StringIO()
+        call_command(nome, *args, stdout=saida, stderr=erro, **opcoes)
+        return saida.getvalue() + erro.getvalue()
+
+    def copiar(self):
+        self.comando("copiar_dados")
+        return copia.listar(copia.destino())[0]
+
+    def esvaziar(self, arquivos=True):
+        call_command("flush", interactive=False, verbosity=0)
+        if arquivos:
+            shutil.rmtree(self.media)
+            os.mkdir(self.media)
+
+    def arquivos(self):
+        return {
+            os.path.relpath(os.path.join(pasta, nome), self.media): open(os.path.join(pasta, nome), "rb").read()
+            for pasta, _, nomes in os.walk(self.media) for nome in nomes
+        }
+
+    def recusa(self, texto, *args, **opcoes):
+        antes = retrato(), self.arquivos()
+        with self.assertRaisesMessage(CommandError, texto):
+            self.comando(*args, **opcoes)
+        self.assertEqual((retrato(), self.arquivos()), antes)
+
+
+class VoltaTest(ComCopia):
+    def test_volta_igual_e_o_sistema_continua(self):
+        self.assertTrue(all(retrato()[t] for t in ("intra_solicitacaoreembolso", "intra_documentoassinatura", "auth_permission")))
+        sai = self.solicitacao()
+        sai_pk = sai.pk
+        privacidade.apagar_pedido(sai, por=self.financeiro)
+        antes, arquivos = retrato(), self.arquivos()
+        self.assertEqual(len(arquivos), 2)
+        nome = self.copiar()
+        self.esvaziar()
+        self.assertNotEqual(retrato(), antes)
+
+        self.assertIn("Restaurada", self.comando("restaurar_dados", nome, confirmar=True))
+        self.assertEqual(retrato(), antes)
+        self.assertEqual(self.arquivos(), arquivos)
+        self.assertEqual(S.objects.get(pk=self.pago.pk).pix_chave, "PIX-SECRETA")
+        self.assertEqual(AssinaturaReembolso.objects.get().documento.sha256, assinaturas.documento_atual(self.pago).sha256)
+        # O número do pedido excluído não volta em outro.
+        self.assertGreater(self.solicitacao(user=User.objects.get(username="dono")).pk, sai_pk)
+        cliente = Client()
+        self.assertTrue(cliente.login(username="dono", password=SENHA))
+        self.assertEqual(b"".join(cliente.get(reverse("intra:item_anexo", args=[self.item.pk])).streaming_content), PDF)
+
+    def test_datas_com_microssegundos(self):
+        quando = timezone.now().replace(microsecond=123456)
+        S.objects.filter(pk=self.pago.pk).update(criado_em=quando)
+        nome = self.copiar()
+        self.esvaziar()
+        self.comando("restaurar_dados", nome, confirmar=True)
+        self.assertEqual(S.objects.get(pk=self.pago.pk).criado_em, quando)
+
+    def test_muitas_linhas_e_arquivo_maior_que_um_bloco(self):
+        grande = os.urandom(copia.BLOCO * 2 + 7)
+        item = ItemReembolso.objects.create(solicitacao=self.pago, tipo_despesa="X", descricao="b", valor=1)
+        item.anexo.save("grande.pdf", ContentFile(grande))
+        EnvioNoMes.objects.bulk_create([EnvioNoMes(pessoa=None, mes="2026-01-01") for _ in range(copia.LINHAS_POR_PARTE * 2 + 1)])
+        antes = retrato()
+        nome = self.copiar()
+        self.esvaziar()
+        self.comando("restaurar_dados", nome, confirmar=True)
+        self.assertEqual(retrato(), antes)
+        item.refresh_from_db()
+        self.assertEqual(item.anexo.read(), grande)
+        item.anexo.close()
+
+    def test_sessao_nao_entra(self):
+        Client().force_login(self.dono)
+        self.assertTrue(Session.objects.exists())
+        nome = self.copiar()
+        self.esvaziar()
+        self.comando("restaurar_dados", nome, confirmar=True)
+        self.assertFalse(Session.objects.exists())
+
+    def test_sem_confirmar_so_confere(self):
+        nome = self.copiar()
+        self.esvaziar()
+        antes = retrato()
+        self.assertIn("A cópia abre e está inteira", self.comando("restaurar_dados", nome))
+        self.assertEqual((retrato(), self.arquivos()), (antes, {}))
+        self.assertIn(nome, self.comando("restaurar_dados"))
+        self.assertIn("inteira", self.comando("restaurar_dados", os.path.join(self.pasta, nome)))
+
+    def test_arquivo_que_ja_esta_la(self):
+        nome = self.copiar()
+        self.esvaziar(arquivos=False)
+        antes = self.arquivos()
+        self.comando("restaurar_dados", nome, confirmar=True)
+        self.assertEqual(self.arquivos(), antes)
+        self.esvaziar(arquivos=False)
+        with open(os.path.join(self.media, *self.item.anexo.name.split("/")), "wb") as arquivo:
+            arquivo.write(b"outro")
+        self.recusa("Já existe outro arquivo", "restaurar_dados", nome, confirmar=True)
+
+
+class RecusaTest(ComCopia):
+    def setUp(self):
+        super().setUp()
+        self.nome = self.copiar()
+        self.caminho = os.path.join(self.pasta, self.nome)
+
+    def test_banco_com_dados(self):
+        self.recusa("já tem contas ou pedidos", "restaurar_dados", self.nome, confirmar=True)
+
+    def test_chave_da_copia(self):
+        self.esvaziar()
+        with override_settings(COPIA_CHAVES_SECRETAS=[OUTRA]):
+            self.recusa("COPIA_CHAVE não abre", "restaurar_dados", self.nome, confirmar=True)
+        for comando in (("copiar_dados",), ("restaurar_dados", self.nome)):
+            with override_settings(COPIA_CHAVES_SECRETAS=[]):
+                self.recusa("Defina COPIA_CHAVE", *comando)
+        with override_settings(COPIA_CHAVES_SECRETAS=[OUTRA, CHAVE]):
+            self.comando("restaurar_dados", self.nome, confirmar=True)
+        self.assertTrue(S.objects.exists())
+
+    def test_chave_dos_dados(self):
+        self.esvaziar()
+        with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
+            self.recusa("DADOS_CHAVE não abre", "restaurar_dados", self.nome, confirmar=True)
+            self.comando("restaurar_dados", self.nome, confirmar=True, aceitar_ilegiveis=True)
+            with self.assertRaises(protecao.ChaveErrada):
+                list(PerfilSolicitante.objects.all())
+        self.assertEqual(S.objects.get().pix_chave, "PIX-SECRETA")
+
+    def test_arquivo_alterado_cortado_ou_com_sobra(self):
+        self.esvaziar()
+        with open(self.caminho, "rb") as arquivo:
+            inteiro = arquivo.read()
+        meio = len(inteiro) // 2
+        estragos = {
+            "vazio": b"", "outro arquivo": b"%PDF" + inteiro[4:], "sem o fim": inteiro[:-1], "metade": inteiro[:meio],
+            "um byte trocado": inteiro[:meio] + bytes([inteiro[meio] ^ 1]) + inteiro[meio + 1:], "sobra": inteiro + b"x",
+            "sem a marca de fim": inteiro[:32] + b"\x00" + inteiro[33:],
+        }
+        for motivo, dados in estragos.items():
+            with self.subTest(motivo):
+                with open(self.caminho, "wb") as arquivo:
+                    arquivo.write(dados)
+                self.recusa("", "restaurar_dados", self.nome, confirmar=True)
+                self.assertFalse(User.objects.exists())
+
+    def test_outra_versao(self):
+        self.esvaziar()
+        with patch.object(copia, "_migracoes", return_value=["intra.0001_initial"]):
+            self.recusa("de outra versão", "restaurar_dados", self.nome, confirmar=True)
+
+    def test_falha_no_meio_desfaz_banco_e_arquivos(self):
+        self.esvaziar()
+        with patch.object(copia, "_continuar_de", side_effect=OSError("disco cheio")):
+            self.recusa("disco cheio", "restaurar_dados", self.nome, confirmar=True)
+        self.assertEqual(self.arquivos(), {})
+        self.comando("restaurar_dados", self.nome, confirmar=True)
+        self.assertTrue(S.objects.exists())
+
+
+class CopiarTest(ComCopia):
+    def test_nada_pessoal_fica_aberto(self):
+        with open(os.path.join(self.pasta, self.copiar()), "rb") as arquivo:
+            dados = arquivo.read()
+        for texto in (b"dono@example.test", b"PIX-SECRETA", b"%PDF", b"inicio.json"):
+            self.assertNotIn(texto, dados)
+        with open(os.path.join(self.pasta, self.nome_da_copia()), "rb") as arquivo:
+            aberto = b"".join(dados for _, dados in copia._membros(arquivo))
+        self.assertIn(b"dono@example.test", aberto)
+        self.assertNotIn(b"PIX-SECRETA", aberto)  # continua cifrado com a outra chave
+
+    def nome_da_copia(self):
+        return copia.listar(copia.destino())[0]
+
+    def test_vencidas_saem_so_quando_a_nova_da_certo(self):
+        def antiga(dias):
+            quando = timezone.localtime(timezone.now() - timedelta(days=dias)).strftime(copia.DATA_NO_NOME)
+            nome = f"copia-{quando}.reeflua"
+            open(os.path.join(self.pasta, nome), "wb").close()
+            return nome
+
+        velha, recente = antiga(31), antiga(29)
+        open(os.path.join(self.pasta, "copia-antiga.txt"), "wb").close()
+        for onde in ("conferir", "_escrever"):
+            with patch.object(copia, onde, side_effect=OSError("sem espaço")):
+                self.recusa("sem espaço", "copiar_dados")
+            self.assertEqual(copia.listar(copia.destino()), [recente, velha])
+        nova = self.copiar()
+        self.assertEqual(copia.listar(copia.destino()), [nova, recente])
+        self.assertIn("copia-antiga.txt", os.listdir(self.pasta))
+
+    def test_copia_gravada_errada_nao_fica(self):
+        with patch.object(copia, "conferir", return_value={"fim": {}}):
+            self.recusa("não é igual", "copiar_dados")
+        self.assertEqual(copia.listar(copia.destino()), [])
+
+    def test_arquivo_perdido_nao_impede_a_copia(self):
+        os.remove(self.item.anexo.path)
+        self.assertIn(self.item.anexo.name, self.comando("copiar_dados"))
+        nome = self.nome_da_copia()
+        self.esvaziar()
+        self.assertIn("1 arquivo(s) já faltavam", self.comando("restaurar_dados", nome, confirmar=True))
+
+    def test_armazenamento_fora_do_ar_impede(self):
+        with patch.object(type(get_media_storage()), "open", side_effect=ConnectionError("fora do ar")):
+            self.recusa("fora do ar", "copiar_dados")
+        self.assertEqual(copia.listar(copia.destino()), [])
+
+    def test_dado_que_nao_abre_entra_como_esta(self):
+        PerfilSolicitante.objects.filter(user=self.dono).update(
+            chave_pix=models.Value(protecao.INICIO + "estragado", output_field=models.TextField())
+        )
+        antes = retrato()
+        nome = self.copiar()
+        self.esvaziar()
+        self.recusa("não abre 1 dado", "restaurar_dados", nome, confirmar=True)
+        self.comando("restaurar_dados", nome, confirmar=True, aceitar_ilegiveis=True)
+        self.assertEqual(retrato(), antes)
+
+    def test_destino(self):
+        for onde, texto in (("", "Defina COPIA_DESTINO"), ("pasta", "caminho inteiro"), ("s3://", "bucket só"), ("s3://anexos/x", "bucket só")):
+            with self.subTest(onde), override_settings(COPIA_DESTINO=onde, AWS_STORAGE_BUCKET_NAME="anexos"):
+                self.recusa(texto, "copiar_dados")
+        with override_settings(COPIA_DESTINO="s3://copias/acme/", AWS_STORAGE_BUCKET_NAME="anexos"):
+            guarda = copia.destino()
+        self.assertEqual((guarda.bucket_name, guarda.location), ("copias", "acme"))
+
+    def test_o_aviso_de_privacidade_fala_das_copias(self):
+        self.assertContains(self.client.get("/privacidade/"), "apagadas depois de 30 dias")
+        with override_settings(COPIA_CHAVES_SECRETAS=[]):
+            self.assertNotContains(self.client.get("/privacidade/"), "cópias de segurança")
+
+
+class CifraTest(SimpleTestCase):
+    def test_blocos_no_limite(self):
+        with override_settings(COPIA_CHAVES_SECRETAS=[CHAVE]):
+            for tamanho in (0, 1, copia.BLOCO - 1, copia.BLOCO, copia.BLOCO + 1, copia.BLOCO * 2):
+                dados, saida = os.urandom(tamanho), BytesIO()
+                cifrar = copia._Cifrar(saida)
+                cifrar.write(dados)
+                cifrar.terminar()
+                aberto = copia._Decifrar(BytesIO(saida.getvalue()))
+                self.assertEqual(aberto.read(tamanho + 1), dados)
+
+    def test_todo_arquivo_do_sistema_fica_no_mesmo_lugar(self):
+        for modelo in copia._modelos():
+            for campo in copia._campos(modelo):
+                if isinstance(campo, models.FileField):
+                    self.assertEqual(type(campo.storage), type(get_media_storage()), campo)

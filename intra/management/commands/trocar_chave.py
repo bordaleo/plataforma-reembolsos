@@ -36,5 +36,5 @@ class Command(BaseCommand):
             self.stdout.write(f"{nome}: {total}")
         self.stdout.write(
             "Pronto. Agora só a PRIMEIRA chave de DADOS_CHAVE abre estes dados: não tire nem perca essa. "
-            "As outras da lista já podem sair."
+            "As outras da lista já podem sair, mas guarde-as enquanto houver cópia de segurança feita com elas."
         )

@@ -141,11 +141,28 @@ Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta
 * **Prazo de guarda**: `PRAZO_GUARDA_ANOS` (padrão 5, mínimo 1; confirme com a contabilidade) vale para os pedidos pagos e conta da conclusão ou, se faltou assinatura, da data do pagamento, mesmo que o pedido mude depois. O pago sem essas datas, de versões antigas, não é apagado: o comando o mostra à parte. O rejeitado que nunca foi pago vence 1 ano depois da rejeição, ou do último registro no histórico. O rascunho nunca pago que ninguém salva há 1 ano vence 30 dias depois do aviso a quem o fez, por e-mail e em Meus reembolsos; se o aviso não sair, ele fica. O sistema confere os avisos quando alguém abre a tela de início, no máximo uma vez por hora. `python manage.py limpar_dados` mostra o que venceu, com o número de cada pedido, e `--confirmar` apaga. Nada é apagado sozinho.
 * **Pedidos excluídos**: quando o financeiro ou o administrador exclui um pedido, ou a conta de quem o fez é excluída, fica registrado quem excluiu, qual, de quem, o valor, a situação e quando. O registro aparece no cadastro da pessoa e no painel de administração.
 
-Cópias no DocuSign e nos backups do banco não são apagadas por aqui. O envelope que ainda espera assinatura é cancelado quando o pedido é apagado; se o DocuSign não cancelar, o comando diz qual é.
+Cópias no DocuSign e as que o servidor fizer do banco não são apagadas por aqui. As de `copiar_dados` saem depois de `COPIA_DIAS` dias, e até lá guardam o que foi apagado. O envelope que ainda espera assinatura é cancelado quando o pedido é apagado; se o DocuSign não cancelar, o comando diz qual é.
 
 ### Armazenamento de arquivos
 
 Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon S3 em produção, com configuração baseada em variáveis de ambiente.
+
+### Cópia de segurança
+
+`python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. O comando não roda sozinho: agende-o no servidor, uma vez por dia. Cada cópia leva todos os arquivos de novo; conte com esse espaço.
+
+Guarde fora do servidor `COPIA_CHAVE` e `DADOS_CHAVE`, longe das cópias. Sem a primeira, a cópia não abre; sem a segunda, CPF, PIX e contas não voltam. Ao trocar uma delas, guarde a antiga enquanto houver cópia feita com ela.
+
+Para restaurar:
+
+1. Tire o sistema do ar.
+2. Prepare um banco vazio, com a mesma versão do sistema do dia da cópia, e rode só `python manage.py migrate`. Não crie nenhuma conta.
+3. `python manage.py restaurar_dados` lista as cópias. `python manage.py restaurar_dados <cópia>` abre uma, lê tudo e diz se está inteira, sem gravar nada.
+4. `python manage.py restaurar_dados <cópia> --confirmar` restaura. Se algo falhar, nada fica gravado. Arquivo que já existe e é igual fica como está; se for diferente, o comando para.
+5. Antes de abrir às pessoas, confira no banco os pagamentos feitos depois da cópia, que voltam como não pagos, e exclua de novo as contas e os pedidos excluídos depois dela.
+6. Ligue o sistema. Todos precisam entrar de novo.
+
+Teste a volta num banco separado de tempos em tempos: cópia que nunca foi restaurada não é garantia.
 
 ### Geração de documentos
 

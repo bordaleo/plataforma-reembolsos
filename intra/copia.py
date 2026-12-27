@@ -25,7 +25,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.apps import apps
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.sessions.models import Session
 from django.core.files.base import ContentFile, File
 from django.core.files.storage import FileSystemStorage
@@ -36,7 +37,7 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 
 from . import protecao
-from .models import SolicitacaoReembolso, TentativaAcesso, get_media_storage
+from .models import SolicitacaoReembolso, TentativaAcesso, TipoDespesa, get_media_storage
 
 logger = logging.getLogger(__name__)
 MARCA = b"REEFLUA-COPIA-1\n"
@@ -465,8 +466,15 @@ def _conferir_versao(da_copia):
 
 
 def _exigir_banco_vazio():
-    if get_user_model()._base_manager.exists() or SolicitacaoReembolso._base_manager.exists():
-        raise NaoDeu("Este banco já tem contas ou pedidos. Restaure num banco novo, só com as migrações aplicadas.")
+    """Só pode ter o que as migrações criam: essas linhas saem e voltam da cópia."""
+    com_dados = [
+        str(m._meta.verbose_name_plural) for m in _modelos()
+        if m not in (ContentType, Permission, Group, TipoDespesa) and m._base_manager.exists()
+    ]
+    if com_dados:
+        raise NaoDeu(
+            f"Este banco já tem dados ({', '.join(com_dados)}). Restaure num banco novo, só com as migrações aplicadas."
+        )
 
 
 def _inserir(modelo, parte):

@@ -24,8 +24,10 @@ from django.utils import timezone
 from intra import assinaturas, copia, privacidade, protecao
 from intra.models import (
     AssinaturaReembolso,
+    CentroCusto,
     Configuracao,
     EnvioNoMes,
+    GestorAutorizado,
     ItemReembolso,
     PerfilSolicitante,
     RegraUsuario,
@@ -219,7 +221,17 @@ class RecusaTest(ComCopia):
         self.caminho = os.path.join(self.pasta, self.nome)
 
     def test_banco_com_dados(self):
-        self.recusa("já tem contas ou pedidos", "restaurar_dados", self.nome, confirmar=True)
+        self.recusa("já tem dados", "restaurar_dados", self.nome, confirmar=True)
+        for criar in (
+            lambda: Configuracao.objects.create(nome="Outra"),
+            lambda: GestorAutorizado.objects.create(email="g@example.test", nome="G"),
+            lambda: CentroCusto.objects.create(nome="Centro"),
+            lambda: EnvioNoMes.objects.create(pessoa=None, mes="2026-12-01"),
+        ):
+            self.esvaziar()
+            tabela = str(criar()._meta.verbose_name_plural)
+            with self.subTest(tabela):
+                self.recusa(f"já tem dados ({tabela})", "restaurar_dados", self.nome, confirmar=True)
 
     def test_chave_da_copia(self):
         self.esvaziar()

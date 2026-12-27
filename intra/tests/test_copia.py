@@ -160,6 +160,7 @@ class VoltaTest(ComCopia):
         self.assertTrue(Session.objects.exists())
         nome = self.copiar()
         self.esvaziar()
+        Session.objects.create(session_key="do-banco-novo", expire_date=timezone.now())
         self.comando("restaurar_dados", nome, confirmar=True)
         self.assertFalse(Session.objects.exists() or TentativaAcesso.objects.exists())
 

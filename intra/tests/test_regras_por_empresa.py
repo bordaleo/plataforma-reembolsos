@@ -13,7 +13,7 @@ from intra import decisoes, empresa, situacao
 from intra.models import Configuracao, MudancaRegra, RegraUsuario, TipoDespesa
 from intra.pdf_folha import gerar_folha
 
-from .base import BaseReembolso, S
+from .base import BaseReembolso, S, User
 
 LIGADA = override_settings(PERSONALIZACAO_ATIVA=True)
 DUAS = "As duas aprovações precisam ser de pessoas diferentes"
@@ -44,6 +44,14 @@ class ComRegras(BaseReembolso):
             dados["versao"] = situacao.versao(campos["editar_id"])
         return self.entrar(self.dono).post(reverse("intra:reembolso"), dados)
 
+    def enviar_edicao(self, sol, **campos):
+        self.entrar(self.financeiro).post(reverse("intra:reembolso_admin_editar", args=[sol.pk]), {
+            "versao": situacao.versao(sol.pk), "centro_custo": "Area", "nome_gestor": self.chefe.email,
+            "forma_pagamento": "PIX", "pix_chave": "x", "pix_banco": "Banco", "pix_cpf": "11144477735",
+            "data_despesa_0": "2026-01-10", "tipo_despesa_0": "DESLOCAMENTO", "cod_despesa_0": "1",
+            "descricao_0": "ida", "valor_0": "135,00", "km_0": "100", **campos,
+        })
+
     def trocar_km(self, valor):
         Configuracao.objects.update(valor_km=valor)
 
@@ -66,6 +74,13 @@ class DesligadaTest(ComRegras):
         sol = self.solicitacao(status_gestor=S.STATUS_APROVADO, aprovado_por_gestor=self.financeiro)
         self.assertIn(sol, decisoes.fila_do_financeiro(self.financeiro))
         decisoes.aprovar_no_financeiro(sol.pk, self.financeiro)
+
+    def test_modificar_ainda_da_as_duas_de_uma_vez(self):
+        self.enviar(valor_km="1.10")
+        sol = S.objects.get()
+        self.enviar_edicao(sol, valor_0="110,00", status_admin="aguardando_pagamento")
+        sol.refresh_from_db()
+        self.assertEqual((sol.aprovado_por_gestor, sol.aprovado_por_gestor_admin), (self.financeiro, self.financeiro))
 
     def test_pagina_aberta_antes_da_atualizacao_continua_enviando(self):
         self.enviar(valor_km="")
@@ -121,13 +136,18 @@ class ValorDoKmTest(ComRegras):
         sol.refresh_from_db()
         self.assertEqual(sol.valor_total, Decimal("67.50"))
 
-    def enviar_edicao(self, sol, **campos):
-        self.entrar(self.financeiro).post(reverse("intra:reembolso_admin_editar", args=[sol.pk]), {
-            "versao": situacao.versao(sol.pk), "centro_custo": "Area", "nome_gestor": self.chefe.email,
-            "forma_pagamento": "PIX", "pix_chave": "x", "pix_banco": "Banco", "pix_cpf": "11144477735",
-            "data_despesa_0": "2026-01-10", "tipo_despesa_0": "DESLOCAMENTO", "cod_despesa_0": "1",
-            "descricao_0": "ida", "valor_0": "135,00", "km_0": "100", **campos,
-        })
+    def test_item_sem_km_guardado_usa_o_valor_do_pedido_e_nao_o_de_hoje(self):
+        self.enviar()
+        sol = S.objects.get()
+        sol.itens.update(km=None)
+        self.trocar_km("2.00")
+        self.assertIn(" 100 135,00 ", f" {' '.join(texto_do_pdf(sol).split())} ")
+        self.entrar(self.financeiro)
+        tela = self.client.get(reverse("intra:reembolso_admin_editar", args=[sol.pk])).context["tela"]
+        self.assertEqual(tela["solicitacao"]["centavos_por_km"], 135)
+        self.enviar_edicao(sol, descricao_0="outra")
+        item = sol.itens.get()
+        self.assertEqual((item.descricao, item.valor, item.km), ("outra", Decimal("135.00"), None))
 
     def test_pedido_devolvido_continua_com_o_valor_do_envio(self):
         self.enviar()
@@ -222,6 +242,14 @@ class DuasPessoasTest(ComRegras):
         self.assertEqual(self.modificar(self.dois, "aguardando_pagamento").status_code, 302)
         self.sol.refresh_from_db()
         self.assertEqual(self.sol.aprovado_por_gestor_admin, self.dois)
+
+    def test_no_lugar_de_quem_saiu_tambem_sao_duas(self):
+        """A primeira aprovação de uma conta excluída é refeita por quem modifica."""
+        decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
+        User.objects.filter(pk=self.dois.pk).update(is_active=False, username=f"excluido-{self.dois.pk}")
+        self.assertTrue(situacao.aprovador_saiu(S.objects.get(pk=self.sol.pk)))
+        resposta = self.modificar(self.financeiro, "aguardando_pagamento", nome_gestor=self.chefe.email)
+        self.assertContains(resposta, DUAS)
 
     def test_pedido_que_ja_tinha_as_duas_da_mesma_pessoa_segue(self):
         """A regra foi ligada depois: não há aprovação nova, só o andamento."""

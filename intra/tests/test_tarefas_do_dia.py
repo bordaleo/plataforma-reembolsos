@@ -219,15 +219,16 @@ class TarefasTest(ComTarefas):
 
     @override_settings(**SEM_COPIA)
     def test_parado_no_meio_do_pagamento_pede_no_dia_seguinte(self):
-        self.agendada()
-        with patch.object(decisoes, "_pedir_assinaturas", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-            self.rodar()
+        for onde in ((decisoes, "_pedir_assinaturas"), (assinaturas, "avisar")):  # antes e depois de guardar o documento
+            self.agendada()
+            with patch.object(*onde, side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.rodar()
         self.rodar()
         self.assertEqual(mail.outbox, [])  # pago há pouco: pode ser alguém pagando agora
         self.passa(days=1)
         self.rodar()
         self.rodar()
-        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(len(mail.outbox), 4)
         self.assertNotIn("Lembrete", mail.outbox[0].subject)
 
     @override_settings(**SEM_COPIA)

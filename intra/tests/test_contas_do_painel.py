@@ -126,7 +126,7 @@ class ContasDoPainelTest(BaseReembolso):
                 self.assertIn("trocou a senha da sua conta", mail.outbox[0].body)
                 self.assertNotIn(NOVA, mail.outbox[0].subject + mail.outbox[0].body)
                 tela = self.client.get(reverse("intra:gestao_cadastro_editar", args=[pessoa.pk]))
-                self.assertContains(tela, "Trocas feitas pelo financeiro")
+                self.assertContains(tela, "Trocas nesta conta")
                 self.assertNotContains(tela, NOVA)
 
     def test_troca_de_email_avisa_o_endereco_antigo(self):

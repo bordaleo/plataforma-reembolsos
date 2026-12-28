@@ -5,9 +5,9 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.mail.message import sanitize_address
 from django.core.validators import validate_email
 from django.db.models import Q
-from django.utils.encoding import punycode
 from .tentativas import erro_na_senha
 from . import documentos, empresa, site
 from .models import Configuracao, PerfilSolicitante
@@ -60,8 +60,9 @@ class EmailQueRecebe(forms.EmailField):
     def clean(self, valor):
         email = super().clean(valor)
         try:
-            punycode(email.rpartition("@")[2])  # como o envio faz: o que falha aqui nunca sairia
-        except UnicodeError:
+            # Como o envio faz: o que falha aqui nunca sairia. O módulo de e-mail dá erros de vários tipos.
+            sanitize_address(email, "utf-8")
+        except Exception:
             raise forms.ValidationError(self.error_messages.get("invalid", validate_email.message), code="invalid")
         return email
 

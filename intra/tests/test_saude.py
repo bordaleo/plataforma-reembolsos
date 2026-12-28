@@ -20,6 +20,7 @@ from django.urls import path
 from django.utils import timezone
 
 from intra import correio, registro, saude
+from intra.forms import EsqueceuAcessoForm
 from intra.models import ErroDoSistema, SinalDoSistema
 
 from .base import BaseReembolso
@@ -280,10 +281,17 @@ class DoLogAoAvisoTest(BaseReembolso):
             self.assertEqual([registro.quantas(n) for n in "abc"], [1, 1, 0])
 
     def test_aviso_que_falha_nao_gera_outro(self):
-        with patch.object(saude, "registrar_erro", side_effect=RuntimeError("x")) as registrar:
-            registrar.__name__ = "registrar_erro"
+        vezes = []
+
+        def registrar(*args):  # função comum: o Mock daria outro erro antes de chegar aqui
+            vezes.append(args)
+            if len(vezes) < 5:
+                raise RuntimeError("x")
+
+        with patch.object(saude, "registrar_erro", registrar):
             logging.getLogger("intra").error("x")
-        self.assertEqual(registrar.call_count, 1)
+        self.assertEqual(len(vezes), 1)
+        self.assertIn("Falha em segundo plano: registrar", self.saida.getvalue())
 
     def test_erro_dentro_do_django_aponta_onde_nasceu(self):
         self.client.raise_request_exception = False
@@ -296,12 +304,17 @@ class DoLogAoAvisoTest(BaseReembolso):
         self.assertEqual(ErroDoSistema.objects.count(), 2)
         self.assertNotIn("inner", ErroDoSistema.objects.first().onde)
 
-    def test_link_de_senha_nao_vai_para_o_log(self):
+    def test_endereco_pessoal_no_log(self):
         self.client.raise_request_exception = False
         with patch("django.contrib.auth.views.PasswordResetConfirmView.get_user", side_effect=ValueError(DADO)):
             resposta = self.client.get("/redefinir-senha/MQ/abc123-segredo/")
         self.assertEqual(resposta.status_code, 500)
-        self.assertIn("/redefinir-senha/MQ/.../", self.saida.getvalue())
+        for fim in ("/)", "/ x/", "%0Ax/y", "//"):  # endereço colado com algo a mais: a tela não abre
+            self.assertEqual(self.client.get(f"/redefinir-senha/MQ/abc123-segredo{fim}").status_code, 404)
+        with patch("django.contrib.sessions.middleware.SessionMiddleware.process_request", side_effect=DatabaseError("x")):
+            self.assertEqual(self.client.get("/redefinir-senha/MQ/abc123-segredo/").status_code, 500)
+        self.assertEqual(self.saida.getvalue().count("/redefinir-senha/...\n"), 6)
+        logging.getLogger("django.request").warning("Not Found: %s", "/redefinir-senha/MQ/a\nsegredo")
         self.assertNotIn("segredo", self.saida.getvalue())
 
     def test_erro_de_fora_do_sistema_aponta_quem_chamou(self):
@@ -397,6 +410,12 @@ class TarefasTest(ComTarefas):
         self.assertIn(f"Lembretes: 0 pedido(s) com e-mail enviado. Deu erro em #{sol.pk}.", saida)
         self.assertEqual(saude.problemas(), ["Lembretes", saude.TODAS])
 
+    def test_nenhum_lembrete_sai(self):
+        for sairam, falhas, ruins in ((0, 9, []), (1, 10, []), (0, 10, ["Lembretes", saude.TODAS])):
+            with patch("intra.lembretes._enviar", return_value=(sairam, list(range(falhas)), [])):
+                self.rodar("Com problema: Lembretes.")
+            self.assertEqual(saude.problemas(), ruins)
+
     @override_settings(AVISO_DE_ERRO_EMAIL=["leo@example.test"])
     def test_pendencia_de_todo_dia_nao_cala_o_aviso_da_falha(self):
         with patch("intra.decisoes.pagar_programados", return_value=([], [7], [], [], [])):
@@ -425,6 +444,20 @@ class TarefasTest(ComTarefas):
                 self.assertRaises(KeyboardInterrupt):
             self.rodar()
         self.assertEqual(saude.problemas(), [])  # o atraso de 30 horas pega este
+
+    def test_sem_as_tabelas_da_saude_as_tarefas_rodam(self):
+        sol = self.agendada()
+        with patch.object(SinalDoSistema.objects, "filter", side_effect=DatabaseError("x")), \
+                patch.object(SinalDoSistema.objects, "update_or_create", side_effect=DatabaseError("x")), \
+                self.assertLogs("intra.saude", "WARNING"):
+            self.assertIn("Sessões vencidas: apagadas", self.rodar())
+        sol.refresh_from_db()
+        self.assertTrue(sol.pago)
+
+    def test_o_conjunto_fica_gravado_mesmo_se_o_teste_do_servidor_quebrar(self):
+        with patch("intra.correio.testar", side_effect=RuntimeError("x")), self.assertRaises(RuntimeError):
+            self.rodar()
+        self.assertEqual(SinalDoSistema.objects.get(nome=saude.TODAS).texto, "Todas rodaram.")
 
     def test_testa_o_servidor_de_email(self):
         for aceitou, texto in ((True, "Servidor de e-mail: aceita envios."), (False, "NÃO respondeu"), (None, "")):
@@ -492,8 +525,9 @@ class CorreioTest(BaseReembolso):
         with override_settings(DEFAULT_FROM_EMAIL="Acme <a@çaí.example>"):
             self.assertTrue(correio.testar())
         self.assertRegex(self.servidor.mail.call_args[0][0], "^Acme <a@xn--[a-z0-9-]+.example>$")
-        with override_settings(DEFAULT_FROM_EMAIL="Reeflua, Reembolsos <a@example.test>"):
-            self.assertFalse(correio.testar())
+        for torto in ("Reeflua, Reembolsos <a@example.test>", "Reembolsos <>"):
+            with override_settings(DEFAULT_FROM_EMAIL=torto):
+                self.assertFalse(correio.testar())
         self.assertEqual(self.servidor.mail.call_count, 1)
 
     def test_vale_o_que_esta_gravado_e_nao_o_que_este_processo_lembra(self):
@@ -574,9 +608,11 @@ class DeForaTest(BaseReembolso):
         self.assertNotIn("sessionid", visto)
 
     def test_dominio_que_nao_pode_receber(self):
-        with self.assertNoLogs("intra", "ERROR"):
-            resposta = self.client.post("/esqueceu-acesso/", {"email": "a@" + "漢" * 60 + ".com"})
-        self.assertContains(resposta, "endereço de email válido")
+        for email in ("a@" + "漢" * 60 + ".com", '"=?utf-8?q?a=0ab?="@x.test', '"=?utf-8?q?=ff?="@x.test', "=?utf-8?b?____?=@x.test"):
+            with self.subTest(email), self.assertNoLogs("intra", "ERROR"):
+                self.assertContains(self.client.post("/esqueceu-acesso/", {"email": email}), "endereço de email válido")
+        for email in ("ana.b+c@example.test", "o'neil@example.test", "a@çaí.example"):
+            self.assertEqual(EsqueceuAcessoForm({"email": email}).errors, {})
 
     def test_teto_de_contas_novas_nao_gasta_aviso(self):
         with override_settings(CADASTROS_POR_HORA=0), self.assertNoLogs("intra", "ERROR"):
@@ -604,9 +640,10 @@ class OutrosLogsTest(SimpleTestCase):
         self.assertNotIn("dono@", saida.getvalue())
 
     def test_banco_que_nao_atende_nao_prende_a_tela(self):
-        ambiente = {**os.environ, "DJANGO_DEBUG": "True", "DATABASE_URL": "postgres://a:b@127.0.0.1:1/c"}
-        feito = subprocess.run(
-            [sys.executable, "-c", "from base import settings; print(settings.DATABASES['default']['OPTIONS'])"],
-            env=ambiente, capture_output=True, text=True, cwd=settings.BASE_DIR,
-        )
-        self.assertIn("'connect_timeout': 10", feito.stdout)
+        for fim, certo in (("", "10"), ("?connect_timeout=3", "3")):
+            ambiente = {**os.environ, "DJANGO_DEBUG": "True", "DATABASE_URL": f"postgres://a:b@127.0.0.1:1/c{fim}"}
+            feito = subprocess.run(
+                [sys.executable, "-c", "from base import settings; print(settings.DATABASES['default']['OPTIONS']['connect_timeout'])"],
+                env=ambiente, capture_output=True, text=True, cwd=settings.BASE_DIR,
+            )
+            self.assertEqual(feito.stdout.strip(), certo)

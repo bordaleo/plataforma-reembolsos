@@ -99,8 +99,8 @@ class Command(BaseCommand):
                 ) if not self._rodar(nome, tarefa)
             ]
             resultado = f"Com problema: {', '.join(falharam)}." if falharam else "Todas rodaram."
-            self._testar_email()
             saude.anotar(saude.TODAS, not self.graves, resultado)
+            self._testar_email()
         if falharam:
             raise CommandError(f"{resultado} As outras tarefas rodaram.")
 
@@ -178,7 +178,9 @@ class Command(BaseCommand):
         if quebraram:
             texto += f" Deu erro em {_numeros(quebraram)}."
         if falharam or quebraram:
-            raise (Falhou if quebraram else Pendente)(texto)
+            # Um endereço errado depende de alguém. Muitas falhas e nenhum e-mail que saia é o serviço que não envia.
+            ninguem = not sairam and len(falharam) >= FALHAS_SEGUIDAS
+            raise (Falhou if quebraram or ninguem else Pendente)(texto)
         return texto
 
     def copia(self):

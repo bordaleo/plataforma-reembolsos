@@ -4,6 +4,7 @@ O `settings` usa este módulo antes de os modelos existirem: não os importe aqu
 """
 import copy
 import logging
+import re
 import threading
 import time
 import traceback
@@ -13,6 +14,9 @@ from django.conf import settings
 
 ESPERA = 60  # segundos: o mesmo erro muitas vezes seguidas vira uma gravação só
 MAIS_ERROS = 500  # tipos de erro lembrados por processo
+
+# O Django escreve o endereço inteiro. Deste, o log não precisa do resto, nem quando a tela não chegou a abrir.
+_LINK_PESSOAL = re.compile("(/redefinir-senha/).*", re.DOTALL | re.IGNORECASE)
 
 _neste_aviso = threading.local()
 _vistos, _trava = {}, threading.Lock()
@@ -31,11 +35,9 @@ class SemDados(logging.Formatter):
     """Mostra onde o erro aconteceu e de que tipo é, sem o texto dele. Com DEBUG, na máquina de quem programa, mostra tudo."""
 
     def format(self, registro):
-        rota = getattr(getattr(registro, "request", None), "resolver_match", None)
-        if rota and "token" in rota.kwargs and not settings.DEBUG:
-            # O Django escreve o endereço inteiro, e com este link quem lê o log trocaria a senha da pessoa.
+        if not settings.DEBUG and _LINK_PESSOAL.search(texto := registro.getMessage()):
             registro = copy.copy(registro)
-            registro.msg, registro.args = "%s", (registro.getMessage().replace(rota.kwargs["token"], "..."),)
+            registro.msg, registro.args = "%s", (_LINK_PESSOAL.sub(r"\1...", texto),)
         return super().format(registro)
 
     def formatException(self, exc_info):

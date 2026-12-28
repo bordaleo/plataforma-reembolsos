@@ -47,7 +47,7 @@ def _sinal(saiu, **como):
 
 def testar():
     """Pergunta ao servidor se ele aceita o remetente, sem mandar nada. Devolve None se o envio não está configurado."""
-    correio = get_connection(fail_silently=False)
+    correio = get_connection()
     if not isinstance(correio, Correio) or not settings.DEFAULT_FROM_EMAIL:
         return None
     try:
@@ -56,7 +56,7 @@ def testar():
             servidor.ehlo_or_helo_if_needed()
             aceitou = servidor.mail(sanitize_address(settings.DEFAULT_FROM_EMAIL, "utf-8"))[0] == 250  # como o envio faz
             servidor.rset()
-    except (OSError, ValueError):  # os erros do smtplib são OSError; remetente mal escrito, ValueError
+    except Exception:  # o remetente mal escrito dá erros de vários tipos
         aceitou = False
     _sinal(aceitou, no_teste=True)
     return aceitou

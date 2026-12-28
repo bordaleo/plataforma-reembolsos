@@ -41,7 +41,12 @@ def anotar(nome, deu_certo, texto="", quando=None):
 
 def comecou():
     """Na primeira vez, já deixa a marca: se o processo morrer no meio, a página de saúde acusa."""
-    if not SinalDoSistema.objects.filter(nome=TODAS).exists():
+    try:
+        primeira = not SinalDoSistema.objects.filter(nome=TODAS).exists()
+    except DatabaseError as erro:
+        logger.warning("Não consegui anotar que as tarefas começaram (%s)", type(erro).__name__)
+        return
+    if primeira:
         anotar(TODAS, False, "Começou e ainda não terminou.")
 
 

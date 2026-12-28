@@ -13,8 +13,6 @@ services:
     healthCheckPath: /login/
     autoDeploy: false
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.13.9
       - key: DJANGO_DEBUG
         value: "False"
       - key: DJANGO_SECRET_KEY

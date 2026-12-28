@@ -280,17 +280,19 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
 4. Quando a versão nova estiver no ar, rode `python manage.py trocar_chave`: ele cifra o que a versão anterior tiver gravado durante a troca.
 5. Para voltar atrás, ninguém pode usar o sistema do primeiro ao último destes passos:
    1. Tire o sistema do ar. No Render, em plano pago, ligue *Settings > Maintenance Mode*: o site para de responder e o acesso por SSH continua. Espere um minuto, para terminar o que já estava em andamento.
-   2. Rode `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave.
+   2. Rode `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave. Ele apaga também o registro de quem consultou dados pessoais e o que apagam as voltas ao `0036`, ao `0037`, ao `0048` e ao `0049`, abaixo.
    3. Publique a versão anterior.
    4. Só então volte a abrir o sistema. Depois do passo 2, a versão nova também dá erro ao salvar.
 
    Se o passo 2 parar com `value too long`, alguém salvou um pedido durante o comando, e repetir não resolve. Com o sistema fora do ar, rode `python manage.py migrate intra 0036` e depois, de novo, `python manage.py migrate intra 0034`.
 
-Para voltar só à versão anterior ao registro de trocas de senha e e-mail, rode antes `python manage.py migrate intra 0036`: isso apaga esse registro. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
+Para voltar só à versão anterior ao registro de trocas de senha e e-mail, tire o sistema do ar e rode antes `python manage.py migrate intra 0036`: isso apaga esse registro e tudo o que apagam as voltas ao `0037`, ao `0048` e ao `0049`, abaixo. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele.
 
-Para voltar à versão em que o pedido devolvido pelo financeiro sempre passa de novo pelo gestor, tire o sistema do ar e rode antes `python manage.py migrate intra 0037`. Não volte só o código: ao publicar de novo a versão atual, uma aprovação guardada poderia valer para outro valor. O comando apaga essas aprovações, o registro de pedidos excluídos e as datas dos avisos e lembretes.
+Para voltar à versão em que o pedido devolvido pelo financeiro sempre passa de novo pelo gestor, tire o sistema do ar e rode antes `python manage.py migrate intra 0037`. Não volte só o código: ao publicar de novo a versão atual, uma aprovação guardada poderia valer para outro valor. O comando apaga essas aprovações, o registro de pedidos excluídos, as datas dos avisos e lembretes e também a contagem e as regras por empresa, como nas voltas abaixo.
 
-Para voltar só à versão anterior à contagem de pessoas por mês, rode antes `python manage.py migrate intra 0049`: isso apaga a contagem. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem já enviou pedido. Ao publicar de novo a versão atual, a contagem é refeita só com os pedidos que ainda existem.
+Para voltar só à versão anterior à contagem de pessoas por mês, tire o sistema do ar e rode antes `python manage.py migrate intra 0049`: isso apaga a contagem. Sem o comando, a versão anterior dá erro ao apagar a conta de quem já enviou pedido. Com ele e a versão atual ainda no ar, enviar pedido, baixar os dados e excluir conta dão erro. Ao publicar de novo a versão atual, a contagem é refeita só com os pedidos que ainda existem.
+
+Pedido enviado pela versão antiga durante a publicação da contagem não entra nela. Antes de usar os números para cobrar, rode `python manage.py completar_contagem`: ele mostra o que falta, e `--confirmar` acrescenta, sem apagar nada. Rode logo depois da publicação: reenvios e exclusões de conta feitos depois podem esconder quem ficou de fora. Nesse caso, ele conta a menos.
 
 Para voltar à versão anterior às regras por empresa, tire o sistema do ar e rode antes `python manage.py migrate intra 0048`. O comando apaga a contagem, o registro das trocas de regras, a cidade, a exigência de duas pessoas, o valor do km da empresa e o de cada pedido. Limite por pedido, nome, logo, cor e a regra do próprio pedido continuam. Ao publicar de novo a versão atual, a cidade volta a São Paulo, a exigência de duas pessoas volta desligada e todos os pedidos voltam com R$ 1,10: anote antes as regras e confira os pedidos feitos com outro valor.
 

@@ -202,6 +202,11 @@ class ValorDoKmTest(ComRegras):
         # Com os dois diferentes, a tela não adivinha o km: pede para escolher o tipo de novo.
         self.assertEqual((tela["solicitacao"]["centavos_por_km"], tela["centavosPorKm"]), (135, 200))
         self.assertIsNone(tela["solicitacao"]["itens"][0]["km"])
+        # Nem com os dois iguais: o rascunho pode ser de quando o tipo não usava km. Depois de enviado, o km sai do valor.
+        self.assertFalse(tela["solicitacao"]["km_sai_do_valor"])
+        S.objects.filter(pk=sol.pk).update(motivo_rejeicao_gestor="corrigir")
+        tela = self.client.get(reverse("intra:reembolso"), {"editar": sol.pk}).context["tela"]
+        self.assertTrue(tela["solicitacao"]["km_sai_do_valor"])
 
     def test_maior_km_com_o_maior_valor_cabe_no_banco(self):
         self.trocar_km("99.99")

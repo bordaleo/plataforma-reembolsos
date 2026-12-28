@@ -89,6 +89,10 @@ class ContadorTest(BaseReembolso):
             livro = load_workbook(BytesIO(pacote.read("meus-dados.xlsx")))
         self.assertEqual([c.value for (c,) in livro["Meses com pedido"]], ["Mês", "12/2026"])
         self.assertContains(self.client.get("/privacidade/"), "Meses em que você enviou pedido")
+        # A tela com o total só existe com a personalização ligada.
+        self.assertNotContains(self.client.get("/privacidade/"), "mostra só o total")
+        with override_settings(PERSONALIZACAO_ATIVA=True):
+            self.assertContains(self.client.get("/privacidade/"), "mostra só o total")
 
     def test_demonstracao_ja_vem_contada(self):
         get_user_model().objects.all().delete()
@@ -149,3 +153,62 @@ class ContadorTest(BaseReembolso):
             (self.chefe.pk, date(2026, 12, 1)), (self.chefe.pk, date(2026, 7, 1)), (None, date(2026, 5, 1)),
             (parecida.pk, date(2026, 4, 1)),
         })
+
+    def test_completar_acrescenta_so_quem_faltava(self):
+        def pedido(quando, user, **campos):
+            sol = self.solicitacao(user=user, **campos)
+            S.objects.filter(pk=sol.pk).update(criado_em=quando)
+            return sol
+
+        def excluida(nome):
+            conta = get_user_model().objects.create(username=nome, is_active=False)
+            get_user_model().objects.filter(pk=conta.pk).update(username=f"excluido-{conta.pk}")
+            return conta
+
+        outubro, novembro = date(2026, 10, 1), date(2026, 11, 1)
+        pedido(dia(2026, 10, 31, 23), self.dono)
+        reenviado = pedido(dia(2026, 11, 2), self.dono)
+        pedido(dia(2026, 10, 31, 23), self.chefe)  # no horário de Londres já é novembro
+        pedido(dia(2026, 9, 2), self.chefe, status=S.STATUS_RASCUNHO)
+        for quem, mes in ((self.dono, 8), (self.financeiro, 7)):
+            linha = HistoricoReembolso.objects.create(solicitacao=reenviado, usuario=quem, acao="Solicitação editada")
+            HistoricoReembolso.objects.filter(pk=linha.pk).update(criado_em=dia(2026, mes, 2))
+        for nome in ("x", "y"):
+            pedido(dia(2026, 11, 3), excluida(nome))
+        # Já contados: um com pedido, um cujo pedido saiu, e uma das duas contas excluídas.
+        for pessoa, mes in ((self.dono, outubro), (self.dono, date(2026, 5, 1)), (None, novembro), (None, outubro)):
+            EnvioNoMes.objects.create(pessoa=pessoa, mes=mes)
+        antes = set(EnvioNoMes.objects.values_list("pk", "pessoa", "mes"))
+
+        def comando(**opcoes):
+            saida = StringIO()
+            call_command("completar_contagem", stdout=saida, **opcoes)
+            return saida.getvalue()
+
+        self.assertIn("11/2026: 2 pessoa(s) fora da contagem.", comando())
+        self.assertEqual(set(EnvioNoMes.objects.values_list("pk", "pessoa", "mes")), antes)
+        saida = comando(confirmar=True)
+        self.assertIn("08/2026: 1 pessoa(s) acrescentada(s).\n10/2026: 1 pessoa(s) acrescentada(s).\n11/2026: 2", saida)
+        depois = set(EnvioNoMes.objects.values_list("pk", "pessoa", "mes"))
+        self.assertTrue(antes <= depois)
+        self.assertCountEqual([linha[1:] for linha in depois - antes], [
+            (self.dono.pk, date(2026, 8, 1)), (self.chefe.pk, outubro), (self.dono.pk, novembro), (None, novembro),
+        ])
+        self.assertEqual(comando(confirmar=True), "Não achei ninguém fora da contagem.\n")
+        self.assertEqual(set(EnvioNoMes.objects.values_list("pk", "pessoa", "mes")), depois)
+
+    def test_completar_nao_conta_de_novo_quem_a_versao_antiga_excluiu(self):
+        """A versão antiga exclui a conta sem tirar o nome da linha já contada."""
+        contas = [get_user_model().objects.create(username=nome, is_active=False) for nome in "abc"]
+        for conta in contas:
+            get_user_model().objects.filter(pk=conta.pk).update(username=f"excluido-{conta.pk}")
+            S.objects.filter(pk=self.solicitacao(user=conta).pk).update(criado_em=dia(2026, 12, 2))
+        dezembro = date(2026, 12, 1)
+        EnvioNoMes.objects.bulk_create(EnvioNoMes(pessoa=p, mes=dezembro) for p in (contas[0], None))
+        EnvioNoMes.objects.create(pessoa=self.dono, mes=dezembro)
+        self.assertEqual(uso.completar(), {dezembro: 1})  # a terceira
+        self.assertTrue(EnvioNoMes.objects.filter(pessoa=contas[0]).exists())
+        self.assertEqual(uso.completar(gravar=True), {dezembro: 1})
+        for _ in range(2):
+            self.assertCountEqual(EnvioNoMes.objects.values_list("pessoa", flat=True), [None, None, None, self.dono.pk])
+            self.assertEqual(uso.completar(gravar=True), {})

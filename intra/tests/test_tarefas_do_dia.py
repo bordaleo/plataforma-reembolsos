@@ -336,6 +336,30 @@ class TarefasTest(ComTarefas):
         self.assertIn("1 arquivo(s) não foram apagados", saida)
         self.assertNotIn("nome-da-pessoa", saida + "".join(log.output))
 
+    def test_arquivo_do_pedido_que_nao_saiu_conta_uma_vez(self):
+        apagar = FileSystemStorage.delete
+        for dias, saem_na_segunda in ((3, False), (0, False), (3, True)):  # o de hoje ainda não é visto como sem dono
+            with self.subTest(dias=dias, saem_na_segunda=saem_na_segunda):
+                (guarda, um), dois = self.anexar(self.vencida(), dias), self.anexar(self.vencida(), dias)[1]
+                tentativas = []
+
+                def tirar(armazenamento, nome):
+                    tentativas.append(nome)
+                    if not saem_na_segunda or tentativas.count(nome) == 1:
+                        raise PermissionError(nome)
+                    apagar(armazenamento, nome)
+
+                with patch.object(type(guarda), "delete", tirar), self.assertLogs("intra", "ERROR"):
+                    if saem_na_segunda:
+                        call_command("limpar_dados", confirmar=True, stdout=StringIO())
+                    else:
+                        with self.assertRaisesMessage(CommandError, "mas 2 arquivo(s) não foram apagados"):
+                            call_command("limpar_dados", confirmar=True, stdout=StringIO())
+                self.assertEqual(sorted(tentativas), sorted([um, dois] * (2 if dias else 1)))
+                self.assertEqual([guarda.exists(nome) for nome in (um, dois)], [not saem_na_segunda] * 2)
+                for nome in (um, dois):
+                    apagar(guarda, nome)
+
     @override_settings(LIMPEZA_AUTOMATICA=True)
     def test_copia_boa_feita_antes_nao_libera_a_limpeza(self):
         call_command("copiar_dados", stdout=StringIO())  # a de outro banco, no mesmo destino, tem a mesma cara
@@ -363,12 +387,39 @@ class TarefasTest(ComTarefas):
         self.assertEqual(len(copia.listar(copia.destino())), 1)
 
     @override_settings(**SEM_COPIA)
+    def test_quem_nao_tem_como_ser_avisado_aparece_sem_ser_erro(self):
+        pago_agora, pago_ontem = self.agendada(), self.sem_assinar()
+        S.objects.filter(pk=pago_ontem.pk).update(pago_em=ha(1))
+        type(self.chefe).objects.filter(pk=self.chefe.pk).update(email="")
+        saida = self.rodar()
+        for inicio, sol in (("1 marcado(s) como pago(s).", pago_agora), ("1 pedida(s) agora.", pago_ontem)):
+            self.assertIn(
+                f"{inicio} Falta assinar, mas alguém está sem conta ativa ou sem e-mail, avise por outro meio: #{sol.pk}.", saida
+            )
+        self.assertEqual(saida.count("avise por outro meio"), 2)
+
+    @override_settings(**SEM_COPIA)
+    def test_um_sem_email_e_a_falha_do_outro_aparecem_juntos(self):
+        pago_agora, pago_ontem = self.agendada(), self.sem_assinar()
+        S.objects.filter(pk=pago_ontem.pk).update(pago_em=ha(1))
+        type(self.chefe).objects.filter(pk=self.chefe.pk).update(email="")
+        with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")), self.assertLogs("intra", "ERROR"):
+            saida = self.rodar("Com problema: Pagamentos programados, Assinaturas não pedidas.")
+        for sol, falha in (
+            (pago_agora, "Falhou o pagamento ou o pedido de assinatura de"), (pago_ontem, "Algum e-mail não saiu em"),
+        ):
+            self.assertIn(
+                f"{falha} #{sol.pk}. Falta assinar, mas alguém está sem conta ativa ou sem e-mail, avise por outro meio: #{sol.pk}.", saida
+            )
+
+    @override_settings(**SEM_COPIA)
     def test_assinatura_pedida_sem_o_email_sair_e_erro(self):
         sol = self.sem_assinar()
         S.objects.filter(pk=sol.pk).update(pago_em=ha(1))
         with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")), self.assertLogs("intra", "ERROR"):
             saida = self.rodar("Com problema: Assinaturas não pedidas.")
         self.assertIn(f"1 pedida(s) agora. Algum e-mail não saiu em #{sol.pk}.", saida)
+        self.assertNotIn("avise por outro meio", saida)
 
     @override_settings(**SEM_COPIA)
     def test_uma_sem_email_e_outra_que_recebe_espera_os_sete_dias(self):

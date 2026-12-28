@@ -595,7 +595,14 @@ def limpar_vencidos(abertos=None, ficaram=None, sem_dono=True):
             if S.objects.select_for_update().filter(pk=pk) and (sol := pedidos_vencidos().filter(pk=pk).first()):
                 apagar_pedido(sol, abertos=abertos, ficaram=ficaram)
                 pedidos += 1
-    arquivos = _apagar_arquivos(arquivos_sem_dono(), ficaram) if sem_dono else 0
+    arquivos = 0
+    if sem_dono:
+        soltos = arquivos_sem_dono()
+        if ficaram:
+            # O arquivo que não saiu com o pedido já está entre os sem dono, e tem aqui a segunda chance: conta uma vez só.
+            nomes = {nome for _, nome in soltos}
+            ficaram[:] = [nome for nome in ficaram if nome not in nomes]
+        arquivos = _apagar_arquivos(soltos, ficaram)
     contas = contas_sem_registro()
     for conta in contas:
         _, por_tipo = conta.delete()

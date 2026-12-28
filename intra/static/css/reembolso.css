@@ -51,7 +51,7 @@
 #form-excluir-admin { margin-top: 1.5rem; }
 
 @media (max-height: 720px) {
-    .recibo-topo .marca-fita, #recibo-destino { display: none; }
+    .recibo-topo .marca-nome, #recibo-destino { display: none; }
     .recibo-papel { padding-top: 1rem; }
     .recibo-linhas { max-height: max(8rem, calc(100vh - 22rem)); }
 }
@@ -82,7 +82,7 @@
     .recibo, .recibo > .recibo-papel { display: contents; }
     .recibo-topo, .recibo-linhas, .recibo-total-celular { background: var(--papel); }
     .recibo-topo { margin-top: 1.25rem; padding: 1.4rem 1.25rem 1rem; }
-    .recibo-topo .marca-fita { display: inline; }
+    .recibo-topo .marca-nome { display: block; }
     .recibo-linhas { max-height: none; margin: 0; padding: 0.8rem 1.25rem; }
     .recibo-total-celular { display: flex; margin: 0 0 1.5rem; padding: 0.9rem 1.25rem 1.7rem; -webkit-mask: var(--picote); mask: var(--picote); }
     .recibo-acoes { position: sticky; bottom: 0; z-index: 10; display: grid; reading-flow: grid-order; grid-template-columns: 1fr 1fr; gap: 0 0.6rem; margin: 0 -1rem -2.5rem; padding: 0.6rem 1rem 0.8rem; background: var(--papel); border-top: 1px solid var(--linha); }

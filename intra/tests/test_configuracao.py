@@ -1,7 +1,6 @@
 """Personalização por empresa: desligada não aparece em nada; ligada vale em tudo."""
 from datetime import timedelta
 from io import BytesIO
-from unittest.mock import patch
 from xml.etree import ElementTree
 
 from django.contrib.staticfiles import finders
@@ -13,7 +12,7 @@ from django.utils import timezone
 from PIL import Image
 from pypdf import PdfReader
 
-from .. import decisoes, empresa, pdf_folha
+from .. import decisoes, empresa
 from ..models import Configuracao, SolicitacaoReembolso as S
 from ..pdf_folha import gerar_folha
 from intra import situacao
@@ -54,7 +53,7 @@ class ComEmpresa(BaseReembolso):
 class DesligadaTest(ComEmpresa):
     """Existe uma configuração gravada, e mesmo assim nada dela pode aparecer."""
 
-    VERDE = b".109804 .486275 .352941 RG"
+    VERDE = b".090196 .411765 .298039 rg"
 
     def test_enderecos_nao_existem_para_ninguem(self):
         for pessoa in (None, self.dono, self.chefe, self.financeiro):
@@ -75,9 +74,9 @@ class DesligadaTest(ComEmpresa):
                 html = self.client.get(url).content.decode()
                 self.assertIn("Reeflua", html)
                 self.assertIn("--marca: #2c3e50", html)
-                # A fita clara é para a barra escura; a escura, para o fundo branco do login.
-                self.assertIn("fita-clara" if pessoa else "fita-escura", html)
-                self.assertNotIn("fita-escura" if pessoa else "fita-clara", html)
+                # O nome claro é para a barra escura; o escuro, para o fundo branco do login.
+                self.assertIn("nome-claro" if pessoa else "nome-escuro", html)
+                self.assertNotIn("nome-escuro" if pessoa else "nome-claro", html)
                 self.assertIn("marca/icone", html)
                 for sobra in ("Acme", "#7a1f3d", "marca/logo", "marca-inicial", "configuracao", "Configurações"):
                     self.assertNotIn(sobra, html)
@@ -85,17 +84,17 @@ class DesligadaTest(ComEmpresa):
     def test_manual_e_privacidade_tem_a_marca(self):
         for url in ("/manual/", "/privacidade/"):
             self.assertContains(self.client.get(url), "marca/icone")
-        self.assertContains(self.client.get("/manual/"), "marca/fita-clara")
+        self.assertContains(self.client.get("/manual/"), "marca/nome-claro")
         self.assertContains(self.client.get("/manual/"), "pdfs/manual-de-uso.pdf")
         self.assertContains(self.entrar(self.dono).get("/"), "pdfs/manual-de-uso.pdf")
 
     def test_os_desenhos_do_logo_abrem(self):
-        for nome in ("fita-clara", "fita-escura", "icone"):
+        for nome in ("nome-claro", "nome-escuro", "icone"):
             with self.subTest(nome):
                 self.assertTrue(ElementTree.parse(finders.find(f"marca/{nome}.svg")).getroot().tag.endswith("svg"))
 
     def test_o_logo_nao_empurra_o_documento(self):
-        """Com ou sem a fita, o título fica na mesma altura. A fita fica à esquerda do nome."""
+        """Com ou sem o logo da Reeflua, o título fica na mesma altura, abaixo do desenho."""
         def alturas():
             achados = {}
             self.folha().extract_text(
@@ -106,10 +105,8 @@ class DesligadaTest(ComEmpresa):
             da_empresa = alturas()
         padrao = alturas()
         self.assertEqual(padrao["NOTA DE DÉBITO"], da_empresa["NOTA DE DÉBITO"])
-        with patch.object(pdf_folha.Folha, "fita") as fita:
-            self.folha()
-        x, _, largura = fita.call_args.args
-        self.assertLess(x + largura, padrao["Reeflua"][0])
+        # O pé do desenho fica acima das letras de 12 pontos do título.
+        self.assertGreater(padrao["Reeflua"][1], padrao["NOTA DE DÉBITO"][1] + 12)
 
     def test_emails_e_pdf_ficam_com_a_marca_padrao(self):
         decisoes.aprovar_no_financeiro(self.do_financeiro.pk, self.financeiro)
@@ -148,7 +145,7 @@ class LigadaTest(ComEmpresa):
         self.assertContains(login, "Acme &amp; Filhos")
         self.assertContains(login, "--marca: #7a1f3d")
         self.assertContains(login, "/marca/logo.png")
-        self.assertNotContains(login, "marca/fita")
+        self.assertNotContains(login, "marca/nome")
         self.assertNotContains(login, "marca/icone")
         self.assertNotIn(DesligadaTest.VERDE, self.folha().get_contents().get_data())
         self.assertEqual(self.client.get(reverse("intra:marca_logo"))["Content-Type"], "image/png")
@@ -173,12 +170,12 @@ class LigadaTest(ComEmpresa):
                         html = self.client.get(url).content.decode()
                         self.assertIn("Acme", html)
                         # O manual em PDF é um arquivo pronto, com a marca da plataforma.
-                        for sobra in ("Reeflua", "marca/fita", "marca/icone", "marca-padrao", "manual-de-uso.pdf"):
+                        for sobra in ("Reeflua", "marca/nome", "marca/icone", "marca-nome", "manual-de-uso.pdf"):
                             self.assertNotIn(sobra, html)
 
     def test_antes_de_gravar_vale_a_marca_padrao(self):
         Configuracao.objects.all().delete()
-        self.assertContains(self.client.get("/login/"), "marca/fita-escura")
+        self.assertContains(self.client.get("/login/"), "marca/nome-escuro")
 
     def test_salvar_escurece_cor_clara_e_refaz_o_logo(self):
         self.entrar(self.financeiro)

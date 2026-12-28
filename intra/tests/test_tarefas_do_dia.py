@@ -272,8 +272,8 @@ class TarefasTest(ComTarefas):
             )
         with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")) as enviar, self.assertLogs("intra", "ERROR"):
             self.assertIn("0 pedido(s) com e-mail enviado. Algum e-mail não saiu em", self.rodar("Com problema: Lembretes."))
-        # Ninguém é tentado duas vezes, e na décima pessoa ele desiste. O gestor é o mesmo em todos.
-        self.assertEqual(enviar.call_count, tarefas_do_dia.FALHAS_SEGUIDAS)
+        # Na décima pessoa ele desiste: nove donos, uma vez cada, e o mesmo gestor, três vezes.
+        self.assertEqual(enviar.call_count, tarefas_do_dia.FALHAS_SEGUIDAS - 1 + 3)
 
     def test_quem_nao_tem_como_receber_nao_e_erro(self):
         self.sem_assinar()

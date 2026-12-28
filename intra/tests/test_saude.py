@@ -21,6 +21,7 @@ from django.urls import path
 from django.utils import timezone
 
 from intra import correio, lembretes, registro, saude
+from intra.enderecos import SemTela
 from intra.forms import EsqueceuAcessoForm
 from intra.models import ErroDoSistema, SinalDoSistema
 
@@ -452,7 +453,7 @@ class TarefasTest(ComTarefas):
             dono = get_user_model().objects.create_user(f"d{sol.pk}", f"d{sol.pk}@example.test")
             type(sol).objects.filter(pk=sol.pk).update(user=dono)
 
-    def test_caixa_que_nao_existe_e_tentada_uma_vez_e_nao_segura_os_outros(self):
+    def test_caixa_que_nao_existe_e_tentada_tres_vezes_e_nao_segura_os_outros(self):
         presos = [self.sem_assinar() for _ in range(12)]
         outro = self.sem_assinar()
         self.donos(outro)
@@ -465,10 +466,36 @@ class TarefasTest(ComTarefas):
 
         with patch("intra.assinaturas.send_mail", mandar), self.assertLogs("intra", "ERROR"):
             saida = self.rodar("Com problema: Lembretes.")
-        self.assertEqual(sorted(mandados), sorted([self.dono.email, self.chefe.email, f"d{outro.pk}@example.test"]))
+        self.assertEqual(sorted(mandados), sorted([self.dono.email, self.chefe.email] * 3 + [f"d{outro.pk}@example.test"]))
         self.assertIn("1 pedido(s) com e-mail enviado.", saida)
         self.assertIn(f"#{presos[-1].pk}", saida)
         self.assertEqual(saude.problemas(), [])
+
+    def test_falha_passageira_nao_tira_os_outros_lembretes_da_pessoa(self):
+        """Doze pedidos, donos diferentes, o mesmo gestor, e todas as caixas boas."""
+        for caso, recusadas, perde in (
+            ("a primeira ao gestor", lambda para, vez, total: para == self.chefe.email and vez == 1, 1),
+            ("a primeira da execução", lambda para, vez, total: total == 1, 1),
+            ("duas, uma sai, duas, uma sai", lambda para, vez, total: para == self.chefe.email and vez % 3, 8),
+        ):
+            pedidos = [self.sem_assinar() for _ in range(12)]
+            self.donos(*pedidos)
+            for dia in range(2):  # na semana seguinte, de novo
+                type(pedidos[0]).objects.filter(pk__in=[p.pk for p in pedidos]).update(assinatura_pedida_em=None)
+                tentados, saidos = [], []
+
+                def mandar(assunto, texto, de, para):
+                    tentados.extend(para)  # noqa: B023
+                    if recusadas(para[0], tentados.count(para[0]), len(tentados)):  # noqa: B023
+                        raise SMTPRecipientsRefused({para[0]: (451, b"4.3.0 try later")})
+                    saidos.extend(para)  # noqa: B023
+
+                with self.subTest(caso, dia=dia), patch("intra.assinaturas.send_mail", mandar), \
+                        self.assertLogs("intra", "ERROR"):
+                    lembretes._enviar(SemTela(), 300, 10)
+                    self.assertEqual((len(tentados), len(saidos)), (24, 24 - perde))
+                    self.assertGreaterEqual(saidos.count(self.chefe.email), 12 - perde)
+            type(pedidos[0]).objects.filter(pk__in=[p.pk for p in pedidos]).update(concluido=True)
 
     def test_servico_parado_acusa_mesmo_com_uma_pessoa_na_frente(self):
         for _ in range(30):
@@ -493,14 +520,28 @@ class TarefasTest(ComTarefas):
                 lembretes._enviar(None, desiste=2)
             self.assertEqual(mandar.call_count, chamadas)
 
-    def test_rascunho_de_quem_acabou_de_falhar_nao_e_tentado(self):
-        self.sem_assinar()
-        rascunho = self.solicitacao(status="RASCUNHO", rascunho_em=timezone.now() - timedelta(days=400))
-        with patch("intra.assinaturas.send_mail", side_effect=OSError("x")), patch("intra.emails.send_mail") as avisar, \
-                self.assertLogs("intra", "ERROR"):
-            saida = self.rodar("Com problema: Lembretes.")
-        avisar.assert_not_called()
-        self.assertIn(f"#{rascunho.pk}", saida)
+    def test_rascunho_conta_as_falhas_da_mesma_pessoa(self):
+        for pedidos, avisos in ((2, 1), (1, 0)):
+            for _ in range(pedidos):
+                self.sem_assinar()
+            S = type(self.solicitacao(status="RASCUNHO", rascunho_em=timezone.now() - timedelta(days=400)))
+            S.objects.update(assinatura_pedida_em=None, aviso_tentado_em=None)
+            with patch("intra.assinaturas.send_mail", side_effect=OSError("x")), \
+                    patch("intra.emails.send_mail", side_effect=OSError("x")) as avisar, self.assertLogs("intra", "ERROR"):
+                saida = self.rodar("Com problema: Lembretes.")
+            self.assertEqual(avisar.call_count, avisos)
+        for rascunho in S.objects.filter(status="RASCUNHO"):
+            self.assertIn(f"#{rascunho.pk}", saida)
+
+    def test_rascunho_que_sai_zera_a_conta(self):
+        for _ in range(5):
+            self.solicitacao(status="RASCUNHO", rascunho_em=timezone.now() - timedelta(days=400))
+        erro = OSError("x")
+        for respostas, tentativas in ((erro, 3), ([erro, erro, 1, erro, erro], 5)):
+            type(self.solicitacao()).objects.update(aviso_tentado_em=None)
+            with patch("intra.emails.send_mail", side_effect=respostas) as avisar, self.assertLogs("intra", "ERROR"):
+                lembretes._enviar(SemTela(), 300, 10)
+            self.assertEqual(avisar.call_count, tentativas)
 
     @override_settings(AVISO_DE_ERRO_EMAIL=["leo@example.test"])
     def test_pendencia_de_todo_dia_nao_cala_o_aviso_da_falha(self):

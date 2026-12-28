@@ -387,7 +387,7 @@ class TarefasTest(ComTarefas):
 
     def test_o_que_depende_de_alguem_nao_deixa_o_vigia_em_alarme(self):
         for _ in range(2):  # o de ontem e o de hoje
-            with patch("intra.lembretes._enviar", return_value=(0, [7], [])):
+            with patch("intra.lembretes._enviar", return_value=(0, {7: {"a@example.test"}}, [])):
                 self.rodar("Com problema: Lembretes.")
             self.assertEqual(saude.problemas(), [])
         self.assertIn("#7", SinalDoSistema.objects.get(nome="Lembretes").texto)
@@ -411,10 +411,32 @@ class TarefasTest(ComTarefas):
         self.assertEqual(saude.problemas(), ["Lembretes", saude.TODAS])
 
     def test_nenhum_lembrete_sai(self):
-        for sairam, falhas, ruins in ((0, 9, []), (1, 10, []), (0, 10, ["Lembretes", saude.TODAS])):
-            with patch("intra.lembretes._enviar", return_value=(sairam, list(range(falhas)), [])):
+        for sairam, falhas, pessoas, ruins in (
+            (0, 9, 9, []), (1, 10, 10, []), (0, 10, 2, []), (0, 10, 3, ["Lembretes", saude.TODAS]),
+        ):
+            falharam = {pk: {f"{pk % pessoas}@example.test"} for pk in range(falhas)}
+            with patch("intra.lembretes._enviar", return_value=(sairam, falharam, [])):
                 self.rodar("Com problema: Lembretes.")
             self.assertEqual(saude.problemas(), ruins)
+
+    def test_aviso_de_rascunho_que_nao_sai_aparece(self):
+        sol = self.solicitacao(status="RASCUNHO", rascunho_em=timezone.now() - timedelta(days=400))
+        with patch("intra.emails.send_mail", side_effect=OSError("x")), self.assertLogs("intra", "ERROR"):
+            self.assertIn(f"Algum e-mail não saiu em #{sol.pk}.", self.rodar("Com problema: Lembretes."))
+        self.assertEqual(saude.problemas(), [])
+
+    def test_muitos_pedidos_da_mesma_pessoa_nao_sao_o_servico_parado(self):
+        pedidos = [self.sem_assinar() for _ in range(10)]
+        recusa = SMTPRecipientsRefused({"x@example.test": (550, b"5.1.1 no such user")})
+        with patch("intra.assinaturas.send_mail", side_effect=recusa), self.assertLogs("intra", "ERROR"):
+            self.rodar("Com problema: Lembretes.")
+        self.assertEqual(saude.problemas(), [])
+        for n, sol in enumerate(pedidos):
+            dono = get_user_model().objects.create_user(f"p{n}", f"p{n}@example.test")
+            type(sol).objects.filter(pk=sol.pk).update(user=dono, assinatura_pedida_em=None)
+        with patch("intra.assinaturas.send_mail", side_effect=recusa), self.assertLogs("intra", "ERROR"):
+            self.rodar("Com problema: Lembretes.")
+        self.assertEqual(saude.problemas(), ["Lembretes", saude.TODAS])
 
     @override_settings(AVISO_DE_ERRO_EMAIL=["leo@example.test"])
     def test_pendencia_de_todo_dia_nao_cala_o_aviso_da_falha(self):
@@ -582,14 +604,14 @@ class DeForaTest(BaseReembolso):
             self.assertEqual(resposta.status_code, 200)
 
     def test_envio_malformado(self):
-        corpo = b"--x\r\nContent-Disposition: form-data; name=\"q\"; filename*=foo'x'y%41\r\n\r\na\r\n--x--\r\n"
-        for caminho in ("/login/", "/nada/"):
-            resposta = self.client.generic("POST", caminho, corpo, "multipart/form-data; boundary=x")
-            self.assertEqual(resposta.status_code, 400)
+        # Simulado: quais envios quebram a leitura depende da versão do Django.
         self.client.raise_request_exception = False
-        for numero, certo in ((errno.ENAMETOOLONG, 400), (errno.ENOSPC, 500)):
-            with patch("django.core.handlers.wsgi.WSGIRequest._load_post_and_files", side_effect=OSError(numero, "x")):
-                self.assertEqual(self.client.post("/login/").status_code, certo)
+        for erro, certo in (
+            (LookupError("x"), 400), (OSError(errno.ENAMETOOLONG, "x"), 400), (OSError(errno.ENOSPC, "x"), 500),
+        ):
+            for caminho in ("/login/", "/nada/"):
+                with patch("django.core.handlers.wsgi.WSGIRequest._load_post_and_files", side_effect=erro):
+                    self.assertEqual(self.client.post(caminho).status_code, certo)
 
     def test_endereco_recusado_no_primeiro_acesso_nao_e_erro(self):
         recusa = SMTPRecipientsRefused({"errado@example.test": (550, b"")})
@@ -599,20 +621,38 @@ class DeForaTest(BaseReembolso):
         self.assertEqual(mandar.call_count, 8)
 
     def test_sessao_com_caractere_nulo(self):
-        visto = {}
-        self.client.cookies["sessionid"] = "a" * 20 + "\0"
-        with patch("django.contrib.sessions.middleware.SessionMiddleware.process_request", autospec=True,
-                   side_effect=lambda eu, pedido: visto.update(pedido.COOKIES)):
-            self.client.raise_request_exception = False
-            self.client.get("/saude/")
-        self.assertNotIn("sessionid", visto)
+        # Pelo cabeçalho, como chega de fora: o Python novo não deixa montar este cookie, mas ainda o lê.
+        for valor in ("a" * 20 + "\0", '"' + "a" * 20 + '\\000"'):
+            visto = {}
+            with patch("django.contrib.sessions.middleware.SessionMiddleware.process_request", autospec=True,
+                       side_effect=lambda eu, pedido: visto.update(pedido.COOKIES)):  # noqa: B023
+                self.client.raise_request_exception = False
+                self.client.get("/saude/", headers={"cookie": f"sessionid={valor}; outro=1"})
+            self.assertEqual(visto, {"outro": "1"})
 
     def test_dominio_que_nao_pode_receber(self):
-        for email in ("a@" + "漢" * 60 + ".com", '"=?utf-8?q?a=0ab?="@x.test', '"=?utf-8?q?=ff?="@x.test', "=?utf-8?b?____?=@x.test"):
-            with self.subTest(email), self.assertNoLogs("intra", "ERROR"):
-                self.assertContains(self.client.post("/esqueceu-acesso/", {"email": email}), "endereço de email válido")
-        for email in ("ana.b+c@example.test", "o'neil@example.test", "a@çaí.example"):
-            self.assertEqual(EsqueceuAcessoForm({"email": email}).errors, {})
+        with self.assertNoLogs("intra", "ERROR"):
+            resposta = self.client.post("/esqueceu-acesso/", {"email": "a@" + "漢" * 60 + ".com"})
+        self.assertContains(resposta, "endereço de email válido")
+
+    def test_formulario_recusa_o_que_o_envio_nao_monta(self):
+        """Alguns destes o Python novo consegue montar. Vale a regra, e não a resposta de cada um."""
+        servidor = correio.Correio(host="x", fail_silently=False)
+        servidor.connection = MagicMock()
+        respostas = {}
+        for email in (
+            "a@" + "漢" * 60 + ".com", '"=?utf-8?q?a=0ab?="@x.test', '"=?utf-8?q?=ff?="@x.test', "=?utf-8?b?____?=@x.test",
+            '"[a"@çaí.com', "ana.b+c@example.test", "o'neil@example.test", "a@çaí.example",
+        ):
+            try:
+                sai = servidor._send(mail.EmailMessage("x", "x", "de@example.test", [email]))
+            except Exception:
+                sai = False
+            respostas[email] = sai
+            with self.subTest(email):
+                self.assertEqual(EsqueceuAcessoForm({"email": email}).is_valid(), sai)
+        # Nas duas versões, os três comuns saem e o primeiro não.
+        self.assertEqual(list(respostas.values())[-3:] + list(respostas.values())[:1], [True, True, True, False])
 
     def test_teto_de_contas_novas_nao_gasta_aviso(self):
         with override_settings(CADASTROS_POR_HORA=0), self.assertNoLogs("intra", "ERROR"):

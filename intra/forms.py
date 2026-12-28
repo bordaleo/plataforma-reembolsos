@@ -5,7 +5,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.core.mail.message import sanitize_address
+from django.core.mail.message import EmailMessage, sanitize_address
 from django.core.validators import validate_email
 from django.db.models import Q
 from .tentativas import erro_na_senha
@@ -60,7 +60,8 @@ class EmailQueRecebe(forms.EmailField):
     def clean(self, valor):
         email = super().clean(valor)
         try:
-            # Como o envio faz: o que falha aqui nunca sairia. O módulo de e-mail dá erros de vários tipos.
+            # Como o envio faz, cabeçalho e destinatário: o que falha aqui nunca sairia. Os erros são de vários tipos.
+            EmailMessage(from_email="a@example.com", to=[email]).message().as_bytes()
             sanitize_address(email, "utf-8")
         except Exception:
             raise forms.ValidationError(self.error_messages.get("invalid", validate_email.message), code="invalid")

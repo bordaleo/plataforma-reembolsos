@@ -18,6 +18,7 @@ from intra.management.commands.copiar_dados import VencidaFicou
 
 LEMBRETES_POR_DIA = 300  # de cada tipo: os serviços de e-mail têm limite por dia
 FALHAS_SEGUIDAS = 10
+PESSOAS_COM_FALHA = 3
 
 
 class Falhou(Exception):
@@ -174,12 +175,14 @@ class Command(BaseCommand):
         sairam, falharam, quebraram = lembretes._enviar(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
         texto = f"{sairam} pedido(s) com e-mail enviado."
         if falharam:
-            texto += f" Algum e-mail não saiu em {_numeros(falharam)}."
+            texto += f" Algum e-mail não saiu em {_numeros(list(falharam))}."
         if quebraram:
             texto += f" Deu erro em {_numeros(quebraram)}."
         if falharam or quebraram:
-            # Um endereço errado depende de alguém. Muitas falhas e nenhum e-mail que saia é o serviço que não envia.
-            ninguem = not sairam and len(falharam) >= FALHAS_SEGUIDAS
+            # Um endereço errado depende de alguém, mesmo com muitos pedidos esperando a mesma pessoa. Muitas falhas, para
+            # pessoas diferentes, e nenhum e-mail que saia é o serviço que não envia.
+            pessoas = set().union(*falharam.values())
+            ninguem = not sairam and len(falharam) >= FALHAS_SEGUIDAS and len(pessoas) >= PESSOAS_COM_FALHA
             raise (Falhou if quebraram or ninguem else Pendente)(texto)
         return texto
 

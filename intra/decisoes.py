@@ -335,7 +335,7 @@ def pagar_programados(request, quantos=None, desiste=None):
             resultado = "error" if seguidas == desiste else _pedir_assinaturas(sol, request)[0]
             if resultado == "error" or getattr(sol, "email_falhou", False):
                 falharam.append(pk)
-            elif resultado == "sem_aviso":
+            if getattr(sol, "sem_contato", False):
                 sem_aviso.append(pk)
             if seguidas != desiste:
                 seguidas = seguidas + 1 if resultado == "error" else 0
@@ -383,7 +383,7 @@ def pedir_assinaturas_que_faltam(request):
         pedidos += 1
         if getattr(sol, "email_falhou", False):
             sem_email.append(pk)
-        elif resultado == "sem_aviso":
+        if getattr(sol, "sem_contato", False):
             sem_aviso.append(pk)
     return pedidos, sem_email, faltam, sem_aviso
 

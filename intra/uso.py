@@ -50,7 +50,8 @@ def completar(gravar=False):
     """Acha quem enviou pedido e não foi contado, como durante a troca de versão. Não apaga nada.
 
     Devolve quantas pessoas faltavam em cada mês. Da conta excluída a contagem só guarda o número: aí falta quando há
-    menos números do que pessoas excluídas com pedido naquele mês.
+    menos números do que pessoas excluídas com pedido naquele mês. A linha que ainda tem o nome de uma conta excluída, de
+    quando a versão antiga excluiu, já conta a pessoa: ao gravar, só perde o nome.
     """
     with transaction.atomic():
         envios = _envios_registrados()
@@ -59,10 +60,11 @@ def completar(gravar=False):
         list(get_user_model().objects.select_for_update().filter(pk__in={p for p, _ in faltam}).order_by("pk"))
         excluidas = set(contas_excluidas().values_list("pk", flat=True))
         novos = [(pessoa, mes) for pessoa, mes in sorted(faltam) if pessoa not in excluidas]
-        sem_nome = Counter(mes for pessoa, mes in envios if pessoa in excluidas)
+        sem_nome = Counter(mes for pessoa, mes in faltam if pessoa in excluidas)
         sem_nome.subtract(EnvioNoMes.objects.filter(pessoa=None).values_list("mes", flat=True))
         novos += [(None, mes) for mes, quantas in sorted(sem_nome.items()) for _ in range(quantas)]
         if gravar:
+            EnvioNoMes.objects.filter(pessoa__in=excluidas).update(pessoa=None)
             # Quem enviar neste instante já conta sozinho: o conflito é ignorado.
             EnvioNoMes.objects.bulk_create(
                 [EnvioNoMes(pessoa_id=pessoa, mes=mes) for pessoa, mes in novos], ignore_conflicts=True, batch_size=500

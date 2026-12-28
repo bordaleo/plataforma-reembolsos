@@ -399,12 +399,27 @@ class TarefasTest(ComTarefas):
         self.assertEqual(saida.count("avise por outro meio"), 2)
 
     @override_settings(**SEM_COPIA)
+    def test_um_sem_email_e_a_falha_do_outro_aparecem_juntos(self):
+        pago_agora, pago_ontem = self.agendada(), self.sem_assinar()
+        S.objects.filter(pk=pago_ontem.pk).update(pago_em=ha(1))
+        type(self.chefe).objects.filter(pk=self.chefe.pk).update(email="")
+        with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")), self.assertLogs("intra", "ERROR"):
+            saida = self.rodar("Com problema: Pagamentos programados, Assinaturas não pedidas.")
+        for sol, falha in (
+            (pago_agora, "Falhou o pagamento ou o pedido de assinatura de"), (pago_ontem, "Algum e-mail não saiu em"),
+        ):
+            self.assertIn(
+                f"{falha} #{sol.pk}. Falta assinar, mas alguém está sem conta ativa ou sem e-mail, avise por outro meio: #{sol.pk}.", saida
+            )
+
+    @override_settings(**SEM_COPIA)
     def test_assinatura_pedida_sem_o_email_sair_e_erro(self):
         sol = self.sem_assinar()
         S.objects.filter(pk=sol.pk).update(pago_em=ha(1))
         with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")), self.assertLogs("intra", "ERROR"):
             saida = self.rodar("Com problema: Assinaturas não pedidas.")
         self.assertIn(f"1 pedida(s) agora. Algum e-mail não saiu em #{sol.pk}.", saida)
+        self.assertNotIn("avise por outro meio", saida)
 
     @override_settings(**SEM_COPIA)
     def test_uma_sem_email_e_outra_que_recebe_espera_os_sete_dias(self):

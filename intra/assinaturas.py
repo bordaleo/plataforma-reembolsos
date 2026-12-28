@@ -185,9 +185,10 @@ def preparar(sol):
 def avisar(sol, request, lembrete=False):
     """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado.
 
-    `sol.email_falhou` diz se algum envio falhou. Não ter conta ativa ou e-mail não é falha: não há a quem mandar.
+    `sol.email_falhou` diz se algum envio falhou. Não ter conta ativa ou e-mail não é falha, porque não há a quem mandar:
+    isso vai em `sol.sem_contato`. Os dois podem acontecer no mesmo pedido.
     """
-    sol.email_falhou = False
+    sol.email_falhou = sol.sem_contato = False
     SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
     link = url_publica(request, reverse("intra:reembolso_assinar", args=[sol.pk]))
     valor = f"{sol.valor_total:.2f}".replace(".", ",")
@@ -195,6 +196,7 @@ def avisar(sol, request, lembrete=False):
     for parte in faltam:
         if not parte["entra"] or not parte["email"]:  # sem conta ativa, não teria como assinar
             sem_aviso.append(parte["nome"])
+            sol.sem_contato = True
             continue
         try:
             send_mail(

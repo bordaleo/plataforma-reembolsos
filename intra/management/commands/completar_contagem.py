@@ -15,6 +15,6 @@ class Command(BaseCommand):
         for mes, quantas in faltavam.items():
             self.stdout.write(f"{mes:%m/%Y}: {quantas} pessoa(s) {'acrescentada(s)' if confirmar else 'fora da contagem'}.")
         if not faltavam:
-            self.stdout.write("A contagem está completa.")
+            self.stdout.write("Não achei ninguém fora da contagem.")
         elif not confirmar:
             self.stdout.write("Nada foi gravado. Para acrescentar, use --confirmar.")

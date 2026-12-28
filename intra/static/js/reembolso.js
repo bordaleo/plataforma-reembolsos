@@ -1243,9 +1243,10 @@
                 var kmEl = linha.querySelector('input[name="km_' + index + '"]');
                 var valorCentavos = centesimos(item.valor);
                 var gravadoA = TELA.solicitacao.centavos_por_km;
-                if (tipoExigeKm(item.tipo_despesa) && item.km === null && gravadoA && gravadoA !== CENTAVOS_POR_KM) {
-                    // Sem o km guardado e com outro valor do km, não dá para saber a distância: escolher o tipo de
-                    // novo abre a janela que pergunta.
+                var naoDaParaSaber = gravadoA && (gravadoA !== CENTAVOS_POR_KM || !TELA.solicitacao.km_sai_do_valor);
+                if (tipoExigeKm(item.tipo_despesa) && item.km === null && naoDaParaSaber) {
+                    // Sem o km guardado, e com outro valor do km ou num rascunho nunca enviado, não dá para saber a
+                    // distância: escolher o tipo de novo abre a janela que pergunta.
                     linha.querySelector('select[name^="tipo_despesa_"]').value = '';
                 } else if (tipoExigeKm(item.tipo_despesa)) {
                     // Pedidos antigos não guardavam o km: ele sai do valor.

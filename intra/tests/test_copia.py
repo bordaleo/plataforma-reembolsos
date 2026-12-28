@@ -298,9 +298,16 @@ class RecusaTest(ComCopia):
 
     def test_armazenamento_que_troca_o_nome(self):
         self.esvaziar()
-        with patch.object(FileSystemStorage, "get_available_name", lambda guarda, nome, max_length=None: f"{nome}_x"):
-            self.recusa("gravou um arquivo com outro nome", "restaurar_dados", self.nome, confirmar=True)
+        trocar = patch.object(FileSystemStorage, "get_available_name", lambda guarda, nome, max_length=None: f"{nome}_x")
+        with trocar:
+            self.recusa("com outro nome. Restaure num lugar vazio. Nada foi gravado.", "restaurar_dados", self.nome, confirmar=True)
         self.assertEqual(self.arquivos(), {})
+        # E, se o que foi gravado não sai, a mensagem não pode dizer que nada foi gravado.
+        with trocar, patch.object(FileSystemStorage, "delete", side_effect=OSError(13, "x")), self.assertLogs("intra.copia"):
+            with self.assertRaises(CommandError) as recusa:
+                self.comando("restaurar_dados", self.nome, confirmar=True)
+        self.assertIn("O banco ficou como estava. Pode ter ficado arquivo", str(recusa.exception))
+        self.assertNotIn("Nada foi gravado", str(recusa.exception))
 
     def test_nome_que_nao_existe(self):
         for nome in ("../nada.reeflua", self.pasta, "copia-20200101-000000-abc123.reeflua"):
@@ -484,6 +491,10 @@ class CopiarTest(ComCopia):
             self.assertEqual(os.listdir(self.pasta), [])
             with patch.object(FileSystemStorage, "delete", side_effect=OSError(13, "x")), self.assertLogs("intra.copia"):
                 self.recusa("Pode ter ficado uma cópia ruim em COPIA_DESTINO: apague copia-", "copiar_dados")
+        # O mesmo quando o erro não é um dos previstos.
+        with patch.object(copia, "conferir", side_effect=OSError(5, "x")), self.assertLogs("intra.copia"):
+            with patch.object(FileSystemStorage, "delete", side_effect=OSError(13, "x")):
+                self.recusa("Pode ter ficado uma cópia ruim em COPIA_DESTINO: apague copia-", "copiar_dados")
 
     def test_no_s3_a_copia_reprovada_tambem_sai(self):
         """Lá não há o nome provisório: o arquivo já nasce com nome de cópia."""
@@ -510,6 +521,20 @@ class CopiarTest(ComCopia):
         for onde in (self.media, os.path.join(self.media, "reembolsos", "..", "x"), str(settings.STATIC_ROOT / "copias")):
             with self.subTest(onde), override_settings(COPIA_DESTINO=onde):
                 self.recusa("dentro da pasta dos comprovantes", "copiar_dados")
+        irma, atalho = f"{self.media}-copias", os.path.join(self.pasta, "atalho")
+        self.addCleanup(shutil.rmtree, irma, True)
+        with override_settings(COPIA_DESTINO=irma):  # só o começo do nome é igual
+            self.comando("copiar_dados")
+            self.assertEqual(len(copia.listar(copia.destino())), 1)
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(self.media, atalho)
+        else:
+            os.symlink(self.media, atalho)
+        self.addCleanup(os.rmdir if os.name == "nt" else os.remove, atalho)
+        with override_settings(COPIA_DESTINO=os.path.join(atalho, "copias")):
+            self.recusa("dentro da pasta dos comprovantes", "copiar_dados")
 
     def test_exclusoes_vao_para_o_log_antes_de_remover_arquivos(self):
         raiz = User.objects.create_superuser("raiz", "raiz@example.test", SENHA)

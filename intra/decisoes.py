@@ -305,13 +305,14 @@ def processar_pagamentos_programados(request):
 
 
 def pagar_programados(request, quantos=None, desiste=None):
-    """Marca como pagos os pedidos cuja data chegou. Devolve os números: pagos, parados e com falha.
+    """Marca como pagos os pedidos cuja data chegou. Devolve os números: pagos, parados, com falha e sem aviso.
 
     Parado é o que não pode ser pago porque o aprovador saiu. Está em "com falha" também o que foi pago e ficou sem o
-    pedido de assinatura ou sem algum e-mail. `desiste`: depois de quantas falhas seguidas os outros são pagos sem
+    pedido de assinatura ou sem algum e-mail. Sem aviso é o que tem alguém sem conta ativa ou sem e-mail, que precisa
+    saber por outro caminho que falta assinar. `desiste`: depois de quantas falhas seguidas os outros são pagos sem
     pedir a assinatura agora.
     """
-    pagos, falharam, seguidas = [], [], 0
+    pagos, falharam, sem_aviso, seguidas = [], [], [], 0
     chegou = S.objects.filter(
         data_pagamento_programada__lte=timezone.localdate(),
         pago=False, concluido=False,
@@ -334,6 +335,8 @@ def pagar_programados(request, quantos=None, desiste=None):
             resultado = "error" if seguidas == desiste else _pedir_assinaturas(sol, request)[0]
             if resultado == "error" or getattr(sol, "email_falhou", False):
                 falharam.append(pk)
+            elif resultado == "sem_aviso":
+                sem_aviso.append(pk)
             if seguidas != desiste:
                 seguidas = seguidas + 1 if resultado == "error" else 0
         except NaoPermitido:
@@ -341,7 +344,7 @@ def pagar_programados(request, quantos=None, desiste=None):
         except Exception:
             logger.exception("Erro no pagamento programado da solicitação #%s", pk)
             falharam.append(pk)
-    return pagos, parados, falharam
+    return pagos, parados, falharam, sem_aviso
 
 
 def pedir_assinaturas_que_faltam(request):
@@ -351,7 +354,8 @@ def pedir_assinaturas_que_faltam(request):
     dele se perdeu, o envelope pode existir, e pedir sozinho criaria outro igual. A última hora fica de fora, porque pode
     ser de alguém pagando agora.
 
-    Devolve quantos foram pedidos, os números daqueles em que algum e-mail falhou e os dos que continuam sem pedido.
+    Devolve quantos foram pedidos e os números daqueles em que algum e-mail falhou, dos que continuam sem pedido e dos que
+    têm alguém sem conta ativa ou sem e-mail.
     """
     agora, no_docusign = timezone.now(), settings.ASSINATURA_PROVEDOR == "docusign"
     # O documento vigente mostra que a assinatura foi pedida aqui, mesmo que hoje o provedor seja outro.
@@ -361,9 +365,9 @@ def pedir_assinaturas_que_faltam(request):
         pago_em__lt=agora - timedelta(hours=1), pago_em__gt=agora - timedelta(days=60 if no_docusign else 7),
     ).exclude(status=S.STATUS_RASCUNHO)
     if no_docusign:
-        return 0, [], list(fila.filter(~Exists(vigentes)).order_by("pk").values_list("pk", flat=True))
+        return 0, [], list(fila.filter(~Exists(vigentes)).order_by("pk").values_list("pk", flat=True)), []
     fila = fila.filter(~Exists(vigentes) | Q(assinatura_pedida_em=None))
-    pedidos, sem_email, faltam = 0, [], []
+    pedidos, sem_email, faltam, sem_aviso = 0, [], [], []
     for pk in list(fila.order_by("pago_em", "pk").values_list("pk", flat=True)):
         sol = fila.filter(pk=pk).first()  # de novo: alguém pode ter pedido pela tela enquanto a fila andava
         if not sol:
@@ -379,7 +383,9 @@ def pedir_assinaturas_que_faltam(request):
         pedidos += 1
         if getattr(sol, "email_falhou", False):
             sem_email.append(pk)
-    return pedidos, sem_email, faltam
+        elif resultado == "sem_aviso":
+            sem_aviso.append(pk)
+    return pedidos, sem_email, faltam, sem_aviso
 
 
 def concluir(pk, user):

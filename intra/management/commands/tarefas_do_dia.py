@@ -27,6 +27,12 @@ def _numeros(pks):
     return ", ".join(f"#{pk}" for pk in pks[:20]) + (f" e outros, {len(pks)} no total" if len(pks) > 20 else "")
 
 
+def _sem_como_avisar(pks):
+    if not pks:
+        return ""
+    return f" Falta assinar, mas alguém está sem conta ativa ou sem e-mail, avise por outro meio: {_numeros(pks)}."
+
+
 @contextmanager
 def _um_por_vez():
     """No PostgreSQL, diz se este é o único comando rodando. O SQLite não tem essa trava."""
@@ -110,23 +116,25 @@ class Command(BaseCommand):
             raise Falhou(f"{erro} Nada foi feito.") from erro
 
     def pagamentos(self):
-        pagos, parados, falharam = decisoes.pagar_programados(self._sem_tela(), desiste=FALHAS_SEGUIDAS)
+        pagos, parados, falharam, sem_aviso = decisoes.pagar_programados(self._sem_tela(), desiste=FALHAS_SEGUIDAS)
         texto = f"{len(pagos)} marcado(s) como pago(s)."
         if parados:
             texto += f" Quem aprovou saiu, e não podem ser pagos: {_numeros(parados)}."
         if falharam:
             texto += f" Falhou o pagamento ou o pedido de assinatura de {_numeros(falharam)}."
+        texto += _sem_como_avisar(sem_aviso)
         if parados or falharam:
             raise Falhou(texto)
         return texto
 
     def assinaturas(self):
-        pedidos, sem_email, faltam = decisoes.pedir_assinaturas_que_faltam(self._sem_tela())
+        pedidos, sem_email, faltam, sem_aviso = decisoes.pedir_assinaturas_que_faltam(self._sem_tela())
         texto = f"{pedidos} pedida(s) agora."
         if sem_email:
             texto += f" Algum e-mail não saiu em {_numeros(sem_email)}."
         if faltam:
             texto += f" Continuam sem, peça na tela: {_numeros(faltam)}."
+        texto += _sem_como_avisar(sem_aviso)
         if sem_email or faltam:
             raise Falhou(texto)
         return texto

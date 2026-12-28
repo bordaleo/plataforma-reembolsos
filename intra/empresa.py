@@ -26,13 +26,17 @@ def atual():
     return gravada or Configuracao()
 
 
+def nunca_enviado(sol):
+    """Rascunho que não passou por ninguém. O devolvido e guardado como rascunho já passou."""
+    return sol.status == SolicitacaoReembolso.STATUS_RASCUNHO and not (
+        # O pedido antigo pode não ter a data, só o motivo.
+        sol.aprovado_em_gestor or sol.motivo_rejeicao_gestor or sol.motivo_rejeicao_gestor_admin
+    )
+
+
 def valor_do_km(sol=None):
     """O km do pedido que já foi enviado uma vez não muda. Pedido novo e rascunho usam o valor de hoje."""
-    if sol and sol.pk and (
-        sol.status != SolicitacaoReembolso.STATUS_RASCUNHO
-        # Devolvido e guardado como rascunho. O pedido antigo pode não ter a data, só o motivo.
-        or sol.aprovado_em_gestor or sol.motivo_rejeicao_gestor or sol.motivo_rejeicao_gestor_admin
-    ):
+    if sol and sol.pk and not nunca_enviado(sol):
         return sol.valor_km
     return atual().valor_km
 

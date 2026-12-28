@@ -7,13 +7,14 @@ que o servidor falhou: a próxima pessoa tenta de novo.
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
-from email.utils import parseaddr
-from smtplib import SMTPDataError, SMTPSenderRefused, SMTPServerDisconnected
+from functools import partial
+from smtplib import SMTPDataError, SMTPRecipientsRefused, SMTPSenderRefused, SMTPServerDisconnected
 
 from django.conf import settings
 from django.contrib import messages
 from django.core.mail import get_connection
 from django.core.mail.backends.smtp import EmailBackend
+from django.core.mail.message import sanitize_address
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -27,12 +28,19 @@ class CorreioFora(OSError):
     """O servidor de e-mail falhou nesta mesma requisição."""
 
 
-def _sinal(saiu):
+def _recusa_todos(erro):
+    """Destinatário recusado costuma ser um endereço errado. Por falta de permissão (5.7), é o servidor que não nos aceita."""
+    return isinstance(erro, SMTPRecipientsRefused) and all(
+        codigo == 530 or b"5.7." in texto for codigo, texto in erro.recipients.values()
+    )
+
+
+def _sinal(saiu, **como):
     """Conta à página de saúde se o servidor de e-mail está aceitando envios. Nunca muda o resultado do envio."""
     from . import saude, segundo_plano
 
     try:
-        segundo_plano.depois(saude.anotar_email, saiu, timezone.now())
+        segundo_plano.depois(partial(saude.anotar_email, saiu, timezone.now(), **como))
     except Exception as erro:  # o programa está terminando, e a fila não aceita mais nada
         logger.warning("Não consegui anotar a saúde do e-mail (%s)", type(erro).__name__)
 
@@ -46,11 +54,11 @@ def testar():
         with correio:
             servidor = correio.connection
             servidor.ehlo_or_helo_if_needed()
-            aceitou = servidor.mail(parseaddr(settings.DEFAULT_FROM_EMAIL)[1])[0] == 250
+            aceitou = servidor.mail(sanitize_address(settings.DEFAULT_FROM_EMAIL, "utf-8"))[0] == 250  # como o envio faz
             servidor.rset()
-    except (OSError, ValueError):  # os erros do smtplib são OSError; endereço com acento, ValueError
+    except (OSError, ValueError):  # os erros do smtplib são OSError; remetente mal escrito, ValueError
         aceitou = False
-    _sinal(aceitou)
+    _sinal(aceitou, no_teste=True)
     return aceitou
 
 
@@ -87,8 +95,8 @@ class Correio(EmailBackend):
         try:
             return acao()
         except OSError as erro:
-            if isinstance(erro, problema):  # destinatário recusado não é: o servidor está no ar
-                _sinal(False)
+            if isinstance(erro, problema) or _recusa_todos(erro):
+                _sinal(False, mensagem_recusada=isinstance(erro, (SMTPDataError, SMTPRecipientsRefused)))
             estado = _requisicao.get()
             if estado and isinstance(erro, queda):
                 estado["fora"] = True

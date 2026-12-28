@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.mail import send_mail
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 TODAS = "Tarefas de todo dia"
 EMAIL = "Envio de e-mail"
+RECUSADA = "O servidor de e-mail responde, mas recusou a mensagem."
 ATRASO = timedelta(hours=30)  # o agendador roda uma vez por dia, com folga para um dia mais demorado
 CALADO = timedelta(days=7)  # o erro que volta depois disto avisa de novo
 AVISOS_POR_DIA = 10
@@ -44,7 +45,7 @@ def comecou():
         anotar(TODAS, False, "Começou e ainda não terminou.")
 
 
-def anotar_email(saiu, quando):
+def anotar_email(saiu, quando, no_teste=False, mensagem_recusada=False):
     """O que vale é o que está gravado: o site e as tarefas são processos diferentes. Sem novidade, grava a cada 10 minutos."""
     try:
         sinal = SinalDoSistema.objects.filter(nome=EMAIL).first()
@@ -52,7 +53,10 @@ def anotar_email(saiu, quando):
         return
     if saiu and sinal and not com_problema(sinal) and sinal.ok_em > quando - timedelta(minutes=10):
         return
-    anotar(EMAIL, saiu, "O servidor de e-mail aceitou o envio." if saiu else "O servidor de e-mail não respondeu ou recusou o envio.", quando)
+    if saiu and no_teste and sinal and com_problema(sinal) and sinal.texto == RECUSADA:
+        return  # o teste para antes de mandar a mensagem: só um envio de verdade mostra que ela voltou a passar
+    texto = "O servidor de e-mail aceitou o envio." if saiu else "O servidor de e-mail não respondeu ou recusou o remetente."
+    anotar(EMAIL, saiu, RECUSADA if mensagem_recusada else texto, quando)
 
 
 def com_problema(sinal):
@@ -78,7 +82,7 @@ def registrar_erro(tipo, onde, linha=0, rota="", vezes=1):
                 _sem_banco["ultimo"] = agora
                 _mandar(tipo, onde, linha, rota, "O banco de dados não aceitou guardar este erro.")
             return
-        extra = "Este é o último aviso das próximas 24 horas. Outros erros só vão aparecer no painel." if ultimo else ""
+        extra = f"Já saíram {AVISOS_POR_DIA} avisos em 24 horas. Até abrir vaga, os próximos erros só aparecem no painel." if ultimo else ""
         if avisar and not _mandar(tipo, onde, linha, rota, extra):
             ErroDoSistema.objects.filter(pk=erro.pk).update(avisado_em=None)
     except Exception as falha:
@@ -91,6 +95,9 @@ def _guardar(tipo, onde, linha, rota, vezes):
     do_sistema = onde.startswith(("intra/", "base/"))
     chave = hashlib.sha256(f"{tipo}|{onde}|{'' if do_sistema else rota}".encode()).hexdigest()
     with transaction.atomic():
+        if connection.vendor == "postgresql":  # um por vez, para a conta dos avisos do dia fechar
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_xact_lock(hashtext('intra.saude.avisos'))")
         erro, _ = ErroDoSistema.objects.get_or_create(
             chave=chave, defaults={"tipo": tipo[:100], "onde": onde[:250], "primeiro_em": agora, "ultimo_em": agora}
         )

@@ -5,6 +5,7 @@ ExigeCadastroCompletoMiddleware redireciona usuário logado que ainda não compl
 para /completar-cadastro/. Usa request.path para evitar loop (resolver_match
 pode não estar definido quando o middleware executa).
 """
+import errno
 import re
 
 from django.conf import settings
@@ -99,6 +100,11 @@ class SemNuloMiddleware:
                 request.POST = _sem_nulo(request.POST)
             except UnreadablePostError:
                 pass  # o envio foi interrompido: a conferência do formulário, logo depois, recusa
+            except (LookupError, OSError) as erro:
+                # Nome de arquivo com codificação que não existe ou comprido demais. Disco cheio continua sendo erro.
+                if isinstance(erro, OSError) and erro.errno != errno.ENAMETOOLONG:
+                    raise
+                return HttpResponseBadRequest("O envio veio malformado.", content_type="text/plain; charset=utf-8")
         return self.get_response(request)
 
 

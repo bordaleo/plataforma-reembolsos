@@ -123,7 +123,7 @@ class Command(BaseCommand):
         if not bem:
             self.graves.append(nome)
         if not certo:
-            saude.registrar_erro("Tarefa com problema", f"tarefas_do_dia, em {nome}")
+            saude.registrar_erro("Tarefa pendente" if bem else "Tarefa com problema", f"tarefas_do_dia, em {nome}")
         return certo
 
     def _testar_email(self):
@@ -142,14 +142,18 @@ class Command(BaseCommand):
             raise Falhou(f"{erro} Nada foi feito.") from erro
 
     def pagamentos(self):
-        pagos, parados, falharam, sem_aviso = decisoes.pagar_programados(self._sem_tela(), desiste=FALHAS_SEGUIDAS)
+        pagos, parados, falharam, sem_email, sem_aviso = decisoes.pagar_programados(
+            self._sem_tela(), desiste=FALHAS_SEGUIDAS
+        )
         texto = f"{len(pagos)} marcado(s) como pago(s)."
         if parados:
             texto += f" Quem aprovou saiu, e não podem ser pagos: {_numeros(parados)}."
         if falharam:
             texto += f" Falhou o pagamento ou o pedido de assinatura de {_numeros(falharam)}."
+        if sem_email:
+            texto += f" Algum e-mail não saiu em {_numeros(sem_email)}."
         texto += _sem_como_avisar(sem_aviso)
-        if parados or falharam:
+        if parados or falharam or sem_email:
             raise (Falhou if falharam else Pendente)(texto)
         return texto
 
@@ -167,10 +171,15 @@ class Command(BaseCommand):
         return texto
 
     def lembretes(self):
-        sairam, falharam = lembretes._enviar(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
+        sairam, falharam, quebraram = lembretes._enviar(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
+        texto = f"{sairam} pedido(s) com e-mail enviado."
         if falharam:
-            raise Pendente(f"{sairam} pedido(s) com e-mail enviado. Algum e-mail não saiu em {_numeros(falharam)}.")
-        return f"{sairam} pedido(s) com e-mail enviado."
+            texto += f" Algum e-mail não saiu em {_numeros(falharam)}."
+        if quebraram:
+            texto += f" Deu erro em {_numeros(quebraram)}."
+        if falharam or quebraram:
+            raise (Falhou if quebraram else Pendente)(texto)
+        return texto
 
     def copia(self):
         if not settings.COPIA_CHAVES_SECRETAS and not settings.COPIA_DESTINO:

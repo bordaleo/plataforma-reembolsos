@@ -32,27 +32,28 @@ def conferir(request):
 
 
 def _enviar(request, por_vez=None, desiste=None):
-    """Devolve quantos pedidos tiveram e-mail e os números daqueles em que algum e-mail falhou.
+    """Devolve quantos pedidos tiveram e-mail e os números daqueles em que algum e-mail falhou e dos que deram erro.
 
     `desiste`: depois de quantas falhas seguidas o e-mail é dado como fora do ar, e o resto fica para a próxima vez.
     """
-    sairam, falharam = 0, []
+    sairam, falharam, quebraram = 0, [], []
     for pedidos, mandar in ((_sem_assinar(), _lembrar_assinatura), (_parados(), _avisar_rascunho)):
         seguidas = 0
         for pk in list(pedidos.values_list("pk", flat=True)[:por_vez or POR_VEZ]):
             try:
                 saiu, falhou = mandar(pk, request)
+                if falhou:
+                    falharam.append(pk)
             except Exception:
                 logger.exception("Erro no lembrete da solicitação #%s", pk)
                 saiu, falhou = False, True
+                quebraram.append(pk)
             sairam += saiu
-            if falhou:
-                falharam.append(pk)
             # Se um dos dois e-mails do pedido saiu, o servidor está no ar.
             seguidas = seguidas + 1 if falhou and not saiu else 0
             if seguidas == desiste:
                 break
-    return sairam, falharam
+    return sairam, falharam, quebraram
 
 
 def _sem_assinar():

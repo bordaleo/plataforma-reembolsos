@@ -406,7 +406,7 @@ class TarefasTest(ComTarefas):
         with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")), self.assertLogs("intra", "ERROR"):
             saida = self.rodar("Com problema: Pagamentos programados, Assinaturas não pedidas.")
         for sol, falha in (
-            (pago_agora, "Falhou o pagamento ou o pedido de assinatura de"), (pago_ontem, "Algum e-mail não saiu em"),
+            (pago_agora, "1 marcado(s) como pago(s). Algum e-mail não saiu em"), (pago_ontem, "1 pedida(s) agora. Algum e-mail não saiu em"),
         ):
             self.assertIn(
                 f"{falha} #{sol.pk}. Falta assinar, mas alguém está sem conta ativa ou sem e-mail, avise por outro meio: #{sol.pk}.", saida

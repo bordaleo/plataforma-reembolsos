@@ -178,11 +178,11 @@ Sem o agendamento, o sistema continua como antes: confere os pagamentos quando a
 * o banco não responder;
 * a última execução de alguma tarefa de todo dia ter falhado. Não conta o que só depende de alguém, como um endereço de e-mail recusado ou um pedido de quem saiu: o comando termina com erro e cita os números, mas `/saude/` continua `ok`;
 * `tarefas_do_dia` não terminar há mais de 30 horas. Se nunca rodou, `/saude/` não reclama, e o painel avisa;
-* o servidor de e-mail não responder ou recusar o remetente, no último envio ou no teste que `tarefas_do_dia` faz sem mandar nada.
+* o servidor de e-mail não responder, ou recusar o remetente ou a mensagem, no último envio. Se ele não responde ou recusa o remetente, o teste que `tarefas_do_dia` faz, sem mandar nada, também acusa.
 
 Os detalhes ficam no painel administrativo, só para o superusuário: **Saúde do sistema**, com o último resultado de cada tarefa, e **Erros do sistema**, com o tipo e o lugar no código. O texto do erro não é guardado, porque pode ter dado de pessoas. As vezes são um mínimo: repetições no mesmo minuto podem não entrar. Apagar um erro da lista é dizer que foi resolvido.
 
-Com `AVISO_DE_ERRO_EMAIL`, cada erro novo manda um e-mail, uma vez só. O mesmo erro avisa de novo se voltar depois de 7 dias sem acontecer ou depois de apagado da lista. Em 24 horas saem cerca de 10 avisos, e o último diz que os próximos só aparecem no painel. Se o banco não aceitar guardar o erro, sai no máximo um aviso por hora de cada processo do servidor. Se o servidor de e-mail estiver fora, nenhum aviso sai: por isso o vigia precisa ser um serviço de fora.
+Com `AVISO_DE_ERRO_EMAIL`, cada erro novo manda um e-mail, uma vez só. O mesmo erro avisa de novo se voltar depois de 7 dias sem acontecer ou depois de apagado da lista. Em 24 horas saem no máximo 10 avisos, sem contar os de erros apagados da lista; o décimo diz que, até abrir vaga, os próximos só aparecem no painel. Se o banco não aceitar guardar o erro, sai no máximo um aviso por hora de cada processo do servidor. Se o servidor de e-mail estiver fora, nenhum aviso sai: por isso o vigia precisa ser um serviço de fora.
 
 No log do servidor, os erros aparecem com o lugar e o tipo, sem o texto. As mensagens do DocuSign ainda trazem a resposta dele.
 

@@ -1,4 +1,5 @@
 """Página de saúde, sinais das tarefas, erros no painel e aviso por e-mail."""
+import errno
 import logging
 import os
 import subprocess
@@ -176,7 +177,7 @@ class ErroTest(BaseReembolso):
         for n in range(12):
             self.errar(onde=f"intra/{n}.py, em f")
         self.assertEqual((len(mail.outbox), ErroDoSistema.objects.count()), (10, 12))
-        self.assertEqual([n for n, carta in enumerate(mail.outbox) if "último aviso" in carta.body], [9])
+        self.assertEqual([n for n, carta in enumerate(mail.outbox) if "Já saíram 10 avisos" in carta.body], [9])
         ErroDoSistema.objects.exclude(avisado_em=None).update(avisado_em=timezone.now() - timedelta(days=2))
         self.errar(onde="intra/11.py, em f")
         self.assertEqual(len(mail.outbox), 11)
@@ -373,11 +374,13 @@ class TarefasTest(ComTarefas):
 
     def test_o_que_depende_de_alguem_nao_deixa_o_vigia_em_alarme(self):
         for _ in range(2):  # o de ontem e o de hoje
-            with patch("intra.lembretes._enviar", return_value=(0, [7])):
+            with patch("intra.lembretes._enviar", return_value=(0, [7], [])):
                 self.rodar("Com problema: Lembretes.")
             self.assertEqual(saude.problemas(), [])
         self.assertIn("#7", SinalDoSistema.objects.get(nome="Lembretes").texto)
-        for pagos, ruins in ((([], [7], [], []), []), (([], [7], [8], []), ["Pagamentos programados", saude.TODAS])):
+        for pagos, ruins in (
+            (([], [7], [], [9], []), []), (([], [7], [8], [], []), ["Pagamentos programados", saude.TODAS]),
+        ):
             with patch("intra.decisoes.pagar_programados", return_value=pagos):
                 self.rodar("Com problema: Pagamentos programados.")
             self.assertEqual(saude.problemas(), ruins)
@@ -386,6 +389,30 @@ class TarefasTest(ComTarefas):
                     override_settings(ASSINATURA_PROVEDOR=provedor):
                 self.rodar("Com problema: Assinaturas não pedidas.")
             self.assertEqual(saude.problemas(), ruins)
+
+    def test_defeito_nos_lembretes_nao_parece_endereco_errado(self):
+        sol = self.sem_assinar()
+        with patch("intra.assinaturas.signatarios", side_effect=DatabaseError("x")), self.assertLogs("intra", "ERROR"):
+            saida = self.rodar("Com problema: Lembretes.")
+        self.assertIn(f"Lembretes: 0 pedido(s) com e-mail enviado. Deu erro em #{sol.pk}.", saida)
+        self.assertEqual(saude.problemas(), ["Lembretes", saude.TODAS])
+
+    @override_settings(AVISO_DE_ERRO_EMAIL=["leo@example.test"])
+    def test_pendencia_de_todo_dia_nao_cala_o_aviso_da_falha(self):
+        with patch("intra.decisoes.pagar_programados", return_value=([], [7], [], [], [])):
+            self.rodar("Com problema: Pagamentos programados.")
+        with patch("intra.decisoes.pagar_programados", side_effect=RuntimeError("x")):
+            self.rodar("Com problema: Pagamentos programados.")
+        self.assertEqual(
+            [carta.subject.partition(": ")[2] for carta in mail.outbox], ["Tarefa pendente", "Tarefa com problema"])
+
+    def test_um_endereco_errado_no_pagamento_nao_e_falha(self):
+        sol = self.agendada()
+        with patch("intra.assinaturas.send_mail", side_effect=OSError("x")), self.assertLogs("intra", "ERROR"):
+            saida = self.rodar("Com problema: Pagamentos programados.")
+        self.assertIn(f"1 marcado(s) como pago(s). Algum e-mail não saiu em #{sol.pk}.", saida)
+        self.assertNotIn("avise por outro meio", saida)
+        self.assertEqual(saude.problemas(), [])
 
     def test_primeira_vez_que_morre_no_meio(self):
         with patch("intra.management.commands.tarefas_do_dia.Command.copia", side_effect=KeyboardInterrupt), \
@@ -444,6 +471,31 @@ class CorreioTest(BaseReembolso):
             self.assertEqual(self.enviar(recusado), ruim)  # não diz nada sobre os outros
             self.assertEqual(self.enviar(), [])
 
+    def test_quem_recusa_todo_mundo_e_o_servidor(self):
+        for resposta in ((554, b"5.7.1 Relay access denied"), (530, b"Authentication required")):
+            self.assertEqual(self.enviar(SMTPRecipientsRefused({"para@example.test": resposta})), [saude.EMAIL])
+            self.assertEqual(self.enviar(), [])
+        um_so = {"a@example.test": (550, b"5.1.1 no such user"), "b@example.test": (550, b"5.7.1 no")}
+        self.assertEqual(self.enviar(SMTPRecipientsRefused(um_so)), [])
+
+    def test_teste_do_dia_nao_apaga_a_recusa_das_mensagens(self):
+        self.enviar(SMTPDataError(550, b""))
+        self.assertTrue(correio.testar())
+        self.assertEqual(saude.problemas(), [saude.EMAIL])
+        self.enviar()
+        self.assertEqual(saude.problemas(), [])
+        self.enviar(TimeoutError(), "open")
+        self.assertTrue(correio.testar())
+        self.assertEqual(saude.problemas(), [])
+
+    def test_remetente_com_acento_e_mal_escrito(self):
+        with override_settings(DEFAULT_FROM_EMAIL="Acme <a@çaí.example>"):
+            self.assertTrue(correio.testar())
+        self.assertRegex(self.servidor.mail.call_args[0][0], "^Acme <a@xn--[a-z0-9-]+.example>$")
+        with override_settings(DEFAULT_FROM_EMAIL="Reeflua, Reembolsos <a@example.test>"):
+            self.assertFalse(correio.testar())
+        self.assertEqual(self.servidor.mail.call_count, 1)
+
     def test_vale_o_que_esta_gravado_e_nao_o_que_este_processo_lembra(self):
         self.enviar()
         saude.anotar(saude.EMAIL, False)  # as tarefas do dia, noutro processo
@@ -461,7 +513,7 @@ class CorreioTest(BaseReembolso):
 
     def test_teste_do_dia_nao_manda_nada(self):
         self.assertTrue(correio.testar())
-        self.servidor.mail.assert_called_once_with("de@example.test")
+        self.servidor.mail.assert_called_once_with("Acme <de@example.test>")
         self.servidor.sendmail.assert_not_called()
         self.assertEqual(saude.problemas(), [])
         self.servidor.mail.return_value = (530, b"")
@@ -494,6 +546,23 @@ class DeForaTest(BaseReembolso):
         for tipo in ("utf-8", "UTF-8", '"utf-8"', "utf8"):
             resposta = self.client.generic("POST", "/login/", corpo, f"multipart/form-data; boundary=x; charset={tipo}")
             self.assertEqual(resposta.status_code, 200)
+
+    def test_envio_malformado(self):
+        corpo = b"--x\r\nContent-Disposition: form-data; name=\"q\"; filename*=foo'x'y%41\r\n\r\na\r\n--x--\r\n"
+        for caminho in ("/login/", "/nada/"):
+            resposta = self.client.generic("POST", caminho, corpo, "multipart/form-data; boundary=x")
+            self.assertEqual(resposta.status_code, 400)
+        self.client.raise_request_exception = False
+        for numero, certo in ((errno.ENAMETOOLONG, 400), (errno.ENOSPC, 500)):
+            with patch("django.core.handlers.wsgi.WSGIRequest._load_post_and_files", side_effect=OSError(numero, "x")):
+                self.assertEqual(self.client.post("/login/").status_code, certo)
+
+    def test_endereco_recusado_no_primeiro_acesso_nao_e_erro(self):
+        recusa = SMTPRecipientsRefused({"errado@example.test": (550, b"")})
+        with patch("intra.views.acesso.send_mail", side_effect=recusa) as mandar, self.assertNoLogs("intra", "ERROR"):
+            for _ in range(8):  # nada saiu: tentar de novo não esbarra no limite
+                self.client.post("/esqueceu-acesso/", {"email": "errado@example.test"})
+        self.assertEqual(mandar.call_count, 8)
 
     def test_sessao_com_caractere_nulo(self):
         visto = {}

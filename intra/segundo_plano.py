@@ -13,7 +13,7 @@ def _rodar(tarefa, args):
     try:
         tarefa(*args)
     except Exception:
-        logger.exception("Falha em segundo plano: %s", tarefa.__name__)
+        logger.exception("Falha em segundo plano: %s", getattr(tarefa, "func", tarefa).__name__)
 
 
 def _rodar_e_fechar(tarefa, args):

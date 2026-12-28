@@ -451,7 +451,7 @@ class CorreioTest(BaseReembolso):
         antes = SinalDoSistema.objects.get().ok_em
         self.enviar()
         self.assertEqual(SinalDoSistema.objects.get().ok_em, antes)  # sem novidade, não grava a cada e-mail
-        SinalDoSistema.objects.update(ok_em=antes - timedelta(minutes=11))
+        SinalDoSistema.objects.update(ok_em=antes - timedelta(minutes=11), falhou_em=None)
         self.enviar()
         self.assertGreater(SinalDoSistema.objects.get().ok_em, antes)
 

@@ -34,7 +34,7 @@ class Recusado(Exception):
     """Por que o arquivo não serve, para mostrar à pessoa."""
 
 
-def _eh_pdf(conteudo):
+def eh_pdf(conteudo):
     return b"%PDF-" in conteudo[:1024]
 
 
@@ -138,7 +138,7 @@ def _paginas_das_imagens(conteudo, nome):
 
 def em_pdf(conteudo, nome):
     """O comprovante como páginas do documento. Levanta `Recusado` se não dá para mostrar."""
-    return _paginas_do_pdf(conteudo) if _eh_pdf(conteudo) else _paginas_das_imagens(conteudo, nome)
+    return _paginas_do_pdf(conteudo) if eh_pdf(conteudo) else _paginas_das_imagens(conteudo, nome)
 
 
 def erro_do_arquivo(arquivo):
@@ -150,7 +150,7 @@ def erro_do_arquivo(arquivo):
     arquivo.seek(0)
     conteudo = arquivo.read()
     try:
-        if _eh_pdf(conteudo):
+        if eh_pdf(conteudo):
             _paginas_do_pdf(conteudo)
         else:
             for _ in _imagens(conteudo):

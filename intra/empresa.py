@@ -8,15 +8,21 @@ from io import BytesIO
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.templatetags.static import static
+from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
+from pypdf import PdfReader
 
-from .models import Configuracao, MudancaRegra, SolicitacaoReembolso
+from . import comprovantes
+from .models import Configuracao, MudancaRegra, PoliticaReembolso, SolicitacaoReembolso
 from .pessoas import CONTA_PARADA, nome_de, segurar
-from .textos import moeda
+from .textos import moeda, nome_visivel
 
 LOGO_MAXIMO = 2 * 1024 * 1024
 LOGO_PIXELS = 20_000_000
 LOGO_GUARDADO = (480, 160)
+POLITICA_MB = 10
 CONTRASTE_MINIMO = 4.5
 
 
@@ -84,10 +90,64 @@ def salvar(form, quem, versao_da_tela):
             return TELA_VELHA  # outra pessoa gravou a primeira configuração neste instante
         for nome, valor in depois.items():
             if valor != antes[nome]:
-                MudancaRegra.objects.create(
-                    quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200],
-                    descricao=f"{nome}: {antes[nome]} → {valor}",
-                )
+                _registrar(quem, f"{nome}: {antes[nome]} → {valor}")
+    return ""
+
+
+def _registrar(quem, descricao):
+    MudancaRegra.objects.create(
+        quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200], descricao=descricao,
+    )
+
+
+# --- Política de reembolso ---
+
+
+def politica():
+    """A política enviada pela empresa, sem carregar o PDF, ou nada."""
+    if not settings.PERSONALIZACAO_ATIVA:
+        return None
+    return PoliticaReembolso.objects.defer("arquivo").first()
+
+
+def endereco_da_politica():
+    """O que a tela inicial abre. A de exemplo nunca aparece como se fosse a da empresa."""
+    if not settings.PERSONALIZACAO_ATIVA:
+        return static("pdfs/politica-de-reembolso.pdf")
+    return reverse("intra:politica") if PoliticaReembolso.objects.exists() else ""
+
+
+def trocar_politica(arquivo, quem):
+    """Passa a valer para todos na hora. Devolve por que não trocou, ou vazio."""
+    if not arquivo:
+        return "Escolha o PDF da política."
+    if arquivo.size > POLITICA_MB * 1024 * 1024:
+        return f"A política pode ter até {POLITICA_MB} MB."
+    conteudo = arquivo.read()
+    if not comprovantes.eh_pdf(conteudo):
+        return "Envie a política em PDF."
+    try:
+        paginas = len(PdfReader(BytesIO(comprovantes.em_pdf(conteudo, ""))).pages)
+    except comprovantes.Recusado as erro:
+        return f"A política não foi trocada: {erro}"
+    nome = nome_visivel(arquivo.name)[:200] or "politica.pdf"
+    with transaction.atomic():
+        if not segurar(quem):
+            return CONTA_PARADA
+        PoliticaReembolso.objects.update_or_create(pk=1, defaults={
+            "arquivo": conteudo, "nome_arquivo": nome, "paginas": paginas, "enviado_em": timezone.now(),
+        })
+        _registrar(quem, f"Política de reembolso: enviado o arquivo {nome}")
+    return ""
+
+
+def tirar_politica(quem):
+    """Para o arquivo enviado por engano. Devolve por que não tirou, ou vazio."""
+    with transaction.atomic():
+        if not segurar(quem):
+            return CONTA_PARADA
+        if PoliticaReembolso.objects.all().delete()[0]:
+            _registrar(quem, "Política de reembolso: tirada")
     return ""
 
 

@@ -85,7 +85,7 @@
     <div class="acoes">
         <button type="button" class="btn" id="iniciar-tour-btn">Conhecer a tela</button>
         <a href="{% if marca.propria %}{% url 'intra:manual' %}{% else %}{% static 'pdfs/manual-de-uso.pdf' %}{% endif %}" target="_blank" rel="noopener" class="btn">Manual de uso</a>
-        <a href="{% static 'pdfs/politica-de-reembolso.pdf' %}" target="_blank" rel="noopener" class="btn">Política de reembolso</a>
+        {% if politica %}<a href="{{ politica }}" target="_blank" rel="noopener" class="btn">Política de reembolso</a>{% endif %}
     </div>
 </section>
 

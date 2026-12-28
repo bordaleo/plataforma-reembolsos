@@ -28,6 +28,8 @@ ROTAS = {
     "codigo_do_celular": SO_LOGIN,
     "configuracao": DESLIGADA,
     "marca_logo": DESLIGADA,
+    "trocar_politica": DESLIGADA,
+    "politica": DESLIGADA,
     "site_planos": DESLIGADA,
     "site_assinar": DESLIGADA,
     "site_demonstracao": DESLIGADA,

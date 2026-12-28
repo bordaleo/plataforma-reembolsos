@@ -1,4 +1,4 @@
-"""Marca e regras da empresa. Responde 404 enquanto PERSONALIZACAO_ATIVA estiver desligada."""
+"""Marca, regras e política da empresa. Responde 404 enquanto PERSONALIZACAO_ATIVA estiver desligada."""
 from functools import wraps
 
 from django.conf import settings
@@ -6,11 +6,11 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 
 from .. import decisoes, empresa, uso
 from ..forms import ConfiguracaoForm
-from ..models import MudancaRegra, RegraUsuario
+from ..models import MudancaRegra, PoliticaReembolso, RegraUsuario
 from ..permissao import tem_papel
 
 
@@ -24,11 +24,15 @@ def _so_com_personalizacao(view):
     return protegida
 
 
+def _so_financeiro(user):
+    if not tem_papel(user, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO):
+        raise PermissionDenied("Acesso restrito ao financeiro.")
+
+
 @_so_com_personalizacao
 @login_required
 def configuracao(request):
-    if not tem_papel(request.user, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO):
-        raise PermissionDenied("Acesso restrito ao financeiro.")
+    _so_financeiro(request.user)
     config = empresa.atual()
     versao = empresa.versao(config)
     form = ConfiguracaoForm(request.POST or None, request.FILES or None, instance=config)
@@ -44,7 +48,38 @@ def configuracao(request):
         # Depois de um erro, a tela continua com a versão que leu.
         "form": form, "versao": request.POST.get("versao", versao), "trocas": MudancaRegra.objects.all()[:10],
         "uso": uso.por_mes(), "sem_quem_decida": decisoes.sem_quem_decida(),
+        "politica": empresa.politica(), "politica_mb": empresa.POLITICA_MB,
     })
+
+
+@_so_com_personalizacao
+@login_required
+def trocar_politica(request):
+    _so_financeiro(request.user)
+    if request.method == "POST":
+        tirar = "tirar" in request.POST
+        erro = empresa.tirar_politica(request.user) if tirar else (
+            empresa.trocar_politica(request.FILES.get("politica"), request.user)
+        )
+        if erro:
+            messages.error(request, erro)
+        elif tirar:
+            messages.success(request, "Política tirada. O botão saiu da tela inicial de todos.")
+        else:
+            messages.success(request, "Política trocada. Todos já veem a nova na tela inicial.")
+    return redirect("intra:configuracao")
+
+
+@_so_com_personalizacao
+@login_required
+def politica(request):
+    resposta = HttpResponse(
+        bytes(get_object_or_404(PoliticaReembolso).arquivo), content_type="application/pdf"
+    )
+    resposta["Content-Disposition"] = 'inline; filename="politica-de-reembolso.pdf"'
+    resposta["Cache-Control"] = "private, no-store"  # a trocada não pode continuar aparecendo
+    resposta["X-Content-Type-Options"] = "nosniff"
+    return resposta
 
 
 @_so_com_personalizacao

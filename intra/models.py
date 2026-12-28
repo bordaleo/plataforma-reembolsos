@@ -714,6 +714,22 @@ class Configuracao(models.Model):
         super().save(*args, **kwargs)
 
 
+class PoliticaReembolso(models.Model):
+    """O PDF da política da empresa. Existe no máximo um. Separado de Configuracao, que é lida em toda tela."""
+
+    arquivo = models.BinaryField("PDF")
+    nome_arquivo = models.CharField("Nome do arquivo", max_length=200)
+    paginas = models.PositiveIntegerField("Páginas")
+    enviado_em = models.DateTimeField("Enviada em", default=timezone.now)
+
+    class Meta:
+        verbose_name = "Política de reembolso"
+        constraints = [models.CheckConstraint(condition=models.Q(pk=1), name="uma_politica")]
+
+    def __str__(self):
+        return self.nome_arquivo
+
+
 class MudancaRegra(models.Model):
     """Regra da empresa trocada em Configurações: o que era, o que ficou e quem trocou."""
 

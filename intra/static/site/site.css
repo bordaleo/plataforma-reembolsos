@@ -104,8 +104,8 @@ html:not(.js) .so-js { display: none; }
 .cp-ass, .tl-r { overflow: visible; fill: none; stroke: #1d4a86; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- 4. cabeçalho e rodapé ---------- */
-.marca { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; color: #fff; text-decoration: none; font: 700 27px/1 var(--titulo); letter-spacing: -.03em; }
-.marca img { width: 52px; height: auto; }
+.marca { display: inline-flex; align-items: center; min-height: 44px; }
+.marca img { width: auto; height: 38px; }
 .topo { position: relative; z-index: 5; display: flex; align-items: center; gap: 40px; min-height: 76px; padding: 14px var(--m); background: var(--azul); color: #fff; }
 .inicial .topo { position: absolute; inset: 0 0 auto; background: none; }
 .menu { position: static; display: flex; flex: 1; align-items: center; gap: 6px; width: auto; height: auto; padding: 0; overflow: visible; border: 0; background: none; color: inherit; }
@@ -121,6 +121,7 @@ html:not(.js) .so-js { display: none; }
 
 @media (max-width: 900px) {
     .topo { justify-content: space-between; }
+    .topo .marca img { height: 32px; }
     .abre-menu { display: inline-flex; align-items: center; min-height: 46px; padding: 0 18px; border: 2px solid #fff; border-radius: var(--r); background: none; color: #fff; font-weight: 650; font-size: 17px; }
     .abre-menu:has(+ :popover-open) { background: #fff; color: var(--tinta); }
     .menu:not(:popover-open) { display: none; }
@@ -145,7 +146,7 @@ html:not(.js) .so-js { display: none; }
 .inicial h2 span { display: block; }
 
 /* ab: abertura. --u é 1 pixel da foto original: céu e figura usam a mesma medida e por isso encaixam */
-.ab { --fs: min(9.75vw, 19.6svh); --t: calc(80px + var(--fs)*1.4); --h: min(clamp(600px, 100svh, 1180px), calc(var(--t) + 47vw)); --u: min(calc((var(--h) - var(--t))/1082), .0389vw); --x: calc(var(--u)*-45); position: relative; height: var(--h); padding-top: 80px; overflow: hidden; background: #4a7299; isolation: isolate; color: #fff; }
+.ab { --fs: min(9.75vw, 19.6svh); --t: calc(100px + var(--fs)*1.4); --h: min(clamp(600px, 100svh, 1180px), calc(var(--t) + 47vw)); --u: min(calc((var(--h) - var(--t))/1082), .0389vw); --x: calc(var(--u)*-45); position: relative; height: var(--h); padding-top: 100px; overflow: hidden; background: #4a7299; isolation: isolate; color: #fff; }
 .ab::before { content: ""; position: absolute; inset: 0; z-index: -1; --grao: url(img/grao.webp) 0 0/var(--g, 160px); background: var(--grao), linear-gradient(97deg, #17344f00 38%, #17344fb8 78%, #17344fd9); }
 /* O céu da foto refeito só com degradês, sem imagem: três colunas de cor de cima a baixo, misturadas na horizontal pelas máscaras. O grão fino evita faixas. */
 .ab-ceu, .ab-ceu::before, .ab-ceu::after { position: absolute; inset: 0; background: var(--coluna) var(--cx) var(--cy)/var(--cw) var(--ch) no-repeat; }
@@ -156,6 +157,8 @@ html:not(.js) .so-js { display: none; }
 .ab-quem { position: absolute; z-index: 1; left: var(--x); top: var(--t); width: calc(1750*var(--u)); height: auto; pointer-events: none; }
 .ab h1 { padding: 0 calc(var(--m) - .05em); font-size: var(--fs); line-height: .86; letter-spacing: -.055em; white-space: nowrap; }
 .ab .l2::after { content: "\a"; white-space: pre; }
+/* O ponto final do título é o ponto da logo */
+.ab-ponto { display: inline-block; overflow: hidden; width: .175em; height: .175em; margin-left: .055em; border-radius: 50%; background: var(--menta); color: transparent; }
 .ab-diz { position: absolute; z-index: 2; left: calc(1800*var(--u) + var(--x)); right: var(--m); top: calc(var(--t) + 290*var(--u)); max-width: 640px; }
 .ab-oque { max-width: 9.6em; font: 700 clamp(32px, 3.35vw, 62px)/1.02 var(--titulo); letter-spacing: -.035em; }
 .ab-sub { max-width: 25em; margin: 20px 0 30px; font-size: clamp(18px, 1.4vw, 25px); line-height: 1.4; }
@@ -277,8 +280,7 @@ html:not(.js) .so-js { display: none; }
 .fone { position: relative; z-index: 2; width: 25em; margin: calc(-1*var(--sobe)) 0 3.4em; padding: .7em; border-radius: 3.3em; background: #0c151d; box-shadow: 0 0 0 1px #46596a, 0 2.4em 4em #0a121ab3, 0 .5em 1em #0a121a80; color: var(--tinta); font-size: clamp(15px, min(1.16vw, 1.95svh), 21px); line-height: 1.38; }
 .fone-tela { height: 48em; overflow: hidden; border-radius: 2.7em; background: var(--cinza); }
 .fone-topo { display: flex; align-items: center; gap: .8em; padding: 1.5em 1.3em 1em; background: var(--azul); color: #fff; }
-.fone-topo img { width: 2.6em; height: auto; }
-.fone-topo b { margin-left: -.25em; font: 700 1.35em/1 var(--titulo); letter-spacing: -.02em; }
+.fone-topo img { width: 6.4em; height: auto; }
 .fone-menu { width: 1.3em; height: .95em; background: linear-gradient(currentColor 0 0) 0 0/100% 2px no-repeat, linear-gradient(currentColor 0 0) 0 50%/100% 2px no-repeat, linear-gradient(currentColor 0 0) 0 100%/100% 2px no-repeat; }
 .fone-sino { width: 1.6em; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .fone-a { display: grid; place-items: center; width: 2.1em; height: 2.1em; border-radius: 50%; background: #fff; color: var(--tinta); font-style: normal; font-weight: 600; }
@@ -382,7 +384,7 @@ html:not(.js) .fone-b { display: none; }
 /* tablet e celular */
 @media (max-width: 900px) {
     :root { --respiro: 72px; --t1: min(17vw, 150px); }
-    .ab { --fs: min(14.3vw, 140px); --u: .0715vw; --x: calc(100vw - 1735*var(--u)); height: auto; min-height: max(100svh, 600px); padding: 84px 0 calc(1085*var(--u)); }
+    .ab { --fs: min(14.3vw, 140px); --u: .0715vw; --x: calc(100vw - 1735*var(--u)); height: auto; min-height: max(100svh, 600px); padding: 92px 0 calc(1085*var(--u)); }
     .ab::before { background: var(--grao), linear-gradient(#17344f80, #17344f66 45%, #17344f00 62%); }
     .ab-quem { top: auto; bottom: calc(-150*var(--u)); }
     .ab-ceu { --cy: 0; --ch: 146%; }
@@ -559,7 +561,7 @@ html:not(.js) .fone-b { display: none; }
 .re .guia { margin-top: 32px; }
 .re-diz p + p { margin: 12px 0 30px; }
 .re-papel { justify-self: center; width: 100%; max-width: 25em; font-size: clamp(16px, 1.3vw, 22px); transform: rotate(2.5deg); }
-.re-papel img { width: 3.4em; height: auto; margin-bottom: 1.2em; }
+.re-papel img { width: 9em; height: auto; margin-bottom: 1.2em; }
 .re-papel li { padding: .7em 0 0; }
 .re-papel b { display: block; font: 700 1.15em/1.3 var(--texto); letter-spacing: -.01em; }
 

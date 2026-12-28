@@ -36,7 +36,7 @@
 
     <div class="layout">
         <aside class="sidebar" id="sidebar">
-            <div class="sidebar-brand{% if not marca.propria %} marca-padrao{% endif %}">{% include "intra/_marca.html" with no_escuro=True %}{{ marca.nome }}</div>
+            <div class="sidebar-brand">{% include "intra/_marca.html" with no_escuro=True %}{% if marca.propria %}{{ marca.nome }}{% endif %}</div>
             <ul class="sidebar-nav">
                 <li><a href="{% url 'intra:home' %}" {% if tela_atual == 'home' %}class="active"{% endif %}>Início</a></li>
                 {% if is_gestor_admin %}
@@ -63,7 +63,7 @@
         <main class="main">
             {% if user.is_authenticated %}
             <div class="topo">
-                <span class="topo-marca" aria-hidden="true">{% include "intra/_marca.html" with no_escuro=True %}<span>{{ marca.nome }}</span></span>
+                <span class="topo-marca" aria-hidden="true">{% include "intra/_marca.html" with no_escuro=True %}{% if marca.propria %}<span>{{ marca.nome }}</span>{% endif %}</span>
                 {% avisos_do_topo as avisos %}
                 <details class="sino" id="sino">
                     <summary aria-label="Avisos{% if avisos %}: {{ avisos|length }}{% endif %}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4s2-1.5 2-6.5M10 19.5a2.2 2.2 0 0 0 4 0"/></svg>{% if avisos %}<span class="sino-numero" aria-hidden="true">{{ avisos|length }}</span>{% endif %}</summary>

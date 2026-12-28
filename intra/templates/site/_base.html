@@ -20,7 +20,7 @@
 <body{% if pagina == 'home' %} class="inicial"{% endif %}>
 <a class="pular" href="#conteudo">Pular para o conteúdo</a>
 <header class="topo">
-    <a class="marca" href="{{ inicio }}"><img src="{% static 'marca/fita-clara.svg' %}" alt="" width="71" height="38">Reeflua</a>
+    <a class="marca" href="{{ inicio }}"><img src="{% static 'marca/nome-claro.svg' %}" alt="Reeflua" width="711" height="156"></a>
     <button type="button" class="abre-menu" popovertarget="menu">Menu</button>
     <nav class="menu" id="menu" popover aria-label="Principal">
         {% if not user.is_authenticated %}<a href="{{ inicio }}#como-funciona">Como funciona</a>{% endif %}
@@ -31,7 +31,7 @@
 </header>
 <main id="conteudo">{% block content %}{% endblock %}</main>
 <footer class="rodape">
-    <a class="marca" href="{{ inicio }}"><img src="{% static 'marca/fita-clara.svg' %}" alt="" width="71" height="38">Reeflua</a>
+    <a class="marca" href="{{ inicio }}"><img src="{% static 'marca/nome-claro.svg' %}" alt="Reeflua" width="711" height="156"></a>
     <nav aria-label="Rodapé">
         <a href="{% url 'intra:site_planos' %}">Planos</a>
         <a href="{% url 'intra:site_privacidade' %}">Privacidade</a>

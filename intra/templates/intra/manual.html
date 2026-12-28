@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="topo"><div>
-    {% if not marca.propria %}<div class="marca"><img class="na-tela" src="{% static 'marca/fita-clara.svg' %}" alt=""><img class="no-papel" src="{% static 'marca/fita-escura.svg' %}" alt="">Reeflua</div>{% endif %}
+    {% if not marca.propria %}<div class="marca"><img class="na-tela" src="{% static 'marca/nome-claro.svg' %}" alt="Reeflua"><img class="no-papel" src="{% static 'marca/nome-escuro.svg' %}" alt="Reeflua"></div>{% endif %}
     <h1>Manual de uso</h1>
     <p>Como pedir, aprovar e pagar reembolsos na plataforma.</p>
     <a href="{% url 'intra:login' %}">Ir para a plataforma</a>

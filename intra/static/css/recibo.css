@@ -145,7 +145,7 @@ body { background: var(--mesa); font-family: var(--letra); font-size: 1rem; }
     mask: var(--picote);
 }
 .recibo-topo { padding-bottom: 1rem; text-align: center; }
-.recibo-topo .marca-fita { width: 52px; margin-bottom: 0.5rem; }
+.recibo-topo .marca-nome { width: 124px; margin: 0 auto 0.8rem; }
 .recibo-topo h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 .recibo-topo p { margin: 0; color: var(--texto-suave); font-size: 0.94rem; }
 .recibo-linhas { margin: 0; padding: 0.8rem 0; border-block: 1px dashed var(--linha-campo); list-style: none; }
@@ -231,7 +231,7 @@ body { background: var(--mesa); font-family: var(--letra); font-size: 1rem; }
 .vazio { padding: 2.75rem 1.5rem; }
 .vazio strong { display: block; color: var(--texto); font-size: 1.15rem; }
 .vazio p { margin: 0.25rem auto 1.1rem; max-width: 46ch; }
-.vazio .marca-fita { width: 64px; margin-bottom: 0.9rem; }
+.vazio .marca-nome { width: 130px; margin: 0 auto 1rem; }
 
 @media (max-width: 1100px) { .main { padding-inline: 1.5rem; } }
 
@@ -239,7 +239,7 @@ body { background: var(--mesa); font-family: var(--letra); font-size: 1rem; }
     .main { padding: 0 1rem 2.5rem; }
     .topo { position: sticky; top: 0; z-index: 60; gap: 0.75rem; margin: 0 -1rem 1.25rem; padding: 0.4rem 1rem 0.4rem 4.25rem; min-height: 56px; background: var(--marca); color: #fff; }
     .topo-marca { display: flex; align-items: center; gap: 0.5rem; margin-right: auto; min-width: 0; font-size: 1.15rem; font-weight: 600; letter-spacing: -0.02em; }
-    .topo-marca .marca-fita { flex: none; width: 36px; }
+    .topo-marca .marca-nome { flex: none; width: 118px; }
     .topo-marca > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .topo-marca .marca-logo, .topo-marca .marca-inicial { height: 34px; margin: 0; }
     .mobile-menu-toggle { top: 6px; left: 0.6rem; }

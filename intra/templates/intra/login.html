@@ -3,8 +3,7 @@
 {% block title %}Entrar{% endblock %}
 {% block ao_lado %}
 <header class="entrar-marca">
-    {% include "intra/_marca.html" %}
-    <h1 class="entrar-nome">{{ marca.nome }}</h1>
+    {% if marca.propria %}{% include "intra/_marca.html" %}<h1 class="entrar-nome">{{ marca.nome }}</h1>{% else %}<h1>{% include "intra/_marca.html" %}</h1>{% endif %}
     <p>Do comprovante ao dinheiro na conta.</p>
 </header>
 {% endblock %}

@@ -1,10 +1,11 @@
 /* Telas fora do menu: entrar, senha e primeiro cadastro. A marca de um lado, o formulário do outro. */
 body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 46%); align-items: stretch; min-height: 100vh; }
 .entrar-marca { position: sticky; top: 0; display: flex; flex-direction: column; justify-content: center; height: 100vh; padding: 3rem clamp(2rem, 6vw, 6rem); }
-.entrar-marca .marca-fita { width: min(300px, 80%); animation: desenhar 700ms cubic-bezier(0.2, 0, 0, 1) both; }
+.entrar-marca h1 { margin: 0; }
+.entrar-marca .marca-nome { width: min(420px, 100%); animation: desenhar 700ms cubic-bezier(0.2, 0, 0, 1) both; }
 .entrar-marca .marca-logo { height: 72px; align-self: flex-start; }
 .entrar-marca .entrar-nome { margin: 1.5rem 0 0; max-width: none; color: var(--texto); font-size: clamp(2.5rem, 5vw, 4rem); font-weight: 600; letter-spacing: -0.035em; line-height: 1.05; }
-.entrar-marca p { margin: 0.6rem 0 0; max-width: 24ch; color: var(--texto-suave); font-size: 1.3rem; line-height: 1.35; text-wrap: balance; }
+.entrar-marca p { margin: 1.1rem 0 0; max-width: 24ch; color: var(--texto-suave); font-size: 1.3rem; line-height: 1.35; text-wrap: balance; }
 .box { display: flex; flex-direction: column; justify-content: center; padding: 3rem clamp(1.5rem, 6vw, 6rem); background: var(--papel); }
 .box > * { width: 100%; max-width: 400px; }
 .box-larga > * { max-width: 520px; }
@@ -23,11 +24,11 @@ body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 46%); 
     body { grid-template-columns: minmax(0, 26rem); align-content: safe center; justify-content: center; gap: 1.5rem; min-height: 100dvh; padding: 1.75rem 1rem; }
     body:has(.box-larga) { grid-template-columns: minmax(0, 36rem); align-content: start; }
     .entrar-marca { position: static; flex-flow: row wrap; justify-content: center; align-items: center; gap: 0 0.75rem; height: auto; padding: 0; }
-    .entrar-marca .marca-fita { width: 72px; }
+    .entrar-marca .marca-nome { width: 200px; }
     .entrar-marca .marca-logo { height: 52px; }
     .entrar-marca .entrar-nome { margin: 0; font-size: 2.1rem; }
     .entrar-marca .marca-logo { align-self: center; }
-    .entrar-marca p:not(.entrar-nome) { flex-basis: 100%; max-width: none; margin-top: 0.3rem; font-size: 1.05rem; text-align: center; }
+    .entrar-marca p:not(.entrar-nome) { flex-basis: 100%; max-width: none; margin-top: 0.6rem; font-size: 1.05rem; text-align: center; }
     .box { display: block; padding: 1.5rem 1.25rem 1.1rem; border-radius: var(--raio); box-shadow: var(--sombra); }
     .box > * { max-width: none; }
     .box .titulo { margin-bottom: 1.1rem; font-size: 1.5rem; }

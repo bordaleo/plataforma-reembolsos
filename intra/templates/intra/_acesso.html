@@ -11,7 +11,7 @@
 </head>
 <body>
     {% if tela %}{{ tela|json_script:"dados-da-tela" }}{% endif %}
-    {% block ao_lado %}<header class="entrar-marca">{% include "intra/_marca.html" %}<p class="entrar-nome">{{ marca.nome }}</p></header>{% endblock %}
+    {% block ao_lado %}<header class="entrar-marca">{% include "intra/_marca.html" %}{% if marca.propria %}<p class="entrar-nome">{{ marca.nome }}</p>{% endif %}</header>{% endblock %}
     <main class="box{% block largura %}{% endblock %}">
         {% block marca %}{% endblock %}
         {% if messages %}<ul class="messages">{% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}</ul>{% endif %}

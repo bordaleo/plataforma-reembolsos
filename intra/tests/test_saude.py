@@ -482,15 +482,17 @@ class DeForaTest(BaseReembolso):
     """O que uma pessoa sem conta manda não pode virar erro 500: cada um gastaria um aviso do dia."""
 
     def test_outra_codificacao(self):
+        corpo = b"".join(
+            b'--x\r\nContent-Disposition: form-data; name="%s"\r\n\r\n\\ud800@b.com\r\n' % campo for campo in (b"email", b"password")
+        ) + b"--x--\r\n"
         for tipo in ("raw_unicode_escape", "latin-1", "idna"):
             for caminho in ("/login/", "/esqueceu-acesso/"):
-                resposta = self.client.generic(
-                    "POST", caminho, b"email=%5Cud800@b.com&password=%5Cud800", f"application/x-www-form-urlencoded; charset={tipo}")
+                resposta = self.client.generic("POST", caminho, corpo, f"multipart/form-data; boundary=x; charset={tipo}")
                 self.assertEqual(resposta.status_code, 400)
         resposta = self.client.get("/login/?next=%5Cud800", CONTENT_TYPE="text/plain; charset=raw_unicode_escape")
         self.assertEqual(resposta.status_code, 400)
         for tipo in ("utf-8", "UTF-8", '"utf-8"', "utf8"):
-            resposta = self.client.generic("POST", "/login/", b"email=a", f"application/x-www-form-urlencoded; charset={tipo}")
+            resposta = self.client.generic("POST", "/login/", corpo, f"multipart/form-data; boundary=x; charset={tipo}")
             self.assertEqual(resposta.status_code, 200)
 
     def test_sessao_com_caractere_nulo(self):

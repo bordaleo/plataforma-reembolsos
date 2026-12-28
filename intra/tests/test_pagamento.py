@@ -139,7 +139,7 @@ class RotasTest(BaseReembolso):
         self.assertEqual(len(enderecos), len(set(enderecos)))
 
     def test_so_telas_de_acesso_abrem_sem_login(self):
-        publicas = {"manual", "privacidade", "login", "logout", "esqueceu_acesso", "redefinir_senha", "sessao"}
+        publicas = {"manual", "privacidade", "login", "logout", "esqueceu_acesso", "redefinir_senha", "sessao", "saude"}
         # Respondem 404 até serem ligadas: test_configuracao e test_site.
         desligadas = {"configuracao", "marca_logo", "site_planos", "site_assinar", "site_demonstracao", "site_recebido", "site_privacidade"}
         for rota in self.rotas():

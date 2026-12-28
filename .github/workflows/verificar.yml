@@ -48,6 +48,27 @@ jobs:
         run: python manage.py makemigrations --check --dry-run --settings=base.settings_teste
       - name: Testes
         run: python manage.py test
+      - name: Ligar como no Render
+        if: matrix.banco == 'sqlite'
+        shell: bash
+        env:
+          DJANGO_DEBUG: "False"
+          DEMO: "True"
+          ATRAS_DE_PROXY: "True"
+          PORT: "8000"
+        run: |
+          chave() { python -c "import secrets; print(secrets.token_urlsafe(48))"; }
+          export DJANGO_SECRET_KEY="$(chave)" DEMO_SENHA="$(chave)"
+          bash build.sh
+          $(sed -n 's/^ *startCommand: //p' render.yaml) > servidor.log 2>&1 &
+          trap 'cat servidor.log' EXIT
+          pedir() { curl -sSf --max-time 20 --retry 15 --retry-connrefused --retry-delay 1 -H "X-Forwarded-Proto: https" "$@"; }
+          pedir -D cabecalhos.txt -o login.html http://127.0.0.1:8000/login/
+          grep -i "^strict-transport-security:" cabecalhos.txt  # o aviso de HTTPS do servidor da frente chegou ao Django
+          test "$(pedir http://127.0.0.1:8000/saude/)" = "ok"
+          estatico="$(grep -o '/static/[^"]*\.css' login.html | head -n 1)"
+          test -n "$estatico"
+          pedir -o /dev/null -w "$estatico %{http_code}\n" "http://127.0.0.1:8000$estatico"
 
   codigo:
     name: Código e senhas

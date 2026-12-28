@@ -171,6 +171,16 @@ Se uma tarefa falha, as outras rodam, menos a limpeza sem cópia, e o comando te
 
 Sem o agendamento, o sistema continua como antes: confere os pagamentos quando alguém abre as listas do financeiro, e os lembretes, a tela de início.
 
+### Saúde do sistema
+
+`/saude/` responde `ok`, ou `com problema` com o código 503, sem login e sem dizer o motivo. Aponte para ele um serviço de vigia que avise quando a resposta não for 200. É problema: o banco não responder, a última execução de alguma tarefa de todo dia ter falhado, as tarefas não rodarem há mais de 30 horas ou o último e-mail não ter saído porque o servidor de e-mail não respondeu. Se `tarefas_do_dia` nunca rodou, `/saude/` não reclama; o painel avisa.
+
+Os detalhes ficam no painel administrativo, só para o superusuário: **Saúde do sistema**, com o último resultado de cada tarefa, e **Erros do sistema**, com o tipo, o lugar no código e quantas vezes cada erro aconteceu. O texto do erro não é guardado, porque pode ter dado de pessoas. Apagar um erro da lista é dizer que foi resolvido.
+
+Com `AVISO_DE_ERRO_EMAIL`, cada erro novo manda um e-mail, uma vez só. O mesmo erro avisa de novo se voltar depois de 7 dias sem acontecer ou depois de apagado da lista. São no máximo 10 avisos por dia. Se o servidor de e-mail estiver fora, o aviso não sai: por isso o vigia precisa ser um serviço de fora.
+
+No log do servidor, os erros aparecem com o lugar e o tipo, sem o texto. As mensagens do DocuSign ainda trazem a resposta dele.
+
 ### Cópia de segurança
 
 `python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. Para rodar sozinho todo dia, veja [Tarefas de todo dia](#tarefas-de-todo-dia). Cada cópia leva todos os arquivos de novo; conte com esse espaço.

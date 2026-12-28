@@ -2,6 +2,7 @@
 from django.core.management.base import BaseCommand, CommandError
 
 from intra import copia
+from intra.registro import motivo
 
 
 class VencidaFicou(CommandError):
@@ -30,7 +31,7 @@ class Command(BaseCommand):
             raise CommandError(f"{erro}{copia.o_que_sobrou(erro)}") from erro
         except Exception as erro:  # sem isto, o log do servidor receberia dados de pessoas
             raise CommandError(
-                f"A cópia não foi feita ({copia.motivo(erro)}).{copia.o_que_sobrou(erro)} O erro inteiro sai com --traceback."
+                f"A cópia não foi feita ({motivo(erro)}).{copia.o_que_sobrou(erro)} O erro inteiro sai com --traceback."
             ) from erro
         self.stdout.write(
             f"Cópia feita e conferida: {feita['nome']} ({feita['tamanho'] / 1024 / 1024:.1f} MB), com "

@@ -117,6 +117,11 @@ TAREFAS_NA_HORA = False  # os testes rodam na hora o que aqui vai para segundo p
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
 PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").strip().lower() == "true"
 
+# Quem recebe um e-mail quando o sistema dá erro (`intra/saude.py`). Vazio: o erro só aparece no painel administrativo.
+AVISO_DE_ERRO_EMAIL = [e.strip() for e in os.environ.get("AVISO_DE_ERRO_EMAIL", "").split(",") if e.strip()]
+if not all(re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+", e) for e in AVISO_DE_ERRO_EMAIL):
+    raise ImproperlyConfigured("AVISO_DE_ERRO_EMAIL precisa ter só endereços de e-mail, separados por vírgula.")
+
 # Site de apresentação da Reeflua antes do login. Só na instalação da própria Reeflua: na de um cliente fica
 # desligado, e a raiz leva ao login. SITE_EMAIL recebe os pedidos; sem ele, o formulário não aparece.
 SITE_ATIVO = os.environ.get("SITE_ATIVO", "").strip().lower()
@@ -369,6 +374,7 @@ LOGGING = {
     'disable_existing_loggers': False,
     'formatters': {
         'verbose': {
+            '()': 'intra.registro.SemDados',
             'format': '{levelname} {asctime} {module} {message}',
             'style': '{',
         },
@@ -378,14 +384,17 @@ LOGGING = {
             'class': 'logging.StreamHandler',
             'formatter': 'verbose',
         },
+        'aviso': {
+            '()': 'intra.registro.AvisaErro',
+        },
     },
     'root': {
-        'handlers': ['console'],
+        'handlers': ['console', 'aviso'],
         'level': 'INFO',
     },
     'loggers': {
         'intra': {
-            'handlers': ['console'], 
+            'handlers': ['console', 'aviso'],
             'level': 'DEBUG',
             'propagate': False,
         },

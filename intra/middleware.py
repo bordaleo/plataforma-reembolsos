@@ -36,6 +36,7 @@ _PATH_PODE_NAO_TER_CADASTRO = (
     "/reembolso/decidir-lote",
     "/anexo/",
     "/sessao/",
+    "/saude/",
 )
 # Para aprovar não é preciso ter conta bancária. Para pedir e para assinar, sim: o nome vai no documento.
 _DECIDIR = re.compile(r"/reembolso/\d+/(decidir|detalhe|detalhe-gestor|anexos|pdf)/")

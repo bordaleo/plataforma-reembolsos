@@ -177,7 +177,9 @@ class VoltaTest(ComCopia):
         with connection.cursor() as cursor:
             tabelas = set(connection.introspection.table_names(cursor))
         copiadas = {modelo._meta.db_table for modelo in copia._modelos()}
-        self.assertEqual(tabelas - copiadas, {"django_session", "intra_tentativaacesso", "django_migrations"})
+        self.assertEqual(tabelas - copiadas, {
+            "django_session", "intra_tentativaacesso", "django_migrations", "intra_sinaldosistema", "intra_errodosistema",
+        })
 
     def test_restaurar_nao_manda_email_nem_muda_o_que_conta(self):
         nome = self.copiar()

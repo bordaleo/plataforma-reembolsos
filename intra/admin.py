@@ -1,6 +1,7 @@
 from functools import partial
 
 from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.forms import AdminAuthenticationForm, AdminPasswordChangeForm
 from django.contrib.auth import get_user_model
@@ -11,10 +12,11 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import Q
 from django.urls import reverse
+from django.utils import timezone
 
-from . import consultas, gestores, privacidade, tentativas
+from . import consultas, gestores, privacidade, saude, tentativas
 from .emails import _enviar_email_nova_solicitacao_gestor
-from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ErroDoSistema, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SinalDoSistema, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
 
 User = get_user_model()
@@ -325,6 +327,61 @@ class ExclusaoPedidoAdmin(ConsultaDadosAdmin):
     list_display = ("criado_em", "quem_nome", "pedido", "valor", "situacao", "pessoa")
     list_filter = ("situacao", "criado_em")
     search_fields = ("=pedido", "quem_nome", "quem__email", "pessoa__email")
+
+
+class SoAdministrador:
+    """Informação técnica: só o superusuário vê, mesmo que outra conta entre no painel com permissão."""
+
+    def has_module_permission(self, request):
+        return request.user.is_active and request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SinalDoSistema)
+class SinalDoSistemaAdmin(SoAdministrador, admin.ModelAdmin):
+    list_display = ("nome", "bem", "ok_em", "falhou_em", "texto")
+    list_display_links = None
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Está bem", boolean=True)
+    def bem(self, sinal):
+        return not saude.com_problema(sinal)
+
+    def changelist_view(self, request, extra_context=None):
+        if request.method == "GET" and self.has_view_permission(request):
+            self._recados(request)
+        return super().changelist_view(request, extra_context)
+
+    def _recados(self, request):
+        sinais = {sinal.nome: sinal for sinal in SinalDoSistema.objects.all()}
+        if saude.TODAS not in sinais:
+            messages.warning(request, "O comando tarefas_do_dia ainda não rodou aqui. Sem ele não há cópia de segurança automática.")
+        elif sinais[saude.TODAS].ultima_vez < timezone.now() - saude.ATRASO:
+            messages.error(request, "As tarefas de todo dia estão atrasadas. Confira o agendador do servidor.")
+        if not settings.AVISO_DE_ERRO_EMAIL:
+            messages.warning(request, "Ninguém recebe e-mail quando o sistema dá erro: defina AVISO_DE_ERRO_EMAIL.")
+
+
+@admin.register(ErroDoSistema)
+class ErroDoSistemaAdmin(SoAdministrador, admin.ModelAdmin):
+    """Apagar serve para dizer que foi resolvido: se o erro voltar, avisa de novo."""
+
+    list_display = ("ultimo_em", "tipo", "onde", "linha", "rota", "vezes", "primeiro_em", "avisado_em")
+    list_filter = ("ultimo_em",)
+    search_fields = ("tipo", "onde", "rota")
+
+    def has_delete_permission(self, request, obj=None):
+        return self.has_module_permission(request)
 
 
 class RegistraConsulta:

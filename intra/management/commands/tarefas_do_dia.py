@@ -11,8 +11,9 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import Error, connection
 
-from intra import copia, correio, decisoes, lembretes, privacidade
+from intra import correio, decisoes, lembretes, privacidade, saude
 from intra.enderecos import SemTela
+from intra.registro import motivo
 from intra.management.commands.copiar_dados import VencidaFicou
 
 LEMBRETES_POR_DIA = 300  # de cada tipo: os serviços de e-mail têm limite por dia
@@ -88,22 +89,30 @@ class Command(BaseCommand):
                     ("Sessões vencidas", self.sessoes),
                 ) if not self._rodar(nome, tarefa)
             ]
+            resultado = f"Com problema: {', '.join(falharam)}." if falharam else "Todas rodaram."
+            saude.anotar(saude.TODAS, not falharam, resultado)
         if falharam:
-            raise CommandError(f"Com problema: {', '.join(falharam)}. As outras tarefas rodaram.")
+            raise CommandError(f"{resultado} As outras tarefas rodaram.")
 
     def _rodar(self, nome, tarefa):
+        certo, texto = False, ""
         try:
             _conexao_boa()
             with correio.uma_vez():
-                self.stdout.write(f"{nome}: {tarefa()}")
-            return True
-        except (Falhou, CommandError) as erro:
-            self.stderr.write(f"{nome}: {erro}")
+                texto = tarefa()
+            self.stdout.write(f"{nome}: {texto}")
+            certo = True
+        except Exception as erro:
+            # O texto dos erros previstos já serve para mostrar. O dos outros pode ter dado de pessoa.
+            previsto = isinstance(erro, (Falhou, CommandError))
+            texto = str(erro) if previsto else f"deu erro ({motivo(erro)}). O erro inteiro sai com --traceback."
+            self.stderr.write(f"{nome}: {texto}")
             self._mostrar_inteiro()
-        except Exception as erro:  # o texto do erro pode ter dado de pessoa
-            self.stderr.write(f"{nome}: deu erro ({copia.motivo(erro)}). O erro inteiro sai com --traceback.")
-            self._mostrar_inteiro()
-        return False
+        _conexao_boa()
+        saude.anotar(nome, certo, texto)
+        if not certo:
+            saude.registrar_erro("Tarefa com problema", f"tarefas_do_dia, em {nome}")
+        return certo
 
     def _mostrar_inteiro(self):
         if self.erro_inteiro:

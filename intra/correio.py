@@ -4,18 +4,33 @@ Os avisos saem durante a requisição. Sem isto, cada um esperaria de novo o mes
 e um lote de pagamentos poderia ser encerrado no meio. A desistência vale só para a requisição em
 que o servidor falhou: a próxima pessoa tenta de novo.
 """
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from smtplib import SMTPServerDisconnected
 
 from django.contrib import messages
 from django.core.mail.backends.smtp import EmailBackend
+from django.utils import timezone
 
 _requisicao = ContextVar("correio_da_requisicao", default=None)
+_ultimo = {"saiu": None, "quando": 0}
 
 
 class CorreioFora(OSError):
     """O servidor de e-mail falhou nesta mesma requisição."""
+
+
+def _sinal(saiu):
+    """Conta à página de saúde se o servidor de e-mail está respondendo. Grava na mudança e, sem mudança, a cada 10 minutos."""
+    from . import saude, segundo_plano
+
+    agora = time.monotonic()
+    if _ultimo["saiu"] == saiu and agora - _ultimo["quando"] < 10 * 60:
+        return
+    _ultimo.update(saiu=saiu, quando=agora)
+    texto = "O servidor de e-mail aceitou o último envio." if saiu else "O servidor de e-mail não respondeu ou recusou a entrada."
+    segundo_plano.depois(saude.anotar, saude.EMAIL, saiu, texto, timezone.now())
 
 
 class Correio(EmailBackend):
@@ -27,11 +42,16 @@ class Correio(EmailBackend):
             if self.fail_silently:
                 return None
             raise CorreioFora("O servidor de e-mail não respondeu nesta requisição.")
-        return self._anotando(super().open, OSError)
+        return self._anotando(super().open, OSError, sinal=True)
 
     def _send(self, email_message):
         # Ele também pode atender e se calar no meio. Destinatário recusado é outra coisa: o próximo pode sair.
-        return self._anotando(lambda: EmailBackend._send(self, email_message), (SMTPServerDisconnected, TimeoutError, ConnectionError))
+        saiu = self._anotando(
+            lambda: EmailBackend._send(self, email_message), (SMTPServerDisconnected, TimeoutError, ConnectionError), sinal=True
+        )
+        if saiu:
+            _sinal(True)
+        return saiu
 
     def close(self):
         # O Django não conta que o servidor se calou na despedida.
@@ -40,12 +60,14 @@ class Correio(EmailBackend):
             self.connection.quit = lambda: self._anotando(sair, SMTPServerDisconnected)
         super().close()
 
-    def _anotando(self, acao, queda):
+    def _anotando(self, acao, queda, sinal=False):
         """Se o servidor caiu, os próximos avisos desta requisição nem tentam."""
         calado, self.fail_silently = self.fail_silently, False
         try:
             return acao()
         except OSError as erro:
+            if sinal and isinstance(erro, queda):
+                _sinal(False)
             estado = _requisicao.get()
             if estado and isinstance(erro, queda):
                 estado["fora"] = True

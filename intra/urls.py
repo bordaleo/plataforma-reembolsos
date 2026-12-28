@@ -16,6 +16,7 @@ from .views import (
     pagamento,
     privacidade,
     reembolso,
+    saude,
     site,
 )
 
@@ -125,6 +126,7 @@ urlpatterns = [
     path("privacidade/excluir/", privacidade.pedir_exclusao, name="pedir_exclusao"),
     path("privacidade/cancelar/", privacidade.cancelar_exclusao, name="cancelar_exclusao"),
     path("gestao-cadastros/<int:user_id>/dados/", privacidade.cadastro_dados, name="cadastro_dados"),
+    path("saude/", saude.ver, name="saude"),
     path("login/", acesso.login_view, name="login"),
     path("logout/", acesso.logout_view, name="logout"),
     path("esqueceu-acesso/", acesso.esqueceu_acesso_view, name="esqueceu_acesso"),

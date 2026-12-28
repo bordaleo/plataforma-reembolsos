@@ -32,6 +32,7 @@ ROTAS = {
     "site_recebido": DESLIGADA,
     "site_privacidade": DESLIGADA,
     "sessao": PUBLICA,
+    "saude": PUBLICA,
     "esqueceu_acesso": PUBLICA,
     "login": (200, 302, 302, 302, 302),
     "aprovar_reembolsos": (302, 403, 403, 200, 200),

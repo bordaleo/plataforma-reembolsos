@@ -381,7 +381,12 @@ class RecusaTest(ComCopia):
         self.esvaziar()
         with patch.object(copia, "_continuar_de", side_effect=OSError(28, "disco cheio", "comprovante-da-maria.pdf")):
             self.recusa("disco cheio", "restaurar_dados", self.nome, confirmar=True)
-        self.assertEqual(self.arquivos(), {})
+            self.assertEqual(self.arquivos(), {})
+            with patch.object(FileSystemStorage, "delete", side_effect=OSError(13, "x")), self.assertLogs("intra.copia"):
+                with self.assertRaisesMessage(CommandError, "O banco ficou como estava. Pode ter ficado arquivo"):
+                    self.comando("restaurar_dados", self.nome, confirmar=True)
+        shutil.rmtree(self.media)
+        os.mkdir(self.media)
         self.comando("restaurar_dados", self.nome, confirmar=True)
         self.assertTrue(S.objects.exists())
 

@@ -168,7 +168,7 @@ class ContadorTest(BaseReembolso):
         outubro, novembro = date(2026, 10, 1), date(2026, 11, 1)
         pedido(dia(2026, 10, 31, 23), self.dono)
         reenviado = pedido(dia(2026, 11, 2), self.dono)
-        pedido(dia(2026, 10, 2), self.chefe)
+        pedido(dia(2026, 10, 31, 23), self.chefe)  # no horário de Londres já é novembro
         pedido(dia(2026, 9, 2), self.chefe, status=S.STATUS_RASCUNHO)
         for quem, mes in ((self.dono, 8), (self.financeiro, 7)):
             linha = HistoricoReembolso.objects.create(solicitacao=reenviado, usuario=quem, acao="Solicitação editada")

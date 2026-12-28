@@ -4,6 +4,7 @@ O sistema não tem relógio próprio. Quem confere os prazos é `tarefas_do_dia`
 tela de início: no máximo uma vez por hora, com os e-mails em segundo plano.
 """
 import logging
+from collections import Counter
 from datetime import timedelta
 
 from django.conf import settings
@@ -34,24 +35,26 @@ def conferir(request):
 def _enviar(request, por_vez=None, desiste=None):
     """Devolve quantos pedidos tiveram e-mail e aqueles em que algum e-mail falhou, com as pessoas, e os que deram erro.
 
-    `desiste`: depois de quantas falhas seguidas o e-mail é dado como fora do ar, e o resto fica para a próxima vez.
+    Quem falhou três vezes seguidas não é tentado de novo nesta execução: os outros pedidos dessa pessoa só entram na
+    conta. Uma falha só pode ser passageira, e não tira os outros lembretes da pessoa.
+    `desiste`: com quantas pessoas seguidas sem receber o e-mail é dado como fora do ar, e o resto fica para a próxima vez.
     """
-    sairam, falharam, quebraram = 0, {}, []
+    sairam, falharam, quebraram, falhas = 0, {}, [], Counter()
     for pedidos, mandar in ((_sem_assinar(), _lembrar_assinatura), (_parados(), _avisar_rascunho)):
-        seguidas = 0
+        seguidas = set()
         for pk in list(pedidos.values_list("pk", flat=True)[:por_vez or POR_VEZ]):
             try:
-                saiu, falhou = mandar(pk, request)
+                saiu, falhou = mandar(pk, request, falhas)
                 if falhou:
                     falharam[pk] = falhou
             except Exception:
                 logger.exception("Erro no lembrete da solicitação #%s", pk)
-                saiu, falhou = False, True
+                saiu, falhou = False, {pk}
                 quebraram.append(pk)
             sairam += saiu
             # Se um dos dois e-mails do pedido saiu, o servidor está no ar.
-            seguidas = seguidas + 1 if falhou and not saiu else 0
-            if seguidas == desiste:
+            seguidas = set() if saiu else seguidas | falhou
+            if desiste and len(seguidas) >= desiste:
                 break
     return sairam, falharam, quebraram
 
@@ -67,13 +70,13 @@ def _sem_assinar():
     ).exclude(status=S.STATUS_RASCUNHO).order_by("pedida_em", "pk")
 
 
-def _lembrar_assinatura(pk, request):
+def _lembrar_assinatura(pk, request, falhas=None):
     """Devolve se algum e-mail saiu e para quem falhou. Quem não tem conta ativa ou e-mail não conta como falha."""
     # Quem marca primeiro manda: dois servidores não enviam o mesmo lembrete.
     if _sem_assinar().filter(pk=pk).order_by().update(assinatura_pedida_em=timezone.now()):
         sol = S.objects.get(pk=pk)
         faltam = [parte for parte in assinaturas.signatarios(sol) if not parte["assinatura"]]
-        sem_aviso = assinaturas.avisar(sol, request, lembrete=True)
+        sem_aviso = assinaturas.avisar(sol, request, lembrete=True, falhas=falhas)
         return len(sem_aviso) < len(faltam), sol.email_falhou
     return False, set()
 
@@ -89,7 +92,7 @@ def _parados():
     ).exclude(user__email="").order_by(F("aviso_tentado_em").asc(nulls_first=True), "parado_desde", "pk")
 
 
-def _avisar_rascunho(pk, request):
+def _avisar_rascunho(pk, request, falhas=None):
     # Quem marca primeiro manda: dois servidores não enviam o mesmo aviso. A trava vem antes porque a fila olha
     # também a conta, e só uma consulta feita depois da espera enxerga o que o outro marcou.
     with transaction.atomic():
@@ -99,10 +102,13 @@ def _avisar_rascunho(pk, request):
     sol = S.objects.select_related("user").get(pk=pk)
     sol.aviso_apagar_em = timezone.now()
     link = url_publica(request, f"{reverse('intra:reembolso')}?editar={pk}")
-    if avisar_rascunho_parado(sol, privacidade.apaga_em(sol), link):
+    falhas, chave = Counter() if falhas is None else falhas, sol.user.email
+    if falhas[chave] < assinaturas.SEM_INSISTIR and avisar_rascunho_parado(sol, privacidade.apaga_em(sol), link):
         # O prazo de 30 dias só começa com o aviso enviado, e não vale para o que foi salvo enquanto ele saía.
         S.objects.filter(pk=pk, status=S.STATUS_RASCUNHO, rascunho_em=sol.rascunho_em).update(
             aviso_apagar_em=sol.aviso_apagar_em
         )
+        falhas[chave] = 0
         return True, set()
-    return False, {sol.user.email.lower()}
+    falhas[chave] += 1
+    return False, {chave}

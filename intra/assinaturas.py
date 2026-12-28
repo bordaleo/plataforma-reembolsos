@@ -12,6 +12,7 @@ import hashlib
 import logging
 import re
 import secrets
+from collections import Counter
 from io import BytesIO
 from datetime import timedelta
 
@@ -60,6 +61,7 @@ NAO_AGUARDA = "Esta solicitação não está aguardando assinatura."
 
 
 ENTRE_LEMBRETES = timedelta(days=7)
+SEM_INSISTIR = 3  # falhas seguidas para a mesma pessoa
 
 
 class ErroAssinatura(Exception):
@@ -182,13 +184,15 @@ def preparar(sol):
         return doc
 
 
-def avisar(sol, request, lembrete=False):
+def avisar(sol, request, lembrete=False, falhas=None):
     """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado.
 
     `sol.email_falhou` tem os e-mails das pessoas para quem o envio falhou. Não ter conta ativa ou e-mail não é falha, porque não há a quem mandar:
-    isso vai em `sol.sem_contato`. Os dois podem acontecer no mesmo pedido.
+    isso vai em `sol.sem_contato`. Os dois podem acontecer no mesmo pedido. `falhas`: quantas vezes seguidas
+    o envio falhou para cada e-mail nesta execução. Com SEM_INSISTIR, conta como falha sem tentar de novo.
     """
     sol.email_falhou, sol.sem_contato = set(), False
+    falhas = Counter() if falhas is None else falhas
     SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
     link = url_publica(request, reverse("intra:reembolso_assinar", args=[sol.pk]))
     valor = f"{sol.valor_total:.2f}".replace(".", ",")
@@ -197,6 +201,11 @@ def avisar(sol, request, lembrete=False):
         if not parte["entra"] or not parte["email"]:  # sem conta ativa, não teria como assinar
             sem_aviso.append(parte["nome"])
             sol.sem_contato = True
+            continue
+        chave = parte["email"]
+        if falhas[chave] >= SEM_INSISTIR:
+            sem_aviso.append(parte["nome"])
+            sol.email_falhou.add(chave)
             continue
         try:
             send_mail(
@@ -214,7 +223,10 @@ def avisar(sol, request, lembrete=False):
             # O botão "Assinar agora" continua disponível no sistema. O texto do erro traz o e-mail da pessoa.
             logger.error("Falha ao avisar assinatura da solicitação #%s (%s)", sol.pk, type(erro).__name__)
             sem_aviso.append(parte["nome"])
-            sol.email_falhou.add(parte["email"].lower())
+            sol.email_falhou.add(chave)
+            falhas[chave] += 1
+        else:
+            falhas[chave] = 0
     if faltam and len(sem_aviso) == len(faltam):
         # Nenhum e-mail saiu: o lembrete tenta de novo em um dia, e não em sete.
         SolicitacaoReembolso.objects.filter(pk=sol.pk).update(

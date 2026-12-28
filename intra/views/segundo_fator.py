@@ -41,7 +41,8 @@ def login_codigo(request):
         if not erro:
             segundo_fator.liberar(request)
             if reserva:
-                messages.warning(request, "Você entrou com um código de reserva, que não vale mais. " + _o_que_resta(request.user))
+                aviso = "Você entrou com um código de reserva, que não vale mais. " + _o_que_resta(request.user)
+                messages.info(request, aviso, extra_tags="fica")
             return _seguir(request)
     return render(request, "intra/login_codigo.html", {
         "erro": erro, "next": request.GET.get("next", ""), "com_reserva": bool(request.POST.get("reserva")),

@@ -37,7 +37,7 @@ ERRADO = "Código incorreto. Confira se a data e a hora do celular estão autom�
 REPETIDO = "Este código já foi usado. Espere o aplicativo mostrar o próximo."
 RESERVA_ERRADA = "Código de reserva incorreto ou já usado."
 MUITOS = "Muitos códigos errados. Entre com um código de reserva ou espere 24 horas."
-VAZIO = "Digite o código do celular ou um código de reserva."
+VAZIO = "Digite o código do celular."
 MUDOU = "O código do celular desta conta mudou enquanto esta tela estava aberta. Confira e tente de novo."
 
 

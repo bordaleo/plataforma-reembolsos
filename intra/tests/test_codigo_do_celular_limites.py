@@ -373,6 +373,7 @@ class ReservasNoFimTest(BaseCelular):
     def test_o_ultimo_diz_a_quem_pedir_ajuda(self):
         resposta = self.entrar_com_reserva(0)
         self.assertContains(resposta, "Era o último")
+        self.assertContains(resposta, '<li data-tipo="fica info">')  # entrou: não é "Não deu certo"
         self.assertContains(resposta, "financeiro desligue")
         self.assertNotContains(resposta, "cadastre o novo")
 

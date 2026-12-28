@@ -151,7 +151,7 @@ Segundo fator de login: depois da senha, a pessoa digita seis números de um apl
 * O segredo e os códigos de reserva ficam cifrados com `DADOS_CHAVE`. Sem ela, ninguém com o código ligado entra: use o comando acima. O relógio do servidor precisa estar certo.
 * Na demonstração fica desligado, porque as contas são de todos.
 
-Para voltar à versão anterior ao código do celular, tire o sistema do ar e rode antes `python manage.py migrate intra 0051`: isso apaga os códigos ligados e a exigência, e todos entram só com a senha. Sem o comando, a versão anterior dá erro ao apagar a conta de quem ligou.
+Para voltar à versão anterior ao código do celular, tire o sistema do ar e rode antes `python manage.py migrate intra 0051`: isso apaga os códigos ligados e a exigência, e todos entram só com a senha. Sem o comando, a versão anterior dá erro ao apagar a conta de quem ligou. As voltas a versões mais antigas, em [Atualizar](#atualizar-um-sistema-em-uso-para-a-versão-com-dados-cifrados), apagam isso também.
 
 ### Dados pessoais (LGPD)
 

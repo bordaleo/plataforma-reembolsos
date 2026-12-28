@@ -11,6 +11,7 @@ O que se apaga e o que fica:
 - Registro de quem consultou os dados: fica pelo mesmo prazo e sai no mesmo comando, ou
   antes, junto com a conta, quando não resta pedido ligado à pessoa excluída.
 """
+import json
 import logging
 import os
 import re
@@ -360,6 +361,34 @@ def tirar_email_dos_registros(user):
     MudancaRegra.objects.filter(quem=user, quem_nome__contains="@").update(quem_nome="Pessoa excluída")
 
 
+def _tirar_do_painel(user, perfil, emails):
+    """O registro de ações do painel guarda como a conta se chamava, também no que era ligado a ela."""
+    def acoes(modelo, *texto, **filtro):
+        return LogEntry.objects.filter(*texto, content_type=ContentType.objects.get_for_model(modelo), **filtro)
+
+    da_conta = acoes(User, object_id=str(user.pk))
+    # O papel ou o código já tirado não tem mais número que leve à conta: vale o texto, com cada nome que ela já teve.
+    nomes = {user.get_username(), *emails, *da_conta.values_list("object_repr", flat=True)}
+    de_outra = Q(username__in=nomes) | Q(email__in=nomes)
+    for outra in User.objects.filter(de_outra).exclude(pk=user.pk):
+        nomes -= {outra.get_username(), outra.email}
+    papeis = [f"{nome} — {papel}" for nome in nomes for _, papel in RegraUsuario.ROLE_CHOICES]
+    codigos = [f"Código do celular de {nome}" for nome in nomes]
+    fora = {"object_repr": "Pessoa excluída"}
+    acoes(RegraUsuario, object_repr__in=papeis).update(**fora)
+    acoes(SegundoFator, object_repr__in=codigos).update(**fora)
+    if perfil:
+        acoes(PerfilSolicitante, object_id=str(perfil.pk)).update(**fora)
+    for acao in da_conta.filter(change_message__startswith="[", change_message__contains='"object"'):  # cada papel mudado na tela da conta
+        partes = json.loads(acao.change_message)
+        for parte in partes:
+            for mudou in parte.values():
+                if "object" in mudou:
+                    mudou["object"] = "Pessoa excluída"
+        LogEntry.objects.filter(pk=acao.pk).update(change_message=json.dumps(partes))
+    da_conta.update(**fora)
+
+
 def _tem_registro(user, fora=()):
     return S.objects.filter(Q(user=user) | _participou(user)).exclude(pk__in=fora).exists()
 
@@ -432,10 +461,7 @@ def excluir(user, por):
         if email and not gestores.lista_e_de_outra(user, email):
             GestorAutorizado.objects.filter(email=email).delete()
         TentativaAcesso.objects.filter(chave__in=tentativas.chaves_da_conta(user)).delete()
-        LogEntry.objects.filter(
-            content_type=ContentType.objects.get_for_model(User), object_id=str(user.pk)
-        ).update(object_repr="Pessoa excluída")
-
+        _tirar_do_painel(user, perfil, emails)
         user.pedidos_excluidos.update(pessoa=None)
         EnvioNoMes.objects.filter(pessoa=user).update(pessoa=None)
         tirar_email_dos_registros(user)

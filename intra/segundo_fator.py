@@ -33,10 +33,17 @@ RESERVAS = 10
 LETRAS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # sem I, L, O, 0 e 1, que se confundem no papel
 TAMANHO_RESERVA = 12
 RESERVA = re.compile(f"[{LETRAS}]{{{TAMANHO_RESERVA}}}")
-ERRADO = "Código incorreto. Confira se a data e a hora do celular estão automáticas."
+ERRADO = (
+    "Código incorreto ou vencido. Digite o que o aplicativo mostra agora. "
+    "Se não resolver, confira se a data e a hora do celular estão automáticas."
+)
 REPETIDO = "Este código já foi usado. Espere o aplicativo mostrar o próximo."
 RESERVA_ERRADA = "Código de reserva incorreto ou já usado."
 MUITOS = "Muitos códigos errados. Entre com um código de reserva ou espere 24 horas."
+JA_ENVIADO = (
+    "Esta tela já tinha sido enviada, e o código do celular está ligado. "
+    "Se não guardou os códigos de reserva, gere outros abaixo."
+)
 VAZIO = "Digite o código do celular."
 MUDOU = "O código do celular desta conta mudou enquanto esta tela estava aberta. Confira e tente de novo."
 
@@ -98,6 +105,11 @@ def segredo_em_aberto(request):
         segredo = novo_segredo()
         request.session[SEGREDO_NOVO] = protecao.cifrar(segredo)
         return segredo
+
+
+def repetido(request):
+    """A página recarregada depois de ligar envia tudo de novo, e o segredo já saiu da sessão."""
+    return SEGREDO_NOVO not in request.session and SegundoFator.objects.filter(user=request.user).exists()
 
 
 def _passo_do_relogio():

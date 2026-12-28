@@ -7,6 +7,7 @@ from django.views.decorators.cache import never_cache
 
 from .. import segundo_fator, tentativas
 from ..comum import _safe_next_url
+from ..permissao import pode_ser_mudada_pelo_financeiro
 
 
 def _seguir(request):
@@ -20,10 +21,12 @@ def _o_que_resta(user):
         return "O código do celular desta conta foi desligado."
     restam = len(fator.reservas.split())
     if not restam:
-        return (
-            "Era o último. Se está com o celular, gere outros agora em Meu perfil. Se perdeu o celular, peça antes de sair "
-            "que o financeiro desligue o código desta conta. Se você é do financeiro, peça ao administrador."
-        )
+        if user.is_superuser:
+            saida = "desligue o código desta conta antes de sair, no painel administrativo, em Códigos do celular"
+        else:
+            quem = "o financeiro" if pode_ser_mudada_pelo_financeiro(user) else "o administrador"
+            saida = f"peça antes de sair que {quem} desligue o código desta conta"
+        return f"Era o último. Se está com o celular, gere outros agora em Meu perfil. Se perdeu o celular, {saida}."
     quantos = "Resta 1" if restam == 1 else f"Restam {restam}"
     return f"{quantos}. Se perdeu o celular, cadastre o novo em Meu perfil: isso gasta mais um e mostra dez novos."
 
@@ -62,7 +65,9 @@ def codigo_do_celular(request):
     if request.method == "POST":
         texto, atual, reserva = (request.POST.get(campo, "").strip() for campo in ("codigo", "codigo_atual", "reserva"))
         erro = tentativas.erro_na_senha(user, request.POST.get("senha", ""))
-        if not erro and acao == "ligar":
+        if not erro and acao == "ligar" and segundo_fator.repetido(request):
+            erro, acao = segundo_fator.JA_ENVIADO, "reservas"
+        elif not erro and acao == "ligar":
             segredo = segundo_fator.segredo_em_aberto(request)
             erro, reservas = segundo_fator.ligar(user, segredo, texto, atual, reserva)
             if not erro:

@@ -44,7 +44,7 @@
 {% if not DEMO %}
 <section class="card">
     <div class="card-header"><h2>Código do celular</h2><a class="btn btn-small" href="{% url 'intra:codigo_do_celular' %}">{% if celular %}Mudar{% else %}Ligar{% endif %}</a></div>
-    <p>{% if celular %}Ligado desde {{ celular.ligado_em|date:"d/m/Y" }}. Restam {{ celular.reservas.split|length }} códigos de reserva.{% else %}Desligado. Com ele, quem descobrir a sua senha não entra na sua conta.{% endif %}</p>
+    <p>{% if celular %}Ligado desde {{ celular.ligado_em|date:"d/m/Y" }}. {% with restam=celular.reservas.split|length %}{% if restam == 1 %}Resta 1 código{% else %}Restam {{ restam }} códigos{% endif %} de reserva.{% endwith %}{% else %}Desligado. Com ele, quem descobrir a sua senha não entra na sua conta.{% endif %}</p>
 </section>
 {% endif %}
 {% endblock %}

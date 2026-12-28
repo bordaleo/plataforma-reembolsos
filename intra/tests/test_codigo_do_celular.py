@@ -507,7 +507,8 @@ class PerdeuTest(BaseCelular):
         for tela in (ver, self.client.get(lista), self.client.get(apagar)):
             self.assertNotContains(tela, fator.segredo)
             self.assertNotContains(tela, fator.reservas.split()[0])
-        self.client.post(apagar, {"post": "yes"})
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(apagar, {"post": "yes"})
         self.assertFalse(SegundoFator.objects.exists())
         self.assertEqual(MudancaAcesso.objects.first().quem, raiz)
         self.assertEqual([m.to for m in mail.outbox], [[self.financeiro.email]])

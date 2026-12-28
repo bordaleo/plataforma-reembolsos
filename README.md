@@ -146,7 +146,7 @@ Segundo fator de login: depois da senha, a pessoa digita seis números de um apl
 
 * Ao ligar, aparecem dez códigos de reserva, que entram uma vez cada.
 * Quinze códigos errados: 24 horas de espera para o aplicativo. Os códigos de reserva continuam valendo. Criar senha nova não zera a contagem nem dispensa o código.
-* **Celular perdido, sem códigos de reserva**: o financeiro desliga o código de solicitantes e gestores em Gestão de cadastros. O das contas do financeiro e de administradores, o administrador desliga no painel, em Códigos do celular. Se o próprio administrador ficou de fora: `python manage.py tirar_codigo_do_celular usuario`. Confirme antes que é a própria pessoa: depois disso, a conta abre só com a senha.
+* **Celular perdido, sem códigos de reserva**: o financeiro desliga o código de solicitantes e gestores em Gestão de cadastros. O das contas do financeiro e de administradores, o administrador desliga no painel, em Códigos do celular. Se o próprio administrador ficou de fora: `python manage.py tirar_codigo_do_celular usuario`, com o nome de usuário ou o e-mail. Se servir para mais de uma conta, o comando mostra o número de cada uma: rode com `--numero 12`. Confirme antes que é a própria pessoa: depois disso, a conta abre só com a senha.
 * Ligar, desligar e usar código de reserva ficam registrados. Ligar e desligar avisam a pessoa por e-mail, menos pelo comando do servidor.
 * O segredo e os códigos de reserva ficam cifrados com `DADOS_CHAVE`. Sem ela, ninguém com o código ligado entra: tire o do administrador com o comando acima e os outros no painel. O relógio do servidor precisa estar certo.
 * Na demonstração fica desligado, porque as contas são de todos.

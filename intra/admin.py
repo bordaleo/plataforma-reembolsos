@@ -338,7 +338,12 @@ class SegundoFatorAdmin(ExcluiEmLote, admin.ModelAdmin):
             travar_contas(request.user.pk, obj.user_id)
             tirou = segundo_fator.tirar(obj.user, request.user)
         if tirou:
-            avisar_codigo_do_celular(obj.user.email, "foi desligado pelo administrador")
+            # A tela de um só já está numa transação: o e-mail espera, para não prender a conta.
+            transaction.on_commit(partial(self._avisar, request, obj.user))
+
+    def _avisar(self, request, pessoa):
+        if not avisar_codigo_do_celular(pessoa.email, "foi desligado pelo administrador"):
+            messages.warning(request, f"O aviso por e-mail a {pessoa} não saiu: conte à pessoa.")
 
     def delete_queryset(self, request, queryset):
         fatores = list(queryset.select_related("user"))

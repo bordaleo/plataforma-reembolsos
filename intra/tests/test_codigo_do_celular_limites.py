@@ -277,7 +277,8 @@ class PainelTest(BaseCelular):
         self.ligar(self.dono)
         self.ligar(self.colega)
         pks = list(SegundoFator.objects.values_list("pk", flat=True))
-        resposta = self.client.post(self.lista, {"action": "delete_selected", "_selected_action": pks, "post": "yes"}, follow=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            resposta = self.client.post(self.lista, {"action": "delete_selected", "_selected_action": pks, "post": "yes"}, follow=True)
         self.assertEqual(sorted(m.to[0] for m in mail.outbox), [self.colega.email, self.dono.email])
         self.assertEqual(LogEntry.objects.count(), 2)
         self.assertContains(resposta, "2 excluído(s).")
@@ -285,7 +286,7 @@ class PainelTest(BaseCelular):
     def test_ja_tirado_no_meio_nao_avisa(self):
         self.ligar(self.dono)
         fator = SegundoFator.objects.get()
-        with mock.patch.object(segundo_fator, "tirar", return_value=False):
+        with mock.patch.object(segundo_fator, "tirar", return_value=False), self.captureOnCommitCallbacks(execute=True):
             self.client.post(reverse("admin:intra_segundofator_delete", args=[fator.pk]), {"post": "yes"})
         self.assertEqual(mail.outbox, [])
 

@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth.models import Permission
 from django.core import mail
 from django.db import DatabaseError
@@ -19,7 +20,7 @@ from django.test import SimpleTestCase, override_settings
 from django.urls import path
 from django.utils import timezone
 
-from intra import correio, registro, saude
+from intra import correio, lembretes, registro, saude
 from intra.forms import EsqueceuAcessoForm
 from intra.models import ErroDoSistema, SinalDoSistema
 
@@ -313,9 +314,13 @@ class DoLogAoAvisoTest(BaseReembolso):
             self.assertEqual(self.client.get(f"/redefinir-senha/MQ/abc123-segredo{fim}").status_code, 404)
         with patch("django.contrib.sessions.middleware.SessionMiddleware.process_request", side_effect=DatabaseError("x")):
             self.assertEqual(self.client.get("/redefinir-senha/MQ/abc123-segredo/").status_code, 500)
-        self.assertEqual(self.saida.getvalue().count("/redefinir-senha/...\n"), 6)
+        self.assertEqual(self.saida.getvalue().count("/redefinir-senha...\n"), 6)
         logging.getLogger("django.request").warning("Not Found: %s", "/redefinir-senha/MQ/a\nsegredo")
         self.assertNotIn("segredo", self.saida.getvalue())
+        codigo = default_token_generator.make_token(get_user_model().objects.create_user("quem"))
+        for comeco in ("/redefinir-senha%252FMQ%252F", "/redefinir%20-senha/MQ/", "/redefinir%252Dsenha/MQ/", "/MQ/", "/x-"):
+            self.assertEqual(self.client.get(f"{comeco}{codigo}/").status_code, 404)
+        self.assertNotIn(codigo.partition("-")[2], self.saida.getvalue())
 
     def test_erro_de_fora_do_sistema_aponta_quem_chamou(self):
         try:
@@ -413,8 +418,11 @@ class TarefasTest(ComTarefas):
     def test_nenhum_lembrete_sai(self):
         for sairam, falhas, pessoas, ruins in (
             (0, 9, 9, []), (1, 10, 10, []), (0, 10, 2, []), (0, 10, 3, ["Lembretes", saude.TODAS]),
+            (0, 4, 10, ["Lembretes", saude.TODAS]),
         ):
-            falharam = {pk: {f"{pk % pessoas}@example.test"} for pk in range(falhas)}
+            falharam = {pk: set() for pk in range(falhas)}
+            for n in range(max(falhas, pessoas)):
+                falharam[n % falhas].add(f"{n % pessoas}@example.test")
             with patch("intra.lembretes._enviar", return_value=(sairam, falharam, [])):
                 self.rodar("Com problema: Lembretes.")
             self.assertEqual(saude.problemas(), ruins)
@@ -437,6 +445,62 @@ class TarefasTest(ComTarefas):
         with patch("intra.assinaturas.send_mail", side_effect=recusa), self.assertLogs("intra", "ERROR"):
             self.rodar("Com problema: Lembretes.")
         self.assertEqual(saude.problemas(), ["Lembretes", saude.TODAS])
+
+    def donos(self, *pedidos):
+        """Um dono diferente para cada pedido. O gestor continua o mesmo."""
+        for sol in pedidos:
+            dono = get_user_model().objects.create_user(f"d{sol.pk}", f"d{sol.pk}@example.test")
+            type(sol).objects.filter(pk=sol.pk).update(user=dono)
+
+    def test_caixa_que_nao_existe_e_tentada_uma_vez_e_nao_segura_os_outros(self):
+        presos = [self.sem_assinar() for _ in range(12)]
+        outro = self.sem_assinar()
+        self.donos(outro)
+        mandados = []
+
+        def mandar(assunto, texto, de, para):
+            mandados.extend(para)
+            if para[0] in (self.dono.email, self.chefe.email):
+                raise SMTPRecipientsRefused({para[0]: (550, b"5.1.1 no such user")})
+
+        with patch("intra.assinaturas.send_mail", mandar), self.assertLogs("intra", "ERROR"):
+            saida = self.rodar("Com problema: Lembretes.")
+        self.assertEqual(sorted(mandados), sorted([self.dono.email, self.chefe.email, f"d{outro.pk}@example.test"]))
+        self.assertIn("1 pedido(s) com e-mail enviado.", saida)
+        self.assertIn(f"#{presos[-1].pk}", saida)
+        self.assertEqual(saude.problemas(), [])
+
+    def test_servico_parado_acusa_mesmo_com_uma_pessoa_na_frente(self):
+        for _ in range(30):
+            self.sem_assinar()
+        self.donos(*[self.sem_assinar() for _ in range(5)])
+        recusa = SMTPRecipientsRefused({"x@example.test": (550, b"relay not permitted")})
+        with patch("intra.assinaturas.send_mail", side_effect=recusa), self.assertLogs("intra", "ERROR"):
+            self.rodar("Com problema: Lembretes.")
+        self.assertEqual(saude.problemas(), ["Lembretes", saude.TODAS])
+
+    def test_quando_desiste(self):
+        """Com 2 seguidas. Um que sai zera a conta, e defeito também conta, um por pedido."""
+        for _ in range(5):
+            self.sem_assinar()
+        nao, sim = (False, {"a@x.test"}), (True, set())
+        for respostas, chamadas in (
+            ([nao, (False, {"b@x.test"})], 2), ([nao, nao, nao, nao, nao], 5), ([nao, sim, (False, {"b@x.test"}), sim, sim], 5),
+            ([RuntimeError, RuntimeError], 2),
+        ):
+            with patch.object(lembretes, "_lembrar_assinatura", side_effect=respostas) as mandar, \
+                    patch.object(lembretes.logger, "exception"):
+                lembretes._enviar(None, desiste=2)
+            self.assertEqual(mandar.call_count, chamadas)
+
+    def test_rascunho_de_quem_acabou_de_falhar_nao_e_tentado(self):
+        self.sem_assinar()
+        rascunho = self.solicitacao(status="RASCUNHO", rascunho_em=timezone.now() - timedelta(days=400))
+        with patch("intra.assinaturas.send_mail", side_effect=OSError("x")), patch("intra.emails.send_mail") as avisar, \
+                self.assertLogs("intra", "ERROR"):
+            saida = self.rodar("Com problema: Lembretes.")
+        avisar.assert_not_called()
+        self.assertIn(f"#{rascunho.pk}", saida)
 
     @override_settings(AVISO_DE_ERRO_EMAIL=["leo@example.test"])
     def test_pendencia_de_todo_dia_nao_cala_o_aviso_da_falha(self):

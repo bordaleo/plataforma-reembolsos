@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.cache import cache
@@ -265,11 +266,14 @@ class TarefasTest(ComTarefas):
         self.assertNotIn(self.chefe.email, "".join(log.output))
 
     def test_email_fora_do_ar(self):
-        for _ in range(tarefas_do_dia.FALHAS_SEGUIDAS + 2):
-            self.sem_assinar()
+        for n in range(tarefas_do_dia.FALHAS_SEGUIDAS + 2):
+            S.objects.filter(pk=self.sem_assinar().pk).update(
+                user=get_user_model().objects.create_user(f"p{n}", f"p{n}@example.test")
+            )
         with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")) as enviar, self.assertLogs("intra", "ERROR"):
             self.assertIn("0 pedido(s) com e-mail enviado. Algum e-mail não saiu em", self.rodar("Com problema: Lembretes."))
-        self.assertEqual(enviar.call_count, tarefas_do_dia.FALHAS_SEGUIDAS * 2)
+        # Ninguém é tentado duas vezes, e na décima pessoa ele desiste. O gestor é o mesmo em todos.
+        self.assertEqual(enviar.call_count, tarefas_do_dia.FALHAS_SEGUIDAS)
 
     def test_quem_nao_tem_como_receber_nao_e_erro(self):
         self.sem_assinar()

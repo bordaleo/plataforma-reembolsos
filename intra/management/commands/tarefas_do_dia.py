@@ -182,7 +182,10 @@ class Command(BaseCommand):
             # Um endereço errado depende de alguém, mesmo com muitos pedidos esperando a mesma pessoa. Muitas falhas, para
             # pessoas diferentes, e nenhum e-mail que saia é o serviço que não envia.
             pessoas = set().union(*falharam.values())
-            ninguem = not sairam and len(falharam) >= FALHAS_SEGUIDAS and len(pessoas) >= PESSOAS_COM_FALHA
+            muitas = len(pessoas) >= FALHAS_SEGUIDAS or (
+                len(falharam) >= FALHAS_SEGUIDAS and len(pessoas) >= PESSOAS_COM_FALHA
+            )
+            ninguem = muitas and not sairam
             raise (Falhou if quebraram or ninguem else Pendente)(texto)
         return texto
 

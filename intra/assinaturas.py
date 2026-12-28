@@ -182,11 +182,12 @@ def preparar(sol):
         return doc
 
 
-def avisar(sol, request, lembrete=False):
+def avisar(sol, request, lembrete=False, pular=frozenset()):
     """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado.
 
     `sol.email_falhou` tem os e-mails das pessoas para quem o envio falhou. Não ter conta ativa ou e-mail não é falha, porque não há a quem mandar:
-    isso vai em `sol.sem_contato`. Os dois podem acontecer no mesmo pedido.
+    isso vai em `sol.sem_contato`. Os dois podem acontecer no mesmo pedido. `pular`: e-mails para quem o envio acabou de
+    falhar. Conta como falha, sem tentar de novo.
     """
     sol.email_falhou, sol.sem_contato = set(), False
     SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
@@ -197,6 +198,10 @@ def avisar(sol, request, lembrete=False):
         if not parte["entra"] or not parte["email"]:  # sem conta ativa, não teria como assinar
             sem_aviso.append(parte["nome"])
             sol.sem_contato = True
+            continue
+        if parte["email"].lower() in pular:
+            sem_aviso.append(parte["nome"])
+            sol.email_falhou.add(parte["email"].lower())
             continue
         try:
             send_mail(

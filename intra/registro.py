@@ -16,7 +16,8 @@ ESPERA = 60  # segundos: o mesmo erro muitas vezes seguidas vira uma gravação 
 MAIS_ERROS = 500  # tipos de erro lembrados por processo
 
 # O Django escreve o endereço inteiro. Deste, o log não precisa do resto, nem quando a tela não chegou a abrir.
-_LINK_PESSOAL = re.compile("(/redefinir-senha/).*", re.DOTALL | re.IGNORECASE)
+# O segundo caso é a parte do código que ninguém adivinha, para quando o começo do endereço veio torto.
+_LINK_PESSOAL = re.compile("(redefinir-senha).*|[0-9a-f]{32}", re.DOTALL | re.IGNORECASE)
 
 _neste_aviso = threading.local()
 _vistos, _trava = {}, threading.Lock()

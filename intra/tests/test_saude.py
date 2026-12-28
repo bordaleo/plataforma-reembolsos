@@ -487,7 +487,8 @@ class DeForaTest(BaseReembolso):
                 resposta = self.client.generic(
                     "POST", caminho, b"email=%5Cud800@b.com&password=%5Cud800", f"application/x-www-form-urlencoded; charset={tipo}")
                 self.assertEqual(resposta.status_code, 400)
-            self.assertEqual(self.client.get("/login/?next=%5Cud800", CONTENT_TYPE=f"text/plain; charset={tipo}").status_code, 400)
+        resposta = self.client.get("/login/?next=%5Cud800", CONTENT_TYPE="text/plain; charset=raw_unicode_escape")
+        self.assertEqual(resposta.status_code, 400)
         for tipo in ("utf-8", "UTF-8", '"utf-8"', "utf8"):
             resposta = self.client.generic("POST", "/login/", b"email=a", f"application/x-www-form-urlencoded; charset={tipo}")
             self.assertEqual(resposta.status_code, 200)

@@ -37,6 +37,7 @@ ERRADO = "Código incorreto. Confira se a data e a hora do celular estão autom�
 REPETIDO = "Este código já foi usado. Espere o aplicativo mostrar o próximo."
 RESERVA_ERRADA = "Código de reserva incorreto ou já usado."
 MUITOS = "Muitos códigos errados. Entre com um código de reserva ou espere 24 horas."
+VAZIO = "Digite o código do celular ou um código de reserva."
 MUDOU = "O código do celular desta conta mudou enquanto esta tela estava aberta. Confira e tente de novo."
 
 
@@ -136,6 +137,8 @@ def _travar(user):
 
 def _conferir(fator, texto):
     """O código do aplicativo, uma vez cada. Conta a tentativa antes de conferir."""
+    if not _limpo(texto):
+        return VAZIO
     contada = tentativas.registrar(tentativas.CODIGO, fator.user)
     if not contada:
         return MUITOS
@@ -184,26 +187,34 @@ def _avisar(user, mudou):
     segundo_plano.depois(emails.avisar_codigo_do_celular, user.email, mudou)
 
 
-@transaction.atomic
 def ligar(user, segredo, texto, atual="", reserva=""):
     """Liga, ou troca de celular se já estiver ligado. Devolve o erro e os códigos de reserva: um dos dois vem vazio."""
+    erro, reservas, mudou = _ligar(user, segredo, texto, atual, reserva)
+    if mudou:
+        _avisar(user, mudou)
+    return erro, [legivel(r) for r in reservas]
+
+
+@transaction.atomic
+def _ligar(user, segredo, texto, atual, reserva):
     conta = travar_contas(user.pk).get(user.pk)
     if not conta or not conta.is_active:
-        return MUDOU, []
+        return MUDOU, [], ""
     fator = SegundoFator.objects.select_for_update().filter(user=conta).first()
     # Antes de gastar o código do celular antigo.
     passo = _passo_do_codigo(segredo, texto)
     if passo is None:
-        return ERRADO, []
+        return ERRADO, [], ""
+    if fator and fator.segredo == segredo:  # o mesmo envio, repetido: a pessoa ainda precisa ver os códigos de reserva
+        return "", fator.reservas.split(), ""
     if fator and (erro := _gastar_reserva(fator, reserva) if reserva else _conferir(fator, atual)):
-        return f"Celular atual: {erro}", []
+        return f"Celular atual: {erro}", [], ""
     reservas = _novas_reservas()
     SegundoFator.objects.update_or_create(user=conta, defaults={
         "segredo": segredo, "reservas": " ".join(reservas), "ultimo_passo": passo, "ligado_em": timezone.now(),
     })
     _anotar(conta, conta, MudancaAcesso.CELULAR_LIGADO)
-    _avisar(conta, "foi trocado para outro celular" if fator else "foi ligado")
-    return "", [legivel(r) for r in reservas]
+    return "", reservas, "foi trocado para outro celular" if fator else "foi ligado"
 
 
 @transaction.atomic
@@ -218,9 +229,16 @@ def novas_reservas(user, texto):
     return "", [legivel(r) for r in reservas]
 
 
-@transaction.atomic
 def desligar(user, texto="", reserva=""):
     """A própria pessoa. Devolve o erro, ou vazio."""
+    erro = _desligar(user, texto, reserva)
+    if not erro:
+        _avisar(user, "foi desligado")
+    return erro
+
+
+@transaction.atomic
+def _desligar(user, texto, reserva):
     if exigido(user):
         return "Na sua empresa, o código do celular é obrigatório para o seu acesso. Dá para trocar de celular."
     fator = _travar(user)
@@ -230,7 +248,6 @@ def desligar(user, texto="", reserva=""):
         return erro
     fator.delete()
     _anotar(user, user, MudancaAcesso.CELULAR_TIRADO)
-    _avisar(user, "foi desligado")
     return ""
 
 

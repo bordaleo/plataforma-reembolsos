@@ -13,6 +13,21 @@ def _seguir(request):
     return redirect(_safe_next_url(request.GET.get("next"), default_name="intra:home"))
 
 
+def _o_que_resta(user):
+    """Trocar de celular sem o antigo gasta mais um código de reserva. Quem usou o último precisa de ajuda antes de sair."""
+    fator = segundo_fator.do_usuario(user)
+    if not fator:  # desligado neste instante
+        return "O código do celular desta conta foi desligado."
+    restam = len(fator.reservas.split())
+    if not restam:
+        return (
+            "Era o último. Se está com o celular, gere outros agora em Meu perfil. Se perdeu o celular, peça antes de sair "
+            "que o financeiro desligue o código desta conta. Se você é do financeiro, peça ao administrador."
+        )
+    quantos = "Resta 1" if restam == 1 else f"Restam {restam}"
+    return f"{quantos}. Se perdeu o celular, cadastre o novo em Meu perfil: isso gasta mais um e mostra dez novos."
+
+
 @never_cache
 @login_required
 def login_codigo(request):
@@ -26,12 +41,7 @@ def login_codigo(request):
         if not erro:
             segundo_fator.liberar(request)
             if reserva:
-                sobram = len(segundo_fator.do_usuario(request.user).reservas.split())
-                messages.warning(
-                    request,
-                    f"Você entrou com um código de reserva, que não vale mais. Restam {sobram}. "
-                    "Se trocou de celular, cadastre o novo em Meu perfil.",
-                )
+                messages.warning(request, "Você entrou com um código de reserva, que não vale mais. " + _o_que_resta(request.user))
             return _seguir(request)
     return render(request, "intra/login_codigo.html", {
         "erro": erro, "next": request.GET.get("next", ""), "com_reserva": bool(request.POST.get("reserva")),

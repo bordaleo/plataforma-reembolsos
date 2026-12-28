@@ -323,6 +323,10 @@ class SegundoFatorAdmin(ExcluiEmLote, admin.ModelAdmin):
     list_select_related = ("user",)
     search_fields = ("user__email", "user__username")
 
+    def get_queryset(self, request):
+        """Sem abrir os campos cifrados: a lista e a exclusão funcionam mesmo com a DADOS_CHAVE perdida."""
+        return super().get_queryset(request).defer("segredo", "reservas")
+
     def has_add_permission(self, request):
         return False
 

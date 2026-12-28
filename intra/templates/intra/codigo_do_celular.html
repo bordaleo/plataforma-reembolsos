@@ -1,4 +1,5 @@
 {% extends "intra/_acesso.html" %}
+{% load static %}
 {% block title %}Código do celular{% endblock %}
 {% block largura %} box-larga{% endblock %}
 {% block marca %}
@@ -57,3 +58,4 @@
 {% endif %}
 <div class="box-links">{% if presa %}<a href="{% url 'intra:logout' %}">Sair</a>{% else %}<a href="{% url 'intra:meu_perfil' %}">Voltar para Meu perfil</a>{% endif %}</div>
 {% endblock %}
+{% block extra_js %}<script src="{% static 'js/codigo_do_celular.js' %}"></script>{% endblock %}

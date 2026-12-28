@@ -173,11 +173,16 @@ Sem o agendamento, o sistema continua como antes: confere os pagamentos quando a
 
 ### Saúde do sistema
 
-`/saude/` responde `ok`, ou `com problema` com o código 503, sem login e sem dizer o motivo. Aponte para ele um serviço de vigia que avise quando a resposta não for 200. É problema: o banco não responder, a última execução de alguma tarefa de todo dia ter falhado, as tarefas não rodarem há mais de 30 horas ou o último e-mail não ter saído porque o servidor de e-mail não respondeu. Se `tarefas_do_dia` nunca rodou, `/saude/` não reclama; o painel avisa.
+`/saude/` responde `ok`, ou `com problema` com o código 503, sem login e sem dizer o motivo. Aponte para ele um serviço de vigia que avise quando a resposta não for 200 ou demorar. É problema:
 
-Os detalhes ficam no painel administrativo, só para o superusuário: **Saúde do sistema**, com o último resultado de cada tarefa, e **Erros do sistema**, com o tipo, o lugar no código e quantas vezes cada erro aconteceu. O texto do erro não é guardado, porque pode ter dado de pessoas. Apagar um erro da lista é dizer que foi resolvido.
+* o banco não responder;
+* a última execução de alguma tarefa de todo dia ter falhado. Não conta o que só depende de alguém, como um endereço de e-mail recusado ou um pedido de quem saiu: o comando termina com erro e cita os números, mas `/saude/` continua `ok`;
+* `tarefas_do_dia` não terminar há mais de 30 horas. Se nunca rodou, `/saude/` não reclama, e o painel avisa;
+* o servidor de e-mail não responder ou recusar o remetente, no último envio ou no teste que `tarefas_do_dia` faz sem mandar nada.
 
-Com `AVISO_DE_ERRO_EMAIL`, cada erro novo manda um e-mail, uma vez só. O mesmo erro avisa de novo se voltar depois de 7 dias sem acontecer ou depois de apagado da lista. São no máximo 10 avisos por dia. Se o servidor de e-mail estiver fora, o aviso não sai: por isso o vigia precisa ser um serviço de fora.
+Os detalhes ficam no painel administrativo, só para o superusuário: **Saúde do sistema**, com o último resultado de cada tarefa, e **Erros do sistema**, com o tipo e o lugar no código. O texto do erro não é guardado, porque pode ter dado de pessoas. As vezes são um mínimo: repetições no mesmo minuto podem não entrar. Apagar um erro da lista é dizer que foi resolvido.
+
+Com `AVISO_DE_ERRO_EMAIL`, cada erro novo manda um e-mail, uma vez só. O mesmo erro avisa de novo se voltar depois de 7 dias sem acontecer ou depois de apagado da lista. Em 24 horas saem cerca de 10 avisos, e o último diz que os próximos só aparecem no painel. Se o banco não aceitar guardar o erro, sai no máximo um aviso por hora de cada processo do servidor. Se o servidor de e-mail estiver fora, nenhum aviso sai: por isso o vigia precisa ser um serviço de fora.
 
 No log do servidor, os erros aparecem com o lugar e o tipo, sem o texto. As mensagens do DocuSign ainda trazem a resposta dele.
 

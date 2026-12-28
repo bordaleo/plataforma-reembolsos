@@ -126,7 +126,7 @@ def _conta_do_primeiro_acesso(email):
     )
     if not autorizado and sem_senha.count() >= settings.CADASTROS_POR_HORA:
         tentativas.anotar_teto()
-        logger.error("Primeiro acesso recusado: %s contas novas sem senha na última hora.", settings.CADASTROS_POR_HORA)
+        logger.warning("Primeiro acesso recusado: %s contas novas sem senha na última hora.", settings.CADASTROS_POR_HORA)
         return None, False
     try:
         with transaction.atomic():

@@ -24,6 +24,13 @@ class Falhou(Exception):
     """A tarefa não terminou como devia. O texto já serve para mostrar."""
 
 
+class Pendente(Falhou):
+    """O sistema está bem, e alguém precisa agir. O comando termina com erro, mas a página de saúde não acusa.
+
+    Senão, um só endereço errado deixaria o vigia em alarme todos os dias, e ninguém notaria uma cópia que falhou.
+    """
+
+
 def _numeros(pks):
     return ", ".join(f"#{pk}" for pk in pks[:20]) + (f" e outros, {len(pks)} no total" if len(pks) > 20 else "")
 
@@ -75,10 +82,12 @@ class Command(BaseCommand):
         if settings.DEMO:
             raise CommandError("Na demonstração, este comando não roda.")
         self.aceitar_faltando, self.erro_inteiro, self.copia_boa = aceitar_faltando, traceback, False
+        self.graves = []
         with _um_por_vez() as livre:
             if not livre:
                 self.stdout.write("Outro tarefas_do_dia está rodando. Este não fez nada.")
                 return
+            saude.comecou()
             falharam = [
                 nome for nome, tarefa in (
                     ("Pagamentos programados", self.pagamentos),
@@ -90,29 +99,37 @@ class Command(BaseCommand):
                 ) if not self._rodar(nome, tarefa)
             ]
             resultado = f"Com problema: {', '.join(falharam)}." if falharam else "Todas rodaram."
-            saude.anotar(saude.TODAS, not falharam, resultado)
+            self._testar_email()
+            saude.anotar(saude.TODAS, not self.graves, resultado)
         if falharam:
             raise CommandError(f"{resultado} As outras tarefas rodaram.")
 
     def _rodar(self, nome, tarefa):
-        certo, texto = False, ""
+        certo = bem = False
         try:
             _conexao_boa()
             with correio.uma_vez():
                 texto = tarefa()
             self.stdout.write(f"{nome}: {texto}")
-            certo = True
+            certo = bem = True
         except Exception as erro:
             # O texto dos erros previstos já serve para mostrar. O dos outros pode ter dado de pessoa.
-            previsto = isinstance(erro, (Falhou, CommandError))
+            previsto, bem = isinstance(erro, (Falhou, CommandError)), isinstance(erro, Pendente)
             texto = str(erro) if previsto else f"deu erro ({motivo(erro)}). O erro inteiro sai com --traceback."
             self.stderr.write(f"{nome}: {texto}")
             self._mostrar_inteiro()
         _conexao_boa()
-        saude.anotar(nome, certo, texto)
+        saude.anotar(nome, bem, texto)
+        if not bem:
+            self.graves.append(nome)
         if not certo:
             saude.registrar_erro("Tarefa com problema", f"tarefas_do_dia, em {nome}")
         return certo
+
+    def _testar_email(self):
+        aceitou = correio.testar()
+        if aceitou is not None:
+            self.stdout.write(f"Servidor de e-mail: {'aceita envios' if aceitou else 'NÃO respondeu ou recusou o remetente'}.")
 
     def _mostrar_inteiro(self):
         if self.erro_inteiro:
@@ -133,7 +150,7 @@ class Command(BaseCommand):
             texto += f" Falhou o pagamento ou o pedido de assinatura de {_numeros(falharam)}."
         texto += _sem_como_avisar(sem_aviso)
         if parados or falharam:
-            raise Falhou(texto)
+            raise (Falhou if falharam else Pendente)(texto)
         return texto
 
     def assinaturas(self):
@@ -145,13 +162,14 @@ class Command(BaseCommand):
             texto += f" Continuam sem, peça na tela: {_numeros(faltam)}."
         texto += _sem_como_avisar(sem_aviso)
         if sem_email or faltam:
-            raise Falhou(texto)
+            # No DocuSign, só dá para apontar: conferir lá depende de alguém.
+            raise (Falhou if faltam and settings.ASSINATURA_PROVEDOR != "docusign" else Pendente)(texto)
         return texto
 
     def lembretes(self):
         sairam, falharam = lembretes._enviar(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
         if falharam:
-            raise Falhou(f"{sairam} pedido(s) com e-mail enviado. Algum e-mail não saiu em {_numeros(falharam)}.")
+            raise Pendente(f"{sairam} pedido(s) com e-mail enviado. Algum e-mail não saiu em {_numeros(falharam)}.")
         return f"{sairam} pedido(s) com e-mail enviado."
 
     def copia(self):

@@ -250,7 +250,7 @@ class TarefasTest(ComTarefas):
         with patch("django.core.mail.backends.smtp.EmailBackend.open", side_effect=TimeoutError) as abrir, \
                 self.assertLogs("intra", "ERROR"):
             self.rodar("Com problema: Pagamentos programados, Lembretes.")
-        self.assertEqual(abrir.call_count, 2)
+        self.assertEqual(abrir.call_count, 3)  # e uma no teste do servidor, no fim
         self.assertEqual(S.objects.filter(pago=True).count(), 8)
 
     def test_email_que_falha_so_para_um(self):

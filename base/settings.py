@@ -184,6 +184,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "intra.middleware.PedidoEstranhoMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "intra.middleware.SemNuloMiddleware",
@@ -230,6 +231,9 @@ DATABASES = {
 }
 if DATABASE_URL:
     DATABASES["default"] = dj_database_url.parse(DATABASE_URL)
+    if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql":
+        # Banco que não atende vira erro logo, em vez de prender a tela e a página de saúde.
+        DATABASES["default"].setdefault("OPTIONS", {}).setdefault("connect_timeout", 10)
 
 
 # Password validation

@@ -351,7 +351,8 @@ class SinalDoSistemaAdmin(SoAdministrador, admin.ModelAdmin):
     list_display_links = None
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        # Para o sinal de algo que não existe mais: o que ainda roda grava o seu de novo.
+        return self.has_module_permission(request)
 
     @admin.display(description="Está bem", boolean=True)
     def bem(self, sinal):

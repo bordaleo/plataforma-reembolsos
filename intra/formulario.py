@@ -384,7 +384,7 @@ def _descartar(arquivo):
     try:
         arquivo.storage.delete(arquivo.name)
     except Exception:
-        logger.exception("Arquivo sem dono: %s", arquivo.name)
+        logger.exception("Um comprovante ficou sem dono")  # sem o nome, que foi a pessoa quem deu
 
 
 def _pode_editar_solicitacao_reembolso(solicitacao):

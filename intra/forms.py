@@ -5,6 +5,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db.models import Q
 from django.utils.encoding import punycode
 from .tentativas import erro_na_senha
@@ -50,6 +51,21 @@ def _validar_carteira_digital(chave):
         raise forms.ValidationError(f"Chave da carteira digital: use até {maximo} caracteres.")
 
 
+class EmailQueRecebe(forms.EmailField):
+    """O que não aparece na tela sai, porque vem junto quando se copia um e-mail e impede a resposta."""
+
+    def to_python(self, valor):
+        return "".join(c for c in super().to_python(valor) if unicodedata.category(c) != "Cf").strip()
+
+    def clean(self, valor):
+        email = super().clean(valor)
+        try:
+            punycode(email.rpartition("@")[2])  # como o envio faz: o que falha aqui nunca sairia
+        except UnicodeError:
+            raise forms.ValidationError(self.error_messages.get("invalid", validate_email.message), code="invalid")
+        return email
+
+
 class LoginForm(forms.Form):
     email = forms.EmailField(
         label="E-mail",
@@ -63,7 +79,7 @@ class LoginForm(forms.Form):
 
 
 class EsqueceuAcessoForm(forms.Form):
-    email = forms.EmailField(
+    email = EmailQueRecebe(
         label="E-mail",
         max_length=254,  # o tamanho da coluna
         error_messages={"max_length": "O e-mail é longo demais."},
@@ -952,21 +968,6 @@ class Recado(forms.CharField):
         return super().to_python(valor).replace("\r\n", "\n")
 
 
-class EmailDoSite(forms.EmailField):
-    """O que não aparece na tela sai, porque vem junto quando se copia um e-mail e impede a resposta."""
-
-    def to_python(self, valor):
-        return "".join(c for c in super().to_python(valor) if unicodedata.category(c) != "Cf").strip()
-
-    def clean(self, valor):
-        email = super().clean(valor)
-        try:
-            punycode(email.rpartition("@")[2])  # como o envio faz: o que falha aqui nunca sairia
-        except UnicodeError:
-            raise forms.ValidationError(self.error_messages["invalid"], code="invalid")
-        return email
-
-
 class PedidoDoSiteForm(forms.Form):
     """Quem ainda não é cliente e quer falar com a Reeflua."""
 
@@ -974,7 +975,7 @@ class PedidoDoSiteForm(forms.Form):
         label="Seu nome", max_length=100, widget=forms.TextInput(attrs={"autocomplete": "name"}),
         error_messages={"required": "Escreva o seu nome."},
     )
-    email = EmailDoSite(
+    email = EmailQueRecebe(
         label="E-mail de trabalho", max_length=150, widget=forms.EmailInput(attrs={"autocomplete": "email"}),
         error_messages={
             "required": "Escreva o seu e-mail.", "invalid": "Informe um e-mail válido, como nome@empresa.com.br.",

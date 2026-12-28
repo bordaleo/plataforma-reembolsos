@@ -30,7 +30,7 @@ class Migration(migrations.Migration):
                     "rota",
                     models.CharField(blank=True, max_length=200, verbose_name="Tela"),
                 ),
-                ("vezes", models.PositiveIntegerField(default=0, verbose_name="Vezes")),
+                ("vezes", models.PositiveIntegerField(default=0, verbose_name="Vezes, no mínimo")),
                 ("primeiro_em", models.DateTimeField(verbose_name="Primeira vez")),
                 ("ultimo_em", models.DateTimeField(verbose_name="Última vez")),
                 (

@@ -12,7 +12,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, logout
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import IntegrityError
-from django.http import UnreadablePostError
+from django.http import HttpResponseBadRequest, UnreadablePostError
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
 from .models import PerfilSolicitante, RegraUsuario
@@ -66,6 +66,24 @@ def _sem_nulo(dados):
             limpos.setlist(chave, [valor.replace("\x00", "") for valor in valores])
     limpos._mutable = False
     return limpos
+
+
+class PedidoEstranhoMiddleware:
+    """Recusa o que nenhum navegador manda por estas telas e que daria erro 500 lá dentro.
+
+    Sem isto, qualquer pessoa de fora poderia provocar erros de propósito e gastar os avisos do dia (`intra/saude.py`).
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        # Outra codificação deixa passar caracteres que não podem ser gravados nem mostrados.
+        if request.content_params.get("charset", "utf-8").lower() not in ("utf-8", "utf8"):
+            return HttpResponseBadRequest("Envie o texto em UTF-8.", content_type="text/plain; charset=utf-8")
+        for nome in [nome for nome, valor in request.COOKIES.items() if "\x00" in valor]:
+            del request.COOKIES[nome]
+        return self.get_response(request)
 
 
 class SemNuloMiddleware:

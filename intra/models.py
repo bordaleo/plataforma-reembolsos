@@ -897,7 +897,7 @@ class ErroDoSistema(models.Model):
     onde = models.CharField("Onde", max_length=250)
     linha = models.PositiveIntegerField("Linha", default=0)
     rota = models.CharField("Tela", max_length=200, blank=True)
-    vezes = models.PositiveIntegerField("Vezes", default=0)
+    vezes = models.PositiveIntegerField("Vezes, no mínimo", default=0)
     primeiro_em = models.DateTimeField("Primeira vez")
     ultimo_em = models.DateTimeField("Última vez")
     avisado_em = models.DateTimeField("Avisado por e-mail em", null=True)

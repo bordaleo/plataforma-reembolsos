@@ -3,12 +3,14 @@ import logging
 import os
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from datetime import timedelta
 from io import StringIO
-from smtplib import SMTPServerDisconnected
+from smtplib import SMTPDataError, SMTPRecipientsRefused, SMTPSenderRefused, SMTPServerDisconnected
 from unittest.mock import MagicMock, patch
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core import mail
 from django.db import DatabaseError
@@ -70,11 +72,14 @@ class SaudeTest(BaseReembolso):
 
     def test_o_vigia_nao_enche_o_log(self):
         saude.anotar("Lembretes", False)
+        quem = logging.getLogger("django.request")
+        self.addCleanup(setattr, quem, "disabled", quem.disabled)
+        quem.disabled = False
         with self.assertNoLogs("django.request", "ERROR"):
             self.ver()
 
     def test_quem_nao_completou_o_cadastro_tambem_ve(self):
-        self.client.force_login(self.pessoa("novata"))
+        self.client.force_login(get_user_model().objects.create_user("novata"))
         self.assertEqual(self.ver(), (200, "ok"))
 
 
@@ -149,6 +154,11 @@ class ErroTest(BaseReembolso):
         self.errar(tipo="KeyError")
         self.errar(onde="intra/y.py, em f")
         self.assertEqual(len(mail.outbox), 3)
+        self.errar(rota="outra/")  # no código do sistema, o lugar já diz qual é o defeito
+        self.assertEqual(ErroDoSistema.objects.count(), 3)
+        for rota in ("admin/a/", "admin/b/"):
+            self.errar(onde="admin/options.py, em get", rota=rota)
+        self.assertEqual(ErroDoSistema.objects.count(), 5)
 
     def test_avisa_de_novo_so_depois_de_calar_uma_semana_ou_de_resolvido(self):
         self.errar()
@@ -166,9 +176,21 @@ class ErroTest(BaseReembolso):
         for n in range(12):
             self.errar(onde=f"intra/{n}.py, em f")
         self.assertEqual((len(mail.outbox), ErroDoSistema.objects.count()), (10, 12))
+        self.assertEqual([n for n, carta in enumerate(mail.outbox) if "último aviso" in carta.body], [9])
         ErroDoSistema.objects.exclude(avisado_em=None).update(avisado_em=timezone.now() - timedelta(days=2))
         self.errar(onde="intra/11.py, em f")
         self.assertEqual(len(mail.outbox), 11)
+
+    def test_erro_que_volta_num_dia_cheio_avisa_quando_couber(self):
+        self.errar()
+        ErroDoSistema.objects.update(ultimo_em=timezone.now() - timedelta(days=8), avisado_em=timezone.now() - timedelta(days=8))
+        for n in range(10):
+            self.errar(onde=f"intra/{n}.py, em f")
+        self.errar()
+        self.assertEqual(len(mail.outbox), 11)
+        ErroDoSistema.objects.exclude(avisado_em=None).update(avisado_em=timezone.now() - timedelta(days=2))
+        self.errar()
+        self.assertEqual(len(mail.outbox), 12)
 
     def test_aviso_que_nao_sai_tenta_na_proxima_vez_e_nao_vira_erro(self):
         with patch.object(saude, "send_mail", side_effect=OSError("leo@example.test")), \
@@ -189,7 +211,7 @@ class ErroTest(BaseReembolso):
 
     def test_com_o_banco_fora_avisa_uma_vez_por_hora(self):
         with patch.dict(saude._sem_banco, ultimo=None), patch.object(saude, "_guardar", side_effect=DatabaseError("x")), \
-                patch.object(saude.empresa, "atual", side_effect=DatabaseError("x")):
+                patch.object(saude.empresa, "atual", side_effect=DatabaseError("x")), self.assertLogs("intra.saude", "WARNING"):
             self.errar()
             self.errar(tipo="KeyError")
             self.assertEqual(len(mail.outbox), 1)
@@ -262,6 +284,25 @@ class DoLogAoAvisoTest(BaseReembolso):
             logging.getLogger("intra").error("x")
         self.assertEqual(registrar.call_count, 1)
 
+    def test_erro_dentro_do_django_aponta_onde_nasceu(self):
+        self.client.raise_request_exception = False
+        raiz = PainelTest.raiz(self)
+        self.client.force_login(raiz)
+        for lista in ("centrocusto", "programa"):
+            with patch("django.contrib.admin.options.ModelAdmin.get_changelist_instance", autospec=True, side_effect=lambda *a: 1 / 0), \
+                    patch.object(registro, "_do_sistema", return_value=False):
+                self.client.get(f"/admin/intra/{lista}/")
+        self.assertEqual(ErroDoSistema.objects.count(), 2)
+        self.assertNotIn("inner", ErroDoSistema.objects.first().onde)
+
+    def test_link_de_senha_nao_vai_para_o_log(self):
+        self.client.raise_request_exception = False
+        with patch("django.contrib.auth.views.PasswordResetConfirmView.get_user", side_effect=ValueError(DADO)):
+            resposta = self.client.get("/redefinir-senha/MQ/abc123-segredo/")
+        self.assertEqual(resposta.status_code, 500)
+        self.assertIn("/redefinir-senha/MQ/.../", self.saida.getvalue())
+        self.assertNotIn("segredo", self.saida.getvalue())
+
     def test_erro_de_fora_do_sistema_aponta_quem_chamou(self):
         try:
             os.listdir("pasta/de/maria")
@@ -317,6 +358,7 @@ class TarefasTest(ComTarefas):
             self.rodar("Com problema: Lembretes.")
             self.rodar("Com problema: Lembretes.")
         self.assertEqual(saude.problemas(), ["Lembretes", saude.TODAS])
+        self.assertNotIn("dono@", str(SinalDoSistema.objects.values()))
         self.assertIn("deu erro (RuntimeError)", SinalDoSistema.objects.get(nome="Lembretes").texto)
         (carta,) = mail.outbox
         self.assertIn("tarefas_do_dia, em Lembretes", carta.body)
@@ -329,30 +371,170 @@ class TarefasTest(ComTarefas):
             self.assertIn("Sessões vencidas: apagadas", self.rodar())
 
 
+    def test_o_que_depende_de_alguem_nao_deixa_o_vigia_em_alarme(self):
+        for _ in range(2):  # o de ontem e o de hoje
+            with patch("intra.lembretes._enviar", return_value=(0, [7])):
+                self.rodar("Com problema: Lembretes.")
+            self.assertEqual(saude.problemas(), [])
+        self.assertIn("#7", SinalDoSistema.objects.get(nome="Lembretes").texto)
+        for pagos, ruins in ((([], [7], [], []), []), (([], [7], [8], []), ["Pagamentos programados", saude.TODAS])):
+            with patch("intra.decisoes.pagar_programados", return_value=pagos):
+                self.rodar("Com problema: Pagamentos programados.")
+            self.assertEqual(saude.problemas(), ruins)
+        for provedor, ruins in (("docusign", []), ("interno", ["Assinaturas não pedidas", saude.TODAS])):
+            with patch("intra.decisoes.pedir_assinaturas_que_faltam", return_value=(0, [], [7], [])), \
+                    override_settings(ASSINATURA_PROVEDOR=provedor):
+                self.rodar("Com problema: Assinaturas não pedidas.")
+            self.assertEqual(saude.problemas(), ruins)
+
+    def test_primeira_vez_que_morre_no_meio(self):
+        with patch("intra.management.commands.tarefas_do_dia.Command.copia", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.rodar()
+        self.assertEqual(saude.problemas(), [saude.TODAS])
+        self.rodar()
+        self.assertEqual(saude.problemas(), [])
+        with patch("intra.management.commands.tarefas_do_dia.Command.copia", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.rodar()
+        self.assertEqual(saude.problemas(), [])  # o atraso de 30 horas pega este
+
+    def test_testa_o_servidor_de_email(self):
+        for aceitou, texto in ((True, "Servidor de e-mail: aceita envios."), (False, "NÃO respondeu"), (None, "")):
+            with patch("intra.correio.testar", return_value=aceitou):
+                saida = self.rodar()
+            self.assertIn(texto, saida)
+        self.assertNotIn("Servidor de e-mail", saida)
+
+
+@override_settings(EMAIL_BACKEND="intra.correio.Correio", DEFAULT_FROM_EMAIL="Acme <de@example.test>")
 class CorreioTest(BaseReembolso):
+    SMTP = "django.core.mail.backends.smtp.EmailBackend."
+
     def setUp(self):
         super().setUp()
-        novo = patch.dict(correio._ultimo, saiu=None, quando=0)
-        novo.start()
-        self.addCleanup(novo.stop)
-
-    @override_settings(EMAIL_BACKEND="intra.correio.Correio")
-    def test_servidor_de_email_fora_e_de_volta(self):
-        smtp = "django.core.mail.backends.smtp.EmailBackend."
-        enviar = lambda: mail.send_mail("a", "b", "de@example.test", ["para@example.test"])  # noqa: E731
-        with patch(smtp + "open", side_effect=TimeoutError), self.assertRaises(TimeoutError):
-            enviar()
-        self.assertEqual(saude.problemas(), [saude.EMAIL])
+        self.servidor = MagicMock()
+        self.servidor.mail.return_value = (250, b"ok")
 
         def abrir(correio_):
-            correio_.connection = mock_smtp
+            correio_.connection = self.servidor
             return True
 
-        mock_smtp = MagicMock()
-        with patch(smtp + "open", abrir), patch(smtp + "_send", return_value=True):
-            enviar()
+        no_ar = patch(self.SMTP + "open", abrir)
+        no_ar.start()
+        self.addCleanup(no_ar.stop)
+
+    def enviar(self, erro=None, onde="_send"):
+        troca = {"side_effect": erro} if erro else {"return_value": True}
+        with patch(self.SMTP + onde, **troca):
+            try:
+                mail.send_mail("a", "b", "de@example.test", ["para@example.test"])
+            except OSError as deu:
+                self.assertIs(deu, erro)
+        return saude.problemas()
+
+    def test_servidor_fora_e_de_volta(self):
+        ruim, recusado = [saude.EMAIL], SMTPRecipientsRefused({"para@example.test": (550, b"")})
+        self.assertEqual(self.enviar(recusado), [])
+        for erro, onde in (
+            (TimeoutError(), "open"), (SMTPServerDisconnected(), "_send"), (SMTPDataError(550, b""), "_send"),
+            (SMTPSenderRefused(530, b"", "de@example.test"), "_send"),
+        ):
+            self.assertEqual(self.enviar(erro, onde), ruim)
+            self.assertEqual(self.enviar(recusado), ruim)  # não diz nada sobre os outros
+            self.assertEqual(self.enviar(), [])
+
+    def test_vale_o_que_esta_gravado_e_nao_o_que_este_processo_lembra(self):
+        self.enviar()
+        saude.anotar(saude.EMAIL, False)  # as tarefas do dia, noutro processo
+        self.assertEqual(self.enviar(), [])
+        antes = SinalDoSistema.objects.get().ok_em
+        self.enviar()
+        self.assertEqual(SinalDoSistema.objects.get().ok_em, antes)  # sem novidade, não grava a cada e-mail
+        SinalDoSistema.objects.update(ok_em=antes - timedelta(minutes=11))
+        self.enviar()
+        self.assertGreater(SinalDoSistema.objects.get().ok_em, antes)
+
+    def test_anotar_que_falha_nao_muda_o_envio(self):
+        with patch("intra.segundo_plano.depois", side_effect=RuntimeError("fim")), self.assertLogs("intra.correio", "WARNING"):
+            self.assertEqual(self.enviar(), [])
+
+    def test_teste_do_dia_nao_manda_nada(self):
+        self.assertTrue(correio.testar())
+        self.servidor.mail.assert_called_once_with("de@example.test")
+        self.servidor.sendmail.assert_not_called()
         self.assertEqual(saude.problemas(), [])
-        with patch(smtp + "open", abrir), patch(smtp + "_send", side_effect=SMTPServerDisconnected), \
-                self.assertRaises(SMTPServerDisconnected):
-            enviar()
+        self.servidor.mail.return_value = (530, b"")
+        self.assertFalse(correio.testar())
         self.assertEqual(saude.problemas(), [saude.EMAIL])
+        self.servidor.mail.return_value = (250, b"")
+        self.assertTrue(correio.testar())
+        self.assertEqual(saude.problemas(), [])
+        with patch(self.SMTP + "open", side_effect=ConnectionRefusedError):
+            self.assertFalse(correio.testar())
+        self.assertEqual(saude.problemas(), [saude.EMAIL])
+        for ajuste in ({"DEFAULT_FROM_EMAIL": ""}, {"EMAIL_BACKEND": "django.core.mail.backends.locmem.EmailBackend"}):
+            with override_settings(**ajuste):
+                self.assertIsNone(correio.testar())
+
+
+class DeForaTest(BaseReembolso):
+    """O que uma pessoa sem conta manda não pode virar erro 500: cada um gastaria um aviso do dia."""
+
+    def test_outra_codificacao(self):
+        for tipo in ("raw_unicode_escape", "latin-1", "idna"):
+            for caminho in ("/login/", "/esqueceu-acesso/"):
+                resposta = self.client.generic(
+                    "POST", caminho, b"email=%5Cud800@b.com&password=%5Cud800", f"application/x-www-form-urlencoded; charset={tipo}")
+                self.assertEqual(resposta.status_code, 400)
+            self.assertEqual(self.client.get("/login/?next=%5Cud800", CONTENT_TYPE=f"text/plain; charset={tipo}").status_code, 400)
+        for tipo in ("utf-8", "UTF-8", '"utf-8"', "utf8"):
+            resposta = self.client.generic("POST", "/login/", b"email=a", f"application/x-www-form-urlencoded; charset={tipo}")
+            self.assertEqual(resposta.status_code, 200)
+
+    def test_sessao_com_caractere_nulo(self):
+        visto = {}
+        self.client.cookies["sessionid"] = "a" * 20 + "\0"
+        with patch("django.contrib.sessions.middleware.SessionMiddleware.process_request", autospec=True,
+                   side_effect=lambda eu, pedido: visto.update(pedido.COOKIES)):
+            self.client.raise_request_exception = False
+            self.client.get("/saude/")
+        self.assertNotIn("sessionid", visto)
+
+    def test_dominio_que_nao_pode_receber(self):
+        with self.assertNoLogs("intra", "ERROR"):
+            resposta = self.client.post("/esqueceu-acesso/", {"email": "a@" + "漢" * 60 + ".com"})
+        self.assertContains(resposta, "endereço de email válido")
+
+    def test_teto_de_contas_novas_nao_gasta_aviso(self):
+        with override_settings(CADASTROS_POR_HORA=0), self.assertNoLogs("intra", "ERROR"):
+            self.client.post("/esqueceu-acesso/", {"email": "nova@example.test"})
+
+
+class OutrosLogsTest(SimpleTestCase):
+    def test_comprovante_sem_o_nome(self):
+        from intra.formulario import _descartar
+
+        arquivo = MagicMock()
+        arquivo.name = "Atestado_Maria.pdf"
+        arquivo.storage.delete.side_effect = PermissionError
+        with self.assertLogs("intra", "ERROR") as log:
+            _descartar(arquivo)
+        self.assertNotIn("Maria", log.records[0].getMessage())
+
+    def test_tempo_da_tela_sem_o_texto_do_erro(self):
+        from intra.comum import medir_tempo
+
+        saida = StringIO()
+        with redirect_stdout(saida), self.assertRaises(ValueError):
+            medir_tempo(quebra)(MagicMock(path="/x/"), 1)
+        self.assertIn("ERRO: ValueError", saida.getvalue())
+        self.assertNotIn("dono@", saida.getvalue())
+
+    def test_banco_que_nao_atende_nao_prende_a_tela(self):
+        ambiente = {**os.environ, "DJANGO_DEBUG": "True", "DATABASE_URL": "postgres://a:b@127.0.0.1:1/c"}
+        feito = subprocess.run(
+            [sys.executable, "-c", "from base import settings; print(settings.DATABASES['default']['OPTIONS'])"],
+            env=ambiente, capture_output=True, text=True, cwd=settings.BASE_DIR,
+        )
+        self.assertIn("'connect_timeout': 10", feito.stdout)

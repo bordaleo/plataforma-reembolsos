@@ -38,6 +38,23 @@ def anotar(nome, deu_certo, texto="", quando=None):
         logger.warning("Não consegui anotar a saúde de %s (%s)", nome, type(erro).__name__)
 
 
+def comecou():
+    """Na primeira vez, já deixa a marca: se o processo morrer no meio, a página de saúde acusa."""
+    if not SinalDoSistema.objects.filter(nome=TODAS).exists():
+        anotar(TODAS, False, "Começou e ainda não terminou.")
+
+
+def anotar_email(saiu, quando):
+    """O que vale é o que está gravado: o site e as tarefas são processos diferentes. Sem novidade, grava a cada 10 minutos."""
+    try:
+        sinal = SinalDoSistema.objects.filter(nome=EMAIL).first()
+    except DatabaseError:
+        return
+    if saiu and sinal and not com_problema(sinal) and sinal.ok_em > quando - timedelta(minutes=10):
+        return
+    anotar(EMAIL, saiu, "O servidor de e-mail aceitou o envio." if saiu else "O servidor de e-mail não respondeu ou recusou o envio.", quando)
+
+
 def com_problema(sinal):
     """O último resultado foi ruim, ou as tarefas de todo dia pararam de rodar."""
     falhou = sinal.falhou_em and (not sinal.ok_em or sinal.falhou_em > sinal.ok_em)
@@ -53,14 +70,16 @@ def registrar_erro(tipo, onde, linha=0, rota="", vezes=1):
     """Guarda o erro e avisa por e-mail na primeira vez. Chamado em segundo plano: nada daqui pode virar outro erro."""
     try:
         try:
-            erro, avisar = _guardar(tipo, onde, linha, rota, vezes)
-        except DatabaseError:
+            erro, avisar, ultimo = _guardar(tipo, onde, linha, rota, vezes)
+        except DatabaseError as falha:
+            logger.warning("Um erro não foi guardado (%s)", type(falha).__name__)
             agora = time.monotonic()
             if _sem_banco["ultimo"] is None or agora - _sem_banco["ultimo"] > 60 * 60:
                 _sem_banco["ultimo"] = agora
                 _mandar(tipo, onde, linha, rota, "O banco de dados não aceitou guardar este erro.")
             return
-        if avisar and not _mandar(tipo, onde, linha, rota):
+        extra = "Este é o último aviso das próximas 24 horas. Outros erros só vão aparecer no painel." if ultimo else ""
+        if avisar and not _mandar(tipo, onde, linha, rota, extra):
             ErroDoSistema.objects.filter(pk=erro.pk).update(avisado_em=None)
     except Exception as falha:
         logger.warning("Não consegui registrar um erro (%s)", type(falha).__name__)
@@ -68,21 +87,23 @@ def registrar_erro(tipo, onde, linha=0, rota="", vezes=1):
 
 def _guardar(tipo, onde, linha, rota, vezes):
     agora = timezone.now()
-    chave = hashlib.sha256(f"{tipo}|{onde}".encode()).hexdigest()
+    # Fora do código do sistema, o mesmo lugar serve a telas diferentes: a tela separa um defeito do outro.
+    do_sistema = onde.startswith(("intra/", "base/"))
+    chave = hashlib.sha256(f"{tipo}|{onde}|{'' if do_sistema else rota}".encode()).hexdigest()
     with transaction.atomic():
         erro, _ = ErroDoSistema.objects.get_or_create(
             chave=chave, defaults={"tipo": tipo[:100], "onde": onde[:250], "primeiro_em": agora, "ultimo_em": agora}
         )
         este = ErroDoSistema.objects.filter(pk=erro.pk)
-        avisar = False
+        avisar, ultimo = False, False
         if settings.AVISO_DE_ERRO_EMAIL and not settings.DEMO:
             hoje = ErroDoSistema.objects.filter(avisado_em__gt=agora - timedelta(days=1)).count()
-            # Quem marca primeiro manda: dois processos não avisam do mesmo erro.
-            avisar = hoje < AVISOS_POR_DIA and bool(
-                este.filter(Q(avisado_em=None) | Q(ultimo_em__lt=agora - CALADO)).update(avisado_em=agora)
-            )
+            cabe = hoje < AVISOS_POR_DIA
+            # Quem marca primeiro manda: dois processos não avisam do mesmo erro. Sem vaga hoje, avisa na próxima vez.
+            marcou = este.filter(Q(avisado_em=None) | Q(ultimo_em__lt=agora - CALADO)).update(avisado_em=agora if cabe else None)
+            avisar, ultimo = bool(cabe and marcou), hoje + 1 == AVISOS_POR_DIA
         este.update(ultimo_em=agora, vezes=F("vezes") + vezes, linha=linha, rota=rota[:200])
-    return erro, avisar
+    return erro, avisar, ultimo
 
 
 def _mandar(tipo, onde, linha, rota, extra=""):

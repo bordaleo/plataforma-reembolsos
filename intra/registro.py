@@ -2,6 +2,7 @@
 
 O `settings` usa este módulo antes de os modelos existirem: não os importe aqui em cima.
 """
+import copy
 import logging
 import threading
 import time
@@ -29,6 +30,14 @@ def motivo(erro):
 class SemDados(logging.Formatter):
     """Mostra onde o erro aconteceu e de que tipo é, sem o texto dele. Com DEBUG, na máquina de quem programa, mostra tudo."""
 
+    def format(self, registro):
+        rota = getattr(getattr(registro, "request", None), "resolver_match", None)
+        if rota and "token" in rota.kwargs and not settings.DEBUG:
+            # O Django escreve o endereço inteiro, e com este link quem lê o log trocaria a senha da pessoa.
+            registro = copy.copy(registro)
+            registro.msg, registro.args = "%s", (registro.getMessage().replace(rota.kwargs["token"], "..."),)
+        return super().format(registro)
+
     def formatException(self, exc_info):
         if settings.DEBUG:
             return super().formatException(exc_info)
@@ -41,13 +50,11 @@ class SemDados(logging.Formatter):
 
 
 def _onde(registro):
-    """Arquivo e função do sistema onde o erro nasceu, ou de quem anotou, se não houver erro junto."""
-    lugar = registro.pathname, registro.funcName, registro.lineno
+    """Arquivo, função e linha do sistema onde o erro nasceu. Sem nada do sistema no caminho, onde ele nasceu, seja qual for."""
+    lugares = [(registro.pathname, registro.funcName, registro.lineno)]
     if registro.exc_info and registro.exc_info[2]:
-        for quadro in traceback.extract_tb(registro.exc_info[2]):
-            if _do_sistema(quadro.filename) or lugar == (registro.pathname, registro.funcName, registro.lineno):
-                lugar = quadro.filename, quadro.name, quadro.lineno
-    arquivo, funcao, linha = lugar
+        lugares = [(q.f_code.co_filename, q.f_code.co_name, linha) for q, linha in traceback.walk_tb(registro.exc_info[2])]
+    arquivo, funcao, linha = ([lugar for lugar in lugares if _do_sistema(lugar[0])] or lugares)[-1]
     arquivo = Path(arquivo)
     if _do_sistema(arquivo):
         arquivo = arquivo.relative_to(settings.BASE_DIR)
@@ -86,7 +93,7 @@ class AvisaErro(logging.Handler):
         arquivo, funcao, linha = _onde(registro)
         tipo = registro.exc_info[0].__name__ if registro.exc_info and registro.exc_info[0] else "Anotado no log"
         rota = getattr(getattr(getattr(registro, "request", None), "resolver_match", None), "route", "") or ""
-        vezes = quantas((tipo, arquivo, funcao))
+        vezes = quantas((tipo, arquivo, funcao, rota))
         if vezes:
             segundo_plano.depois(saude.registrar_erro, tipo, f"{arquivo}, em {funcao}", linha, rota, vezes)
 

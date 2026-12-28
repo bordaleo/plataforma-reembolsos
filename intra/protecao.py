@@ -1,4 +1,4 @@
-"""CPF, chave PIX, agência e conta: cifrados no banco, abertos só dentro do sistema.
+"""CPF, chave PIX, agência, conta e o segredo do código do celular: cifrados no banco, abertos só dentro do sistema.
 
 As chaves vêm de DADOS_CHAVE: a primeira cifra, todas decifram. Para trocar, ponha a nova
 na frente, rode `python manage.py trocar_chave` e só depois tire a antiga.
@@ -24,6 +24,7 @@ LOTE = 500
 # Os campos cifrados de cada modelo.
 CAMPOS = {
     "PerfilSolicitante": ("chave_pix", "cpf_pix", "agencia", "conta_numero", "cpf_transferencia"),
+    "SegundoFator": ("segredo", "reservas"),
     "SolicitacaoReembolso": ("pix_chave", "pix_cpf", "transf_agencia", "transf_conta_numero", "transf_cpf"),
 }
 

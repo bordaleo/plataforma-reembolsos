@@ -48,11 +48,24 @@
     {% else %}
     <p>Conta de administrador ou do financeiro: a senha não pode ser trocada por aqui. A própria pessoa troca em Meu perfil, ou o administrador, no painel de administração.</p>
     {% endif %}
+    {% if celular %}
+    <div class="detalhe-parte">
+        <h3>Código do celular</h3>
+        <p>Ligado desde {{ celular.ligado_em|date:"d/m/Y" }}. {% if propria %}Mude em <a href="{% url 'intra:codigo_do_celular' %}">Código do celular</a>.{% elif not muda_entrada %}Só o administrador desliga, no painel de administração.{% else %}Se a pessoa perdeu o celular e os códigos de reserva, confirme que é ela mesma antes de desligar. Depois disso, a conta abre só com a senha.{% endif %}</p>
+        {% if muda_entrada and not propria %}
+        <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}">
+            {% csrf_token %}
+            <input type="hidden" name="tirar_celular" value="1">
+            <div class="acoes acoes-fim"><button type="submit" class="btn">Desligar o código</button></div>
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
     {% if mudancas %}
     <div class="detalhe-parte" id="trocas">
-        <h3>Trocas feitas pelo financeiro</h3>
-        <p>Senha, e-mail e dados de pagamento. O registro não guarda os valores.</p>
-        <ul>{% for m in mudancas %}<li>{{ m.criado_em|date:"d/m/Y H:i" }}: {{ m.get_o_que_display }}, por {% if m.quem %}{% firstof m.quem.perfil_solicitante.nome_solicitante m.quem.email %}{% else %}conta excluída{% endif %}</li>{% endfor %}</ul>
+        <h3>Trocas nesta conta</h3>
+        <p>Senha, e-mail e dados de pagamento trocados pelo financeiro, e o código do celular. O registro não guarda os valores.</p>
+        <ul>{% for m in mudancas %}<li>{{ m.criado_em|date:"d/m/Y H:i" }}: {{ m.get_o_que_display }}, por {% if m.quem %}{% firstof m.quem.perfil_solicitante.nome_solicitante m.quem.email %}{% elif m.o_que == "CEL_TIRADO" %}comando no servidor ou conta excluída{% else %}conta excluída{% endif %}</li>{% endfor %}</ul>
         {% if total_mudancas > mudancas|length %}<p>Estas são as {{ mudancas|length }} mais recentes. <a href="?trocas=todas#trocas">Ver todas ({{ total_mudancas }})</a></p>{% endif %}
     </div>
     {% endif %}

@@ -24,6 +24,8 @@ ROTAS = {
     "manual": PUBLICA,
     "privacidade": PUBLICA,
     "meus_dados": SO_LOGIN,
+    "login_codigo": (302, 302, 302, 302, 302),
+    "codigo_do_celular": SO_LOGIN,
     "configuracao": DESLIGADA,
     "marca_logo": DESLIGADA,
     "site_planos": DESLIGADA,

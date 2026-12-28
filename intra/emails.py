@@ -209,6 +209,10 @@ def avisar_troca(quem, email, o_que, novo_email=""):
             "Seus dados de pagamento mudaram",
             "trocou o PIX ou a conta do seu cadastro. Confira em Meu perfil antes do próximo pedido",
         ),
+        MudancaAcesso.CELULAR_TIRADO: (
+            "O código do celular foi desligado",
+            "desligou o código do celular da sua conta. Para entrar, agora basta a senha",
+        ),
     }[o_que]
     # O nome é digitado pela própria pessoa: vai com o e-mail, para não se passar por outra.
     conta = quem.email or quem.get_username()
@@ -216,6 +220,16 @@ def avisar_troca(quem, email, o_que, novo_email=""):
         assunto,
         f"Olá,\n\n{nome_de(quem) or conta} ({conta}), do financeiro, {mudou}.\n\n"
         "Se você não pediu essa troca, avise o administrador da plataforma.",
+        [email],
+    )
+
+
+def avisar_codigo_do_celular(email, mudou):
+    """A própria pessoa mexeu. O aviso é para quando não foi ela."""
+    return _enviar_texto(
+        "Código do celular",
+        f"Olá,\n\nO código do celular, pedido depois da senha, {mudou} na sua conta.\n\n"
+        "Se não foi você, troque a sua senha e avise o financeiro ou o administrador da plataforma.",
         [email],
     )
 

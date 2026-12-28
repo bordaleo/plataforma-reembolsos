@@ -22,12 +22,15 @@ from .models import TentativaAcesso
 
 SENHA = "senha"
 LINK = "link"
+CODIGO = "codigo"  # código do celular errado, com a senha certa
 REPETIDA = "repetida"  # a mesma senha errada em contas diferentes
 SITE = "site"  # pedidos de assinatura e de demonstração feitos no site
 TETO = "teto"  # a última vez que o primeiro acesso parou no limite de contas novas
 JANELAS = {
     SENHA: timedelta(minutes=15),
     LINK: timedelta(minutes=15),
+    # Longa: quem chega aqui já sabe a senha, e em 15 minutos poderia recomeçar a adivinhar.
+    CODIGO: timedelta(hours=24),
     REPETIDA: timedelta(hours=24),
     TETO: timedelta(hours=24),
     SITE: timedelta(hours=1),
@@ -35,7 +38,7 @@ JANELAS = {
 SITE_POR_EMAIL, SITE_TOTAL = 5, 60
 SITE_SAIU, SITE_SAINDO, SITE_CHEIO = "saiu", "saindo", "cheio"
 SITE_ESPERA = timedelta(minutes=1)  # depois disso, um envio interrompido no meio não segura o próximo
-LIMITES = {SENHA: 10, LINK: 5, REPETIDA: 10}
+LIMITES = {SENHA: 10, LINK: 5, CODIGO: 15, REPETIDA: 10}
 AVISO = "Muitas tentativas. Espere 15 minutos e tente de novo."
 # Igual para todos: citar o financeiro só na conta dele revelaria quem é.
 AVISO_REPETIDA = (
@@ -215,6 +218,11 @@ def _registrar_repetida(par):
 
 def limpar(user):
     TentativaAcesso.objects.filter(tipo=SENHA, chave__in=chaves_da_conta(user)).delete()
+
+
+def limpar_codigos(user):
+    """Só depois de um código certo: a senha certa ou trocada não abre novas tentativas."""
+    TentativaAcesso.objects.filter(tipo=CODIGO, chave=_chave_da_conta(user)).delete()
 
 
 def formas_da_senha(senha):

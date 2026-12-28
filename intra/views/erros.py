@@ -4,6 +4,8 @@ from django.middleware.csrf import get_token, REASON_NO_CSRF_COOKIE
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 
+from .. import segundo_fator
+
 
 def formulario_vencido(request, reason=""):
     """O Django não reconheceu o envio. Cada causa pede uma coisa diferente a quem está na tela."""
@@ -25,4 +27,4 @@ def formulario_vencido(request, reason=""):
 @never_cache
 def sessao(request):
     """Quem está conectado agora. Um formulário longo confere isto antes de sair da tela."""
-    return JsonResponse({"pessoa": request.user.pk, "csrf": get_token(request)})
+    return JsonResponse({"pessoa": None if segundo_fator.falta(request) else request.user.pk, "csrf": get_token(request)})

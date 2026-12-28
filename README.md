@@ -140,6 +140,19 @@ Para quem mexer no código: as telas, a exclusão de dados e o painel, ao apagar
 
 Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta de outra pessoa, e a do próprio e-mail, fica registrada (quem, de quem e quando, sem os valores), e a plataforma avisa a dona da conta por e-mail. Se o e-mail não sair, a tela diz ao financeiro para contar à pessoa. Na demonstração, o aviso não é enviado. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
 
+### Código do celular
+
+Segundo fator de login: depois da senha, a pessoa digita seis números de um aplicativo autenticador. Cada um liga o seu em Meu perfil. Com `PERSONALIZACAO_ATIVA`, a empresa pode exigir do financeiro e dos administradores, em Configurações: quem ainda não tem cadastra ao entrar. Vale na entrada pela tela e pelo painel (`/admin/`). Quem já está com a conta aberta continua até sair; trocar a senha encerra as sessões abertas.
+
+* Ao ligar, aparecem dez códigos de reserva, que entram uma vez cada.
+* Quinze códigos errados: 24 horas de espera para o aplicativo. Os códigos de reserva continuam valendo. Criar senha nova não zera a contagem nem dispensa o código.
+* **Celular perdido, sem códigos de reserva**: o financeiro desliga o código de solicitantes e gestores em Gestão de cadastros. O das contas do financeiro e de administradores, o administrador desliga no painel, em Códigos do celular. Se o próprio administrador ficou de fora: `python manage.py tirar_codigo_do_celular usuario`. Confirme antes que é a própria pessoa: depois disso, a conta abre só com a senha.
+* Ligar, desligar e usar código de reserva ficam registrados. Ligar e desligar avisam a pessoa por e-mail, menos pelo comando do servidor.
+* O segredo e os códigos de reserva ficam cifrados com `DADOS_CHAVE`. Sem ela, ninguém com o código ligado entra: use o comando acima. O relógio do servidor precisa estar certo.
+* Na demonstração fica desligado, porque as contas são de todos.
+
+Para voltar à versão anterior ao código do celular, tire o sistema do ar e rode antes `python manage.py migrate intra 0051`: isso apaga os códigos ligados e a exigência, e todos entram só com a senha. Sem o comando, a versão anterior dá erro ao apagar a conta de quem ligou.
+
 ### Dados pessoais (LGPD)
 
 * **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga. Os PDFs gerados e os documentos enviados para assinatura não são cifrados.

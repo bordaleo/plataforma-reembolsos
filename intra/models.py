@@ -489,6 +489,26 @@ class AssinaturaReembolso(models.Model):
         return f"{self.nome} ({self.get_papel_display()})"
 
 
+class SegundoFator(models.Model):
+    """Código do celular ligado nesta conta. Grave por `segundo_fator.py`."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="segundo_fator", verbose_name="Conta"
+    )
+    segredo = CampoProtegido("Segredo do aplicativo", max_length=64)
+    reservas = CampoProtegido("Códigos de reserva", max_length=200, blank=True)
+    # O mesmo código não entra duas vezes, nem um anterior a ele.
+    ultimo_passo = models.BigIntegerField("Último código usado", default=0)
+    ligado_em = models.DateTimeField("Ligado em", default=timezone.now)
+
+    class Meta:
+        verbose_name = "Código do celular"
+        verbose_name_plural = "Códigos do celular"
+
+    def __str__(self):
+        return f"Código do celular de {self.user}"
+
+
 class TentativaAcesso(models.Model):
     """Senha errada ou pedido de link recente. Veja `tentativas.py`."""
 
@@ -671,6 +691,9 @@ class Configuracao(models.Model):
     pessoas_diferentes = models.BooleanField(
         "Duas pessoas diferentes nas aprovações", default=False, db_default=False
     )
+    exigir_segundo_fator = models.BooleanField(
+        "Código do celular obrigatório no financeiro", default=False, db_default=False
+    )
     valor_km = models.DecimalField(
         "Valor do km", max_digits=4, decimal_places=2, default=VALOR_KM_PADRAO, db_default=VALOR_KM_PADRAO
     )
@@ -808,12 +831,19 @@ class ConsultaDados(models.Model):
 
 
 class MudancaAcesso(models.Model):
-    """Senha, e-mail ou dados de pagamento trocados na Gestão de cadastros. Os valores não ficam aqui."""
+    """Senha, e-mail ou dados de pagamento trocados na Gestão de cadastros, e o código do celular. Sem os valores."""
 
     SENHA = "SENHA"
     EMAIL = "EMAIL"
     PAGAMENTO = "PAGAMENTO"
-    O_QUE_CHOICES = [(SENHA, "Senha"), (EMAIL, "E-mail"), (PAGAMENTO, "Dados de pagamento")]
+    CELULAR_LIGADO = "CEL_LIGADO"
+    CELULAR_TIRADO = "CEL_TIRADO"
+    RESERVA = "RESERVA"
+    O_QUE_CHOICES = [
+        (SENHA, "Senha"), (EMAIL, "E-mail"), (PAGAMENTO, "Dados de pagamento"),
+        (CELULAR_LIGADO, "Código do celular ligado"), (CELULAR_TIRADO, "Código do celular desligado"),
+        (RESERVA, "Uso de código de reserva"),
+    ]
 
     pessoa = models.ForeignKey(
         settings.AUTH_USER_MODEL,

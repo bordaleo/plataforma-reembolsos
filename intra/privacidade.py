@@ -48,6 +48,7 @@ from .models import (
     PedidoExclusao,
     PerfilSolicitante,
     RegraUsuario,
+    SegundoFator,
     SolicitacaoReembolso as S,
     TentativaAcesso,
 )
@@ -118,6 +119,7 @@ def _planilha(user, pedidos):
         ("Conta criada em", user.date_joined),
         ("Último acesso", user.last_login),
         ("Permissões", ", ".join(r.get_role_display() for r in user.regras_usuario.all()) or "Solicitante"),
+        ("Código do celular", SegundoFator.objects.filter(user=user).values_list("ligado_em", flat=True).first() or "Desligado"),
     ]
     if perfil:
         cadastro += _campos(perfil, {"id"})
@@ -438,6 +440,7 @@ def excluir(user, por):
         EnvioNoMes.objects.filter(pessoa=user).update(pessoa=None)
         tirar_email_dos_registros(user)
         user.regras_usuario.all().delete()
+        SegundoFator.objects.filter(user=user).delete()
         PerfilSolicitante.objects.filter(user=user).delete()
         if _tem_registro(user):
             # O pagamento continua dizendo a quem foi feito e quem aprovou.

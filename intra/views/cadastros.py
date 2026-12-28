@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.timezone import localtime
 
-from .. import cadastro, consultas, gestores, privacidade, tentativas
+from .. import cadastro, consultas, gestores, privacidade, segundo_fator, tentativas
 from ..comum import _is_gestor
 from ..emails import _enviar_email_nova_solicitacao_gestor, avisar_troca
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
@@ -186,6 +186,22 @@ def _editar_pagamento(request, user_id):
     return None
 
 
+def _tirar_celular(request, user_id):
+    """A pessoa perdeu o celular e os códigos de reserva. Entra só com a senha até cadastrar outro."""
+    with transaction.atomic():
+        pessoa, _ = cadastro.travar(user_id, request.user)
+        if not _ainda_financeiro(request):
+            return
+        if not pessoa or pessoa.pk == request.user.pk or not pode_mudar_entrada(request.user, pessoa):
+            messages.error(request, "O código do celular desta conta não pode ser desligado por aqui.")
+            return
+        if not segundo_fator.tirar(pessoa, request.user):
+            messages.info(request, "O código do celular desta conta já estava desligado.")
+            return
+    aviso = _aviso_enviado(avisar_troca(request.user, pessoa.email, MudancaAcesso.CELULAR_TIRADO))
+    messages.success(request, "Código do celular desligado." + aviso)
+
+
 def _de_volta(user_id):
     if User.objects.filter(pk=user_id).exists():
         return redirect("intra:gestao_cadastro_editar", user_id=user_id)
@@ -222,6 +238,10 @@ def gestao_cadastro_editar(request, user_id):
                 messages.error(request, error)
     else:
         senha_form = AdminAlterarSenhaForm(user=usuario)
+
+    if request.method == "POST" and "tirar_celular" in request.POST:
+        _tirar_celular(request, usuario.pk)
+        return _de_volta(usuario.pk)
 
     # Editar dados de acesso (e-mail, tipo, nome/CNPJ)
     if request.method == "POST" and "editar_acesso" in request.POST:
@@ -283,6 +303,7 @@ def gestao_cadastro_editar(request, user_id):
         "usuario": usuario,
         "muda_entrada": muda_entrada,
         "propria": usuario.pk == request.user.pk,
+        "celular": segundo_fator.do_usuario(usuario),
         "perfil": perfil,
         "acesso_form": acesso_form,
         "form": form,

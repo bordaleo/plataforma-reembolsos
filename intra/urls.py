@@ -17,6 +17,7 @@ from .views import (
     privacidade,
     reembolso,
     saude,
+    segundo_fator,
     site,
 )
 
@@ -29,6 +30,8 @@ urlpatterns = [
     path("demonstracao/", site.demonstracao, name="site_demonstracao"),
     path("pedido-recebido/", site.recebido, name="site_recebido"),
     path("privacidade-do-site/", site.privacidade, name="site_privacidade"),
+    path("login/codigo/", segundo_fator.login_codigo, name="login_codigo"),
+    path("codigo-do-celular/", segundo_fator.codigo_do_celular, name="codigo_do_celular"),
     path("configuracao/", configuracao.configuracao, name="configuracao"),
     path("marca/logo.png", configuracao.marca_logo, name="marca_logo"),
     path("reembolso/", reembolso.reembolso, name="reembolso"),

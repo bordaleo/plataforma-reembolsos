@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from intra import copia as modulo
+from intra.registro import motivo
 
 NAO_ACHEI = "Não achei essa cópia. Sem o nome, o comando lista as que existem."
 
@@ -34,7 +35,7 @@ class Command(BaseCommand):
         except modulo.Incerto as erro:
             raise CommandError(str(erro)) from erro
         except Exception as erro:  # sem isto, o log do servidor receberia dados de pessoas
-            raise CommandError(f"Deu erro ({modulo.motivo(erro)}). {self._resultado(erro)} O erro inteiro sai com --traceback.") from erro
+            raise CommandError(f"Deu erro ({motivo(erro)}). {self._resultado(erro)} O erro inteiro sai com --traceback.") from erro
 
     def _resultado(self, erro):
         if self.gravou:

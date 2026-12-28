@@ -32,27 +32,28 @@ def conferir(request):
 
 
 def _enviar(request, por_vez=None, desiste=None):
-    """Devolve quantos pedidos tiveram e-mail e os números daqueles em que algum e-mail falhou.
+    """Devolve quantos pedidos tiveram e-mail e aqueles em que algum e-mail falhou, com as pessoas, e os que deram erro.
 
     `desiste`: depois de quantas falhas seguidas o e-mail é dado como fora do ar, e o resto fica para a próxima vez.
     """
-    sairam, falharam = 0, []
+    sairam, falharam, quebraram = 0, {}, []
     for pedidos, mandar in ((_sem_assinar(), _lembrar_assinatura), (_parados(), _avisar_rascunho)):
         seguidas = 0
         for pk in list(pedidos.values_list("pk", flat=True)[:por_vez or POR_VEZ]):
             try:
                 saiu, falhou = mandar(pk, request)
+                if falhou:
+                    falharam[pk] = falhou
             except Exception:
                 logger.exception("Erro no lembrete da solicitação #%s", pk)
                 saiu, falhou = False, True
+                quebraram.append(pk)
             sairam += saiu
-            if falhou:
-                falharam.append(pk)
             # Se um dos dois e-mails do pedido saiu, o servidor está no ar.
             seguidas = seguidas + 1 if falhou and not saiu else 0
             if seguidas == desiste:
                 break
-    return sairam, falharam
+    return sairam, falharam, quebraram
 
 
 def _sem_assinar():
@@ -67,14 +68,14 @@ def _sem_assinar():
 
 
 def _lembrar_assinatura(pk, request):
-    """Devolve se algum e-mail saiu e se algum falhou. Quem não tem conta ativa ou e-mail não conta como falha."""
+    """Devolve se algum e-mail saiu e para quem falhou. Quem não tem conta ativa ou e-mail não conta como falha."""
     # Quem marca primeiro manda: dois servidores não enviam o mesmo lembrete.
     if _sem_assinar().filter(pk=pk).order_by().update(assinatura_pedida_em=timezone.now()):
         sol = S.objects.get(pk=pk)
         faltam = [parte for parte in assinaturas.signatarios(sol) if not parte["assinatura"]]
         sem_aviso = assinaturas.avisar(sol, request, lembrete=True)
-        return len(sem_aviso) < len(faltam), getattr(sol, "email_falhou", False)
-    return False, False
+        return len(sem_aviso) < len(faltam), sol.email_falhou
+    return False, set()
 
 
 def _parados():
@@ -94,7 +95,7 @@ def _avisar_rascunho(pk, request):
     with transaction.atomic():
         S.objects.select_for_update().filter(pk=pk).first()
         if not _parados().filter(pk=pk).order_by().update(aviso_tentado_em=timezone.now()):
-            return False, False
+            return False, set()
     sol = S.objects.select_related("user").get(pk=pk)
     sol.aviso_apagar_em = timezone.now()
     link = url_publica(request, f"{reverse('intra:reembolso')}?editar={pk}")
@@ -103,5 +104,5 @@ def _avisar_rascunho(pk, request):
         S.objects.filter(pk=pk, status=S.STATUS_RASCUNHO, rascunho_em=sol.rascunho_em).update(
             aviso_apagar_em=sol.aviso_apagar_em
         )
-        return True, False
-    return False, True
+        return True, set()
+    return False, {sol.user.email.lower()}

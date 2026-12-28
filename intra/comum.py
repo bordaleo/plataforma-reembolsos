@@ -6,6 +6,7 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from .models import RegraUsuario
+from .registro import motivo
 from .textos import numero
 
 
@@ -23,7 +24,7 @@ def medir_tempo(view_func):
             return response
         except Exception as e:
             tempo_total = time.time() - inicio
-            print(f"[TEMPO] {nome_view} | Path: {path} | Tempo: {tempo_total:.4f}s | ERRO: {str(e)}")
+            print(f"[TEMPO] {nome_view} | Path: {path} | Tempo: {tempo_total:.4f}s | ERRO: {motivo(e)}")
             raise
     return wrapper
 

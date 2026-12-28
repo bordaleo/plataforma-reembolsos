@@ -4,18 +4,62 @@ Os avisos saem durante a requisição. Sem isto, cada um esperaria de novo o mes
 e um lote de pagamentos poderia ser encerrado no meio. A desistência vale só para a requisição em
 que o servidor falhou: a próxima pessoa tenta de novo.
 """
+import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
-from smtplib import SMTPServerDisconnected
+from functools import partial
+from smtplib import SMTPDataError, SMTPRecipientsRefused, SMTPSenderRefused, SMTPServerDisconnected
 
+from django.conf import settings
 from django.contrib import messages
+from django.core.mail import get_connection
 from django.core.mail.backends.smtp import EmailBackend
+from django.core.mail.message import sanitize_address
+from django.utils import timezone
 
+logger = logging.getLogger(__name__)
 _requisicao = ContextVar("correio_da_requisicao", default=None)
+
+
+CAIU = (SMTPServerDisconnected, TimeoutError, ConnectionError)
 
 
 class CorreioFora(OSError):
     """O servidor de e-mail falhou nesta mesma requisição."""
+
+
+def _recusa_todos(erro):
+    """Destinatário recusado costuma ser um endereço errado. Por falta de permissão (5.7), é o servidor que não nos aceita."""
+    return isinstance(erro, SMTPRecipientsRefused) and all(
+        codigo == 530 or b"5.7." in texto for codigo, texto in erro.recipients.values()
+    )
+
+
+def _sinal(saiu, **como):
+    """Conta à página de saúde se o servidor de e-mail está aceitando envios. Nunca muda o resultado do envio."""
+    from . import saude, segundo_plano
+
+    try:
+        segundo_plano.depois(partial(saude.anotar_email, saiu, timezone.now(), **como))
+    except Exception as erro:  # o programa está terminando, e a fila não aceita mais nada
+        logger.warning("Não consegui anotar a saúde do e-mail (%s)", type(erro).__name__)
+
+
+def testar():
+    """Pergunta ao servidor se ele aceita o remetente, sem mandar nada. Devolve None se o envio não está configurado."""
+    correio = get_connection()
+    if not isinstance(correio, Correio) or not settings.DEFAULT_FROM_EMAIL:
+        return None
+    try:
+        with correio:
+            servidor = correio.connection
+            servidor.ehlo_or_helo_if_needed()
+            aceitou = servidor.mail(sanitize_address(settings.DEFAULT_FROM_EMAIL, "utf-8"))[0] == 250  # como o envio faz
+            servidor.rset()
+    except Exception:  # o remetente mal escrito dá erros de vários tipos
+        aceitou = False
+    _sinal(aceitou, no_teste=True)
+    return aceitou
 
 
 class Correio(EmailBackend):
@@ -27,11 +71,16 @@ class Correio(EmailBackend):
             if self.fail_silently:
                 return None
             raise CorreioFora("O servidor de e-mail não respondeu nesta requisição.")
-        return self._anotando(super().open, OSError)
+        return self._anotando(super().open, OSError, OSError)
 
     def _send(self, email_message):
         # Ele também pode atender e se calar no meio. Destinatário recusado é outra coisa: o próximo pode sair.
-        return self._anotando(lambda: EmailBackend._send(self, email_message), (SMTPServerDisconnected, TimeoutError, ConnectionError))
+        saiu = self._anotando(
+            lambda: EmailBackend._send(self, email_message), CAIU, (*CAIU, SMTPSenderRefused, SMTPDataError)
+        )
+        if saiu:
+            _sinal(True)
+        return saiu
 
     def close(self):
         # O Django não conta que o servidor se calou na despedida.
@@ -40,12 +89,14 @@ class Correio(EmailBackend):
             self.connection.quit = lambda: self._anotando(sair, SMTPServerDisconnected)
         super().close()
 
-    def _anotando(self, acao, queda):
+    def _anotando(self, acao, queda, problema=()):
         """Se o servidor caiu, os próximos avisos desta requisição nem tentam."""
         calado, self.fail_silently = self.fail_silently, False
         try:
             return acao()
         except OSError as erro:
+            if isinstance(erro, problema) or _recusa_todos(erro):
+                _sinal(False, mensagem_recusada=isinstance(erro, (SMTPDataError, SMTPRecipientsRefused)))
             estado = _requisicao.get()
             if estado and isinstance(erro, queda):
                 estado["fora"] = True

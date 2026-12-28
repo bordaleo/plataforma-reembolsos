@@ -258,7 +258,7 @@ class PrimeiroAcessoTest(BaseReembolso):
         for n in range(3):
             self.pedir(f"nova{n}@example.test")
         self.assertEqual(len(mail.outbox), 3)
-        with self.assertLogs("intra.views.acesso", "ERROR"):
+        with self.assertLogs("intra.views.acesso", "WARNING"):
             resposta = self.pedir("nova3@example.test")
         self.assertTrue(resposta.context["pedido"])
         self.assertFalse(User.objects.filter(email="nova3@example.test").exists())

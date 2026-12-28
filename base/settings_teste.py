@@ -47,6 +47,7 @@ DADOS_CHAVES_SECRETAS = ["texto fixo dos testes, sem valor fora daqui"]
 DEMO = False
 TAREFAS_NA_HORA = True
 PERSONALIZACAO_ATIVA = False
+AVISO_DE_ERRO_EMAIL = []
 SITE_ATIVO = False
 SITE_EMAIL = ""
 SITE_WHATSAPP = ""

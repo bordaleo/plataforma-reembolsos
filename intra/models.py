@@ -866,3 +866,46 @@ class ExclusaoPedido(models.Model):
 
     def __str__(self):
         return f"Pedido {self.pedido} - {self.situacao}"
+
+
+class SinalDoSistema(models.Model):
+    """O último resultado de cada tarefa. Grave por `saude.anotar`."""
+
+    nome = models.CharField("O quê", max_length=60, unique=True)
+    ok_em = models.DateTimeField("Deu certo em", null=True)
+    falhou_em = models.DateTimeField("Falhou em", null=True)
+    texto = models.CharField("Resultado", max_length=1000)
+
+    class Meta:
+        verbose_name = "Saúde do sistema"
+        verbose_name_plural = "Saúde do sistema"
+        ordering = ["nome"]
+
+    def __str__(self):
+        return self.nome
+
+    @property
+    def ultima_vez(self):
+        return max(quando for quando in (self.ok_em, self.falhou_em) if quando)
+
+
+class ErroDoSistema(models.Model):
+    """Um erro, com o tipo e o lugar no código, nunca o texto, que pode ter dado de pessoa. Grave por `saude.registrar_erro`."""
+
+    chave = models.CharField(max_length=64, unique=True, editable=False)
+    tipo = models.CharField("Tipo", max_length=100)
+    onde = models.CharField("Onde", max_length=250)
+    linha = models.PositiveIntegerField("Linha", default=0)
+    rota = models.CharField("Tela", max_length=200, blank=True)
+    vezes = models.PositiveIntegerField("Vezes, no mínimo", default=0)
+    primeiro_em = models.DateTimeField("Primeira vez")
+    ultimo_em = models.DateTimeField("Última vez")
+    avisado_em = models.DateTimeField("Avisado por e-mail em", null=True)
+
+    class Meta:
+        verbose_name = "Erro do sistema"
+        verbose_name_plural = "Erros do sistema"
+        ordering = ["-ultimo_em", "-pk"]
+
+    def __str__(self):
+        return f"{self.tipo} em {self.onde}"

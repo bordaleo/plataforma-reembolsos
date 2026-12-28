@@ -5,6 +5,7 @@ ExigeCadastroCompletoMiddleware redireciona usuário logado que ainda não compl
 para /completar-cadastro/. Usa request.path para evitar loop (resolver_match
 pode não estar definido quando o middleware executa).
 """
+import errno
 import re
 
 from django.conf import settings
@@ -12,7 +13,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, logout
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import IntegrityError
-from django.http import UnreadablePostError
+from django.http import HttpResponseBadRequest, UnreadablePostError
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
 from .models import PerfilSolicitante, RegraUsuario
@@ -36,6 +37,7 @@ _PATH_PODE_NAO_TER_CADASTRO = (
     "/reembolso/decidir-lote",
     "/anexo/",
     "/sessao/",
+    "/saude/",
 )
 # Para aprovar não é preciso ter conta bancária. Para pedir e para assinar, sim: o nome vai no documento.
 _DECIDIR = re.compile(r"/reembolso/\d+/(decidir|detalhe|detalhe-gestor|anexos|pdf)/")
@@ -67,6 +69,24 @@ def _sem_nulo(dados):
     return limpos
 
 
+class PedidoEstranhoMiddleware:
+    """Recusa o que nenhum navegador manda por estas telas e que daria erro 500 lá dentro.
+
+    Sem isto, qualquer pessoa de fora poderia provocar erros de propósito e gastar os avisos do dia (`intra/saude.py`).
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        # Outra codificação deixa passar caracteres que não podem ser gravados nem mostrados.
+        if request.content_params.get("charset", "utf-8").lower() not in ("utf-8", "utf8"):
+            return HttpResponseBadRequest("Envie o texto em UTF-8.", content_type="text/plain; charset=utf-8")
+        for nome in [nome for nome, valor in request.COOKIES.items() if "\x00" in valor]:
+            del request.COOKIES[nome]
+        return self.get_response(request)
+
+
 class SemNuloMiddleware:
     """Num lugar só, para busca, motivo e cada campo das telas e do painel."""
 
@@ -80,6 +100,11 @@ class SemNuloMiddleware:
                 request.POST = _sem_nulo(request.POST)
             except UnreadablePostError:
                 pass  # o envio foi interrompido: a conferência do formulário, logo depois, recusa
+            except (LookupError, OSError) as erro:
+                # Nome de arquivo com codificação que não existe ou comprido demais. Disco cheio continua sendo erro.
+                if isinstance(erro, OSError) and erro.errno != errno.ENAMETOOLONG:
+                    raise
+                return HttpResponseBadRequest("O envio veio malformado.", content_type="text/plain; charset=utf-8")
         return self.get_response(request)
 
 

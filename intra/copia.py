@@ -39,7 +39,16 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 
 from . import protecao
-from .models import HistoricoReembolso, SolicitacaoReembolso, TentativaAcesso, TipoDespesa, get_media_storage
+from .models import (
+    ErroDoSistema,
+    HistoricoReembolso,
+    SinalDoSistema,
+    SolicitacaoReembolso,
+    TentativaAcesso,
+    TipoDespesa,
+    get_media_storage,
+)
+from .registro import motivo
 
 logger = logging.getLogger(__name__)
 MARCA = b"REEFLUA-COPIA-1\n"
@@ -58,15 +67,6 @@ class Incerto(Exception):
 
 class NaoDeu(Exception):
     """A cópia ou a volta não foi feita. O texto já serve para mostrar a quem rodou o comando."""
-
-
-def motivo(erro):
-    """O erro sem dado de ninguém: vai para o log do servidor.
-
-    O texto do banco traz o dado que causou o erro, e o do disco, o nome do comprovante.
-    """
-    detalhe = getattr(erro, "strerror", None) or getattr(erro.__cause__, "pgcode", None)
-    return type(erro).__name__ + (f", {detalhe}" if detalhe else "")
 
 
 DANIFICADA = "A cópia está incompleta ou danificada. Use outra."
@@ -165,8 +165,9 @@ class _Decifrar:
 # --- O que entra ---
 
 
-# Entradas abertas e senhas erradas recentes não voltam: depois da restauração, todos entram de novo.
-NAO_ENTRAM = (Session, TentativaAcesso)
+# Entradas abertas e senhas erradas recentes não voltam: depois da restauração, todos entram de novo. Os sinais de saúde
+# e os erros são do servidor de antes.
+NAO_ENTRAM = (Session, TentativaAcesso, SinalDoSistema, ErroDoSistema)
 
 
 def _modelos():

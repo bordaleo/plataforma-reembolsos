@@ -11,16 +11,25 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import Error, connection
 
-from intra import copia, correio, decisoes, lembretes, privacidade
+from intra import correio, decisoes, lembretes, privacidade, saude
 from intra.enderecos import SemTela
+from intra.registro import motivo
 from intra.management.commands.copiar_dados import VencidaFicou
 
 LEMBRETES_POR_DIA = 300  # de cada tipo: os serviços de e-mail têm limite por dia
 FALHAS_SEGUIDAS = 10
+PESSOAS_COM_FALHA = 3
 
 
 class Falhou(Exception):
     """A tarefa não terminou como devia. O texto já serve para mostrar."""
+
+
+class Pendente(Falhou):
+    """O sistema está bem, e alguém precisa agir. O comando termina com erro, mas a página de saúde não acusa.
+
+    Senão, um só endereço errado deixaria o vigia em alarme todos os dias, e ninguém notaria uma cópia que falhou.
+    """
 
 
 def _numeros(pks):
@@ -74,10 +83,12 @@ class Command(BaseCommand):
         if settings.DEMO:
             raise CommandError("Na demonstração, este comando não roda.")
         self.aceitar_faltando, self.erro_inteiro, self.copia_boa = aceitar_faltando, traceback, False
+        self.graves = []
         with _um_por_vez() as livre:
             if not livre:
                 self.stdout.write("Outro tarefas_do_dia está rodando. Este não fez nada.")
                 return
+            saude.comecou()
             falharam = [
                 nome for nome, tarefa in (
                     ("Pagamentos programados", self.pagamentos),
@@ -88,22 +99,38 @@ class Command(BaseCommand):
                     ("Sessões vencidas", self.sessoes),
                 ) if not self._rodar(nome, tarefa)
             ]
+            resultado = f"Com problema: {', '.join(falharam)}." if falharam else "Todas rodaram."
+            saude.anotar(saude.TODAS, not self.graves, resultado)
+            self._testar_email()
         if falharam:
-            raise CommandError(f"Com problema: {', '.join(falharam)}. As outras tarefas rodaram.")
+            raise CommandError(f"{resultado} As outras tarefas rodaram.")
 
     def _rodar(self, nome, tarefa):
+        certo = bem = False
         try:
             _conexao_boa()
             with correio.uma_vez():
-                self.stdout.write(f"{nome}: {tarefa()}")
-            return True
-        except (Falhou, CommandError) as erro:
-            self.stderr.write(f"{nome}: {erro}")
+                texto = tarefa()
+            self.stdout.write(f"{nome}: {texto}")
+            certo = bem = True
+        except Exception as erro:
+            # O texto dos erros previstos já serve para mostrar. O dos outros pode ter dado de pessoa.
+            previsto, bem = isinstance(erro, (Falhou, CommandError)), isinstance(erro, Pendente)
+            texto = str(erro) if previsto else f"deu erro ({motivo(erro)}). O erro inteiro sai com --traceback."
+            self.stderr.write(f"{nome}: {texto}")
             self._mostrar_inteiro()
-        except Exception as erro:  # o texto do erro pode ter dado de pessoa
-            self.stderr.write(f"{nome}: deu erro ({copia.motivo(erro)}). O erro inteiro sai com --traceback.")
-            self._mostrar_inteiro()
-        return False
+        _conexao_boa()
+        saude.anotar(nome, bem, texto)
+        if not bem:
+            self.graves.append(nome)
+        if not certo:
+            saude.registrar_erro("Tarefa pendente" if bem else "Tarefa com problema", f"tarefas_do_dia, em {nome}")
+        return certo
+
+    def _testar_email(self):
+        aceitou = correio.testar()
+        if aceitou is not None:
+            self.stdout.write(f"Servidor de e-mail: {'aceita envios' if aceitou else 'NÃO respondeu ou recusou o remetente'}.")
 
     def _mostrar_inteiro(self):
         if self.erro_inteiro:
@@ -116,15 +143,19 @@ class Command(BaseCommand):
             raise Falhou(f"{erro} Nada foi feito.") from erro
 
     def pagamentos(self):
-        pagos, parados, falharam, sem_aviso = decisoes.pagar_programados(self._sem_tela(), desiste=FALHAS_SEGUIDAS)
+        pagos, parados, falharam, sem_email, sem_aviso = decisoes.pagar_programados(
+            self._sem_tela(), desiste=FALHAS_SEGUIDAS
+        )
         texto = f"{len(pagos)} marcado(s) como pago(s)."
         if parados:
             texto += f" Quem aprovou saiu, e não podem ser pagos: {_numeros(parados)}."
         if falharam:
             texto += f" Falhou o pagamento ou o pedido de assinatura de {_numeros(falharam)}."
+        if sem_email:
+            texto += f" Algum e-mail não saiu em {_numeros(sem_email)}."
         texto += _sem_como_avisar(sem_aviso)
-        if parados or falharam:
-            raise Falhou(texto)
+        if parados or falharam or sem_email:
+            raise (Falhou if falharam else Pendente)(texto)
         return texto
 
     def assinaturas(self):
@@ -136,14 +167,24 @@ class Command(BaseCommand):
             texto += f" Continuam sem, peça na tela: {_numeros(faltam)}."
         texto += _sem_como_avisar(sem_aviso)
         if sem_email or faltam:
-            raise Falhou(texto)
+            # No DocuSign, só dá para apontar: conferir lá depende de alguém.
+            raise (Falhou if faltam and settings.ASSINATURA_PROVEDOR != "docusign" else Pendente)(texto)
         return texto
 
     def lembretes(self):
-        sairam, falharam = lembretes._enviar(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
+        sairam, falharam, quebraram = lembretes._enviar(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
+        texto = f"{sairam} pedido(s) com e-mail enviado."
         if falharam:
-            raise Falhou(f"{sairam} pedido(s) com e-mail enviado. Algum e-mail não saiu em {_numeros(falharam)}.")
-        return f"{sairam} pedido(s) com e-mail enviado."
+            texto += f" Algum e-mail não saiu em {_numeros(list(falharam))}."
+        if quebraram:
+            texto += f" Deu erro em {_numeros(quebraram)}."
+        if falharam or quebraram:
+            # Um endereço errado depende de alguém, mesmo com muitos pedidos esperando a mesma pessoa. Muitas falhas, para
+            # pessoas diferentes, e nenhum e-mail que saia é o serviço que não envia.
+            pessoas = set().union(*falharam.values())
+            ninguem = not sairam and len(falharam) >= FALHAS_SEGUIDAS and len(pessoas) >= PESSOAS_COM_FALHA
+            raise (Falhou if quebraram or ninguem else Pendente)(texto)
+        return texto
 
     def copia(self):
         if not settings.COPIA_CHAVES_SECRETAS and not settings.COPIA_DESTINO:

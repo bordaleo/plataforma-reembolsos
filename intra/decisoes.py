@@ -305,14 +305,14 @@ def processar_pagamentos_programados(request):
 
 
 def pagar_programados(request, quantos=None, desiste=None):
-    """Marca como pagos os pedidos cuja data chegou. Devolve os números: pagos, parados, com falha e sem aviso.
+    """Marca como pagos os pedidos cuja data chegou. Devolve os números: pagos, parados, com falha, sem e-mail e sem aviso.
 
     Parado é o que não pode ser pago porque o aprovador saiu. Está em "com falha" também o que foi pago e ficou sem o
-    pedido de assinatura ou sem algum e-mail. Sem aviso é o que tem alguém sem conta ativa ou sem e-mail, que precisa
+    pedido de assinatura. Sem e-mail é o que foi pago, com a assinatura pedida, mas algum e-mail falhou. Sem aviso é o que tem alguém sem conta ativa ou sem e-mail, que precisa
     saber por outro caminho que falta assinar. `desiste`: depois de quantas falhas seguidas os outros são pagos sem
     pedir a assinatura agora.
     """
-    pagos, falharam, sem_aviso, seguidas = [], [], [], 0
+    pagos, falharam, sem_email, sem_aviso, seguidas = [], [], [], [], 0
     chegou = S.objects.filter(
         data_pagamento_programada__lte=timezone.localdate(),
         pago=False, concluido=False,
@@ -333,8 +333,10 @@ def pagar_programados(request, quantos=None, desiste=None):
                 _marcar_paga(sol, None, f"Paga automaticamente na data programada, {data:%d/%m/%Y}.")
             pagos.append(pk)
             resultado = "error" if seguidas == desiste else _pedir_assinaturas(sol, request)[0]
-            if resultado == "error" or getattr(sol, "email_falhou", False):
+            if resultado == "error":
                 falharam.append(pk)
+            elif getattr(sol, "email_falhou", False):
+                sem_email.append(pk)
             if getattr(sol, "sem_contato", False):
                 sem_aviso.append(pk)
             if seguidas != desiste:
@@ -344,7 +346,7 @@ def pagar_programados(request, quantos=None, desiste=None):
         except Exception:
             logger.exception("Erro no pagamento programado da solicitação #%s", pk)
             falharam.append(pk)
-    return pagos, parados, falharam, sem_aviso
+    return pagos, parados, falharam, sem_email, sem_aviso
 
 
 def pedir_assinaturas_que_faltam(request):

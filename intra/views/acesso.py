@@ -1,6 +1,7 @@
 """Entrada, saída, senha, cadastro da própria pessoa e tela inicial."""
 import logging
 from datetime import timedelta
+from smtplib import SMTPRecipientsRefused
 
 from django.conf import settings
 from django.contrib import messages
@@ -126,7 +127,7 @@ def _conta_do_primeiro_acesso(email):
     )
     if not autorizado and sem_senha.count() >= settings.CADASTROS_POR_HORA:
         tentativas.anotar_teto()
-        logger.error("Primeiro acesso recusado: %s contas novas sem senha na última hora.", settings.CADASTROS_POR_HORA)
+        logger.warning("Primeiro acesso recusado: %s contas novas sem senha na última hora.", settings.CADASTROS_POR_HORA)
         return None, False
     try:
         with transaction.atomic():
@@ -148,6 +149,9 @@ def _mandar_acesso(request, email, gravadas):
         return
     try:
         _enviar_email_acesso(request, user, primeiro_acesso or not user.has_usable_password())
+    except SMTPRecipientsRefused:  # endereço digitado errado não é defeito do sistema
+        tentativas.desfazer(gravadas)
+        logger.warning("O servidor recusou o endereço do e-mail de acesso (usuário #%s)", user.pk)
     except Exception:
         tentativas.desfazer(gravadas)  # nada saiu: tentar de novo não pode esbarrar no limite
         logger.exception("Falha ao enviar e-mail de acesso (usuário #%s)", user.pk)

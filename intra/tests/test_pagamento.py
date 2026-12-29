@@ -140,8 +140,11 @@ class RotasTest(BaseReembolso):
 
     def test_so_telas_de_acesso_abrem_sem_login(self):
         publicas = {"manual", "privacidade", "login", "logout", "esqueceu_acesso", "redefinir_senha", "sessao", "saude"}
-        # Respondem 404 até serem ligadas: test_configuracao e test_site.
-        desligadas = {"configuracao", "marca_logo", "site_planos", "site_assinar", "site_demonstracao", "site_recebido", "site_privacidade"}
+        # Respondem 404 até serem ligadas: test_configuracao, test_politica e test_site.
+        desligadas = {
+            "configuracao", "trocar_politica", "politica", "marca_logo",
+            "site_planos", "site_assinar", "site_demonstracao", "site_recebido", "site_privacidade",
+        }
         for rota in self.rotas():
             if rota.name in publicas | desligadas:
                 continue

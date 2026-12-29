@@ -22,14 +22,14 @@ class Command(BaseCommand):
                 f"A exportação não foi feita ({motivo(erro)}). O que já saiu está aberto na pasta terminada em .parcial: "
                 "apague-a. O erro inteiro sai com --traceback."
             ) from erro
+        problemas = []
+        if feita["faltam"]:
+            problemas.append(f"{len(feita['faltam'])} arquivo(s) não foram achados, não abriram ou não conferem")
+        if feita["fechados"]:
+            problemas.append(f"{len(feita['fechados'])} dado(s) não abriram")
         self.stdout.write(
-            f"Exportado e conferido: {sum(feita['linhas'].values())} registro(s) e {feita['arquivos']} arquivo(s) em {pasta}. "
+            f"{'Exportado' if problemas else 'Exportado e conferido'}: {sum(feita['linhas'].values())} registro(s) e {feita['arquivos']} arquivo(s) em {pasta}. "
             "Tudo está aberto, com CPF e dados bancários: entregue por um meio seguro e apague daqui."
         )
-        if feita["cortados"]:
-            self.stderr.write(f"{feita['cortados']} texto(s) passavam do limite do Excel e foram cortados.")
-        if feita["faltam"]:
-            raise CommandError(
-                f"O resto está pronto, mas {len(feita['faltam'])} arquivo(s) não foram achados ou não abriram. "
-                "A lista está no LEIA-ME.txt."
-            )
+        if problemas:
+            raise CommandError(f"O resto está pronto, mas {' e '.join(problemas)}. A lista está no LEIA-ME.txt.")

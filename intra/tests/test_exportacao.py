@@ -9,12 +9,13 @@ from django.conf import settings
 from django.contrib.admin.models import LogEntry
 from django.core.files.base import ContentFile
 from django.core.management import CommandError, call_command
+from django.db.models import TextField, Value
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from openpyxl import load_workbook
 from pypdf import PdfReader
 
-from intra import assinaturas, copia, exportacao, privacidade, segundo_fator
+from intra import assinaturas, copia, exportacao, privacidade, protecao, segundo_fator
 from intra.models import Configuracao, ItemReembolso, PerfilSolicitante, PoliticaReembolso, SegundoFator, SolicitacaoReembolso
 
 from .base import PDF, SENHA, BaseReembolso
@@ -96,7 +97,7 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
 
     def test_marca_e_politica_saem_como_arquivo(self):
         Configuracao.objects.create(nome="Acme", logo=b"\x89PNG logo")
-        PoliticaReembolso.objects.create(arquivo=PDF, nome_arquivo="p.pdf", paginas=1)
+        PoliticaReembolso.objects.create(pk=1, arquivo=PDF, nome_arquivo="p.pdf", paginas=1)
         self.exportar()
         self.assertEqual((self.pasta / "empresa/configuracao-logo.png").read_bytes(), b"\x89PNG logo")
         self.assertEqual((self.pasta / "empresa/politicareembolso-arquivo.pdf").read_bytes(), PDF)
@@ -205,21 +206,66 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
     def test_valores_que_o_excel_nao_aceita(self):
         sol = self.com_recibo()
         ItemReembolso.objects.filter(solicitacao=sol).update(data_despesa=date(206, 3, 2), descricao="a\x0bb" + "c" * 40_000)
-        self.assertIn("1 texto(s)", self.exportar())
+        self.exportar()
         item, = self.aba("Itens de reembolso")
         self.assertEqual(item["Data da despesa"], "02/03/0206")
-        self.assertEqual((item["Descricao"][:3], len(item["Descricao"])), ("abc", exportacao.MAIOR_CELULA))
+        nome = f"textos/itemreembolso-{item['Número']}-descricao.txt"
+        self.assertEqual(item["Descricao"], f"Texto comprido, inteiro em {nome}")
+        self.assertEqual((self.pasta / nome).read_text("utf-8-sig"), "ab" + "c" * 40_000)
+        self.assertIn(f"número {item['Número']}, coluna Descricao: {nome}", (self.pasta / "LEIA-ME.txt").read_text("utf-8-sig"))
+
+    def test_sinal_que_o_excel_conta_em_dobro(self):
+        ItemReembolso.objects.filter(solicitacao=self.com_recibo()).update(descricao="\U0001F600" * 20_000)
+        self.exportar()
+        texto, = (self.pasta / "textos").iterdir()
+        self.assertEqual(len(texto.read_text("utf-8-sig")), 20_000)
+
+    def test_documento_que_nao_confere_sai_e_e_listado(self):
+        sol = self.pagar()
+        self.assinar(sol, self.dono)
+        doc = assinaturas.documento_atual(sol)
+        doc.arquivo.storage.delete(doc.arquivo.name)
+        doc.arquivo.save(doc.arquivo.name, ContentFile(PDF))
+        with self.assertRaisesMessage(CommandError, "2 arquivo(s) não foram achados, não abriram ou não conferem"):  # e o assinado
+            self.exportar()
+        self.assertIn(f"documento {doc.pk}, pedido {sol.pk} (saiu, mas", (self.pasta / "LEIA-ME.txt").read_text("utf-8-sig"))
+        self.assertEqual(next((self.pasta / "documentos").glob("*original*")).read_bytes(), PDF)
+
+    def test_dado_danificado_e_dito_e_o_resto_sai(self):
+        estragados, bom = [self.com_recibo(), self.com_recibo()], self.com_recibo()
+        cifrado = protecao.cifrar("x")
+        for sol, gravado in zip(estragados, (cifrado[:-20], cifrado[:30] + "A" * 20 + cifrado[50:])):  # cortado e trocado
+            SolicitacaoReembolso.objects.filter(pk=sol.pk).update(pix_chave=Value(gravado, output_field=TextField()))
+        with self.assertRaisesMessage(CommandError, "mas 2 dado(s) não abriram"):
+            self.exportar()
+        self.assertEqual(
+            {p["Número"]: p["Chave pix"] for p in self.aba("Solicitações de reembolso")},
+            {**{sol.pk: "não abriu" for sol in estragados}, bom.pk: "chave-pix-da-ana"},
+        )
+        for sol in estragados:
+            self.assertIn(f"Solicitações de reembolso, número {sol.pk}, coluna Chave pix", (self.pasta / "LEIA-ME.txt").read_text("utf-8-sig"))
+
+    def test_erro_no_meio_nao_deixa_nada_aberto(self):
+        """Uma aba aberta reclama quando o programa termina, em cima da mensagem que diz o que fazer."""
+        self.com_recibo()
+        livros, criar = [], exportacao.Workbook
+        with patch.object(exportacao, "Workbook", side_effect=lambda **como: livros.append(criar(**como)) or livros[-1]), \
+                patch.object(exportacao, "MAIS_LINHAS", 1), self.assertRaisesMessage(CommandError, "apague essa pasta"):
+            self.exportar()
+        self.assertEqual([aba.title for livro in livros for aba in livro.worksheets if not aba.closed], [])
+        self.assertTrue(livros[0].worksheets)
+        self.assertFalse(self.pasta.exists())
 
     def test_planilha_incompleta_ou_grande_demais_nao_passa(self):
         self.solicitacao()
         self.solicitacao()
-        with patch.object(exportacao, "MAIS_LINHAS", 1), self.assertRaisesMessage(CommandError, "linhas demais"):
+        with patch.object(exportacao, "MAIS_LINHAS", 1), self.assertRaisesRegex(CommandError, "linhas demais.*apague essa pasta"):
             self.exportar()
         with self.assertRaisesMessage(CommandError, "exportação incompleta"):
             self.exportar()
         self.pasta = self.pasta.with_name("outra")
         with patch.object(exportacao, "_escrever", side_effect=lambda saida, _: {**exportacao._planilha(saida), "Usuários": 99}), \
-                self.assertRaisesMessage(CommandError, "mesmas linhas"):
+                self.assertRaisesRegex(CommandError, "mesmas linhas.*apague essa pasta"):
             self.exportar()
         self.assertFalse(self.pasta.exists())
 

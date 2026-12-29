@@ -243,7 +243,7 @@ Teste a volta de tempos em tempos, porque cópia que nunca foi restaurada não �
 
 - `dados.xlsx`, com uma aba para cada tabela. Uma tabela nova entra sozinha.
 - `comprovantes`, com uma pasta por pedido, e `documentos`, com o original de cada assinatura e o documento assinado. Os que estão no DocuSign são baixados de lá; `--sem-docusign` os deixa de fora e lista quais são.
-- `LEIA-ME.txt`, com a quantidade de registros de cada aba e os arquivos que não abriram. Se faltar algum, o comando termina com erro, e o resto está pronto.
+- `LEIA-ME.txt`, com a quantidade de registros de cada aba e o que não saiu direito: arquivo que não abriu, documento diferente do que foi criado para assinar, dado cifrado danificado. Se houver algum, o comando termina com erro, e o resto está pronto. Texto que não cabe numa célula do Excel sai inteiro na pasta `textos`.
 
 Não vão senhas nem segredos do código do celular. O resultado tem CPF, dados bancários e comprovantes sem proteção: o comando recusa uma pasta dentro do sistema; entregue por um meio seguro e apague do servidor. Ele não apaga nada do sistema. Se for interrompido, sobra a pasta com `.parcial` no fim do nome: apague-a.
 

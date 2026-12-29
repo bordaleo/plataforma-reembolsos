@@ -2,9 +2,11 @@
 
 Não vão senhas, segredos do código do celular nem o que é do servidor. Uma tabela nova entra sozinha.
 """
+import hashlib
 import os
 import re
 import tempfile
+from contextlib import closing, suppress
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -15,6 +17,7 @@ from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection, models, transaction
 from django.db.migrations.recorder import MigrationRecorder
+from django.db.models.functions import Cast
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
@@ -30,7 +33,7 @@ User = get_user_model()
 
 NAO_SAEM = (Permission, Group, ContentType, SegundoFator)
 CAMPOS_FORA = {(User, "password")}
-MAIOR_CELULA = 32_000
+MAIOR_CELULA = 32_000  # o Excel aceita 32.767, e conta alguns sinais em dobro
 MAIS_LINHAS = 1_048_575  # o Excel não abre mais que isso numa aba
 FALHAS_SEGUIDAS = 3
 PLANILHA = "dados.xlsx"
@@ -48,7 +51,9 @@ class _Pasta:
     """Onde a exportação é escrita, com o que faltou."""
 
     def __init__(self, raiz):
-        self.raiz, self.arquivos, self.faltam, self.cortados, self.erro = raiz, 0, [], 0, None
+        self.raiz, self.arquivos, self.faltam, self.erro = raiz, 0, [], None
+        self.compridos = []  # textos que não cabem numa célula e saem num arquivo
+        self.abertos, self.sem_chave, self.fechados = 0, 0, []  # dados cifrados do banco
 
     def gravar(self, nome, ler, o_que):
         """`ler` devolve o conteúdo. O que não abrir entra na lista do que falta, e o resto segue."""
@@ -67,7 +72,7 @@ class _Pasta:
 
 
 def exportar(pasta, com_docusign=True):
-    """Escreve em `pasta`, que não pode existir, e devolve o resumo. Se parar no meio, sobra só a pasta `.parcial`."""
+    """Escreve em `pasta`, que não pode existir, e devolve o que foi feito. Se parar no meio, sobra só a pasta `.parcial`."""
     destino = _conferir_pasta(pasta)
     parcial = destino.with_name(destino.name + ".parcial")
     if parcial.exists():
@@ -76,14 +81,12 @@ def exportar(pasta, com_docusign=True):
     saida = _Pasta(parcial)
     try:
         linhas = _escrever(saida, com_docusign)
-    except protecao.ChaveErrada as erro:
-        raise NaoDeu(
-            f"DADOS_CHAVE não abre um dado pessoal gravado, e a exportação sairia sem ele. Confira a chave e apague {parcial}."
-        ) from erro
-    _conferir_planilha(parcial / PLANILHA, linhas)
+        _conferir_planilha(parcial / PLANILHA, linhas)
+    except NaoDeu as erro:
+        raise NaoDeu(f"{erro} O que já saiu está aberto em {parcial}: apague essa pasta.") from erro
     _leia_me(saida, linhas)
     parcial.rename(destino)
-    return {"linhas": linhas, "arquivos": saida.arquivos, "faltam": saida.faltam, "cortados": saida.cortados}
+    return {"linhas": linhas, "arquivos": saida.arquivos, "faltam": saida.faltam, "fechados": saida.fechados}
 
 
 def _escrever(saida, com_docusign):
@@ -92,6 +95,8 @@ def _escrever(saida, com_docusign):
             with connection.cursor() as cursor:  # todas as tabelas como estavam no mesmo instante
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         linhas = _planilha(saida)
+        if saida.sem_chave and not saida.abertos:  # nenhum abriu: não é um dado estragado
+            raise NaoDeu("DADOS_CHAVE não abre os dados pessoais gravados, e a exportação sairia sem eles. Confira a chave.")
         _assinados(saida, com_docusign)
     return linhas
 
@@ -123,7 +128,34 @@ def _planilha(saida):
 
 
 def _montar_planilha(saida):
-    livro, linhas = Workbook(write_only=True), {}
+    livro = Workbook(write_only=True)
+    try:
+        linhas = _escrever_abas(saida, livro)
+        livro.save(saida.raiz / PLANILHA)
+    except BaseException:
+        # Aba deixada aberta reclama sozinha quando o programa termina, e esconde a mensagem do erro.
+        for aba in livro.worksheets:
+            if not aba.closed:
+                with suppress(Exception):
+                    aba.close()
+        raise
+    return linhas
+
+
+def _registros(modelo, campos):
+    """Os dados cifrados vêm como estão gravados: um danificado não impede de ler os outros."""
+    contas = [c.name for c in campos if c.is_relation and c.related_model is User]
+    cifrados = [c.name for c in campos if isinstance(c, protecao.CampoProtegido)]
+    return (
+        # Sem nome nenhum, select_related() traria todas as tabelas ligadas, com os dados cifrados delas.
+        modelo._base_manager.select_related(*(contas or [None])).defer(*cifrados)
+        .annotate(**{f"{nome}_gravado": Cast(nome, models.TextField()) for nome in cifrados})
+        .order_by("pk").iterator(chunk_size=500)
+    )
+
+
+def _escrever_abas(saida, livro):
+    linhas = {}
     for modelo in tabelas():
         titulo = str(modelo._meta.verbose_name_plural).capitalize()[:31]
         campos = [c for c in modelo._meta.local_concrete_fields if (modelo, c.name) not in CAMPOS_FORA]
@@ -133,25 +165,28 @@ def _montar_planilha(saida):
             aba.column_dimensions[get_column_letter(numero)].width = 12 if campo.primary_key else 24
         titulos = []
         for campo in campos:
-            titulos.append("Número" if campo.primary_key else str(campo.verbose_name).capitalize())
+            titulos.append(_titulo(campo))
             if campo.related_model is User:  # o e-mail pode se repetir, e a conta excluída não tem mais o dela
                 titulos.append(f"{titulos[-1]} - número da conta")
         aba.append([_negrito(aba, titulo) for titulo in titulos])
-        contas = [c.name for c in campos if c.is_relation and c.related_model is User]
         total = 0
-        for objeto in modelo._base_manager.select_related(*contas).order_by("pk").iterator(chunk_size=500):
-            linha = []
-            for campo in campos:
-                linha.append(_celula(saida, aba, objeto, campo))
-                if campo.related_model is User:
-                    linha.append(getattr(objeto, campo.attname))
-            aba.append(linha)
-            total += 1
-            if total > MAIS_LINHAS:
-                raise NaoDeu(f"A tabela {titulo} tem linhas demais para uma planilha.")
+        with closing(_registros(modelo, campos)) as registros:
+            for objeto in registros:
+                linha = []
+                for campo in campos:
+                    linha.append(_celula(saida, aba, objeto, campo))
+                    if campo.related_model is User:
+                        linha.append(getattr(objeto, campo.attname))
+                aba.append(linha)
+                total += 1
+                if total > MAIS_LINHAS:
+                    raise NaoDeu(f"A tabela {titulo} tem linhas demais para uma planilha.")
         linhas[titulo] = total
-    livro.save(saida.raiz / PLANILHA)
     return linhas
+
+
+def _titulo(campo):
+    return "Número" if campo.primary_key else str(campo.verbose_name).capitalize()
 
 
 def _negrito(aba, texto):
@@ -160,12 +195,34 @@ def _negrito(aba, texto):
     return celula
 
 
+def _decifrado(saida, aba, objeto, campo):
+    gravado = getattr(objeto, f"{campo.name}_gravado")
+    try:
+        aberto = protecao.decifrar(gravado) if gravado else gravado
+    except protecao.ChaveErrada:
+        saida.sem_chave += protecao.cifrado(gravado)  # sem o formato, está danificado, seja qual for a chave
+        saida.fechados.append(f"{aba.title}, número {objeto.pk}, coluna {_titulo(campo)}")
+        return "não abriu"
+    saida.abertos += bool(gravado) and protecao.cifrado(gravado)
+    return aberto
+
+
+def _comprido(saida, aba, objeto, campo, texto):
+    """O Excel não aceita o texto inteiro: ele sai num arquivo, e a célula diz qual."""
+    nome = f"textos/{objeto._meta.model_name}-{objeto.pk}-{campo.name}.txt"
+    saida.gravar(nome, lambda: texto.encode("utf-8-sig"), nome)
+    saida.compridos.append(f"{aba.title}, número {objeto.pk}, coluna {_titulo(campo)}: {nome}")
+    return f"Texto comprido, inteiro em {nome}"
+
+
 def _celula(saida, aba, objeto, campo):
     if isinstance(campo, models.FileField):
         return _arquivo_do_campo(saida, objeto, campo)
     if isinstance(campo, models.BinaryField):
         return _binario(saida, objeto, campo)
-    if campo.is_relation:
+    if isinstance(campo, protecao.CampoProtegido):
+        valor = _decifrado(saida, aba, objeto, campo)
+    elif campo.is_relation:
         dela = getattr(objeto, campo.name) if campo.related_model in (User, ContentType) else getattr(objeto, campo.attname)
         if not isinstance(dela, User):
             return dela.name if isinstance(dela, ContentType) else dela
@@ -182,9 +239,8 @@ def _celula(saida, aba, objeto, campo):
     if valor is None or isinstance(valor, (int, float, Decimal, date)):
         return valor
     texto = FORA_DO_XML.sub("", str(valor))
-    if len(texto) > MAIOR_CELULA:
-        saida.cortados += 1
-        texto = texto[:MAIOR_CELULA]
+    if len(texto.encode("utf-16-le")) // 2 > MAIOR_CELULA:
+        texto = _comprido(saida, aba, objeto, campo, texto)
     celula = WriteOnlyCell(aba, value=texto)
     celula.data_type = "s"  # "=..." digitado por alguém é texto, não fórmula
     return celula
@@ -197,7 +253,7 @@ def _conferir_planilha(caminho, linhas):
     finally:
         livro.close()
     if lidas != linhas:
-        raise NaoDeu("A planilha gravada não tem as mesmas linhas do banco. Confira o espaço em disco e rode de novo.")
+        raise NaoDeu("A planilha gravada não tem as mesmas linhas do banco. Confira o espaço em disco.")
 
 
 # --- Arquivos ---
@@ -225,7 +281,10 @@ def _arquivo_do_campo(saida, objeto, campo):
 
     def ler():
         with arquivo.storage.open(arquivo.name, "rb") as aberto:
-            return aberto.read()
+            dados = aberto.read()
+        if isinstance(objeto, DocumentoAssinatura) and hashlib.sha256(dados).hexdigest() != objeto.sha256:
+            saida.faltam.append(f"{o_que} (saiu, mas não é igual ao que foi criado para assinar)")
+        return dados
 
     return nome if saida.gravar(nome, ler, o_que) else "não abriu"
 
@@ -243,11 +302,11 @@ def _binario(saida, objeto, campo):
 def _assinados(saida, com_docusign):
     """O documento com o comprovante de assinaturas, que o sistema monta na hora, e o que ficou no DocuSign."""
     com_assinatura = DocumentoAssinatura.objects.filter(substituido_em=None, assinaturas__isnull=False).distinct()
-    for doc in com_assinatura.select_related("solicitacao__user").order_by("solicitacao_id").iterator(chunk_size=100):
-        sol = doc.solicitacao
+    for doc in com_assinatura.order_by("solicitacao_id").iterator(chunk_size=100):
+        # O pedido é lido lá dentro: se um dado dele não abrir, falta só este documento.
         saida.gravar(
-            f"documentos/pedido-{sol.pk}-assinado.pdf", lambda: assinaturas.pdf_final(sol, doc),
-            f"documento assinado do pedido {sol.pk}",
+            f"documentos/pedido-{doc.solicitacao_id}-assinado.pdf", lambda: assinaturas.pdf_final(doc.solicitacao, doc),
+            f"documento assinado do pedido {doc.solicitacao_id}",
         )
     seguidas = 0
     no_docusign = SolicitacaoReembolso.objects.exclude(envelope_id_docusign=None).exclude(envelope_id_docusign="")
@@ -287,10 +346,12 @@ def _leia_me(saida, linhas):
         "Quantos registros há em cada aba:", *(f"- {titulo}: {total}" for titulo, total in linhas.items()), "",
         f"Arquivos: {saida.arquivos}.",
     ]
-    if saida.cortados:
-        texto += ["", f"{saida.cortados} texto(s) passavam do limite de uma célula do Excel e foram cortados."]
+    if saida.compridos:
+        texto += ["", "Textos que não cabem numa célula do Excel e estão inteiros na pasta textos:", *(f"- {item}" for item in saida.compridos)]
     if substituidos := _substituidos_no_docusign():
         texto += ["", "Documentos que deixaram de valer e continuam só no DocuSign:", *(f"- {item}" for item in substituidos)]
     if saida.faltam:
-        texto += ["", "Faltam estes arquivos, que não foram achados ou não abriram:", *(f"- {item}" for item in saida.faltam)]
+        texto += ["", "Arquivos que não foram achados, não abriram ou não conferem:", *(f"- {item}" for item in saida.faltam)]
+    if saida.fechados:
+        texto += ["", "Dados que não abriram, porque foram danificados ou falta a chave deles:", *(f"- {item}" for item in saida.fechados)]
     (saida.raiz / "LEIA-ME.txt").write_text("\n".join(texto) + "\n", encoding="utf-8-sig")

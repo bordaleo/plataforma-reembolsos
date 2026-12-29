@@ -213,8 +213,8 @@ class RelatorioDoProjetoTest(Relatorios):
     def test_nao_leva_dados_de_pagamento(self):
         self.com_notas(1, pix_cpf="123.456.789-09")
         texto = self.texto(self.todas()[0])
-        for dado in ("PIX-SECRETA", "123.456.789-09"):
-            self.assertNotIn(dado, texto)
+        self.assertNotIn("123.456.789-09", texto)
+        self.assertNotIn("PIX-SECRETA", texto)
 
     def test_texto_estranho_nao_derruba(self):
         projeto = "A & B <b>x</b>"

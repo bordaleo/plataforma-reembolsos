@@ -1,6 +1,7 @@
 """Assinatura no próprio sistema: quem assina, o quê, e o que fica registrado."""
 import hashlib
 import re
+import time
 from datetime import date, timedelta
 from io import BytesIO
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 
 from intra import assinaturas, lembretes, situacao
 from intra.models import AssinaturaReembolso, DocumentoAssinatura
+from intra.pdf_reembolso import FALTOU_TEMPO, ComprovanteIndisponivel
 
 from .base import SENHA, S, BaseReembolso
 
@@ -284,6 +286,16 @@ class EdicaoTest(BaseAssinatura):
         self.editar(sol)
         self.assinar(sol, self.dono)
         return sol, assinaturas.documento_atual(sol)
+
+    def test_modificar_conta_um_tempo_so_para_conferir_e_gerar(self):
+        sol, _ = self.assinada()
+        antes = time.monotonic()
+        with patch("intra.assinaturas.gerar_pdf", side_effect=ComprovanteIndisponivel(FALTOU_TEMPO)) as gerar, \
+                patch("intra.views.reembolso._erros_do_pedido", side_effect=lambda *_, **__: vistos.append(time.monotonic()) or []):
+            vistos = []
+            self.editar(sol, descricao_0="outra coisa")
+        comeco = gerar.call_args.kwargs["comeco"]
+        self.assertTrue(antes <= comeco <= vistos[0], (antes, comeco, vistos))
 
     def test_mudar_o_conteudo_pede_assinatura_de_novo(self):
         sol, doc = self.assinada()

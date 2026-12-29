@@ -28,6 +28,7 @@ class SemTela:
     user = None
 
     def __init__(self):
+        self.recados = []  # o que uma pessoa veria na tela
         # Só até o nome e a porta: um caminho, como /login/, estragaria o link.
         partes = [urlsplit(o.strip()) for o in settings.CSRF_TRUSTED_ORIGINS]
         enderecos = [f"{p.scheme}://{p.netloc}" for p in partes]

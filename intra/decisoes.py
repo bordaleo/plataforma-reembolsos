@@ -6,6 +6,7 @@ cliques ou duas pessoas ao mesmo tempo não decidem nem pagam duas vezes. Os e-m
 saem só depois que a decisão foi gravada.
 """
 import logging
+import time
 from datetime import timedelta
 
 from django.conf import settings
@@ -24,10 +25,11 @@ from .emails import (
 )
 from .filtros import q_concluido
 from .models import DocumentoAssinatura, HistoricoReembolso, SolicitacaoReembolso as S
-from .pedido_assinatura import _pedir_assinaturas
+from .pedido_assinatura import _pedir_assinaturas, dizer
 from .permissao import financeiro_ativo, pode_decidir_como_gestor
 from .pessoas import CONTA_PARADA, contas_excluidas, segurar
 from .situacao import aprovador_saiu, versao as versao_atual
+from .textos import quais, tempo_acabou
 
 logger = logging.getLogger(__name__)
 DATA_PASSADA = "A data do pagamento já passou. Se o dinheiro já saiu, marque como pago."
@@ -35,6 +37,8 @@ APROVADOR_SAIU = (
     "A conta de quem aprovou este pedido como gestor foi excluída, e ninguém poderia assinar por ela. "
     "Em Modificar, indique outro gestor e escolha Aguarda gestor."
 )
+# Depois disto, a requisição não começa outro pedido: o último ainda precisa montar o documento e mandar os e-mails.
+SEGUNDOS_PARA_COMECAR = 20
 FALTA_MOTIVO = "É obrigatório informar o motivo da rejeição."
 
 
@@ -301,7 +305,22 @@ def pagar_ou_agendar(pk, user, request, data=None, em_lote=False, versao=None):
 def processar_pagamentos_programados(request):
     """Quando alguém abre as listas: até 10 pedidos, no máximo uma vez por minuto."""
     if cache.add("processar_pagamentos_programados", True, 60):
-        pagar_programados(request, 10)
+        request.comeco_dos_pagamentos = time.monotonic()
+        pagos, _, falharam, *_ = pagar_programados(request, 10)
+        sem_pedido, sem_pagar = [pk for pk in falharam if pk in pagos], [pk for pk in falharam if pk not in pagos]
+        if sem_pedido:
+            consta = "constam como pagos" if len(sem_pedido) > 1 else "consta como pago"
+            dizer(
+                request, f"Pagamentos programados: {quais(sem_pedido)} já {consta}, mas o pedido de assinatura falhou. "
+                "Use Pedir assinatura em Últimos reembolsos.",
+            )
+        if sem_pagar:
+            dizer(request, f"Pagamentos programados: não foi possível pagar {quais(sem_pagar)}. Abra cada um para ver.")
+
+
+def ha_tempo(request):
+    """Se dá para começar outro pedido nesta requisição. O servidor derruba a que passa de 60 segundos."""
+    return time.monotonic() < request.comeco_dos_pagamentos + SEGUNDOS_PARA_COMECAR
 
 
 def pagar_programados(request, quantos=None, desiste=None):
@@ -323,7 +342,14 @@ def pagar_programados(request, quantos=None, desiste=None):
     # Quem saiu não ocupa a vez dos outros.
     parados = list(chegou.filter(aprovado_por_gestor__in=contas_excluidas()).values_list("pk", flat=True))
     vencidos = chegou.exclude(pk__in=parados).order_by("data_pagamento_programada", "pk").values_list("pk", flat=True)[:quantos]
-    for pk in list(vencidos):
+    vencidos = list(vencidos)
+    for posicao, pk in enumerate(vencidos):
+        if posicao and hasattr(request, "comeco_dos_pagamentos") and not ha_tempo(request):
+            dizer(
+                request, f"Pagamentos programados: o {tempo_acabou(vencidos[posicao:])}, e "
+                "o sistema tenta de novo quando alguém abrir esta lista.",
+            )
+            break
         try:
             with transaction.atomic():
                 sol = travar(pk)

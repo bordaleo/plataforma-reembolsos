@@ -148,7 +148,7 @@ class TetoTest(SimpleTestCase):
         conteudo = base + b"%d 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF" % (5 + quantos, fluxo(dic, entradas), len(base))
         self.assertTrue(comprovantes._paginas_do_pdf(conteudo))
         with patch.object(leitura_pdf, "SOBRA_DE_LEITURA", 300_000):  # 40 vezes 100 KB, num arquivo de 100 KB
-            self.recusa(conteudo)
+            self.recusa(conteudo, comprovantes.PDF_COM_DEFEITO)
 
     def test_tabela_com_objetos_demais(self):
         conteudo = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO)])
@@ -266,9 +266,47 @@ class TetoTest(SimpleTestCase):
             nova = base + b"9 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF" % (
                 fluxo(dic, com_preditor(b"\x01" + len(base).to_bytes(4, "big") + b"\0\0", colunas)), len(base),
             )
-            self.assertTrue(comprovantes._paginas_do_pdf(nova)) if passa else self.recusa(nova, comprovantes.PDF_COM_DEFEITO)
+            self.assertTrue(comprovantes._paginas_do_pdf(nova)) if passa else self.recusa(nova)
+        # Sem a tabela, o pypdf abre os grupos por conta própria para refazê-la.
+        for colunas, passa in ((4, True), (1, False)):
+            grupo = fluxo(b"/Type/ObjStm/N 1/First 4/Filter/FlateDecode/DecodeParms" + um % colunas, com_preditor(b"5 0 [7]", colunas))
+            inteiro = montar([CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO), b"0", grupo])
+            sem_tabela = inteiro[:inteiro.rindex(b"startxref")] + b"startxref\n7\n%%EOF"
+            self.assertTrue(comprovantes._paginas_do_pdf(sem_tabela)) if passa else self.recusa(sem_tabela)
+            with patch.object(filters, "decompress", side_effect=filters.decompress) as abrir:
+                try:
+                    comprovantes._paginas_do_pdf(sem_tabela)
+                except comprovantes.Recusado:
+                    pass
+            self.assertEqual(abrir.called, passa)
+        with patch.dict(leitura_pdf.LIMITES, {"zlib_maximum_output_length": 5}):  # o pypdf esconde este erro dentro de outro
+            self.recusa(nova.replace(um % 1, um % 7))
         dois = b"/N 1/First 4/Filter[/FlateDecode/FlateDecode]/DecodeParms[%s%s]" % (um % 4, um % 4)
         self.recusa(self._grupo(dois, com_preditor(com_preditor(b"5 0 [7]", 4), 4)))
+
+    def test_filtro_antigo_por_cima_de_outro_em_grupo(self):
+        dados = zlib.compress(b"5 0 [7]")
+        for nome, passa in ((b"/ASCIIHexDecode", True), (b"/LZWDecode", False), (b"/RunLengthDecode", False)):
+            with self.subTest(nome):
+                conteudo = self._grupo(b"/N 1/First 4/Filter[%s/FlateDecode]" % nome, dados.hex().encode() + b">")
+                self.assertTrue(comprovantes._paginas_do_pdf(conteudo)) if passa else self.recusa(conteudo)
+
+    def test_refazer_a_tabela_nao_cobra_cada_objeto_duas_vezes(self):
+        inteiro = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO), *[b"[%s]" % (b"1 " * 50)] * 200])
+        ler, sobra = leitura_pdf.read_object, []
+
+        def mais_caro(stream, leitor):
+            leitor.conta.gastar(20)
+            leitor.conta.bytes -= 1_000
+            return ler(stream, leitor)
+
+        for espiar in (ler, mais_caro):
+            conta = comprovantes.conta_do_envio()
+            with patch.object(leitura_pdf, "read_object", side_effect=espiar) as lidos:
+                comprovantes._paginas_do_pdf(inteiro[:inteiro.rindex(b"startxref")] + b"startxref\n7\n%%EOF", conta=conta)
+            self.assertGreater(lidos.call_count, 200)
+            sobra.append((conta.resta, conta.bytes))
+        self.assertEqual(sobra[0], sobra[1])
 
     def test_soma_dos_grupos_abertos_e_o_que_fica_na_memoria(self):
         quantos, cheio = 8, b" " * 50_000
@@ -288,12 +326,24 @@ class TetoTest(SimpleTestCase):
         with patch.object(leitura_pdf, "MAIOR_ABERTO", 300_000):  # cada um cabe, a soma não
             self.recusa(conteudo)
 
+    def test_pdf_cortado_ou_estragado(self):
+        inteiro = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO)])
+        self.recusa(inteiro[:len(inteiro) // 3], comprovantes.PDF_COM_DEFEITO)
+        grande = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", b"x" * 300_000)]).replace(b"/Length 300000", b"/Length 200000")
+        with patch.object(leitura_pdf, "SOBRA_DE_LEITURA", 200_000):  # dois defeitos: o tamanho errado e a tabela perdida
+            self.assertTrue(comprovantes._paginas_do_pdf(grande[:grande.rindex(b"startxref")] + b"startxref\n7\n%%EOF"))
+        ruim = b"\0" * 30_000  # não é um fluxo comprimido, e o pypdf tenta salvá-lo byte a byte
+        with patch.dict(leitura_pdf.LIMITES, {"zlib_maximum_recovery_input_length": 20_000}):
+            self.recusa(self._grupo(b"/N 1/First 4/Filter/FlateDecode", ruim))
+        self.assertEqual(leitura_pdf.LIMITES["zlib_maximum_recovery_input_length"], 200_000)
+
     def test_cabecalho_do_grupo(self):
         zero = PdfReader(BytesIO(comprovantes._paginas_do_pdf(self._grupo(b"/N 1/First 4", b"5\x000\x00[7]")))).pages[0]
         self.assertEqual(zero["/Resources"]["/X"], [7])  # o byte zero também separa
         for quantos in (-1, leitura_pdf.MAIS_OBJETOS + 1):
             self.recusa(self._grupo(b"/N %d/First 4" % quantos, b"5 0 [7]"))
         lixo = b"5 0 " + b"x " * 5_000  # cortado antes do /N: não vira milhares de pedaços nem erro
+        self.assertEqual(len(leitura_pdf.numeros_do_cabecalho(lixo, 1)), 3)
         sobra = comprovantes._paginas_do_pdf(self._grupo(b"/N 1/First %d" % len(lixo), lixo + b"[7]"))
         self.assertEqual(PdfReader(BytesIO(sobra)).pages[0]["/Resources"]["/X"], [7])
 

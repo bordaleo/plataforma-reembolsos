@@ -11,8 +11,9 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import assinaturas, correio, decisoes
+from intra import assinaturas, comprovantes, correio, decisoes
 from intra.models import RegraUsuario
+from intra.pdf_reembolso import FALTOU_TEMPO
 
 from .base import S, SENHA, BaseReembolso
 from .test_edicao_do_financeiro import APROVADO, PENDENTE, REJEITADO, ComFinanceiro
@@ -190,6 +191,44 @@ class DataELoteTest(ComFinanceiro):
         self.assertIn("2 solicitações aprovadas e marcadas como pagas", aviso)
         self.assertIn(f"#{um.pk}: o pedido de assinatura falhou, não foi possível gerar o documento", aviso)
         self.assertNotIn(f"#{dois.pk}:", aviso)
+
+    def test_lote_para_a_tempo_e_diz_quais_ficaram(self):
+        for como in ({"marcar_como_pago": "on"}, {"acao": "rejeitar"}):
+            um, dois, tres = pedidos = [self.pedido() for _ in range(3)]
+            if "acao" in como:
+                como |= {f"motivo_{sol.pk}": "falta nota" for sol in pedidos}
+            with self.subTest(como), patch.object(decisoes, "SEGUNDOS_PARA_COMECAR", -1):
+                aviso = self.lote(*pedidos, **como)
+            feitos = [sol.pk for sol in pedidos if S.objects.get(pk=sol.pk).status_gestor_admin != PENDENTE]
+            ficaram = [sol.pk for sol in pedidos if sol.pk not in feitos]
+            self.assertEqual(len(feitos), 1)
+            self.assertIn("O tempo acabou antes de ", aviso)
+            for pk in ficaram:
+                self.assertIn(f"#{pk}", aviso)
+            self.assertNotIn(f"#{feitos[0]}", aviso)
+            self.assertIn("Nada mudou neles: decida de novo.", aviso)
+        with patch.object(decisoes, "SEGUNDOS_PARA_COMECAR", -1):
+            self.assertIn("Nada mudou nele: decida de novo.", self.lote(self.pedido(), self.pedido(), marcar_como_pago="on"))
+
+    def test_lote_sem_tempo_para_o_documento_diz_uma_vez_o_que_fazer(self):
+        sol = self.pedido()
+        with patch("intra.decisoes._pedir_assinaturas", return_value=("error", FALTOU_TEMPO)):
+            aviso = self.lote(sol, marcar_como_pago="on")
+        self.assertIn("antes de o documento ficar pronto. Use Pedir assinatura em Últimos reembolsos.", aviso)
+        self.assertNotIn("Peça a assinatura de novo", aviso)
+
+    def test_o_tempo_do_lote_e_um_so_para_todos_os_documentos(self):
+        comecos = []
+
+        def guardar(sol, para_assinar, comeco):
+            comecos.append(comeco)
+            raise OSError
+
+        with patch("intra.assinaturas.gerar_pdf", side_effect=guardar):
+            self.lote(self.pedido(), self.pedido(), marcar_como_pago="on")
+        self.assertEqual((len(comecos), len(set(comecos))), (2, 1))
+        self.assertIsNotNone(comecos[0])
+        self.assertEqual(comprovantes.conta_do_documento(-1_000).comeco, -1_000)
 
     def test_lote_diz_quem_nao_recebeu_o_aviso(self):
         sol = self.pedido()

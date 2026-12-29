@@ -164,8 +164,18 @@ def situacao(sol):
     }
 
 
-def preparar(sol):
-    """Guarda o PDF que será assinado. Se já houver um, usa o mesmo."""
+def registrar_o_que_falta(sol, numeros, user):
+    """Quem paga precisa saber: o documento diz que o comprovante não aparece, e ninguém mais avisa. Devolve a frase."""
+    if not numeros:
+        return ""
+    itens = " e ".join(filter(None, (", ".join(map(str, numeros[:-1])), str(numeros[-1]))))
+    falta = f"No documento não {'aparecem os comprovantes dos itens' if len(numeros) > 1 else 'aparece o comprovante do item'} {itens}."
+    HistoricoReembolso.objects.create(solicitacao=sol, usuario=user, acao="Comprovante fora do documento", descricao=falta)
+    return falta
+
+
+def preparar(sol, user=None, comeco=None):
+    """Guarda o PDF que será assinado. Se já houver um, usa o mesmo. `user` e `comeco`: quem pediu, e desde quando espera."""
     with transaction.atomic():
         sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=sol.pk).first()
         if not sol or not aguarda(sol):
@@ -174,14 +184,14 @@ def preparar(sol):
         if doc:
             return doc
         try:
-            conteudo = gerar_pdf(sol, para_assinar=True)
+            conteudo = gerar_pdf(sol, para_assinar=True, comeco=comeco)
         except ComprovanteIndisponivel as erro:
             raise ErroAssinatura(f"O documento não foi gerado: {erro}.") from erro
         doc = DocumentoAssinatura(
             solicitacao=sol, sha256=hashlib.sha256(conteudo).hexdigest()
         )
         doc.arquivo.save(f"{sol.pk}-{secrets.token_hex(16)}.pdf", ContentFile(conteudo))
-        doc.sem_mostrar = sol.sem_mostrar
+        doc.falta = registrar_o_que_falta(sol, sol.sem_mostrar, user)
         return doc
 
 

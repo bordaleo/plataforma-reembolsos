@@ -117,6 +117,49 @@ class TarefasTest(ComTarefas):
             decisoes.processar_pagamentos_programados(SemTela())
         self.assertEqual(S.objects.filter(pago=True).count(), 10)
 
+    def test_agendado_que_nao_coube_no_tempo_continua_agendado(self):
+        pedidos = [self.agendada() for _ in range(3)]
+        cache.clear()
+        with patch.object(decisoes, "SEGUNDOS_PARA_COMECAR", -1):
+            decisoes.processar_pagamentos_programados(tela := SemTela())
+            um, *outros = [S.objects.get(pk=sol.pk) for sol in pedidos]
+            self.assertEqual([um.pago, *[sol.status for sol in outros]], [True] + [S.STATUS_PAGAMENTO_AGENDADO] * 2)
+            self.assertIn(f"o tempo acabou antes de #{outros[0].pk}, #{outros[1].pk}. Nada mudou neles, e o sistema", tela.recados[0])
+            self.assertIn("2 marcado(s)", self.rodar())  # a rotina do dia não tem pressa
+
+    def test_quem_abre_a_lista_sabe_o_que_falhou(self):
+        sol = self.agendada()
+        cache.clear()
+        with patch("intra.assinaturas.gerar_pdf", side_effect=OSError):
+            decisoes.processar_pagamentos_programados(tela := SemTela())
+        self.assertIn(f"#{sol.pk} já consta como pago, mas o pedido de assinatura falhou. Use Pedir assinatura", tela.recados[0])
+        dois = [self.agendada().pk, self.agendada().pk]
+        cache.clear()
+        with patch("intra.assinaturas.gerar_pdf", side_effect=OSError):
+            decisoes.processar_pagamentos_programados(tela := SemTela())
+        self.assertIn(f"#{dois[0]}, #{dois[1]} já constam como pagos, mas", tela.recados[0])
+        sol = self.agendada()
+        cache.clear()
+        with patch("intra.decisoes._marcar_paga", side_effect=RuntimeError):
+            decisoes.processar_pagamentos_programados(tela := SemTela())
+        self.assertEqual(tela.recados, [f"Pagamentos programados: não foi possível pagar #{sol.pk}. Abra cada um para ver."])
+
+    def test_rotina_do_dia_diz_quantos_recados_faltam(self):
+        tela = SemTela()
+        tela.recados = [f"aviso {n}." for n in range(23)]
+        self.assertTrue(tarefas_do_dia._recados(tela).endswith("aviso 19. Mais 3 aviso(s) no histórico dos pedidos."))
+        tela.recados = tela.recados[:20]
+        self.assertTrue(tarefas_do_dia._recados(tela).endswith("aviso 19."))
+
+    def test_rotina_do_dia_diz_o_comprovante_que_nao_aparece(self):
+        sol, outra = self.agendada(), self.sem_assinar()
+        S.objects.filter(pk=outra.pk).update(pago_em=ha(2))
+        for um in (sol, outra):
+            um.itens.get().anexo.save("x.docx", ContentFile(b"PK\x03\x04"))
+        saida = self.rodar()
+        for um in (sol, outra):
+            self.assertIn(f"#{um.pk}: No documento não aparece o comprovante do item 1.", saida)
+
     def test_a_falha_de_uma_nao_impede_as_outras(self):
         alvos = {
             "Pagamentos programados": (decisoes, "pagar_programados"),

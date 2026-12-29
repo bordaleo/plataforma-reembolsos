@@ -1,5 +1,6 @@
 """Aprovar e rejeitar, um a um ou em lote."""
 import logging
+import time
 from datetime import datetime
 from urllib.parse import urlsplit
 
@@ -17,12 +18,11 @@ from .. import assinaturas, decisoes, situacao
 from ..comum import _is_gestor, _is_gestor_simples, _versoes_da_tela
 from ..models import ItemReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _consulta_docusign_sem_cache, _get_status_assinatura_docusign_parallel
-from ..textos import numero
+from ..textos import numero, quais, tempo_acabou
 from .listas import _preparar
 
 logger = logging.getLogger(__name__)
 S = SolicitacaoReembolso
-MAIS_CITADOS = 20
 
 
 def _buscar(pedidos, busca):
@@ -170,12 +170,6 @@ class _PedidoInvalido(Exception):
     """O formulário do lote veio incompleto. O texto já serve para mostrar à pessoa."""
 
 
-def _quais(pks):
-    """Os números, para a pessoa achar cada um. Numa lista enorme, os primeiros e quantos faltam."""
-    texto = ", ".join(f"#{pk}" for pk in pks[:MAIS_CITADOS])
-    return texto + (f" e mais {len(pks) - MAIS_CITADOS}" if len(pks) > MAIS_CITADOS else "")
-
-
 def _ids_do_lote(request, aprovar, fila):
     """(pedidos escolhidos que ainda estão na fila desta pessoa, os que já saíram dela)."""
     escolhidos = request.POST.getlist("ids") or request.POST.get("ids_csv", "").split(",")
@@ -193,7 +187,7 @@ def _ids_do_lote(request, aprovar, fila):
 
 
 def _ja_sairam(pks):
-    return f"Não esperam mais a sua decisão: {_quais(pks)}. Alguém já decidiu, mudou ou excluiu."
+    return f"Não esperam mais a sua decisão: {quais(pks)}. Alguém já decidiu, mudou ou excluiu."
 
 
 def _motivos_do_lote(request, ids):
@@ -222,10 +216,14 @@ def _data_do_lote(request):
     return data
 
 
-def _executar(ids, decidir):
-    """Decide um por um: um pedido com problema não impede os outros."""
+def _executar(request, ids, decidir):
+    """Decide um por um: um pedido com problema não impede os outros. Os que não couberam no tempo ficam como estavam."""
     resultados, falhas, mudaram = [], [], []
-    for pk in ids:
+    request.comeco_dos_pagamentos = time.monotonic()
+    for posicao, pk in enumerate(ids):
+        if posicao and not decisoes.ha_tempo(request):
+            messages.warning(request, f"O {tempo_acabou(ids[posicao:])}: decida de novo.")
+            break
         try:
             resultados.append(decidir(pk))
         except decisoes.PedidoMudou:
@@ -260,14 +258,14 @@ def reembolso_decidir_lote(request):
         motivos = {} if aprovar else _motivos_do_lote(request, ids)
         versoes = _versoes_da_tela(request)
         if como_gestor:
-            feitas, falhas, mudaram = _executar(ids, lambda pk: decisoes.decidir_como_gestor(
+            feitas, falhas, mudaram = _executar(request, ids, lambda pk: decisoes.decidir_como_gestor(
                 pk, user, aprovar, request, motivos.get(pk, ""), em_lote=True, versao=versoes.get(pk, "")
             ))
             final = ". Agora é com o financeiro" if aprovar else ""
         elif aprovar:
             data = _data_do_lote(request)
             assinatura = {}
-            feitas, falhas, mudaram = _executar(ids, lambda pk: assinatura.setdefault(
+            feitas, falhas, mudaram = _executar(request, ids, lambda pk: assinatura.setdefault(
                 pk, decisoes.pagar_ou_agendar(pk, user, request, data, em_lote=True, versao=versoes.get(pk, ""))
             ))
             sem_assinatura = {pk: r for pk, (_, r) in assinatura.items() if r and r[0] in ("error", "sem_aviso")}
@@ -277,7 +275,7 @@ def reembolso_decidir_lote(request):
                 final = " e marcada como paga" if len(feitas) == 1 else " e marcadas como pagas"
         else:
             feitas, falhas, mudaram = _executar(
-                ids, lambda pk: decisoes.rejeitar_no_financeiro(pk, user, motivos[pk], em_lote=True)
+                request, ids, lambda pk: decisoes.rejeitar_no_financeiro(pk, user, motivos[pk], em_lote=True)
             )
     except _PedidoInvalido as erro:
         messages.error(request, str(erro))
@@ -289,16 +287,17 @@ def reembolso_decidir_lote(request):
         messages.success(request, f"{len(feitas)} {nome}{final}.")
     for pk, (tag, motivo) in sem_assinatura.items():
         falhou = "o pedido de assinatura falhou, " if tag == "error" else ""
+        motivo = motivo.removesuffix(". Peça a assinatura de novo")  # a frase seguinte já diz, e diz onde
         messages.warning(request, f"#{pk}: {falhou}{motivo}. Use Pedir assinatura em Últimos reembolsos.")
     if mudaram:
         messages.error(
             request,
-            f"Mudaram enquanto a tela estava aberta e não foram aprovados: {_quais(mudaram)}. Confira e decida de novo.",
+            f"Mudaram enquanto a tela estava aberta e não foram aprovados: {quais(mudaram)}. Confira e decida de novo.",
         )
     if fora:
         messages.warning(request, _ja_sairam(fora))
     if falhas:
         messages.warning(
-            request, f"Não foi possível {'aprovar' if aprovar else 'rejeitar'}: {_quais(falhas)}. Abra cada um para ver."
+            request, f"Não foi possível {'aprovar' if aprovar else 'rejeitar'}: {quais(falhas)}. Abra cada um para ver."
         )
     return _voltar(request, como_gestor)

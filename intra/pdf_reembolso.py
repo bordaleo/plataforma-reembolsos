@@ -1,6 +1,7 @@
 """PDF do pedido: a folha de rosto e, depois dela, os comprovantes na ordem dos itens."""
 import logging
 import os
+import time
 
 from pypdf import PdfWriter
 
@@ -8,18 +9,21 @@ from . import comprovantes, leitura_pdf
 from .pdf_folha import gerar_folha
 
 logger = logging.getLogger(__name__)
+FALTOU_TEMPO = "o tempo acabou antes de o documento ficar pronto. Peça a assinatura de novo"
 
 
 class ComprovanteIndisponivel(Exception):
     """O arquivo existe no pedido, mas não abriu agora. A mensagem serve para mostrar à pessoa."""
 
 
-def gerar_pdf(solicitacao, para_assinar=False):
+def gerar_pdf(solicitacao, para_assinar=False, comeco=None):
     """Um comprovante que não abre vira uma página que diz isso, e o item dele vai para `solicitacao.sem_mostrar`.
 
     `para_assinar`: se o arquivo não abriu agora, não gera nada, porque o documento assinado não muda depois.
+    `comeco`: quando a requisição começou, se ela faz outras coisas demoradas antes, como outro documento.
     """
-    conta = comprovantes.conta_do_documento()  # uma só: o servidor derruba o pedido que passa do tempo
+    ja_gastou = comeco is not None and time.monotonic() - comeco > 1  # a demora pode não ser destes comprovantes
+    conta = comprovantes.conta_do_documento(comeco)  # uma só: o servidor derruba o pedido que passa do tempo
     partes, solicitacao.sem_mostrar = [gerar_folha(solicitacao)], []
     for numero, item in enumerate(solicitacao.itens.all(), 1):
         if not item.anexo:
@@ -40,6 +44,8 @@ def gerar_pdf(solicitacao, para_assinar=False):
             partes.append(comprovantes.em_pdf(conteudo, nome, conta))
         except comprovantes.Demorou as erro:
             if para_assinar:  # senão o que se assina dependeria de quão ocupado o servidor estava
+                if ja_gastou:
+                    raise ComprovanteIndisponivel(FALTOU_TEMPO) from erro
                 raise ComprovanteIndisponivel(
                     f"os comprovantes demoraram demais para abrir, e o tempo acabou no do item {numero}. Tente de novo mais "
                     "tarde ou troque o arquivo por um mais simples"
@@ -53,6 +59,8 @@ def gerar_pdf(solicitacao, para_assinar=False):
     except Exception as erro:
         if not conta.demorou:
             raise
+        if ja_gastou:
+            raise ComprovanteIndisponivel(FALTOU_TEMPO) from erro
         raise ComprovanteIndisponivel(
             "os comprovantes deste pedido demoraram demais para juntar. Tente de novo mais tarde"
         ) from erro
@@ -67,10 +75,11 @@ def _juntar(partes, conta):
     saida = PdfWriter()
     partes.reverse()
     while partes:
-        conteudo = partes.pop()  # cada parte sai da memória depois de entrar
+        conteudo = partes.pop()
         conta.comecar(len(conteudo), so_o_tempo=True)
-        for pagina in leitura_pdf.Leitor(conteudo, conta).pages:
-            saida.add_page(pagina)
+        with leitura_pdf.Leitor(conteudo, conta) as leitor:  # fechado, solta o arquivo antes de vir o próximo
+            for pagina in leitor.pages:
+                saida.add_page(pagina)
     final = leitura_pdf.Saida(conta)
     saida.write(final)
     return final.getvalue()

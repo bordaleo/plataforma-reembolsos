@@ -42,6 +42,11 @@ def _sem_como_avisar(pks):
     return f" Falta assinar, mas alguém está sem conta ativa ou sem e-mail, avise por outro meio: {_numeros(pks)}."
 
 
+def _recados(tela):
+    resto = len(tela.recados) - 20
+    return "".join(f" {texto}" for texto in tela.recados[:20]) + (f" Mais {resto} aviso(s) no histórico dos pedidos." if resto > 0 else "")
+
+
 @contextmanager
 def _um_por_vez():
     """No PostgreSQL, diz se este é o único comando rodando. O SQLite não tem essa trava."""
@@ -143,9 +148,8 @@ class Command(BaseCommand):
             raise Falhou(f"{erro} Nada foi feito.") from erro
 
     def pagamentos(self):
-        pagos, parados, falharam, sem_email, sem_aviso = decisoes.pagar_programados(
-            self._sem_tela(), desiste=FALHAS_SEGUIDAS
-        )
+        tela = self._sem_tela()
+        pagos, parados, falharam, sem_email, sem_aviso = decisoes.pagar_programados(tela, desiste=FALHAS_SEGUIDAS)
         texto = f"{len(pagos)} marcado(s) como pago(s)."
         if parados:
             texto += f" Quem aprovou saiu, e não podem ser pagos: {_numeros(parados)}."
@@ -153,19 +157,19 @@ class Command(BaseCommand):
             texto += f" Falhou o pagamento ou o pedido de assinatura de {_numeros(falharam)}."
         if sem_email:
             texto += f" Algum e-mail não saiu em {_numeros(sem_email)}."
-        texto += _sem_como_avisar(sem_aviso)
+        texto += _sem_como_avisar(sem_aviso) + _recados(tela)
         if parados or falharam or sem_email:
             raise (Falhou if falharam else Pendente)(texto)
         return texto
 
     def assinaturas(self):
-        pedidos, sem_email, faltam, sem_aviso = decisoes.pedir_assinaturas_que_faltam(self._sem_tela())
+        pedidos, sem_email, faltam, sem_aviso = decisoes.pedir_assinaturas_que_faltam(tela := self._sem_tela())
         texto = f"{pedidos} pedida(s) agora."
         if sem_email:
             texto += f" Algum e-mail não saiu em {_numeros(sem_email)}."
         if faltam:
             texto += f" Continuam sem, peça na tela: {_numeros(faltam)}."
-        texto += _sem_como_avisar(sem_aviso)
+        texto += _sem_como_avisar(sem_aviso) + _recados(tela)
         if sem_email or faltam:
             # No DocuSign, só dá para apontar: conferir lá depende de alguém.
             raise (Falhou if faltam and settings.ASSINATURA_PROVEDOR != "docusign" else Pendente)(texto)

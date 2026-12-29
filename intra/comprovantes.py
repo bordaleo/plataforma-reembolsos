@@ -7,6 +7,7 @@ from io import BytesIO
 
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject
 from reportlab import rl_config
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -30,6 +31,18 @@ PDF_COM_SENHA = "o PDF pede senha para abrir. Envie uma cópia sem senha."
 PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
 NAO_MOSTRA = f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}."
 GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou um PDF."
+# O que desenha a página e as marcas sobre ela (carimbo, campo preenchido, realce). O resto fica de fora: um link
+# aponta para outra página, que traria as páginas ligadas a ela.
+DA_PAGINA = {
+    "/Type", "/Contents", "/Resources", "/MediaBox", "/CropBox", "/BleedBox", "/TrimBox", "/ArtBox", "/Rotate", "/UserUnit",
+    "/Group",
+}
+DA_MARCA = {
+    "/Type", "/Subtype", "/Rect", "/F", "/AP", "/AS", "/C", "/IC", "/CA", "/ca", "/BM", "/Border", "/BS", "/BE", "/RD",
+    "/Contents", "/Name", "/QuadPoints", "/InkList", "/Vertices", "/L", "/LE", "/LL", "/LLE", "/LLO", "/Cap", "/CP", "/CO", "/IT",
+    "/CL", "/DA", "/DS", "/RC", "/Q", "/MK", "/FT", "/Ff", "/V", "/MaxLen",
+}
+MARCAS_SEM_DESENHO = {"/Link", "/Popup"}
 LADO_NO_DOCUMENTO = 2500  # 300 pontos por polegada numa folha A4
 QUALIDADE = 85
 rl_config.useA85 = 0  # escreve a imagem como ela é: em texto, o documento cresce um quarto e demora mais
@@ -43,6 +56,26 @@ def eh_pdf(conteudo):
     return b"%PDF-" in conteudo[:1024]
 
 
+def _so_o_que_aparece(pagina):
+    marcas = pagina.get("/Annots")
+    marcas = marcas.get_object() if marcas is not None else None
+    _tirar(pagina, DA_PAGINA)
+    ficam = ArrayObject()
+    for marca in marcas if isinstance(marcas, ArrayObject) else ():
+        aberta = marca.get_object()
+        if isinstance(aberta, DictionaryObject) and aberta.get("/Subtype") not in MARCAS_SEM_DESENHO:
+            _tirar(aberta, DA_MARCA)
+            ficam.append(marca)
+    if ficam:
+        pagina[NameObject("/Annots")] = ficam
+    return pagina
+
+
+def _tirar(dicionario, menos):
+    for chave in set(dicionario) - menos:
+        del dicionario[chave]
+
+
 def _paginas_do_pdf(conteudo):
     try:
         leitor = PdfReader(BytesIO(conteudo))
@@ -50,7 +83,7 @@ def _paginas_do_pdf(conteudo):
         saida = PdfWriter()
         # A lista é lida inteira antes, para não entrar só metade de um arquivo com defeito.
         for pagina in [] if com_senha else list(leitor.pages):
-            saida.add_page(pagina)
+            saida.add_page(_so_o_que_aparece(pagina))
         final = BytesIO()
         saida.write(final)
     except Exception as erro:

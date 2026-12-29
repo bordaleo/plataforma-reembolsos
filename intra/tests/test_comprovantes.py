@@ -9,7 +9,10 @@ from django.db import connection
 from django.test import SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from PIL import Image
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import (
+    ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, RectangleObject,
+)
 
 from intra import assinaturas, comprovantes, docusign_integration, pedido_assinatura, protecao, situacao
 from intra.models import ItemReembolso, RegraUsuario
@@ -68,6 +71,49 @@ class ArquivoTest(SimpleTestCase):
                 erro = self.erro(conteudo, "nota.pdf")
                 self.assertTrue(erro)
                 self.assertIn(motivo, erro)
+
+    def test_pdf_com_as_paginas_ligadas_por_links_entra_inteiro(self):
+        saida = PdfWriter()
+        folhas = [saida.add_blank_page(200, 200) for _ in range(400)]
+        for folha, outra in zip(folhas, folhas[1:] + folhas[:1]):
+            alvo = ArrayObject([outra.indirect_reference, NameObject("/Fit")])
+            folha[NameObject("/Annots")] = ArrayObject([
+                saida._add_object(DictionaryObject({
+                    NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Link"),
+                    NameObject("/P"): folha.indirect_reference, NameObject("/Dest"): alvo,
+                }))
+            ])
+        com_links = BytesIO()
+        saida.write(com_links)
+        self.assertEqual(self.erro(com_links.getvalue()), "")
+        prontas = paginas(comprovantes.em_pdf(com_links.getvalue(), "manual"))
+        self.assertEqual(len(prontas), 400)
+        self.assertNotIn("/Annots", prontas[0])
+
+    def test_carimbo_e_campo_preenchido_continuam_na_pagina(self):
+        saida = PdfWriter()
+        folha, outra = saida.add_blank_page(200, 200), saida.add_blank_page(200, 200)
+        folha[NameObject("/Rotate")] = NumberObject(90)
+        marcas = ArrayObject()
+        for tipo in ("/Stamp", "/Widget"):
+            desenho = DecodedStreamObject()
+            desenho.set_data(b"0 0 9 9 re f % " + tipo.encode())
+            desenho.update({NameObject("/Subtype"): NameObject("/Form"), NameObject("/BBox"): RectangleObject((0, 0, 9, 9))})
+            marcas.append(saida._add_object(DictionaryObject({
+                NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject(tipo),
+                NameObject("/Rect"): RectangleObject((10, 10, 50, 50)), NameObject("/P"): outra.indirect_reference,
+                NameObject("/AP"): DictionaryObject({NameObject("/N"): saida._add_object(desenho)}),
+            })))
+        folha[NameObject("/Annots")] = saida._add_object(marcas)  # a lista também pode vir por referência
+        original = BytesIO()
+        saida.write(original)
+        pronta = paginas(comprovantes.em_pdf(original.getvalue(), "formulario"))[0]
+        self.assertEqual(pronta.rotation, 90)
+        prontas = [marca.get_object() for marca in pronta["/Annots"]]
+        self.assertEqual([marca["/Subtype"] for marca in prontas], ["/Stamp", "/Widget"])
+        for marca in prontas:
+            self.assertIn(marca["/Subtype"].encode(), marca["/AP"]["/N"].get_data())
+            self.assertNotIn("/P", marca)
 
     def test_limites_de_tamanho(self):
         with patch.object(comprovantes, "MAIOR_ARQUIVO_MB", 0):

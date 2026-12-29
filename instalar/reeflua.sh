@@ -436,7 +436,8 @@ restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia 
     dizer "Só conferi. Para trocar os dados de $empresa pelos da cópia, repita com --confirmar."
     return
   fi
-  cabe "$(tamanho_da_copia)"
+  como_postgres dropdb --force --if-exists "$volta" || true  # sobra de uma tentativa que parou no meio, que ocupa espaço
+  cabe "$(tamanho_da_copia "$@")"
   # Antes de montar: recusar só na hora de tirar do ar deixaria os comprovantes da cópia já na pasta.
   ! tarefas_rodando || morrer "as tarefas do dia de $empresa estão rodando. Nada mudou. Espere terminarem."
 
@@ -470,7 +471,9 @@ montar() {  # chamada com ||, que desliga o set -e: cada passo confere o anterio
     como_postgres pg_restore --exit-on-error -d "$volta" <"$de" || return 1
     (versao="$antiga" && so_para_frente "$volta") || return 1
   else
-    django "$versao" migrate --no-input && django "$versao" restaurar_dados "$de" "$@" || return 1
+    django "$versao" migrate --no-input || return 1
+    postos=" O banco de $empresa não mudou. Sobre os comprovantes, vale o que a mensagem acima diz."
+    django "$versao" restaurar_dados "$de" "$@" || return 1
     postos=" O banco não mudou, mas os comprovantes da cópia já estão na pasta de $empresa. Ao repetir, use também --usar-arquivos-que-ja-estao."
   fi
   django "$antiga" migrate --no-input  # se a cópia é de uma versão anterior
@@ -489,8 +492,8 @@ tarefas_rodando() {
   case "$(systemctl show -P ActiveState "reeflua-tarefas@$empresa.service")" in inactive | failed) return 1 ;; esac
 }
 
-tamanho_da_copia() {  # quanto ela pode ocupar depois de aberta
-  local arquivo="$de" onde
+tamanho_da_copia() {  # quanto ela ainda pode ocupar depois de aberta. Recebe as opções de `restaurar`
+  local arquivo="$de" onde falta
   onde="$(variavel COPIA_DESTINO | tr -d "'\"")"
   [ -f "$arquivo" ] || arquivo="$onde/$de"
   if [ ! -f "$arquivo" ]; then  # noutro lugar, ou não existe: quem monta diz
@@ -498,7 +501,10 @@ tamanho_da_copia() {  # quanto ela pode ocupar depois de aberta
   elif [ "${de%.dump}" != "$de" ]; then
     echo $(($(stat -Lc %s "$arquivo") * 5))  # a do banco é comprimida
   else
-    stat -Lc %s "$arquivo"
+    falta="$(stat -Lc %s "$arquivo")"
+    # Os comprovantes que já estão na pasta não são gravados de novo.
+    [[ " $* " != *" --usar-arquivos-que-ja-estao "* ]] || falta=$((falta - $(du -sb "$casa/arquivos" | cut -f1)))
+    echo $((falta > 0 ? falta : 0))
   fi
 }
 
@@ -523,6 +529,7 @@ tirar_do_ar() {
 }
 
 nao_parou() {
+  como_postgres dropdb --force --if-exists "${conta}_volta" || true  # ocuparia espaço até alguém restaurar de novo
   morrer "o servidor não conseguiu parar $empresa, e ela está FECHADA para as pessoas. Veja: systemctl status reeflua@$empresa. Para abrir: reeflua abrir $empresa.${postos:- Os dados não mudaram.}"
 }
 
@@ -559,7 +566,10 @@ voltar() {
   dizer "Não deu certo. Voltando ao que era antes"
   systemctl stop "reeflua@$empresa" || true
   apontar "$antiga"
-  [ -n "$copia" ] || morrer "a troca não terminou, e $empresa está fechada e sem banco. Resolva o motivo acima e rode de novo o mesmo comando."
+  if [ -z "$copia" ] && [ "$(quantos_bancos "$conta")" = 1 ]; then
+    morrer "os dados da cópia estão no lugar, mas $empresa não respondeu e está fechada. Veja: journalctl -u reeflua@$empresa. Depois: reeflua abrir $empresa"
+  fi
+  [ -n "$copia" ] || morrer "a troca não terminou, e $empresa está fechada e sem banco. Resolva o motivo acima e rode de novo o mesmo comando${postos:+, com --usar-arquivos-que-ja-estao}."
   devolver_banco || morrer \
     "o banco NÃO voltou, e $empresa está fechada. Resolva o motivo acima e rode: reeflua restaurar $empresa $copia --confirmar"
   ligar "$antiga" || respondeu=$?
@@ -601,8 +611,9 @@ limpar_sobras() {  # as três últimas cópias ficam, com dados da empresa; dos 
 fechar() {
   [ $# = 1 ] || morrer "use: reeflua fechar <empresa>"
   instalada "$1"
-  local estava_fechada=
+  local estava_fechada='' postos=''
   [ ! -e "$casa/fechada" ] || estava_fechada=sim
+  [ ! -e "$casa/so-para" ] || postos=" O acesso liberado com --so-para foi retirado."
   rm -rf "$casa/so-para"  # senão, quem estava liberado entraria quando o servidor reiniciasse
   tirar_do_ar
   dizer "$empresa está fechada, mesmo se o servidor reiniciar. Para abrir: reeflua abrir $empresa"
@@ -618,8 +629,11 @@ abrir() {
     touch "$casa/so-para/$3"
   fi
   systemctl restart "reeflua@$empresa"
-  responde || morrer "$empresa não respondeu, e continua fechada. Veja: journalctl -u reeflua@$empresa"
-  [ $# = 1 ] || { dizer "$empresa abre só para $3, e as tarefas do dia estão paradas. Para abrir a todos: reeflua abrir $empresa"; return; }
+  responde || morrer "$empresa não respondeu$([ ! -e "$casa/fechada" ] || echo ", e continua fechada"). Veja: journalctl -u reeflua@$empresa"
+  if [ $# = 3 ]; then
+    dizer "$empresa abre só para $3, e as tarefas do dia não começam enquanto estiver assim. Para abrir a todos: reeflua abrir $empresa"
+    return
+  fi
   local estava_fechada=
   reabrir
   dizer "$empresa está aberta"

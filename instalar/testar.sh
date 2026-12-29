@@ -163,9 +163,9 @@ antes="$(nascimento acme)"
 reeflua restaurar acme "$copia"
 recusa_por "use: reeflua restaurar" reeflua restaurar acme --confirmar
 recusa_por "use: reeflua restaurar" reeflua restaurar acme "" --confirmar
-recusa_por "Nada mudou em acme" reeflua restaurar acme nao-existe --confirmar
+recusa_por "O banco de acme não mudou" reeflua restaurar acme nao-existe --confirmar
 echo outro >"$(comprovante)"  # o lugar já tem um arquivo diferente com o nome de um da cópia
-recusa_por "Nada mudou em acme" reeflua restaurar acme "$copia" --confirmar
+recusa_por "O banco de acme não mudou" reeflua restaurar acme "$copia" --confirmar
 test "$(no_banco acme "SELECT first_name FROM auth_user")" = "depois da copia"
 test "$(nascimento acme)" = "$antes"
 truncate -s 5T /tmp/grande.dump  # ocupa nada, e diz ter 5 TB
@@ -258,6 +258,10 @@ sleep 2
 recusa_por "tarefas do dia de acme estão rodando" reeflua atualizar acme
 recusa_por "estão rodando. Nada mudou" reeflua restaurar acme "$copia" --usar-arquivos-que-ja-estao --confirmar
 recusa grep -qF "Montando os dados" /tmp/saida
+reeflua abrir acme --so-para 127.0.0.1
+recusa_por "Espere terminarem. O acesso liberado com --so-para foi retirado" reeflua fechar acme
+test "$(pagina acme /login/)" = 503
+reeflua abrir acme
 test "$(versao_de acme)" = "$inicial"
 systemctl is-active reeflua-tarefas@acme.timer
 systemctl stop reeflua-tarefas@acme.service

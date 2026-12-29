@@ -78,7 +78,7 @@ nginx -tq
 systemctl restart nginx
 da_200 acme
 da_200 beta-sul
-comprido="$(parte a).$(parte b).$(parte c).example.test"
+comprido="$(parte a).$(parte b).$(parte d).example.test"  # o de cima ficou com a empresa comprida
 cp /etc/reeflua/acme.env /tmp/antes.env
 cp /etc/nginx/sites-available/reeflua-acme /tmp/antes.site
 rm /srv/reeflua/empresas/acme/instalada
@@ -172,6 +172,7 @@ chmod 755 /usr/local/bin/systemctl
 recusa_por "não conseguiu parar acme, e ela está FECHADA" reeflua fechar acme
 rm /usr/local/bin/systemctl
 hash -r
+systemctl reset-failed reeflua@acme  # tantas partidas seguidas fariam o systemd recusar a próxima
 test "$(pagina acme /login/)" = 503
 reeflua abrir acme
 test "$(pagina acme /login/)" = 200

@@ -197,8 +197,12 @@ def _ocupam(rotulos, arquivo):
         if tipo not in rotulos._load_dispatch:
             continue  # o Pillow também pula
         tamanho = quantos * rotulos._load_dispatch[tipo][0]
-        if tamanho > (8 if grande else 4) and rotulos._unpack("Q" if grande else "L", lugar)[0] + tamanho > fim:
-            break  # o Pillow para no primeiro que não cabe no arquivo
+        if tamanho > (8 if grande else 4):
+            (onde,) = rotulos._unpack("Q" if grande else "L", lugar)
+            if onde >= 2**63:
+                continue  # o Pillow 13 pula este
+            if onde + tamanho > fim:
+                break  # e para no primeiro que não cabe no arquivo
         soma += 3 * tamanho if tipo in SEGUIDOS else (290 if tipo in FRACOES else 160) * quantos
     arquivo.seek(comeco)
     return soma

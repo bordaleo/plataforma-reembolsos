@@ -321,6 +321,14 @@ class ArquivoTest(SimpleTestCase):
             erro = comprovantes.NAO_MOSTRA if quantos == 65_535 else comprovantes.ROTULOS_DEMAIS
             self.assertEqual(self.erro(dados), erro)  # a primeira nem tem imagem, mas foi lida
 
+    def test_rotulo_com_posicao_impossivel_nao_encerra_a_soma(self):
+        for posicao, erro in ((2**63, comprovantes.ROTULOS_DEMAIS), (2**63 - 1, comprovantes.NAO_MOSTRA)):
+            lista = struct.pack("<HHQQ", 40000, 7, 90, posicao) + struct.pack("<HHQQ", 40001, 7, 90, 16) * 8
+            dados = b"II" + struct.pack("<HHHQ", 43, 8, 0, 116) + bytes(100) + struct.pack("<Q", 9) + lista + bytes(8)
+            with self.subTest(posicao), patch.object(comprovantes, "MAIOR_ROTULOS", 2_000), warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                self.assertEqual(self.erro(dados), erro)
+
     def test_rotulo_do_tamanho_do_maior_arquivo_cabe(self):
         """O Photoshop guarda as camadas num rótulo só."""
         maior = comprovantes.MAIOR_ARQUIVO_MB * 1024 * 1024

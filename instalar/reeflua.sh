@@ -455,11 +455,13 @@ restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia 
   guardar_banco
   if trocar_banco "$volta" && ligar "$antiga"; then
     dizer "$empresa tem os dados da cópia e está FECHADA para as pessoas. O banco que estava aqui ficou em ${copia:-lugar nenhum: ele já não existia}"
-    dizer "Siga o passo 5 de \"Para restaurar\", no README. Para entrar só você: reeflua abrir $empresa --so-para <seu IP>. No fim: reeflua abrir $empresa"
+    dizer "$(passo_5)"
     return
   fi
   voltar
 }
+
+passo_5() { echo "Siga o passo 5 de \"Para restaurar\", no README. Para entrar só você: reeflua abrir $empresa --so-para <seu IP>. No fim: reeflua abrir $empresa"; }
 
 data_da_copia() { dizer "Cópia feita em $(como_postgres pg_restore -l <"$de" | sed -n 's/^; *Archive created at //p')"; }
 
@@ -567,7 +569,7 @@ voltar() {
   systemctl stop "reeflua@$empresa" || true
   apontar "$antiga"
   if [ -z "$copia" ] && [ "$(quantos_bancos "$conta")" = 1 ]; then
-    morrer "os dados da cópia estão no lugar, mas $empresa não respondeu e está fechada. Veja: journalctl -u reeflua@$empresa. Depois: reeflua abrir $empresa"
+    morrer "os dados da cópia estão no lugar, mas $empresa não respondeu e está fechada. Veja: journalctl -u reeflua@$empresa. Resolva isso primeiro. $(passo_5)"
   fi
   [ -n "$copia" ] || morrer "a troca não terminou, e $empresa está fechada e sem banco. Resolva o motivo acima e rode de novo o mesmo comando${postos:+, com --usar-arquivos-que-ja-estao}."
   devolver_banco || morrer \
@@ -629,7 +631,7 @@ abrir() {
     touch "$casa/so-para/$3"
   fi
   systemctl restart "reeflua@$empresa"
-  responde || morrer "$empresa não respondeu$([ ! -e "$casa/fechada" ] || echo ", e continua fechada"). Veja: journalctl -u reeflua@$empresa"
+  responde || morrer "$empresa não respondeu$([ ! -e "$casa/fechada" ] || echo ", e está fechada para as pessoas"). Veja: journalctl -u reeflua@$empresa"
   if [ $# = 3 ]; then
     dizer "$empresa abre só para $3, e as tarefas do dia não começam enquanto estiver assim. Para abrir a todos: reeflua abrir $empresa"
     return

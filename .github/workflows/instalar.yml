@@ -1,0 +1,29 @@
+# Instala o sistema do zero numa máquina nova, como num servidor de verdade. Só quando muda algo que a instalação usa.
+name: Instalar do zero
+
+on:
+  pull_request:
+    paths: ["instalar/**", ".github/workflows/instalar.yml", "requirements.txt", ".python-version", "manage.py", "base/**", "intra/**.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: instalar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  instalar:
+    name: Duas empresas, do zero
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Erros nos roteiros
+        run: shellcheck --severity=warning instalar/*.sh
+      - name: Instalar, atualizar e voltar
+        run: sudo --preserve-env=GITHUB_ACTIONS bash instalar/testar.sh

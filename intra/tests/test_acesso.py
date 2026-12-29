@@ -125,6 +125,16 @@ class EnderecosPermitidosTest(SimpleTestCase):
             origens(DJANGO_CSRF_TRUSTED_ORIGINS="https://a.test", DJANGO_ALLOWED_HOSTS="x.test"), ["https://a.test"]
         )
 
+    def test_pasta_dos_arquivos(self):
+        import os
+        import subprocess
+
+        fora = os.path.abspath(os.sep + "arquivos")
+        self.assertEqual(self.configuracao("s.MEDIA_ROOT", ARQUIVOS_PASTA=f" {fora} "), [fora])
+        self.assertTrue(self.configuracao("s.MEDIA_ROOT", ARQUIVOS_PASTA="")[0].endswith("media"))
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.configuracao("s.MEDIA_ROOT", ARQUIVOS_PASTA="arquivos")
+
     def test_porta_do_email_vazia_usa_a_padrao(self):
         self.assertEqual(self.configuracao("s.EMAIL_PORT", EMAIL_PORT=" "), ["587"])
         self.assertEqual(self.configuracao("s.EMAIL_PORT", EMAIL_PORT="2525"), ["2525"])

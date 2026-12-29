@@ -124,7 +124,7 @@ class TarefasTest(ComTarefas):
             decisoes.processar_pagamentos_programados(tela := SemTela())
             um, *outros = [S.objects.get(pk=sol.pk) for sol in pedidos]
             self.assertEqual([um.pago, *[sol.status for sol in outros]], [True] + [S.STATUS_PAGAMENTO_AGENDADO] * 2)
-            self.assertIn(f"o tempo acabou antes de #{outros[0].pk}, #{outros[1].pk}.", tela.recados[0])
+            self.assertIn(f"o tempo acabou antes de #{outros[0].pk}, #{outros[1].pk}. Nada mudou neles, e o sistema", tela.recados[0])
             self.assertIn("2 marcado(s)", self.rodar())  # a rotina do dia não tem pressa
 
     def test_quem_abre_a_lista_sabe_o_que_falhou(self):
@@ -133,6 +133,11 @@ class TarefasTest(ComTarefas):
         with patch("intra.assinaturas.gerar_pdf", side_effect=OSError):
             decisoes.processar_pagamentos_programados(tela := SemTela())
         self.assertIn(f"#{sol.pk} já consta como pago, mas o pedido de assinatura falhou. Use Pedir assinatura", tela.recados[0])
+        dois = [self.agendada().pk, self.agendada().pk]
+        cache.clear()
+        with patch("intra.assinaturas.gerar_pdf", side_effect=OSError):
+            decisoes.processar_pagamentos_programados(tela := SemTela())
+        self.assertIn(f"#{dois[0]}, #{dois[1]} já constam como pagos, mas", tela.recados[0])
         sol = self.agendada()
         cache.clear()
         with patch("intra.decisoes._marcar_paga", side_effect=RuntimeError):

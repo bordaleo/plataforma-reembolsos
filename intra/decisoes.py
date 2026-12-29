@@ -29,7 +29,7 @@ from .pedido_assinatura import _pedir_assinaturas, dizer
 from .permissao import financeiro_ativo, pode_decidir_como_gestor
 from .pessoas import CONTA_PARADA, contas_excluidas, segurar
 from .situacao import aprovador_saiu, versao as versao_atual
-from .textos import quais
+from .textos import quais, tempo_acabou
 
 logger = logging.getLogger(__name__)
 DATA_PASSADA = "A data do pagamento já passou. Se o dinheiro já saiu, marque como pago."
@@ -309,8 +309,9 @@ def processar_pagamentos_programados(request):
         pagos, _, falharam, *_ = pagar_programados(request, 10)
         sem_pedido, sem_pagar = [pk for pk in falharam if pk in pagos], [pk for pk in falharam if pk not in pagos]
         if sem_pedido:
+            consta = "constam como pagos" if len(sem_pedido) > 1 else "consta como pago"
             dizer(
-                request, f"Pagamentos programados: {quais(sem_pedido)} já consta como pago, mas o pedido de assinatura falhou. "
+                request, f"Pagamentos programados: {quais(sem_pedido)} já {consta}, mas o pedido de assinatura falhou. "
                 "Use Pedir assinatura em Últimos reembolsos.",
             )
         if sem_pagar:
@@ -345,7 +346,7 @@ def pagar_programados(request, quantos=None, desiste=None):
     for posicao, pk in enumerate(vencidos):
         if posicao and hasattr(request, "comeco_dos_pagamentos") and not ha_tempo(request):
             dizer(
-                request, f"Pagamentos programados: o tempo acabou antes de {quais(vencidos[posicao:])}. Nada mudou neles, e "
+                request, f"Pagamentos programados: o {tempo_acabou(vencidos[posicao:])}, e "
                 "o sistema tenta de novo quando alguém abrir esta lista.",
             )
             break

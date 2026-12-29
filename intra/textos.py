@@ -92,6 +92,11 @@ def numero(texto):
 MAIS_CITADOS = 20
 
 
+def tempo_acabou(pks):
+    """Os que ficaram para depois quando a requisição não teve tempo para todos."""
+    return f"tempo acabou antes de {quais(pks)}. Nada mudou {'neles' if len(pks) > 1 else 'nele'}"
+
+
 def quais(pks):
     """Os números, para a pessoa achar cada um. Numa lista enorme, os primeiros e quantos faltam."""
     texto = ", ".join(f"#{pk}" for pk in pks[:MAIS_CITADOS])

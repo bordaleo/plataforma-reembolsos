@@ -9,7 +9,8 @@ from io import BytesIO
 from itertools import count
 from math import ceil, floor
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, TiffTags
+from PIL.TiffImagePlugin import ImageFileDirectory_v2
 from pypdf import PdfWriter
 from pypdf.errors import LimitReachedError
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, StreamObject
@@ -35,7 +36,11 @@ MAIOR_MEMORIA = 290_000_000
 MAIOR_MEMORIA_NO_DOCUMENTO = 340_000_000
 MAIS_PASSADAS = 100  # de um JPEG, que tem por volta de 10; cada uma percorre a foto inteira
 MAIS_PARTES = 5_000  # de um JPEG, com as passadas; o de verdade tem poucas centenas
-MARCA_DO_JPEG = re.compile(rb"\xff+([^\x00\xd0-\xd7\xff])")  # as outras são da própria foto
+MARCA_DO_JPEG = re.compile(rb"\xff([^\x00\xd0-\xd7\xff])")  # as outras são da própria foto
+# Em bytes, os rótulos de uma imagem: tamanho, data, posição de cada faixa. A folha de 600 pontos por polegada com uma
+# linha em cada faixa pede 2 milhões; um rótulo só, de 15 MB, pede 45.
+MAIOR_ROTULOS = 50_000_000
+SEGUIDOS = {TiffTags.BYTE, TiffTags.ASCII, TiffTags.UNDEFINED}  # ficam como vieram; os outros viram um número por um
 MAIOR_TIFF = 800_000_000  # a soma das páginas: 20 folhas coloridas a 300 pontos por polegada, ou em cinza a 600
 MAIS_PAGINAS_DE_PDF = 500
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
@@ -46,6 +51,7 @@ PDF_DEMOROU = "os comprovantes deste pedido demoraram demais para abrir. Tente d
 PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
 NAO_MOSTRA = f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}."
 TIFF_PESADO = "o TIFF é grande demais. Envie em PDF ou divida em mais de um arquivo."
+ROTULOS_DEMAIS = "a imagem traz informação demais além da foto. Tire a foto de novo ou salve em PDF."
 GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou salve em PDF."
 # O que desenha a página e as marcas sobre ela (carimbo, campo preenchido, realce). O resto fica de fora: um link
 # aponta para outra página, que traria as páginas ligadas a ela.
@@ -171,11 +177,48 @@ def _passou_do_limite(erro):
     return bool(erro)
 
 
+def _ocupam(rotulos, arquivo):
+    """Bytes que esta lista de rótulos pede ao abrir. Muitos podem apontar para o mesmo pedaço do arquivo."""
+    grande, comeco = rotulos._bigtiff, arquivo.tell()
+    formato, cada = ("HHQ8s", 20) if grande else ("HHL4s", 12)
+    fim = arquivo.seek(0, 2)
+    arquivo.seek(comeco)
+    contagem = arquivo.read(8 if grande else 2)
+    soma = 0
+    for _ in range(int.from_bytes(contagem, "little" if rotulos._endian == "<" else "big")):
+        entrada = arquivo.read(cada)
+        if len(entrada) < cada:
+            break
+        _, tipo, quantos, lugar = rotulos._unpack(formato, entrada)
+        if tipo not in rotulos._load_dispatch:
+            continue  # o Pillow também pula
+        tamanho = quantos * rotulos._load_dispatch[tipo][0]
+        if tamanho > (8 if grande else 4) and rotulos._unpack("Q" if grande else "L", lugar)[0] + tamanho > fim:
+            break  # o Pillow para no primeiro que não cabe no arquivo
+        soma += 3 * tamanho if tipo in SEGUIDOS else 160 * quantos
+    arquivo.seek(comeco)
+    return soma
+
+
+def _com_teto(ler):
+    def ler_os_rotulos(rotulos, arquivo):
+        if _ocupam(rotulos, arquivo) > MAIOR_ROTULOS:
+            raise Recusado(ROTULOS_DEMAIS)
+        ler(rotulos, arquivo)
+    return ler_os_rotulos
+
+
+# O Pillow lê os rótulos já ao abrir, e não só no TIFF: a foto do celular traz uma lista igual. Todas passam por aqui.
+ImageFileDirectory_v2.load = _com_teto(ImageFileDirectory_v2.load)
+
+
 def _abrir_imagem(conteudo):
     try:
         imagem = Image.open(BytesIO(conteudo), formats=FORMATOS)
     except Image.DecompressionBombError as erro:
         raise Recusado(GRANDE_DEMAIS) from erro
+    except Recusado:
+        raise
     except Exception as erro:
         raise Recusado(NAO_MOSTRA) from erro
     _conferir_tamanho(imagem)
@@ -226,6 +269,8 @@ def _imagens(conteudo, conta, no_envio=False):
                 imagem.seek(numero)  # sem perguntar antes quantas são: a resposta já abriria todas
             except EOFError:
                 return
+            except Recusado:
+                raise
             except Exception as erro:
                 raise Recusado(COM_DEFEITO) from erro
             if numero == MAIS_PAGINAS:
@@ -272,6 +317,8 @@ def _preparar(imagem, maior):
             pronta = _reduzir(imagem)
             pronta.getexif()[EM_PE] = imagem.getexif().get(EM_PE, 1)
             ImageOps.exif_transpose(pronta, in_place=True)
+    except Recusado:
+        raise
     except Exception as erro:
         raise Recusado(COM_DEFEITO) from erro
     if pesada:

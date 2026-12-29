@@ -18,7 +18,7 @@ from .. import assinaturas, decisoes, situacao
 from ..comum import _is_gestor, _is_gestor_simples, _versoes_da_tela
 from ..models import ItemReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _consulta_docusign_sem_cache, _get_status_assinatura_docusign_parallel
-from ..textos import numero, quais
+from ..textos import numero, quais, tempo_acabou
 from .listas import _preparar
 
 logger = logging.getLogger(__name__)
@@ -222,7 +222,7 @@ def _executar(request, ids, decidir):
     request.comeco_dos_pagamentos = time.monotonic()
     for posicao, pk in enumerate(ids):
         if posicao and not decisoes.ha_tempo(request):
-            messages.warning(request, f"O tempo acabou antes de {quais(ids[posicao:])}. Nada mudou neles: decida de novo.")
+            messages.warning(request, f"O {tempo_acabou(ids[posicao:])}: decida de novo.")
             break
         try:
             resultados.append(decidir(pk))
@@ -287,6 +287,7 @@ def reembolso_decidir_lote(request):
         messages.success(request, f"{len(feitas)} {nome}{final}.")
     for pk, (tag, motivo) in sem_assinatura.items():
         falhou = "o pedido de assinatura falhou, " if tag == "error" else ""
+        motivo = motivo.removesuffix(". Peça a assinatura de novo")  # a frase seguinte já diz, e diz onde
         messages.warning(request, f"#{pk}: {falhou}{motivo}. Use Pedir assinatura em Últimos reembolsos.")
     if mudaram:
         messages.error(

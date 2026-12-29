@@ -1,7 +1,9 @@
 """Todo comprovante aceito aparece no documento, e o aviso de assinatura diz o que aconteceu."""
 import gc
+import itertools
 import struct
 import time
+import warnings
 from io import BytesIO
 from unittest.mock import Mock, patch
 
@@ -266,6 +268,61 @@ class ArquivoTest(SimpleTestCase):
         self.assertEqual(comprovantes._passadas(imagem("JPEG")), 1)
         self.assertGreater(comprovantes._passadas(b"\xff\xd8" + b"\xff\xe1\0\x02" * 6_000), comprovantes.MAIS_PASSADAS)
 
+    def test_foto_preenchida_ate_o_fim(self):
+        """Foto que não baixou inteira: o resto vem repetido. Procurar as marcas nela não pode custar mais que ler."""
+        foto = imagem("JPEG")
+        onde = foto.index(b"\xff\xda") + 14
+        preenchida = foto[:onde] + b"\xff" * 1_000_000 + b"\0" + foto[onde:]
+        antes = time.perf_counter()
+        self.assertEqual(comprovantes._passadas(preenchida), 1)
+        self.assertLess(time.perf_counter() - antes, 5)
+
+    def test_soma_dos_rotulos_da_imagem(self):
+        def tiff(rotulos, dados, ordem="<", grande=False):
+            """Um ponto cinza. `rotulos`: (número, tipo, quantos), todos apontando para os mesmos `dados`."""
+            um = [(256, 1), (257, 1), (258, 8), (259, 1), (262, 1), (273, 16), (277, 1), (278, 1), (279, 1)]
+            inicio, entrada, conta, fim = ("HHHQ", "HHQQ", "Q", "Q") if grande else ("HI", "HHII", "H", "I")
+            onde = 16 + len(dados)
+            cabeca = struct.pack(ordem + inicio, *((43, 8, 0) if grande else (42,)), onde).ljust(14, b"\0")
+            depois = struct.pack(ordem + entrada, 40000, 7, 90, 16) * 8  # fora da lista: não conta
+            lista = [(numero, 16 if grande else 4, 1, valor) for numero, valor in um] + [(*rotulo, 16) for rotulo in rotulos]
+            return ((b"II" if ordem == "<" else b"MM") + cabeca + dados + struct.pack(ordem + conta, len(lista))
+                    + b"".join(struct.pack(ordem + entrada, *item) for item in lista)
+                    + struct.pack(ordem + fim, 0).ljust(struct.calcsize(ordem + entrada), b"\0") + depois)
+
+        casos = {
+            "um só": ([(40000, 7, 90)], ""),
+            "o mesmo pedaço em muitos": ([(40000 + n, 7, 90) for n in range(8)], comprovantes.ROTULOS_DEMAIS),
+            "números um por um": ([(40000, 3, 45)], comprovantes.ROTULOS_DEMAIS),
+            "maior que o arquivo": ([(40000, 7, 10**9)], ""),
+            "tipo que não existe": ([(40000, 99, 10**9)], ""),
+        }
+        lados = [("<", False), (">", False), ("<", True)]  # o Pillow não abre o arquivo grande com os bytes ao contrário
+        for (ordem, grande), (nome, (rotulos, erro)) in itertools.product(lados, casos.items()):
+            with self.subTest(nome, ordem=ordem, grande=grande), patch.object(comprovantes, "MAIOR_ROTULOS", 2_000), \
+                    warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                self.assertEqual(self.erro(tiff(rotulos, bytes(100), ordem, grande)), erro)
+        for formato in ("JPEG", "PNG", "WEBP"):  # a foto do celular traz uma lista igual
+            exif = b"Exif\0\0" + tiff([(40000 + n, 7, 90) for n in range(8)], bytes(100))
+            foto = imagem(formato, exif=exif)
+            self.assertEqual(self.erro(foto), "")
+            with self.subTest(formato), patch.object(comprovantes, "MAIOR_ROTULOS", 2_000):
+                self.assertEqual(self.erro(foto), comprovantes.ROTULOS_DEMAIS)
+
+    def test_rotulos_da_segunda_pagina_tambem_contam(self):
+        um, outro = Image.new("L", (4, 4)), Image.new("L", (4, 600))
+        um.save(saida := BytesIO(), "TIFF", save_all=True, append_images=[outro], tiffinfo={278: 1})
+        self.assertEqual(self.erro(saida.getvalue()), "")
+        with patch.object(comprovantes, "MAIOR_ROTULOS", 20_000):
+            self.assertEqual(self.erro(saida.getvalue()), comprovantes.ROTULOS_DEMAIS)
+
+    def test_folha_com_uma_linha_em_cada_faixa_cabe(self):
+        folha = Image.new("1", (8, 7016))
+        folha.save(saida := BytesIO(), "TIFF", tiffinfo={278: 1})
+        self.assertEqual(len(Image.open(BytesIO(saida.getvalue())).tag_v2[273]), 7016)
+        self.assertEqual(self.erro(saida.getvalue()), "")
+
     def test_paginas_do_tiff_sao_abertas_uma_a_uma(self):
         um, *outros = [Image.new("L", (40, 30)) for _ in range(8)]
         um.save(saida := BytesIO(), "TIFF", save_all=True, append_images=outros)
@@ -420,6 +477,16 @@ class EnvioTest(BaseReembolso):
                     )
                 self.assertEqual(aberto.call_count, abertos)
                 self.assertEqual(erros, {"anexo_1": f"Comprovante do item 2: {comprovantes.PDF_DEMOROU}"} if recusa else {})
+        guardado = sol.itens.get().anexo
+        falta = Mock(open=Mock(side_effect=OSError))
+        for guardados, conferidos in (({7: guardado}, 0), ({0: falta}, 0), ({0: guardado}, 1)):
+            # O 7 saiu da tela e não vai no pedido. O que sumiu do armazenamento não impede o envio.
+            with patch.object(formulario, "DEMORADO", 0), patch.object(comprovantes, "conferir") as conferir:
+                self.assertEqual(formulario._comprovantes_recusados(
+                    Mock(FILES={"anexo_1": SimpleUploadedFile("b.pdf", PDF)}),
+                    [{"idx": "0", "numero": 1}, {"idx": "1", "numero": 2}], guardados,
+                ), {})
+            self.assertEqual(conferir.call_count, conferidos + 1)
         with patch("intra.formulario._comprovantes_recusados", return_value={}) as conferir, \
                 patch("intra.views.reembolso._comprovantes_recusados", conferir):
             for acao in ("rascunho", "enviar"):

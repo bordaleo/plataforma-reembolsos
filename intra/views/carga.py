@@ -62,7 +62,7 @@ def _gravar(request):
     if "convidar" in request.POST and not settings.DEMO:
         novas = User.objects.filter(email__in=[email for _, email, _ in plano.pessoas])
         texto += f" {pedir_e_enviar(request, [*novas, *antigas])[1]}"
-    messages.success(request, texto)
+    messages.success(request, texto.strip())
 
 
 @_so_financeiro

@@ -379,6 +379,33 @@ class ConviteTest(BaseReembolso):
             self.client.post("/carga/", {"conferida": tela.context["conferida"], "convidar": "on"})
         self.assertEqual({m.to[0] for m in mail.outbox}, {"nova@empresa.com", "lia@empresa.com"})  # a Ana já foi
 
+    def gravar_carga(self, *pessoas):
+        tela = self.client.post("/carga/", {"planilha": planilha(pessoas, [(f"Programa {len(pessoas)}",)])})
+        resposta = self.client.post("/carga/", {"conferida": tela.context["conferida"], "convidar": "on"}, follow=True)
+        return [str(m) for m in resposta.context["messages"]]
+
+    def test_o_que_a_tela_da_carga_diz_dos_convites(self):
+        self.assertEqual(
+            self.gravar_carga(("Nova", "nova@empresa.com", "")),
+            ["Cadastrados: 1 pessoa, 1 programa, 0 códigos. 1 convite por e-mail saindo agora."],
+        )
+        P.objects.update(convite="")
+        self.assertEqual(self.gravar_carga(), ["Cadastrados: 0 pessoas, 1 programa, 0 códigos."])  # ninguém a convidar
+
+    @override_settings(DEMO=True)
+    def test_na_demonstracao_a_carga_nao_convida(self):
+        self.assertEqual(self.gravar_carga(("Nova", "nova@empresa.com", "")), ["Cadastrados: 1 pessoa, 1 programa, 0 códigos."])
+        self.assertEqual(P.objects.get(user__email="nova@empresa.com").convite, "")
+
+    def test_a_lista_so_fala_do_convite_de_quem_pode_receber(self):
+        P.objects.filter(user=self.ana).update(convite=P.CONVITE_NA_FILA)
+        self.assertContains(self.client.get("/gestao-cadastros/"), "Convite na fila")
+        papel = RegraUsuario.objects.create(user=self.ana, role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+        self.assertNotContains(self.client.get("/gestao-cadastros/"), "Convite na fila")
+        papel.delete()
+        User.objects.filter(pk=self.ana.pk).update(is_active=False)
+        self.assertNotContains(self.client.get("/gestao-cadastros/"), "Convite na fila")
+
 
 @ENDERECO
 class ConviteNaTarefaTest(BaseReembolso):

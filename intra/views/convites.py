@@ -20,12 +20,14 @@ def pedir_e_enviar(request, contas):
     """Grava o pedido e manda a fila em segundo plano. Devolve quantos saem agora e o que dizer a quem pediu."""
     convites.pedir(contas)
     esperam, cabem = convites.na_fila().count(), convites.cabem_hoje()
+    if not esperam:
+        return 0, ""
     agora = min(esperam, cabem)
     if agora:
         transaction.on_commit(partial(segundo_plano.depois, convites.enviar, request))
     ficam = esperam - agora
     depois = f"{ficam} {'fica' if ficam == 1 else 'ficam'} para os próximos dias."
-    if esperam and not agora:
+    if not agora:
         return 0, f"Os {convites.POR_DIA} convites de hoje já saíram: {depois}"
     texto = f"{agora} convite{'s' if agora != 1 else ''} por e-mail saindo agora."
     if ficam:
@@ -53,11 +55,12 @@ def convidar(request):
         messages.info(request, "Na demonstração, nenhum e-mail é enviado.")
     elif "pessoa" in request.POST:
         return _so_uma(request, numero(request.POST["pessoa"]))
-    elif not convites.faltam().exists() and not convites.na_fila().exists():
-        messages.info(request, "Não há ninguém para convidar: quem falta já foi convidado ou já criou a senha.")
     else:
         agora, texto = pedir_e_enviar(request, convites.faltam())
-        messages.add_message(request, messages.SUCCESS if agora else messages.WARNING, texto)
+        if texto:
+            messages.add_message(request, messages.SUCCESS if agora else messages.WARNING, texto)
+        else:
+            messages.info(request, "Não há ninguém para convidar: quem falta já foi convidado ou já criou a senha.")
     return redirect("intra:gestao_cadastros")
 
 

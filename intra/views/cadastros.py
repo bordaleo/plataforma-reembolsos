@@ -79,6 +79,7 @@ def gestao_cadastros(request):
         "tipo": tipo,
         "total": paginator.count,
         "teto_em": tentativas.teto_cheio_em(),
+        "convidaveis": set(convites.pode_convidar().filter(pk__in=[u.pk for u in page_obj]).values_list("pk", flat=True)),
         "sem_convite": 0 if settings.DEMO else convites.faltam().count(),
         "convites_na_fila": 0 if settings.DEMO else convites.na_fila().count(),
         "convites_por_dia": convites.POR_DIA,

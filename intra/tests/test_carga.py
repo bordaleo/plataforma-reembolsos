@@ -316,11 +316,8 @@ class CargaTest(BaseReembolso):
                     pacote.writestr(parte, texto.encode(codificacao if parte == "xl/worksheets/sheet2.xml" else "utf-8"))
             return SimpleUploadedFile("a.xlsx", novo.getvalue())
 
-        entidade = '<!DOCTYPE a [<!ENTITY b "bbbb">]><worksheet'
         muitos = leitura.MAIS_SINAIS
         for motivo, esperado, enviado in (
-            ("entidade", "não abre", trocar("<worksheet", entidade)),
-            ("entidade escondida", "não abre", trocar("<worksheet", entidade, "utf-16")),
             ("marcas", "grande demais por dentro", trocar("</row>", "<c/>" * muitos + "</row>")),
             ("atributos", "grande demais por dentro", trocar("<row", "<x " + " ".join(f'a{n}=""' for n in range(muitos)) + "/><row")),
             ("quebras de linha", "grande demais por dentro", trocar("</row>", "</row>" + "\n" * muitos)),
@@ -338,6 +335,53 @@ class CargaTest(BaseReembolso):
         for numero in ("100000000000", "0"):
             self.assertIn("não abre", self.recusada(trocar('<row r="2"', f'<row r="{numero}"')))
         self.assertIn("não abre", self.recusada(self.refeita(planilha(programas=[("Novo",)]), compressao=ZIP_BZIP2)))
+
+    def test_recusa_planilha_com_doctype_em_qualquer_codificacao(self):
+        for codificacao in ("utf-8", "utf-16", "utf-16-le", "utf-16-be", "utf-32"):
+            for antes in ("", " ", "\n"):
+                xml = f'{antes}<!DOCTYPE a [<!ENTITY b "Novo">]><a>&b;</a>'.encode(codificacao)
+                with self.subTest(codificacao, antes=antes):
+                    enviada = self.refeita(planilha(programas=[("Novo",)]), novas={"xl/worksheets/outra.xml": xml}, trocas=[
+                        ("xl/_rels/workbook.xml.rels", "worksheets/sheet2.xml", "worksheets/outra.xml"),
+                    ])
+                    self.assertIn("não abre", self.recusada(enviada))
+                    if codificacao != "utf-32":  # esta o leitor nem conhece
+                        self.assertRaises(leitura.NaoAbre, leitura._montar, xml)
+        # Sem DOCTYPE também: os sinais do XML não seriam contados.
+        for codificacao in ("utf-16", "utf-16-le"):
+            pacote = mock.Mock(**{"getinfo.return_value": mock.Mock(compress_type=ZIP_DEFLATED, file_size=100)})
+            pacote.open.return_value = BytesIO(" <a/>".encode(codificacao))
+            livro = leitura.Planilha(planilha().read())
+            livro.pacote = pacote
+            self.assertRaises(leitura.NaoAbre, livro._abrir, "a.xml")
+
+    def test_texto_enorme_nao_e_trocado(self):
+        with mock.patch.object(leitura, "ESCAPADO", wraps=leitura.ESCAPADO) as escapado:
+            self.assertEqual(leitura._sem_escape("_x0041_" * 300), "A" * 300)
+            self.assertGreater(len(leitura._sem_escape("_x0041_" * 300 + "a")), leitura.MAIOR_TEXTO)
+        self.assertEqual(escapado.sub.call_count, 1)
+
+    def test_numero_com_algarismos_demais(self):
+        """O Excel guarda 15: 10302501885851234 vira 10302501885851200."""
+        for valor, passa in ((10**15 - 1, True), (10**15, False), (1.030250188585e16, False), (-(10**15), False)):
+            erros = carga.ler(planilha([], [("Novo",)], [("Novo", valor, "Aluguel")]))[1]
+            self.assertEqual(["15 algarismos" in motivo for _, _, motivo in erros], [] if passa else [True], valor)
+
+    def test_celula_mesclada_com_as_de_baixo(self):
+        livro = load_workbook(planilha([("Ana", "ana@empresa.com", "sim"), ("Bia", "bia@empresa.com", ""), ("Caio", "caio@empresa.com", "sim")]))
+        folha = livro["Pessoas"]
+        folha.merge_cells("C2:C3")
+        folha.merge_cells("C4:D4")  # para o lado, numa coluna que a carga não lê
+        folha.merge_cells("A8:C12")  # vazia
+        _, erros, _ = carga.ler(arquivo(livro))
+        self.assertEqual([(linha, motivo[:28]) for _, linha, motivo in erros], [(2, "Gestor: a célula está mesclada"[:28])])
+
+    def test_aba_sem_ligacao_e_booleano_estranho(self):
+        for troca in (
+            ("xl/workbook.xml", 'r:id="rId2"', 'r:id="rId99"'),
+            ("xl/worksheets/sheet2.xml", "</row></sheetData>", '</row><row><c t="b"><v>TRUE</v></c></row></sheetData>'),
+        ):
+            self.assertIn("não abre", self.recusada(self.refeita(planilha(programas=[("Novo",)]), [troca])))
 
     def test_texto_comprido_repetido(self):
         """Guardado uma vez no arquivo, o texto pode ser usado por muitas células, e cada letra é olhada em cada uma."""
@@ -373,6 +417,19 @@ class CargaTest(BaseReembolso):
         """Repetido em cada nome diferente, um endereço comprido pede muita memória."""
         raiz = leitura._montar(b'<x:a xmlns:x="endereco"><x:b x:c="1"/></x:a>')
         self.assertEqual([raiz.tag, raiz[0].tag, raiz[0].attrib], ["x:a", "x:b", {"x:c": "1"}])
+
+    def test_texto_numa_celula_com_formato_de_data(self):
+        livro = load_workbook(planilha(programas=[("Novo",)]))
+        livro["Programas"]["A2"].number_format = "dd/mm/yyyy"
+        self.assertEqual(carga.ler(arquivo(livro))[:2], ({"Pessoas": [], "Programas": [[2, "Novo"]], "Códigos": []}, []))
+
+    def test_outro_prefixo_na_ligacao_da_aba(self):
+        with ZipFile(planilha()) as pacote:
+            livro = pacote.read("xl/workbook.xml").decode()
+        outro = livro.replace("r:id=", "rel:id=").replace("xmlns:r=", "xmlns:rel=")
+        self.assertNotEqual(livro, outro)
+        enviada = self.refeita(planilha(programas=[("Novo",)]), [("xl/workbook.xml", livro, outro)])
+        self.assertEqual(carga.ler(enviada)[0]["Programas"], [[2, "Novo"]])
 
     def test_marcas_com_prefixo(self):
         with ZipFile(planilha(programas=[("Novo",)])) as pacote:
@@ -476,6 +533,8 @@ class CargaTest(BaseReembolso):
             # Metade de uma letra não pode ser gravada: fica como estava escrito.
             '<row><c t="str"><v>Caio _xD83D_</v></c><c t="str"><v>caio@empresa.com</v></c><c t="b"><v>0</v></c></row>'
             '<row r="7"><c r="A7" t="d"><v>2026-01-02</v></c><c r="B7"><v>1E3</v></c><c r="C7" s="0"><v> </v></c></row>'
+            '<row r="8"><c r="b8" t="str"><v>duda@empresa.com</v></c><c r="a8" t="str"><v>Duda</v></c><c r="c8" t="b"><v>true</v></c></row>'
+            '<row r="9"><c r="A9" t="str"><v>45000</v></c><c r="B9" t="str"><v>x</v></c><c r="C9" t="str"><f>A1</f></c></row>'
             '<row r="1048576"><c r="A1048576"/></row>'
         )
         enviada = self.refeita(planilha(), [("xl/worksheets/sheet1.xml", "<sheetData>", f"<sheetData>{titulos}{linhas}</sheetData><x>"),
@@ -484,8 +543,9 @@ class CargaTest(BaseReembolso):
         self.assertEqual(dados["Pessoas"], [
             [2, "Ana Lima", "ana@empresa.com", ""], [5, "Bia _x0041_", "bia@empresa.com", "sim"],
             [6, "Caio _xD83D_", "caio@empresa.com", "não"], [7, None, "1000", ""],
+            [8, "Duda", "duda@empresa.com", "sim"], [9, "45000", "x", None],
         ])
-        self.assertEqual([(linha, motivo[:20]) for _, linha, motivo in erros], [(7, "Nome: o Excel transf")])
+        self.assertEqual([(linha, motivo[:20]) for _, linha, motivo in erros], [(7, "Nome: o Excel transf"), (9, "Gestor: a fórmula de")])
 
     def test_titulos_fora_da_primeira_linha(self):
         enviada = self.refeita(planilha([("Ana", "ana@empresa.com", "")]), [

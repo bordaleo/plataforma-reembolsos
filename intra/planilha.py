@@ -16,7 +16,7 @@ from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
 # O xlsx é um zip de XML: o que pesa é o tamanho depois de abrir e a quantidade de marcas, de atributos e de pedaços de texto.
 MAIOR_ABERTO = 10_000_000
 SINAIS = (b"<", b"=", b"&", b"\n", b"\r")
-MAIS_SINAIS = 600_000  # somados; o modelo cheio tem perto de 75 mil
+MAIS_SINAIS = 300_000  # somados; o modelo cheio tem perto de 75 mil
 ULTIMA_LINHA = 1_048_576  # a última que o Excel tem
 MAIOR_FORMATO = 255  # letras
 MAIOR_TEXTO = 300  # letras numa célula, mais que o maior campo; um texto guardado uma vez pode ser usado por milhares delas
@@ -24,8 +24,8 @@ MAIS_ABAS = 1000
 CODIFICACAO = re.compile(rb"encoding\s*=\s*[\"']([^\"']*)")
 # Nestas, os sinais do XML são os mesmos bytes que a contagem procura.
 CODIFICACOES = {b"utf-8", b"utf8", b"us-ascii", b"ascii", b"iso-8859-1", b"windows-1252"}
-OUTROS_INICIOS = (b"\xff\xfe", b"\xfe\xff", b"<\0", b"\0<", b"\0\0\0<", b"\x4c\x6f\xa7\x94")  # UTF-16, UTF-32 e EBCDIC
 ESCAPADO = re.compile("_x([0-9A-Fa-f]{4})_")  # como o Excel guarda um caractere de controle
+CERTO_OU_NAO = {"1": True, "true": True, "0": False, "false": False}
 
 
 class NaoAbre(Exception):
@@ -44,6 +44,7 @@ class Celula:
     data: bool = False
     sem_resultado: bool = False  # tem fórmula, e o arquivo não traz o valor dela
     comprido: bool = False  # passa de MAIOR_TEXTO
+    mesclada: bool = False  # com células de outras linhas, que aparecem com este valor e estão vazias
 
 
 VAZIA = Celula()
@@ -63,7 +64,7 @@ class Planilha:
             for aba in _filhos(_filho(self._abrir(self.livro), "sheets"), "sheet"):
                 # O número da ligação vem com o prefixo dela: r:id.
                 ligacao = next(valor for chave, valor in aba.items() if chave.endswith(":id"))
-                tipo, alvo = self.ligadas.get(ligacao, ("", ""))
+                tipo, alvo = self.ligadas[ligacao]
                 if tipo == "worksheet":  # a folha só com gráfico não tem células
                     self.abas.append((aba.get("name", ""), alvo))
             if len(self.abas) > MAIS_ABAS:
@@ -85,8 +86,9 @@ class Planilha:
     def _linhas(self, alvo, colunas):
         if self._textos is None:
             self._textos, self._formatos = self._ler_textos(), self._ler_formatos()
-        numero, linhas = 0, []
-        for linha in _filhos(_filho(self._abrir(_parte(self.livro, alvo)), "sheetData"), "row"):
+        numero, linhas, folha = 0, [], self._abrir(_parte(self.livro, alvo))
+        mescladas = {_mesclada(mescla.get("ref", "")) for mescla in _filhos(_filho(folha, "mergeCells"), "mergeCell")}
+        for linha in _filhos(_filho(folha, "sheetData"), "row"):
             numero = int(linha.get("r") or numero + 1)
             if not 0 < numero <= ULTIMA_LINHA:
                 raise NaoAbre
@@ -94,11 +96,11 @@ class Planilha:
             for celula in _filhos(linha, "c"):
                 coluna = _coluna(celula.get("r")) or coluna + 1
                 if coluna <= colunas:
-                    celulas[coluna - 1] = self._celula(celula)
+                    celulas[coluna - 1] = self._celula(celula, (numero, coluna) in mescladas)
             linhas.append((numero, celulas))
         return linhas
 
-    def _celula(self, celula):
+    def _celula(self, celula, mesclada):
         tipo, partes = celula.get("t") or "n", {_nome(parte): parte for parte in celula}
         texto = partes["v"].text if "v" in partes else None
         formato, data = self._formatos.get(int(celula.get("s") or 0), ("General", False))
@@ -106,20 +108,20 @@ class Planilha:
         if tipo == "inlineStr":
             valor = _texto(partes["is"]) if "is" in partes else None
         elif tipo == "str":
-            valor = _sem_escape(texto or "")  # o resultado de uma fórmula pode ser um texto vazio
+            valor = _sem_escape(texto or "") if "v" in partes else None  # o resultado de uma fórmula pode ser um texto vazio
         elif texto is None or not texto.strip():
             pass
         elif tipo == "s":
             valor = self._textos[int(texto)]
         elif tipo == "b":
-            valor = texto.strip() in ("1", "true")
+            valor = CERTO_OU_NAO[texto.strip()]
         elif tipo in ("e", "d"):
             valor = texto
         else:
             valor = float(texto) if re.search("[.eE]", texto) else int(texto)
         return Celula(
             valor, formato, comprido=isinstance(valor, str) and len(valor) > MAIOR_TEXTO, erro=tipo == "e", data=valor is not None and (tipo == "d" or (tipo == "n" and data)),
-            sem_resultado="f" in partes and valor is None,
+            sem_resultado="f" in partes and valor is None, mesclada=mesclada,
         )
 
     def _ler_textos(self):
@@ -160,13 +162,13 @@ class Planilha:
             raise Grande
         with self.pacote.open(info) as aberta:  # sem dizer quanto, viria tudo, mesmo que o arquivo minta o tamanho
             conteudo = aberta.read(info.file_size + 1)
-        # O Excel grava em UTF-8 e sem entidades. Outra codificação as esconderia desta busca.
+        # O Excel grava em UTF-8. Outra codificação esconderia os sinais da contagem.
         comeco = conteudo[:500].removeprefix(b"\xef\xbb\xbf").lstrip()
         declaracao, fechada, _ = comeco.partition(b"?>")
         declarada = CODIFICACAO.search(declaracao) if comeco.startswith(b"<?xml") else None
         if comeco.startswith(b"<?xml") and not fechada or declarada and declarada[1].lower() not in CODIFICACOES:
             raise NaoAbre
-        if b"<!DOCTYPE" in conteudo or b"<!ENTITY" in conteudo or conteudo.startswith(OUTROS_INICIOS):
+        if b"\0" in conteudo:  # UTF-16 ou UTF-32
             raise NaoAbre
         self.sinais -= sum(map(conteudo.count, SINAIS))
         if self.sinais < 0:
@@ -179,9 +181,14 @@ def _montar(conteudo):
     leitor, montador = expat.ParserCreate(), TreeBuilder()
     leitor.buffer_text = True
     leitor.StartElementHandler, leitor.EndElementHandler = montador.start, montador.end
-    leitor.CharacterDataHandler = montador.data
+    leitor.CharacterDataHandler, leitor.StartDoctypeDeclHandler = montador.data, _com_doctype
     leitor.Parse(conteudo, True)
     return montador.close()
+
+
+def _com_doctype(*_):
+    """O Excel não grava. É onde um arquivo declara entidades, que crescem ao abrir."""
+    raise NaoAbre
 
 
 def _parte(base, alvo):
@@ -208,11 +215,21 @@ def _texto(elemento):
 
 
 def _sem_escape(texto):
+    if len(texto) > MAIOR_TEXTO * len("_x0000_"):  # passa do limite mesmo se for todo de trocas
+        return texto
+
     def trocar(achado):
         letra = chr(int(achado[1], 16))
         return achado[0] if "\ud800" <= letra <= "\udfff" else letra  # metade de uma letra não pode ser gravada
 
     return ESCAPADO.sub(trocar, texto)
+
+
+def _mesclada(faixa):
+    """(linha, coluna) do começo de uma mescla que pega mais de uma linha, ou None."""
+    comeco, _, fim = faixa.partition(":")
+    linha, ultima = (re.sub("[^0-9]", "", ponta) for ponta in (comeco, fim or comeco))
+    return (int(linha), _coluna(comeco)) if linha != ultima else None
 
 
 def _coluna(referencia):

@@ -120,12 +120,16 @@ def _texto(celula):
         raise ValueError(f"o texto passa de {planilha.MAIOR_TEXTO} letras.")
     if valor is None:
         return ""
+    if celula.mesclada:
+        raise ValueError("a célula está mesclada com as de baixo, e só vale para esta linha. Desfaça a mescla e preencha linha por linha.")
     if isinstance(valor, bool):
         return "sim" if valor else "não"
     if celula.data:
         raise ValueError("o Excel transformou o texto em data. Formate a coluna como Texto e digite de novo.")
     if isinstance(valor, float) and not valor.is_integer():
         raise ValueError("o Excel guardou como número, e um zero no fim se perde. Formate a coluna como Texto e digite de novo.")
+    if isinstance(valor, (int, float)) and abs(valor) >= 10**15:
+        raise ValueError("o Excel só guarda 15 algarismos de um número, e troca os outros. Formate a coluna como Texto e digite de novo.")
     if isinstance(valor, (int, float)):
         formato = celula.formato
         if not re.fullmatch("General|@|0+", formato):  # aparece 1.100 e está guardado 1100

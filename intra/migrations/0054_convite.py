@@ -17,6 +17,7 @@ class Migration(migrations.Migration):
                 blank=True,
                 choices=[
                     ("FILA", "Na fila"),
+                    ("SAINDO", "Saindo"),
                     ("ENVIADO", "Enviado"),
                     ("FALHOU", "O endereço recusou"),
                 ],
@@ -30,7 +31,7 @@ class Migration(migrations.Migration):
             model_name="perfilsolicitante",
             name="convite_em",
             field=models.DateTimeField(
-                blank=True, null=True, verbose_name="Convite enviado em"
+                blank=True, null=True, verbose_name="Última tentativa do convite"
             ),
         ),
     ]

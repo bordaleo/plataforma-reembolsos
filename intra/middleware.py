@@ -28,6 +28,7 @@ _PATH_PODE_NAO_TER_CADASTRO = (
     "/esqueceu-acesso",
     "/completar-cadastro",
     "/redefinir-senha",
+    "/convite/",
     "/manual",
     "/privacidade",
     "/planos/",

@@ -81,6 +81,7 @@ def gestao_cadastros(request):
         "teto_em": tentativas.teto_cheio_em(),
         "sem_convite": 0 if settings.DEMO else convites.faltam().count(),
         "convites_na_fila": 0 if settings.DEMO else convites.na_fila().count(),
+        "convites_por_dia": convites.POR_DIA,
         "exclusoes": PedidoExclusao.objects.filter(situacao=PedidoExclusao.ABERTO, user__isnull=False)
         .select_related("user__perfil_solicitante").order_by("criado_em"),
     })
@@ -159,11 +160,14 @@ def _editar_acesso(request, user_id):
         if mudou:
             MudancaAcesso.objects.create(pessoa=pessoa, quem=request.user, o_que=MudancaAcesso.EMAIL)
             esperavam = gestores.trocar_email(pessoa, antes)
+        convite_morto = mudou and convites.esquecer(pessoa)
     for sol in esperavam:
         _enviar_email_nova_solicitacao_gestor(sol, request, pessoa.email)
     aviso = _aviso_enviado(avisar_troca(request.user, antes, MudancaAcesso.EMAIL, pessoa.email)) if mudou else ""
     if mudou and (falta := gestores.aviso_dos_proprios(pessoa)):
         aviso += f" {falta}"
+    if convite_morto:
+        aviso += " O convite mandado ao e-mail antigo não vale mais: convide de novo."
     messages.success(request, "Dados de acesso atualizados com sucesso." + aviso)
     return None
 

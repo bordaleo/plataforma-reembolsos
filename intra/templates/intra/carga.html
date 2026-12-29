@@ -33,7 +33,7 @@
     {% if conferida %}
     <form method="post" class="acoes">{% csrf_token %}
         <input type="hidden" name="conferida" value="{{ conferida }}">
-        {% if plano.pessoas and not DEMO %}<label class="opcao-box"><input type="checkbox" name="convidar" checked> <span>Mandar o convite por e-mail às pessoas novas</span></label>{% endif %}
+        {% if convites %}<label class="opcao-box"><input type="checkbox" name="convidar" checked> <span>Mandar o convite por e-mail a {{ convites }} pessoa{{ convites|pluralize }} sem senha</span></label>{% endif %}
         <a class="btn" href="{% url 'intra:carga' %}">Cancelar</a>
         <button class="btn btn-primary">Gravar</button>
     </form>

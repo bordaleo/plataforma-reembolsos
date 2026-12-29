@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import CommandError
 from django.test import override_settings
+from django.utils import timezone
 
 from intra import convites, gestores
 from intra.enderecos import SemTela
@@ -53,14 +54,30 @@ class ConviteTest(BaseReembolso):
 
     def test_a_pessoa_cria_a_senha_e_entra(self):
         self.assertContains(self.convidar(), "1 convite por e-mail saindo agora")
+        self.assertIn("https://acme.example.test/login/", mail.outbox[0].body)
         self.assertEqual((mail.outbox[0].to, self.estado(self.ana)), (["ana@empresa.com"], P.CONVITE_ENVIADO))
         self.assertIn("vale por 7 dias", mail.outbox[0].body)
         link = self.link()
         tela = self.abrir(link)
         self.assertTrue(tela.context["validlink"])
-        self.client.post(tela.redirect_chain[-1][0], {"new_password1": SENHA, "new_password2": SENHA})
+        self.assertContains(tela, "Crie sua senha")
+        entrada = self.client.post(tela.redirect_chain[-1][0], {"new_password1": SENHA, "new_password2": SENHA}, follow=True)
+        self.assertContains(entrada, "Senha criada. Agora entre")
         self.assertTrue(User.objects.get(pk=self.ana.pk).check_password(SENHA))
-        self.assertFalse(self.abrir(link).context["validlink"])  # só uma vez
+        usado = self.abrir(link)  # só uma vez
+        self.assertFalse(usado.context["validlink"])
+        self.assertContains(usado, "Já criou a senha?")
+
+    def test_no_computador_de_um_colega(self):
+        self.convidar()
+        link = self.link()
+        colega = self.pessoa("vizinho")
+        P.objects.filter(user=colega).update(nome_solicitante="")
+        self.entrar(colega)
+        tela = self.client.get(link, follow=True)
+        self.assertTrue(tela.context["validlink"])  # e não o cadastro do colega
+        self.client.post(tela.redirect_chain[-1][0], {"new_password1": SENHA, "new_password2": SENHA})
+        self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_prazo(self):
         self.convidar()
@@ -108,10 +125,81 @@ class ConviteTest(BaseReembolso):
             self.convidar()
         self.assertEqual(mandar.call_count, convites.FALHAS_SEGUIDAS)
         self.assertEqual(convites.na_fila().count(), 5)
-        self.assertFalse(P.objects.exclude(convite_em=None).exists())
-        self.assertEqual(convites.enviar(SemTela(), quantos=2), (2, 0, 3))
-        self.assertEqual(convites.enviar(SemTela()), (3, 0, 0))
+        self.assertContains(self.client.get("/gestao-cadastros/"), "5 convites na fila")
+        with mock.patch.object(convites, "POR_DIA", 2):
+            self.assertEqual(convites.enviar(SemTela()), (2, 0, 3))
+            self.assertEqual([m.to[0][0] for m in mail.outbox], ["d", "e"])  # os que falharam foram para o fim
+            self.assertEqual(convites.enviar(SemTela()), (0, 0, 3))  # o limite é do dia, e não de cada pedido
+            self.assertContains(self.convidar(), "3 ficam para os próximos dias")
+        P.objects.filter(convite=P.CONVITE_ENVIADO).update(convite_em=timezone.now() - timedelta(hours=21))
+        with mock.patch.object(convites, "POR_DIA", 2):
+            self.assertEqual(convites.enviar(SemTela()), (2, 0, 1))
+        self.assertContains(self.convidar(), "1 convite por e-mail saindo agora")  # sem esperar a tarefa do dia
         self.assertEqual(len({m.to[0] for m in mail.outbox}), 5)
+
+    def test_quem_o_financeiro_escolhe_nao_espera_a_fila(self):
+        beto = self.cadastrar("beto")
+        convites.pedir([self.ana])
+        with mock.patch.object(convites, "POR_DIA", 0):
+            self.convidar(beto)
+        self.assertEqual([m.to for m in mail.outbox], [["beto@empresa.com"]])
+
+    def test_um_lote_por_vez(self):
+        convites.pedir([self.ana])
+        with convites._um_lote:
+            self.assertEqual(convites.enviar(SemTela()), (0, 0, 1))
+        self.assertEqual(convites.enviar(SemTela()), (1, 0, 0))
+
+    def test_servidor_desligado_no_meio_volta_a_fila(self):
+        convites.pedir([self.ana])
+        with mock.patch.object(convites, "send_mail", side_effect=SystemExit), self.assertRaises(SystemExit):
+            convites.enviar(SemTela())
+        self.assertEqual((self.estado(self.ana), convites.enviar(SemTela())), (P.CONVITE_SAINDO, (0, 0, 0)))
+        P.objects.filter(user=self.ana).update(convite_em=timezone.now() - timedelta(minutes=11))
+        self.assertEqual(convites.enviar(SemTela()), (1, 0, 0))
+
+    def test_o_que_muda_durante_o_envio(self):
+        outros = [self.cadastrar(nome) for nome in ("b", "c", "d")]
+        convites.pedir([self.ana, *outros])
+        enviar = convites.send_mail
+
+        def no_meio(assunto, texto, de, para):
+            if para == ["ana@empresa.com"]:
+                User.objects.filter(pk=outros[0].pk).update(email="b.certo@empresa.com")
+                User.objects.filter(pk=outros[1].pk).update(is_active=False)
+                outros[2].set_password(SENHA)
+                outros[2].save()
+            return enviar(assunto, texto, de, para)
+
+        with mock.patch.object(convites, "send_mail", side_effect=no_meio):
+            self.assertEqual(convites.enviar(SemTela()), (2, 0, 0))
+        self.assertEqual([m.to[0] for m in mail.outbox], ["ana@empresa.com", "b.certo@empresa.com"])
+        self.assertTrue(self.abrir(self.link()).context["validlink"])
+
+    def test_sem_convite_nada_a_esquecer(self):
+        self.assertFalse(convites.esquecer(self.ana))
+        self.assertFalse(convites.esquecer(self.dono))  # já tem senha
+
+    def test_email_corrigido_pede_outro_convite(self):
+        self.convidar()
+        tela = self.client.post(f"/gestao-cadastros/{self.ana.pk}/editar/", {
+            "editar_acesso": "1", "email": "ana.certa@empresa.com", "nome_solicitante": "Ana", "tipo_pessoa": "PF",
+        }, follow=True)
+        self.assertContains(tela, "convide de novo")
+        self.assertEqual(self.estado(self.ana), "")
+        self.assertContains(self.convidar(), "1 convite por e-mail saindo agora")
+        self.assertEqual(mail.outbox[-1].to, ["ana.certa@empresa.com"])
+
+    def test_email_corrigido_no_painel(self):
+        self.convidar()
+        self.client.force_login(User.objects.create_superuser("adm", "adm@empresa.com", SENHA))
+        tela = self.client.post(f"/admin/auth/user/{self.ana.pk}/change/", {
+            "username": self.ana.username, "email": "ana.certa@empresa.com", "is_active": "on",
+            "date_joined_0": "01/01/2026", "date_joined_1": "00:00:00",
+            "regras_usuario-TOTAL_FORMS": "0", "regras_usuario-INITIAL_FORMS": "0",
+        }, follow=True)
+        self.assertContains(tela, "não vale mais")
+        self.assertEqual(self.estado(self.ana), "")
 
     def test_endereco_recusado_nao_prende_os_outros(self):
         beto, enviar = self.cadastrar("beto"), convites.send_mail
@@ -125,6 +213,19 @@ class ConviteTest(BaseReembolso):
             self.convidar()
         self.assertEqual((self.estado(self.ana), self.estado(beto)), (P.CONVITE_FALHOU, P.CONVITE_ENVIADO))
         self.assertContains(self.client.get("/gestao-cadastros/"), "O endereço recusou o convite")
+
+    def test_so_endereco_errado_desiste_da_pessoa(self):
+        for codigo, texto, desiste in (
+            (550, b"5.1.1 nao existe", True), (550, b"user unknown", True), (552, b"5.2.2 caixa cheia", True),
+            (450, b"tente mais tarde", False), (550, b"5.4.5 limite do dia", False), (550, b"5.7.1 sem permissao", False),
+            (530, b"falta entrar", False), (421, b"4.7.0 ocupado", False),
+        ):
+            with self.subTest(codigo=codigo, texto=texto), mock.patch.object(
+                convites, "send_mail", side_effect=SMTPRecipientsRefused({"ana@empresa.com": (codigo, texto)})
+            ):
+                convites.pedir([self.ana])
+                convites.enviar(SemTela())
+                self.assertEqual(self.estado(self.ana), P.CONVITE_FALHOU if desiste else P.CONVITE_NA_FILA)
 
     def test_dois_envios_ao_mesmo_tempo_mandam_um(self):
         convites.pedir([self.ana])
@@ -164,6 +265,17 @@ class ConviteTest(BaseReembolso):
                 self.client.post("/carga/", {"conferida": conferida, **({"convidar": "on"} if marcado else {})})
         self.assertEqual([m.to for m in mail.outbox], [["com@empresa.com"]])
         self.assertTrue(gestores.pode_aprovar("com@empresa.com"))
+
+    def test_pela_planilha_vai_tambem_a_quem_tentou_entrar_sozinho(self):
+        P.objects.filter(user=self.cadastrar("lia")).update(nome_solicitante="")
+        self.convidar(self.ana)
+        mail.outbox.clear()
+        linhas = [("Nova", "nova@empresa.com", ""), ("Lia", "lia@empresa.com", ""), ("Ana", "ana@empresa.com", "")]
+        tela = self.client.post("/carga/", {"planilha": planilha(linhas)})
+        self.assertContains(tela, "convite por e-mail a 2 pessoas sem senha")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post("/carga/", {"conferida": tela.context["conferida"], "convidar": "on"})
+        self.assertEqual({m.to[0] for m in mail.outbox}, {"nova@empresa.com", "lia@empresa.com"})  # a Ana já foi
 
 
 @ENDERECO

@@ -104,12 +104,13 @@ class PerfilSolicitante(models.Model):
     nome_gestor = models.CharField("Nome do gestor", max_length=200, blank=True)
     email_gestor = models.EmailField("E-mail do gestor", max_length=200, blank=True)
 
-    CONVITE_NA_FILA, CONVITE_ENVIADO, CONVITE_FALHOU = "FILA", "ENVIADO", "FALHOU"
+    CONVITE_NA_FILA, CONVITE_SAINDO, CONVITE_ENVIADO, CONVITE_FALHOU = "FILA", "SAINDO", "ENVIADO", "FALHOU"
     CONVITE_CHOICES = [
-        (CONVITE_NA_FILA, "Na fila"), (CONVITE_ENVIADO, "Enviado"), (CONVITE_FALHOU, "O endereço recusou"),
+        (CONVITE_NA_FILA, "Na fila"), (CONVITE_SAINDO, "Saindo"), (CONVITE_ENVIADO, "Enviado"),
+        (CONVITE_FALHOU, "O endereço recusou"),
     ]
     convite = models.CharField("Convite", max_length=10, choices=CONVITE_CHOICES, blank=True, default="", db_default="")
-    convite_em = models.DateTimeField("Convite enviado em", null=True, blank=True)
+    convite_em = models.DateTimeField("Última tentativa do convite", null=True, blank=True)
 
     class Meta:
         verbose_name = "Perfil do solicitante"

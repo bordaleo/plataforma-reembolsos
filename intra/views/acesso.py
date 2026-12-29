@@ -193,11 +193,14 @@ class RedefinirSenhaConfirmView(PasswordResetConfirmView):
     template_name = "intra/redefinir_senha_confirm.html"
     success_url = "/login/"
     post_reset_login = False
+    pronto = "Senha redefinida. Faça login com sua nova senha."
 
     def form_valid(self, form):
         result = super().form_valid(form)
         tentativas.limpar(self.user)
-        messages.success(self.request, "Senha redefinida. Faça login com sua nova senha.")
+        if self.request.user.is_authenticated:  # num computador dividido, a conta aberta pode ser de um colega
+            logout(self.request)
+        messages.success(self.request, self.pronto)
         return result
 
 

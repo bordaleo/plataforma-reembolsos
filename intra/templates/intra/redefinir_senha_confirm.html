@@ -1,15 +1,16 @@
 {% extends "intra/_acesso.html" %}
-{% block title %}Nova senha{% endblock %}
-{% block marca %}<h1>Nova senha</h1>{% endblock %}
+{% block title %}{% if convite %}Crie sua senha{% else %}Nova senha{% endif %}{% endblock %}
+{% block marca %}<h1>{% if convite %}Crie sua senha{% else %}Nova senha{% endif %}</h1>{% endblock %}
 {% block content %}
 {% if validlink %}
 <form method="post">
     {% csrf_token %}
-    <div class="form-group"><label for="id_new_password1">Nova senha</label>{{ form.new_password1 }}{{ form.new_password1.errors }}</div>
-    <div class="form-group"><label for="id_new_password2">Repita a nova senha</label>{{ form.new_password2 }}{{ form.new_password2.errors }}</div>
+    <div class="form-group"><label for="id_new_password1">{% if convite %}Sua senha{% else %}Nova senha{% endif %}</label>{{ form.new_password1 }}{{ form.new_password1.errors }}</div>
+    <div class="form-group"><label for="id_new_password2">{% if convite %}Repita a senha{% else %}Repita a nova senha{% endif %}</label>{{ form.new_password2 }}{{ form.new_password2.errors }}</div>
     <button type="submit" class="btn btn-primary">Salvar senha</button>
 </form>
 {% else %}
 <p>Este link não vale mais ou já foi usado. <a href="{% url 'intra:esqueceu_acesso' %}">Peça um novo</a>.</p>
+{% if convite %}<p>Já criou a senha? <a href="{% url 'intra:login' %}">Entre aqui</a>.</p>{% endif %}
 {% endif %}
 {% endblock %}

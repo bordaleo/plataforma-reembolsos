@@ -4,6 +4,9 @@ O pedido de envio fica gravado no cadastro. Se o servidor de e-mail parar ou o s
 sai na próxima vez, também pelo `tarefas_do_dia`.
 """
 import logging
+import re
+import threading
+from datetime import timedelta
 from smtplib import SMTPRecipientsRefused
 
 from django.conf import settings
@@ -11,6 +14,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import UNUSABLE_PASSWORD_PREFIX
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.mail import send_mail
+from django.db.models import F, Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
@@ -26,8 +30,11 @@ User = get_user_model()
 P = PerfilSolicitante
 
 DIAS = 7
-POR_VEZ = 300  # os serviços de e-mail têm limite por dia: o resto sai no dia seguinte
+POR_DIA = 300  # os serviços de e-mail têm limite por dia, e os outros avisos também contam nele
+DIA = timedelta(hours=20)  # menos que 24, para a tarefa de cada dia não encontrar os de ontem
+PAROU = timedelta(minutes=10)  # saindo há mais tempo que isso: o servidor foi desligado no meio
 FALHAS_SEGUIDAS = 3
+_um_lote = threading.Lock()  # os convites ocupam no máximo um dos trabalhadores de `segundo_plano`
 
 
 class _Token(PasswordResetTokenGenerator):
@@ -65,8 +72,26 @@ def faltam():
     )
 
 
+def da_carga(plano):
+    """Quem está na planilha, já tinha conta e nunca foi convidado nem criou a senha."""
+    return pode_convidar().filter(pk__in=plano.contas, perfil_solicitante__convite="")
+
+
 def na_fila():
-    return P.objects.filter(convite=P.CONVITE_NA_FILA, user__in=pode_convidar())
+    parou = Q(convite=P.CONVITE_SAINDO, convite_em__lt=timezone.now() - PAROU)
+    return P.objects.filter(Q(convite=P.CONVITE_NA_FILA) | parou, user__in=pode_convidar())
+
+
+def cabem_hoje():
+    return max(0, POR_DIA - P.objects.filter(convite=P.CONVITE_ENVIADO, convite_em__gt=timezone.now() - DIA).count())
+
+
+def esquecer(user):
+    """O e-mail mudou: o link antigo não vale mais, e o endereço novo ainda não recebeu nada. Diz se havia convite."""
+    return bool(
+        not user.has_usable_password()
+        and P.objects.filter(user=user).exclude(convite="").update(convite="", convite_em=None)
+    )
 
 
 def pedir(contas):
@@ -76,31 +101,58 @@ def pedir(contas):
     )
 
 
-def enviar(request, quantos=POR_VEZ):
-    """Manda os que estão na fila. Devolve quantos saíram, quantos foram recusados e quantos ficaram na fila."""
+def enviar(request):
+    """Manda os que estão na fila, até o limite do dia. Devolve quantos saíram, foram recusados e ficaram na fila."""
     sairam = recusados = seguidas = 0
-    if settings.DEMO:
-        return 0, 0, na_fila().count()
-    for perfil in list(na_fila().select_related("user").order_by("pk")[:quantos]):
-        # Marca antes de mandar: dois envios ao mesmo tempo não convidam a mesma pessoa duas vezes.
-        meu = P.objects.filter(pk=perfil.pk, convite=P.CONVITE_NA_FILA)
-        if not meu.update(convite=P.CONVITE_ENVIADO, convite_em=timezone.now()):
-            continue
-        marcado = P.objects.filter(pk=perfil.pk, convite=P.CONVITE_ENVIADO)
+    # Se outro lote já está saindo aqui, ele ou a tarefa do dia mandam o que este mandaria.
+    if not settings.DEMO and _um_lote.acquire(blocking=False):
         try:
-            _mandar(request, perfil)
-        except SMTPRecipientsRefused:  # endereço errado: insistir não adianta
-            marcado.update(convite=P.CONVITE_FALHOU)
-            recusados, seguidas = recusados + 1, 0
-        except Exception:
-            marcado.update(convite=P.CONVITE_NA_FILA, convite_em=perfil.convite_em)
-            logger.exception("O convite não saiu (usuário #%s)", perfil.user_id)
-            seguidas += 1
-            if seguidas == FALHAS_SEGUIDAS:
-                break
-        else:
-            sairam, seguidas = sairam + 1, 0
+            # Quem falhou vai para o fim: três recusas no começo não prendem os outros todos os dias.
+            fila = na_fila().order_by(F("convite_em").asc(nulls_first=True), "pk").values_list("pk", flat=True)
+            for pk in list(fila[:cabem_hoje()]):
+                estado = _enviar_um(request, pk)
+                sairam += estado == P.CONVITE_ENVIADO
+                recusados += estado == P.CONVITE_FALHOU
+                seguidas = seguidas + 1 if estado == P.CONVITE_NA_FILA else 0
+                if seguidas == FALHAS_SEGUIDAS:
+                    break
+        finally:
+            _um_lote.release()
     return sairam, recusados, na_fila().count()
+
+
+def enviar_a(request, user_id):
+    """Uma pessoa só, na frente das outras: o financeiro pediu por ela."""
+    for pk in na_fila().filter(user=user_id).values_list("pk", flat=True):
+        _enviar_um(request, pk)
+
+
+def _enviar_um(request, pk):
+    """Devolve em que situação o convite ficou, ou None se já não era para mandar."""
+    # Marca antes de mandar: dois envios ao mesmo tempo não convidam a mesma pessoa duas vezes.
+    if not na_fila().filter(pk=pk).update(convite=P.CONVITE_SAINDO, convite_em=timezone.now()):
+        return None
+    perfil = P.objects.select_related("user").get(pk=pk)  # lido agora: o e-mail pode ter mudado desde o começo do lote
+    try:
+        _mandar(request, perfil)
+        estado = P.CONVITE_ENVIADO
+    except SMTPRecipientsRefused as erro:
+        estado = P.CONVITE_FALHOU if _endereco_errado(erro) else P.CONVITE_NA_FILA
+        logger.warning("O convite foi recusado (usuário #%s, código %s)", perfil.user_id, [c for c, _ in erro.recipients.values()])
+    except Exception:
+        estado = P.CONVITE_NA_FILA
+        logger.exception("O convite não saiu (usuário #%s)", perfil.user_id)
+    P.objects.filter(pk=pk, convite=P.CONVITE_SAINDO).update(convite=estado, convite_em=timezone.now())
+    return estado
+
+
+def _endereco_errado(erro):
+    """Só o que não muda amanhã. Limite do dia, servidor ocupado e falta de permissão voltam para a fila."""
+    def errado(codigo, texto):
+        motivo = re.search(rb"\b[45]\.(\d+)\.\d+", texto)  # 5.1.x é endereço; 5.2.x, caixa
+        return 550 <= codigo <= 554 and (not motivo or motivo[1] in (b"1", b"2"))
+
+    return all(errado(codigo, texto) for codigo, texto in erro.recipients.values())
 
 
 def _mandar(request, perfil):
@@ -116,6 +168,7 @@ def _mandar(request, perfil):
             f"Crie sua senha neste link:\n{link}\n\n"
             f"O link vale por {DIAS} dias e só pode ser usado uma vez. Depois disso, peça outro em:\n"
             f"{url_publica(request, reverse('intra:esqueceu_acesso'))}\n\n"
+            f"Com a senha criada, a entrada é sempre por aqui:\n{url_publica(request, reverse('intra:login'))}\n\n"
             "Na primeira entrada, você completa os dados para receber. Se não esperava este e-mail, ignore-o."
         ),
         settings.DEFAULT_FROM_EMAIL,

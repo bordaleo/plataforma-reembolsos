@@ -376,6 +376,16 @@ class CargaTest(BaseReembolso):
         _, erros, _ = carga.ler(arquivo(livro))
         self.assertEqual([(linha, motivo[:28]) for _, linha, motivo in erros], [(2, "Gestor: a célula está mesclada"[:28])])
 
+    def test_endereco_de_mescla(self):
+        self.assertEqual([leitura._mesclada(f) for f in ("C2:C4", "$C$2:$C$4", "aa10:AB12")], [(2, 3), (2, 3), (10, 27)])
+        for sem_efeito in ("C2:D2", "C2", "", "A:A", "2:4", "C2:C" + "4" * 100, "A" * 100 + "2:C4", "C2:C4 "):
+            self.assertIsNone(leitura._mesclada(sem_efeito))
+        with mock.patch.object(leitura, "_coluna", wraps=leitura._coluna) as coluna:
+            faixa = f'</sheetData><mergeCells><mergeCell ref="{"A" * 100_000}1:A2"/></mergeCells>'
+            enviada = self.refeita(planilha(programas=[("Novo",)]), [("xl/worksheets/sheet2.xml", "</sheetData>", faixa)])
+            self.assertEqual(carga.ler(enviada)[0]["Programas"], [[2, "Novo"]])
+        self.assertLess(max(len(chamada.args[0]) for chamada in coluna.call_args_list), 20)
+
     def test_aba_sem_ligacao_e_booleano_estranho(self):
         for troca in (
             ("xl/workbook.xml", 'r:id="rId2"', 'r:id="rId99"'),

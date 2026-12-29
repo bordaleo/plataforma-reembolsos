@@ -225,11 +225,15 @@ def _sem_escape(texto):
     return ESCAPADO.sub(trocar, texto)
 
 
+MESCLA = re.compile(r"\$?([A-Za-z]{1,3})\$?([0-9]{1,7}):\$?[A-Za-z]{1,3}\$?([0-9]{1,7})")
+
+
 def _mesclada(faixa):
     """(linha, coluna) do começo de uma mescla que pega mais de uma linha, ou None."""
-    comeco, _, fim = faixa.partition(":")
-    linha, ultima = (re.sub("[^0-9]", "", ponta) for ponta in (comeco, fim or comeco))
-    return (int(linha), _coluna(comeco)) if linha != ultima else None
+    pontas = MESCLA.fullmatch(faixa)
+    if not pontas or pontas[2] == pontas[3]:
+        return None
+    return int(pontas[2]), _coluna(pontas[1] + pontas[2])
 
 
 def _coluna(referencia):

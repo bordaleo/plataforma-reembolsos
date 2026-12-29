@@ -5,6 +5,8 @@
 #   reeflua nova <empresa> <endereço> <e-mail>          instala uma empresa do zero
 #   reeflua atualizar <empresa> [versão]                atualiza só esta empresa; se falhar, volta sozinho
 #   reeflua restaurar <empresa> <cópia> [--confirmar]   troca os dados desta empresa pelos de uma cópia de segurança
+#   reeflua fechar <empresa>                            para o sistema e as tarefas do dia, até você abrir
+#   reeflua abrir <empresa> [--so-para <IP>]            volta a abrir, ou abre só para quem está arrumando
 #   reeflua comando <empresa> <comando do manage.py>    roda um comando com as variáveis dela
 #   reeflua listar                                      empresas, versões e situação
 #
@@ -96,6 +98,7 @@ FIM
   cat >/etc/systemd/system/reeflua-tarefas@.service <<FIM
 [Unit]
 Description=Tarefas do dia da Reeflua, empresa %i
+ConditionPathExists=!$RAIZ/empresas/%i/fechada
 After=network-online.target postgresql.service
 Wants=network-online.target
 
@@ -144,11 +147,15 @@ baixar_versao() {  # põe em $versao a pasta pronta para usar
 }
 
 django() {  # roda o manage.py da pasta $1 como a empresa, com as mesmas variáveis do serviço
-  local pasta="$1" tela=--pipe
+  local pasta="$1" tela=--pipe outro=()
   shift
+  if [ -n "${BANCO:-}" ]; then  # o último arquivo vale por cima
+    echo "DATABASE_URL=postgresql:///$BANCO?host=/var/run/postgresql" >"$CONF/_outro_banco.env"
+    outro=(-p EnvironmentFile="$CONF/_outro_banco.env")
+  fi
   [ -t 0 ] && [ -t 1 ] && tela=--pty
   systemd-run --quiet --collect --wait "$tela" -p User="$conta" -p Group="$conta" -p EnvironmentFile="$variaveis" \
-    -p WorkingDirectory="$pasta/codigo" -p UMask=0077 -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectSystem=strict \
+    "${outro[@]}" -p WorkingDirectory="$pasta/codigo" -p UMask=0077 -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectSystem=strict \
     -p ReadWritePaths="$casa/arquivos $casa/copias $casa/saida" "$pasta/venv/bin/python" manage.py "$@"
 }
 
@@ -190,7 +197,7 @@ nova() {
   dizer "Banco"
   [ -n "$(como_postgres psql -XAtc "SELECT 1 FROM pg_roles WHERE rolname = '$conta'")" ] || como_postgres createuser "$conta"
   existe_banco "$conta" || criar_banco "$conta"
-  fechar_banco
+  fechar_banco "$conta"
   django "$versao" migrate --no-input
   if [ "$(contar_administradores)" = 0 ]; then
     django "$versao" createsuperuser --no-input --username administrador --email "$email"
@@ -258,7 +265,7 @@ existe_banco() { [ -n "$(como_postgres psql -XAtc "SELECT 1 FROM pg_database WHE
 
 criar_banco() { como_postgres createdb -O "$conta" -T template0 -E UTF8 "$1"; }
 
-fechar_banco() { como_postgres psql -Xqc "REVOKE ALL ON DATABASE \"$conta\" FROM PUBLIC"; }
+fechar_banco() { como_postgres psql -Xqc "REVOKE ALL ON DATABASE \"$1\" FROM PUBLIC"; }
 
 contar_administradores() { como_postgres psql -XAt -d "$conta" -c "SELECT count(*) FROM auth_user WHERE is_superuser"; }
 
@@ -292,6 +299,11 @@ server {
     ssl_certificate $pasta/fullchain.pem;
     ssl_certificate_key $pasta/privkey.pem;
     client_max_body_size 250m;
+    # reeflua fechar e abrir. Também fica fechada enquanto uma versão nova é provada.
+    set \$fechada "";
+    if (-f $casa/fechada) { set \$fechada sim; }
+    if (-f $casa/so-para/\$remote_addr) { set \$fechada ""; }
+    if (\$fechada) { return 503; }
     location / {
         proxy_pass http://unix:/run/reeflua-$empresa/web.sock;
         proxy_set_header Host \$host;
@@ -318,7 +330,7 @@ a_salvo() {  # o servidor faz o trabalho: se a conexão de quem mandou cair, ele
   install -d -m 700 /var/log/reeflua
   echo "--- $(date '+%d/%m/%Y %H:%M:%S') reeflua $*" >>"$registro"
   tail --pid=$$ -n "+$(($(wc -l <"$registro") + 1))" -f "$registro" &
-  systemd-run --quiet --collect --wait --unit "reeflua-trabalho-$empresa" -E REEFLUA_A_SALVO=1 -E ORIGEM="$ORIGEM" -E HOME=/root \
+  systemd-run --quiet --collect --wait --unit "reeflua-trabalho-$empresa" -E REEFLUA_A_SALVO=1 -E ORIGEM="$ORIGEM" -E VERSAO="${VERSAO:-}" -E HOME=/root \
     -E LANG=C.UTF-8 -p StandardOutput="append:$registro" -p StandardError="append:$registro" /usr/local/sbin/reeflua "$@" </dev/null || saida=$?
   sleep 1.5  # o tail ainda está mostrando o fim
   exit "$saida"
@@ -327,21 +339,22 @@ a_salvo() {  # o servidor faz o trabalho: se a conexão de quem mandou cair, ele
 atualizar() {
   [ $# -ge 1 ] && [ $# -le 2 ] || morrer "use: reeflua atualizar <empresa> [versão]. Uma empresa por vez."
   instalada "$1"
-  local antiga copia
+  local antiga copia estava_fechada=
+  [ ! -e "$casa/fechada" ] || morrer "$empresa está fechada. Se está tudo certo com ela, rode antes: reeflua abrir $empresa"
   antiga="$(readlink -f "$casa/atual")"
   baixar_versao "${2:-main}"
   [ "$versao" != "$antiga" ] || { dizer "$empresa já está nesta versão."; return; }
-  so_para_frente
+  so_para_frente "$conta"
   # Com a nova ainda parada: variável que falta ou programa que não abre aparece antes de tirar a empresa do ar.
   django "$versao" check || morrer "a versão nova não liga com as variáveis de $empresa. Nada mudou."
+  cabe
 
   tirar_do_ar
   guardar_banco
   if django "$versao" migrate --no-input && ligar "$versao"; then
-    systemctl start "reeflua-tarefas@$empresa.timer"
+    reabrir
     dizer "$empresa está na versão ${versao##*/}"
-    # Ficam as três últimas cópias. Elas têm dados da empresa.
-    find "$casa/antes" -name '*.dump' | sort | head -n -3 | xargs -r rm --
+    limpar_sobras
     if [ $# = 1 ] && ! cmp -s "$versao/codigo/instalar/reeflua.sh" /usr/local/sbin/reeflua; then
       dizer "Este roteiro também mudou. Para trocar o do servidor: sudo bash $versao/codigo/instalar/reeflua.sh preparar"
     fi
@@ -350,34 +363,65 @@ atualizar() {
   voltar
 }
 
-restaurar() {
-  [ $# -ge 2 ] || morrer "use: reeflua restaurar <empresa> <cópia> [--confirmar]. As cópias: reeflua comando <empresa> restaurar_dados"
+restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia não servir, nada muda para ela
+  [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ] || morrer \
+    "use: reeflua restaurar <empresa> <cópia> [--confirmar]. As cópias: reeflua comando <empresa> restaurar_dados"
   instalada "$1"
-  local antiga copia opcao
-  local so_conferir=()
-  shift
+  local antiga copia estava_fechada='' de="$2" volta="${conta}_volta" BANCO='' montou=0
+  shift 2
+  [ ! -e "$casa/fechada" ] || estava_fechada=sim
   antiga="$(readlink -f "$casa/atual")"
-  for opcao in "$@"; do [ "$opcao" = --confirmar ] || so_conferir+=("$opcao"); done
-  django "$antiga" restaurar_dados "${so_conferir[@]}" || morrer "a cópia não pode ser usada. Nada mudou."
-  [[ " $* " = *" --confirmar "* ]] || { dizer "Só conferi. Para trocar os dados de $empresa pelos da cópia, repita com --confirmar."; return; }
+  versao="$antiga"
+  [ -z "${VERSAO:-}" ] || baixar_versao "$VERSAO"  # a do dia da cópia
+  if [[ " $* " != *" --confirmar "* ]]; then
+    if [ "${de%.dump}" != "$de" ]; then
+      como_postgres pg_restore -l <"$de" >/dev/null || morrer "essa cópia não abre."
+    else
+      django "$versao" restaurar_dados "$de" "$@" || morrer "essa cópia não pode ser usada."
+    fi
+    dizer "Só conferi. Para trocar os dados de $empresa pelos da cópia, repita com --confirmar."
+    return
+  fi
+  cabe
 
+  dizer "Montando os dados da cópia ao lado"
+  trap '' INT TERM HUP
+  BANCO="$volta"
+  montar "$de" "$@" || montou=$?
+  if [ "$montou" != 0 ]; then
+    como_postgres dropdb --force --if-exists "$volta" || true
+    morrer "a cópia não pôde ser usada. O motivo está acima. Nada mudou em $empresa."
+  fi
+  BANCO=''
   tirar_do_ar
   guardar_banco
-  if como_postgres dropdb --force "$conta" && criar_banco "$conta" && fechar_banco && django "$antiga" migrate --no-input \
-    && django "$antiga" restaurar_dados "$@"; then
-    dizer "$empresa tem os dados da cópia e está FORA DO AR. O banco que estava aqui ficou em $copia"
-    dizer "Siga o passo 5 de \"Para restaurar\", no README, e ligue: systemctl start reeflua@$empresa reeflua-tarefas@$empresa.timer"
+  if trocar_banco "$volta" && ligar "$antiga"; then
+    dizer "$empresa tem os dados da cópia e está FECHADA para as pessoas. O banco que estava aqui ficou em ${copia:-lugar nenhum: ele já não existia}"
+    dizer "Siga o passo 5 de \"Para restaurar\", no README. Para entrar só você: reeflua abrir $empresa --so-para <seu IP>. No fim: reeflua abrir $empresa"
     return
   fi
   voltar
 }
 
-so_para_frente() {  # o código antigo não entende o banco que a versão nova já mudou
+montar() {  # chamada com ||, que desliga o set -e: cada passo confere o anterior
+  local de="$1"
+  shift
+  como_postgres dropdb --force --if-exists "$volta" && criar_banco "$volta" && fechar_banco "$volta" || return 1
+  if [ "${de%.dump}" != "$de" ]; then
+    como_postgres pg_restore --exit-on-error -d "$volta" <"$de" || return 1
+    (versao="$antiga" && so_para_frente "$volta") || return 1
+  else
+    django "$versao" migrate --no-input && django "$versao" restaurar_dados "$de" "$@" || return 1
+  fi
+  django "$antiga" migrate --no-input  # se a cópia é de uma versão anterior
+}
+
+so_para_frente() {  # o código antigo não entende um banco que a versão nova já mudou
   local migracao aplicadas
-  aplicadas="$(como_postgres psql -XAt -d "$conta" -c "SELECT name FROM django_migrations WHERE app = 'intra'")"
+  aplicadas="$(como_postgres psql -XAt -d "$1" -c "SELECT name FROM django_migrations WHERE app = 'intra'")" || morrer "não li o banco $1."
   while read -r migracao; do
     [ -e "$versao/codigo/intra/migrations/$migracao.py" ] || morrer \
-      "a versão pedida é mais antiga que o banco de $empresa ($migracao). Nada mudou. O README explica como voltar."
+      "a versão do código é mais antiga que o banco ($migracao). Nada mudou. O README explica como voltar."
   done <<<"$aplicadas"
 }
 
@@ -385,22 +429,43 @@ tarefas_rodando() {
   case "$(systemctl show -P ActiveState "reeflua-tarefas@$empresa.service")" in inactive | failed) return 1 ;; esac
 }
 
+cabe() {  # a cópia e o segundo banco, com folga: disco cheio pararia todas as empresas
+  local tamanho livre
+  tamanho="$(como_postgres psql -XAtc "SELECT coalesce(max(pg_database_size(datname)), 0) FROM pg_database WHERE datname = '$conta'")"
+  livre="$(df --output=avail -B1 "$casa" /var/lib/postgresql | tail -n +2 | sort -n | head -n 1)"
+  [ "$livre" -gt $((tamanho * 3 + 300000000)) ] || morrer "falta espaço em disco no servidor para guardar o banco. Nada mudou."
+}
+
 tirar_do_ar() {
   dizer "Tirando $empresa do ar"
   trap '' INT TERM HUP  # daqui até o fim, ou termina ou volta
+  touch "$casa/fechada"  # vale também se o servidor reiniciar no meio
   systemctl stop "reeflua-tarefas@$empresa.timer"
   if tarefas_rodando; then
-    systemctl start "reeflua-tarefas@$empresa.timer"
+    reabrir
     morrer "as tarefas do dia de $empresa estão rodando. Nada mudou. Espere terminarem."
   fi
   systemctl stop "reeflua@$empresa"
 }
 
+reabrir() {  # só se estava aberta: quem fechou de propósito é quem abre
+  if [ -n "$estava_fechada" ]; then
+    dizer "$empresa continua fechada, como estava. Para abrir: reeflua abrir $empresa"
+    return
+  fi
+  rm -rf "$casa/fechada" "$casa/so-para"
+  systemctl start "reeflua-tarefas@$empresa.timer"
+}
+
 guardar_banco() {  # põe em $copia o arquivo, que `voltar` usa
+  local respondeu=0
+  existe_banco "$conta" || { copia=''; return 0; }  # uma troca anterior parou no meio
   copia="$casa/antes/$(date +%Y%m%d-%H%M%S).dump"
   if ! (umask 077 && como_postgres pg_dump -Fc "$conta" >"$copia") || ! como_postgres pg_restore -l <"$copia" >/dev/null; then
-    ligar "$antiga" || true
-    systemctl start "reeflua-tarefas@$empresa.timer"
+    rm -f -- "$copia"
+    ligar "$antiga" || respondeu=$?
+    reabrir
+    [ "$respondeu" = 0 ] || morrer "a cópia do banco não saiu, e $empresa NÃO respondeu ao religar. Veja: journalctl -u reeflua@$empresa"
     morrer "a cópia do banco não saiu. Nada mudou, e $empresa continua como estava."
   fi
 }
@@ -409,25 +474,69 @@ voltar() {
   local respondeu=0
   dizer "Não deu certo. Voltando ao que era antes"
   systemctl stop "reeflua@$empresa" || true
-  devolver_banco || morrer "o banco NÃO voltou, e $empresa está fora do ar. A cópia está em $copia"
+  apontar "$antiga"
+  [ -n "$copia" ] || morrer "a troca não terminou, e $empresa está fechada e sem banco. Resolva o motivo acima e rode de novo o mesmo comando."
+  devolver_banco || morrer \
+    "o banco NÃO voltou, e $empresa está fechada. Resolva o motivo acima e rode: reeflua restaurar $empresa $copia --confirmar"
   ligar "$antiga" || respondeu=$?
-  systemctl start "reeflua-tarefas@$empresa.timer"
-  [ "$respondeu" = 0 ] || morrer "o banco voltou, mas $empresa não respondeu. Veja: journalctl -u reeflua@$empresa"
+  [ "$respondeu" = 0 ] || morrer "o banco voltou, mas $empresa não respondeu e está fechada. Veja: journalctl -u reeflua@$empresa. Depois: reeflua abrir $empresa"
+  reabrir
   morrer "$empresa voltou à versão e aos dados de antes. O motivo está acima."
 }
 
-ligar() {
-  ln -sfn "$1" "$casa/atual.novo" && mv -T "$casa/atual.novo" "$casa/atual" && systemctl restart "reeflua@$empresa" && responde
-}
+apontar() { ln -sfn "$1" "$casa/atual.novo" && mv -T "$casa/atual.novo" "$casa/atual"; }
+
+ligar() { apontar "$1" && systemctl restart "reeflua@$empresa" && responde; }
 
 devolver_banco() {  # o banco com problema só sai depois que a cópia voltou inteira
   local volta="${conta}_volta"  # com sublinhado, que nome de empresa não tem
-  como_postgres dropdb --if-exists "$volta" \
+  como_postgres dropdb --force --if-exists "$volta" \
     && criar_banco "$volta" \
     && como_postgres pg_restore --exit-on-error -d "$volta" <"$copia" \
-    && como_postgres dropdb --force --if-exists "$conta" \
-    && como_postgres psql -Xqc "ALTER DATABASE \"$volta\" RENAME TO \"$conta\"" \
-    && fechar_banco
+    && trocar_banco "$volta"
+}
+
+trocar_banco() {
+  como_postgres dropdb --force --if-exists "$conta" \
+    && como_postgres psql -Xqc "ALTER DATABASE \"$1\" RENAME TO \"$conta\"" \
+    && fechar_banco "$conta"
+}
+
+limpar_sobras() {  # as três últimas cópias ficam, com dados da empresa; dos códigos, os em uso e o que saiu agora
+  local pasta em_uso
+  find "$casa/antes" -name '*.dump' | sort | head -n -3 | xargs -r rm --
+  em_uso="$(readlink -f "$RAIZ"/empresas/*/atual) $antiga"
+  for pasta in "$RAIZ"/versoes/*; do
+    [[ "$em_uso" = *"$pasta"* ]] || rm -rf -- "$pasta"
+  done
+}
+
+# --- Fechar e abrir para as pessoas ---
+
+fechar() {
+  [ $# = 1 ] || morrer "use: reeflua fechar <empresa>"
+  instalada "$1"
+  local estava_fechada=
+  [ ! -e "$casa/fechada" ] || estava_fechada=sim
+  tirar_do_ar
+  dizer "$empresa está fechada, mesmo se o servidor reiniciar. Para abrir: reeflua abrir $empresa"
+}
+
+abrir() {
+  [ $# = 1 ] || { [ $# = 3 ] && [ "$2" = --so-para ]; } || morrer "use: reeflua abrir <empresa> [--so-para <IP>]"
+  instalada "$1"
+  if [ $# = 3 ]; then
+    [[ "$3" =~ ^[0-9a-f.:]{7,45}$ ]] || morrer "o IP não parece certo. É o do seu computador na internet."
+    touch "$casa/fechada"
+    install -d -m 755 "$casa/so-para"
+    touch "$casa/so-para/$3"
+  fi
+  systemctl restart "reeflua@$empresa"
+  responde || morrer "$empresa não respondeu, e continua fechada. Veja: journalctl -u reeflua@$empresa"
+  [ $# = 1 ] || { dizer "$empresa abre só para $3, e as tarefas do dia estão paradas. Para abrir a todos: reeflua abrir $empresa"; return; }
+  local estava_fechada=
+  reabrir
+  dizer "$empresa está aberta"
 }
 
 # --- O resto ---
@@ -446,31 +555,28 @@ listar() {
     usar "$(basename "$pasta")"
     [ -e "$casa/instalada" ] || { echo "$empresa: instalação incompleta. Rode de novo o comando nova."; continue; }
     echo "$empresa: https://$(endereco_dela), versão $(basename "$(readlink -f "$casa/atual")" | cut -c1-12)," \
-      "serviço $(systemctl is-active "reeflua@$empresa"), tarefas do dia: $(situacao_das_tarefas)"
+      "serviço $(systemctl is-active "reeflua@$empresa"), $(situacao)"
   done
 }
 
-situacao_das_tarefas() {
-  local ultima
-  ultima="$(systemctl show -P LastTriggerUSec "reeflua-tarefas@$empresa.timer")"
-  if ! systemctl is-active -q "reeflua-tarefas@$empresa.timer"; then
-    echo "DESLIGADAS"
-  elif tarefas_rodando; then
-    echo "rodando agora"
-  elif [ "$(systemctl show -P Result "reeflua-tarefas@$empresa.service")" != success ]; then
-    echo "FALHARAM. Veja: journalctl -u reeflua-tarefas@$empresa"
-  elif [ -z "$ultima" ] || [ "$ultima" = n/a ]; then
-    echo "ainda não rodaram"
+situacao() {  # quem sabe das tarefas do dia, do e-mail e das falhas é a página de saúde
+  local saude
+  if [ -e "$casa/fechada" ]; then
+    echo "FECHADA para as pessoas"
+  elif ! systemctl is-active -q "reeflua-tarefas@$empresa.timer"; then
+    echo "tarefas do dia DESLIGADAS"
   else
-    echo "certas, a última em $ultima"
+    saude="$(curl -sS --max-time 20 --unix-socket "/run/reeflua-$empresa/web.sock" -H "Host: $(endereco_dela)" \
+      -H "X-Forwarded-Proto: https" http://localhost/saude/ 2>/dev/null)" || saude="não respondeu"
+    echo "saúde: ${saude:0:40}"
   fi
 }
 
 principal() {
   local acao="${1:-}"
   case "$acao" in
-    preparar | nova | atualizar | restaurar | comando | listar) ;;
-    *) sed -n '2,9p' "$0" | cut -c3-; exit 1 ;;
+    preparar | nova | atualizar | restaurar | fechar | abrir | comando | listar) ;;
+    *) sed -n '2,11p' "$0" | cut -c3-; exit 1 ;;
   esac
   [ "$(id -u)" = 0 ] || morrer "rode como root: sudo reeflua $acao"
   if [[ "$acao" = atualizar || "$acao" = restaurar ]] && [ $# -ge 2 ] && [ -z "${REEFLUA_A_SALVO:-}" ]; then

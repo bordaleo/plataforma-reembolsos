@@ -236,6 +236,7 @@ class RecusaTest(ComCopia):
 
     def test_banco_com_dados(self):
         self.recusa("já tem dados", "restaurar_dados", self.nome, confirmar=True)
+        self.recusa("Diga qual cópia", "restaurar_dados", confirmar=True)  # senão só listaria, e pareceria ter restaurado
         for criar in (
             lambda: Configuracao.objects.create(nome="Outra"),
             lambda: GestorAutorizado.objects.create(email="g@example.test"),

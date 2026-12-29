@@ -45,6 +45,8 @@ class Command(BaseCommand):
         return "Nada foi gravado."
 
     def _rodar(self, nome, confirmar, aceitar_ilegiveis, usar_os_que_ja_estao):
+        if not nome and confirmar:
+            raise modulo.NaoDeu("Diga qual cópia. Sem o nome e sem --confirmar, o comando lista as que existem.")
         if not nome:
             nomes = modulo.listar(modulo.destino())
             self.stdout.write("\n".join(nomes) or "Nenhuma cópia em COPIA_DESTINO.")

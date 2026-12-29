@@ -59,7 +59,8 @@ no_servico() { nsenter -t "$(systemctl show -P MainPID reeflua@acme)" -m runuser
 no_servico touch /srv/reeflua/empresas/acme/arquivos/prova
 rm /srv/reeflua/empresas/acme/arquivos/prova
 recusa no_servico touch /srv/reeflua/empresas/acme/copias/prova 2>/dev/null
-certo "duas empresas no ar, do zero"
+recusa sh -c "journalctl -u 'reeflua@*' --no-pager | grep -F '[ERROR]'"
+certo "duas empresas no ar, do zero, sem erro no registro"
 
 recusa reeflua nova acme acme.example.test dono@acme.example.test --certificado-de-teste
 cp /etc/reeflua/acme.env /tmp/antes.env
@@ -210,7 +211,7 @@ for acao in "atualizar acme" "restaurar acme $copia --usar-arquivos-que-ja-estao
   case "$acao" in restaurar*) diz="os comprovantes da cópia já estão na pasta" ;; *) diz="Nada mudou" ;; esac
   grep -qF "$diz" /tmp/saida
   test "$(versao_de acme)" = "$inicial"
-  test "$(/usr/bin/runuser -u postgres -- /usr/bin/psql -XAt -d rf-acme -c 'SELECT first_name FROM auth_user')" = fica
+  test "$(runuser -u postgres -- /usr/bin/psql -XAt -d rf-acme -c 'SELECT first_name FROM auth_user')" = fica
   test "$(pagina acme /login/)" = 200
   systemctl is-active reeflua-tarefas@acme.timer
   test "$(ls /srv/reeflua/empresas/acme/antes)" = "$guardadas"

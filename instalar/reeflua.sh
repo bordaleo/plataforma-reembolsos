@@ -90,7 +90,7 @@ $comum
 ReadWritePaths=$RAIZ/empresas/%i/arquivos
 RuntimeDirectory=reeflua-%i
 RuntimeDirectoryMode=0750
-ExecStart=$RAIZ/empresas/%i/atual/venv/bin/gunicorn base.wsgi --bind unix:/run/reeflua-%i/web.sock --workers 2 --timeout 60
+ExecStart=$RAIZ/empresas/%i/atual/venv/bin/gunicorn base.wsgi --bind unix:/run/reeflua-%i/web.sock --workers 2 --timeout 60 --no-control-socket
 Restart=always
 RestartSec=3
 # Uma empresa com problema não ocupa a memória das outras.

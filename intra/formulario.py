@@ -219,10 +219,10 @@ def _erros_das_datas(itens, sol=None):
 
 def _comprovantes_recusados(request, itens):
     """{campo do arquivo: aviso} dos comprovantes que o documento não conseguiria mostrar."""
-    recusados = {}
+    recusados, conta = {}, comprovantes.conta_do_envio()
     for item in itens:
         campo = f"anexo_{item['idx']}"
-        erro = comprovantes.erro_do_arquivo(request.FILES[campo]) if campo in request.FILES else ""
+        erro = comprovantes.erro_do_arquivo(request.FILES[campo], conta) if campo in request.FILES else ""
         if erro:
             recusados[campo] = f"Comprovante do item {item['numero']}: {erro}"
     return recusados

@@ -11,7 +11,7 @@ from .. import assinaturas, consultas, detalhe
 from ..comum import _is_gestor
 from ..docusign_integration import baixar_pdf_assinado
 from ..models import ConsultaDados, SolicitacaoReembolso
-from ..pdf_reembolso import gerar_pdf
+from ..pdf_reembolso import ComprovanteIndisponivel, gerar_pdf
 from ..permissao import pode_ler_documento, pode_ver_solicitacao
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,10 @@ def reembolso_pdf(request, pk):
             logger.warning("Erro ao baixar PDF assinado do DocuSign: %s. Retornando PDF original.", e)
         else:
             return _pdf(request, sol, assinado, f"{nome}_assinado")
-    return _pdf(request, sol, gerar_pdf(sol), nome)
+    try:
+        return _pdf(request, sol, gerar_pdf(sol), nome)
+    except ComprovanteIndisponivel as e:
+        return HttpResponse(f"O documento não foi gerado: {e}.", status=503)
 
 
 @login_required

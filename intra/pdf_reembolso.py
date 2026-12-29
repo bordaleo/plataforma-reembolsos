@@ -1,11 +1,10 @@
 """PDF do pedido: a folha de rosto e, depois dela, os comprovantes na ordem dos itens."""
 import logging
 import os
-from io import BytesIO
 
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfWriter
 
-from . import comprovantes
+from . import comprovantes, leitura_pdf
 from .pdf_folha import gerar_folha
 
 logger = logging.getLogger(__name__)
@@ -16,12 +15,12 @@ class ComprovanteIndisponivel(Exception):
 
 
 def gerar_pdf(solicitacao, para_assinar=False):
-    """Um comprovante que não abre vira uma página que diz isso.
+    """Um comprovante que não abre vira uma página que diz isso, e o item dele vai para `solicitacao.sem_mostrar`.
 
     `para_assinar`: se o arquivo não abriu agora, não gera nada, porque o documento assinado não muda depois.
     """
-    saida = PdfWriter()
-    _juntar(saida, gerar_folha(solicitacao))
+    conta = comprovantes.conta_do_documento()  # uma só: o servidor derruba o pedido que passa do tempo
+    partes, solicitacao.sem_mostrar = [gerar_folha(solicitacao)], []
     for numero, item in enumerate(solicitacao.itens.all(), 1):
         if not item.anexo:
             continue
@@ -35,18 +34,43 @@ def gerar_pdf(solicitacao, para_assinar=False):
                 raise ComprovanteIndisponivel(
                     f"o comprovante do item {numero} não abriu. Tente de novo mais tarde ou troque o arquivo"
                 ) from erro
-            _juntar(saida, comprovantes.aviso_em_pdf(nome, "o arquivo não abriu agora."))
+            partes.append(_aviso(solicitacao, numero, nome, "o arquivo não abriu agora."))
             continue
         try:
-            paginas = comprovantes.em_pdf(conteudo, nome)
+            partes.append(comprovantes.em_pdf(conteudo, nome, conta))
+        except comprovantes.Demorou as erro:
+            if para_assinar:  # senão o que se assina dependeria de quão ocupado o servidor estava
+                raise ComprovanteIndisponivel(
+                    f"os comprovantes demoraram demais para abrir, e o tempo acabou no do item {numero}. Tente de novo mais "
+                    "tarde ou troque o arquivo por um mais simples"
+                ) from erro
+            partes.append(_aviso(solicitacao, numero, nome, "os comprovantes demoraram demais para abrir. Tente de novo mais tarde."))
         except comprovantes.Recusado as erro:
-            paginas = comprovantes.aviso_em_pdf(nome, str(erro))
-        _juntar(saida, paginas)
-    final = BytesIO()
+            partes.append(_aviso(solicitacao, numero, nome, str(erro)))
+    conta.dar_mais(leitura_pdf.SEGUNDOS_PARA_JUNTAR)
+    try:
+        return _juntar(partes, conta)
+    except Exception as erro:
+        if not conta.demorou:
+            raise
+        raise ComprovanteIndisponivel(
+            "os comprovantes deste pedido demoraram demais para juntar. Tente de novo mais tarde"
+        ) from erro
+
+
+def _aviso(solicitacao, numero, nome, motivo):
+    solicitacao.sem_mostrar.append(numero)
+    return comprovantes.aviso_em_pdf(nome, motivo)
+
+
+def _juntar(partes, conta):
+    saida = PdfWriter()
+    partes.reverse()
+    while partes:
+        conteudo = partes.pop()  # cada parte sai da memória depois de entrar
+        conta.comecar(len(conteudo), so_o_tempo=True)
+        for pagina in leitura_pdf.Leitor(conteudo, conta).pages:
+            saida.add_page(pagina)
+    final = leitura_pdf.Saida(conta)
     saida.write(final)
     return final.getvalue()
-
-
-def _juntar(saida, conteudo):
-    for pagina in PdfReader(BytesIO(conteudo)).pages:
-        saida.add_page(pagina)

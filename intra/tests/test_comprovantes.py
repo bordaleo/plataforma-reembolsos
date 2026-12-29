@@ -9,12 +9,15 @@ from django.db import connection
 from django.test import SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from PIL import Image
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import (
+    ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, RectangleObject, read_object,
+)
 
-from intra import assinaturas, comprovantes, docusign_integration, pedido_assinatura, protecao, situacao
+from intra import assinaturas, comprovantes, docusign_integration, leitura_pdf, pedido_assinatura, protecao, situacao
 from intra.models import ItemReembolso, RegraUsuario
 from intra.pedido_assinatura import _get_status_assinatura_docusign_parallel, _guardar_status_docusign
-from intra.pdf_reembolso import gerar_pdf
+from intra.pdf_reembolso import ComprovanteIndisponivel, gerar_pdf
 
 from .base import PDF, S, BaseReembolso, pdf
 from .test_assinatura import BaseAssinatura
@@ -68,6 +71,88 @@ class ArquivoTest(SimpleTestCase):
                 erro = self.erro(conteudo, "nota.pdf")
                 self.assertTrue(erro)
                 self.assertIn(motivo, erro)
+
+    def test_pdf_com_as_paginas_ligadas_por_links_entra_inteiro(self):
+        saida = PdfWriter()
+        folhas = [saida.add_blank_page(200, 200) for _ in range(400)]
+        for folha, outra in zip(folhas, folhas[1:] + folhas[:1]):
+            alvo = ArrayObject([outra.indirect_reference, NameObject("/Fit")])
+            folha[NameObject("/Annots")] = ArrayObject([
+                saida._add_object(DictionaryObject({
+                    NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Link"),
+                    NameObject("/P"): folha.indirect_reference, NameObject("/Dest"): alvo,
+                }))
+            ])
+        com_links = BytesIO()
+        saida.write(com_links)
+        self.assertEqual(self.erro(com_links.getvalue()), "")
+        prontas = paginas(comprovantes.em_pdf(com_links.getvalue(), "manual"))
+        self.assertEqual(len(prontas), 400)
+        self.assertNotIn("/Annots", prontas[0])
+
+    def test_carimbo_e_campo_preenchido_continuam_na_pagina(self):
+        saida = PdfWriter()
+        folha, outra = saida.add_blank_page(200, 200), saida.add_blank_page(200, 200)
+        folha[NameObject("/Rotate")] = NumberObject(90)
+        marcas = ArrayObject()
+        for tipo in ("/Stamp", "/Widget"):
+            desenho = DecodedStreamObject()
+            desenho.set_data(b"0 0 9 9 re f % " + tipo.encode())
+            desenho.update({NameObject("/Subtype"): NameObject("/Form"), NameObject("/BBox"): RectangleObject((0, 0, 9, 9))})
+            marcas.append(saida._add_object(DictionaryObject({
+                NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject(tipo),
+                NameObject("/Rect"): RectangleObject((10, 10, 50, 50)), NameObject("/P"): outra.indirect_reference,
+                NameObject("/AP"): DictionaryObject({NameObject("/N"): saida._add_object(desenho)}),
+            })))
+        folha[NameObject("/Annots")] = saida._add_object(marcas)  # a lista também pode vir por referência
+        original = BytesIO()
+        saida.write(original)
+        pronta = paginas(comprovantes.em_pdf(original.getvalue(), "formulario"))[0]
+        self.assertEqual(pronta.rotation, 90)
+        prontas = [marca.get_object() for marca in pronta["/Annots"]]
+        for marca, tipo in zip(prontas, (b"/Stamp", b"/Widget"), strict=True):
+            self.assertEqual(marca["/Subtype"], "/Stamp")  # fora do formulário, o leitor não desenha o campo
+            self.assertIn(tipo, marca["/AP"]["/N"].get_data())
+            self.assertNotIn("/P", marca)
+
+    def test_formulario_preenchido_mostra_o_valor(self):
+        saida = BytesIO()
+        folha = comprovantes.canvas.Canvas(saida)
+        folha.acroForm.textfield(name="valor", value="R$ 1.234,56", x=100, y=500, width=200)
+        folha.acroForm.checkbox(name="pago", checked=True, x=100, y=400)
+        folha.showPage()
+        folha.save()
+        campo, caixa = (m.get_object() for m in paginas(comprovantes.em_pdf(saida.getvalue(), "recibo"))[0]["/Annots"])
+        self.assertIn(b"1.234,56", campo["/AP"]["/N"].get_data())
+        self.assertIn(caixa["/AS"], caixa["/AP"]["/N"])
+        self.assertEqual((campo["/Subtype"], caixa["/Subtype"]), ("/Stamp", "/Stamp"))
+
+    def test_campo_sem_desenho_para_o_estado_de_agora_sai(self):
+        """Sem desenho, há leitor que põe um carimbo inventado no lugar."""
+        casos = {
+            "desmarcada": ("<</N<</Yes {}>>>>", "/Off", False), "marcada": ("<</N<</Yes {}>>>>", "/Yes", True),
+            "sem estado": ("<</N<</Yes {}>>>>", None, False), "vazio": ("<<>>", None, False),
+            "nulo": ("<</N null>>", None, False), "so ao apertar": ("<</D {}>>", None, False), "texto": ("<</N {}>>", None, True),
+        }
+        for nome, (forma, estado, fica) in casos.items():
+            with self.subTest(nome):
+                saida = PdfWriter()
+                folha = saida.add_blank_page(200, 200)
+                desenho = DecodedStreamObject()
+                desenho.set_data(b"0 0 9 9 re f")
+                desenho.update({NameObject("/Subtype"): NameObject("/Form"), NameObject("/BBox"): RectangleObject((0, 0, 9, 9))})
+                ref = saida._add_object(desenho)
+                marca = DictionaryObject({
+                    NameObject("/Subtype"): NameObject("/Widget"), NameObject("/Rect"): RectangleObject((10, 10, 50, 50)),
+                    NameObject("/AP"): read_object(BytesIO(forma.format(f"{ref.idnum} 0 R").encode()), saida),
+                })
+                if estado:
+                    marca[NameObject("/AS")] = NameObject(estado)
+                folha[NameObject("/Annots")] = ArrayObject([saida._add_object(marca)])
+                original = BytesIO()
+                saida.write(original)
+                pronta = paginas(comprovantes.em_pdf(original.getvalue(), "formulario"))[0]
+                self.assertEqual("/Annots" in pronta, fica)
 
     def test_limites_de_tamanho(self):
         with patch.object(comprovantes, "MAIOR_ARQUIVO_MB", 0):
@@ -169,6 +254,24 @@ class EnvioTest(BaseReembolso):
         )
         self.assertFalse(S.objects.exists())
 
+    def test_pdf_pesado_e_recusado_com_o_item(self):
+        with patch.object(leitura_pdf, "MAIOR_TRABALHO", 10):
+            resposta = self.enviar(PDF, "nota.pdf")
+        self.assertIn(f"Comprovante do item 1: {comprovantes.PDF_PESADO}", self.avisos(resposta))
+        self.assertFalse(S.objects.exists())
+
+    def test_um_tempo_so_para_todos_os_comprovantes_do_envio(self):
+        contas = []
+
+        def ver(arquivo, conta):
+            contas.append(conta)
+            return ""
+
+        with patch.object(comprovantes, "erro_do_arquivo", ver):
+            self.enviar(PDF, "a.pdf", tipo_despesa_1="REFEICAO", cod_despesa_1="1", data_despesa_1="2026-12-01", descricao_1="x",
+                        valor_1="5,00", anexo_1=SimpleUploadedFile("b.pdf", PDF))
+        self.assertEqual((len(contas), len(set(map(id, contas)))), (2, 1))
+
     def test_marca_dos_arquivos_cifrados_e_recusada_no_envio(self):
         resposta = self.enviar(protecao.MARCA_ARQUIVO + PDF, "nota.pdf")
         self.assertIn("Comprovante do item 1: o arquivo não é um comprovante", self.avisos(resposta))
@@ -241,6 +344,43 @@ class DocumentoCompletoTest(BaseAssinatura):
         self.assertTrue(sol.historico.filter(acao="Pedido de assinatura falhou").exists())
         self.assertIn("foi avisado", self.pedir(sol))
         self.assertEqual(len(paginas(assinaturas.ler_documento(assinaturas.documento_atual(sol)))), 2)
+
+    def test_tempo_que_acaba_nao_vira_pagina_no_documento_que_sera_assinado(self):
+        sol = self.com_recibo()
+        with patch.object(leitura_pdf, "SEGUNDOS_PARA_JUNTAR", -1), self.assertRaisesMessage(ComprovanteIndisponivel, "do item 1"):
+            gerar_pdf(sol, para_assinar=True)  # as fotos também levam tempo
+        sol.itens.get().anexo.save("r.pdf", ContentFile(PDF))
+        contas, abrir = [], comprovantes.em_pdf
+        with patch.object(comprovantes, "em_pdf", side_effect=lambda c, n, conta=None: contas.append(conta) or abrir(c, n, conta)):
+            gerar_pdf(sol)
+        self.assertIsInstance(contas[0], leitura_pdf.Conta)  # a do documento, e não uma nova para cada arquivo
+        with patch.object(leitura_pdf, "SEGUNDOS_NO_DOCUMENTO", -1):
+            self.assertIn("demoraram demais para abrir, e o tempo acabou no do item 1", self.pagar_e_ver(sol))
+            self.assertIsNone(assinaturas.documento_atual(sol))
+            for texto in paginas(gerar_pdf(sol))[1:]:  # só para ver, a página diz o que houve
+                self.assertIn("demoraram demais", texto.extract_text())
+        with patch.object(leitura_pdf, "SEGUNDOS_PARA_JUNTAR", -1):
+            self.assertIn("demoraram demais para juntar", self.pedir(sol))
+            self.assertIsNone(assinaturas.documento_atual(sol))
+            resposta = self.client.get(reverse("intra:reembolso_pdf", args=[sol.pk]))
+            self.assertContains(resposta, "demoraram demais para juntar", status_code=503)
+        self.assertEqual(len(paginas(gerar_pdf(sol, para_assinar=True))), 2)
+
+    def test_quem_paga_sabe_que_comprovante_nao_aparece(self):
+        sol = self.com_recibo()
+        for _ in range(2):
+            sol.itens.create(tipo_despesa="REFEICAO", valor=1).anexo.save("x.docx", ContentFile(b"PK\x03\x04"))
+        falta = "No documento não aparecem os comprovantes dos itens 2 e 3."
+        self.assertIn(falta, self.pagar_e_ver(sol))
+        self.assertEqual(sol.historico.get(acao="Comprovante fora do documento").descricao, falta)
+        self.assertNotIn("não aparece", self.pedir(sol))  # o documento é o mesmo, e o aviso já foi dado
+
+    @override_settings(ASSINATURA_PROVEDOR="docusign")
+    def test_quem_paga_sabe_tambem_no_docusign(self):
+        sol = self.com_recibo()
+        sol.itens.get().anexo.save("x.docx", ContentFile(b"PK\x03\x04"))
+        with patch(ENVIAR, return_value={"envelopeId": "e1"}):
+            self.assertIn("No documento não aparece o comprovante do item 1.", self.pagar_e_ver(sol))
 
     def test_email_que_nao_saiu_e_dito(self):
         sol = self.com_recibo()

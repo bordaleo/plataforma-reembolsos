@@ -532,6 +532,8 @@ class CopiarTest(ComCopia):
             get_media_storage().substituir(self.item.anexo.name, protecao.cifrar_arquivo(PDF))
         self.esvaziar(arquivos=False)
         self.recusa("já está no lugar não abre", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
+        get_media_storage().substituir(self.item.anexo.name, b"")
+        self.recusa("Se está vazio ou danificado, tire-o", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
         self.assertFalse(S.objects.exists())
 
     def test_marca_da_chave_que_falta(self):
@@ -657,6 +659,15 @@ class CopiarTest(ComCopia):
         nome = self.nome_da_copia()
         self.esvaziar()
         self.assertIn("1 arquivo(s) já faltavam", self.comando("restaurar_dados", nome, confirmar=True))
+
+    def test_arquivo_vazio_ou_cortado_conta_como_perdido(self):
+        velha = os.path.join(self.pasta, "copia-20200101-000000-abc123.reeflua")
+        open(velha, "wb").close()
+        for dados in (b"", protecao.MARCA_ARQUIVO[:7]):
+            get_media_storage().substituir(self.item.anexo.name, dados)
+            with self.subTest(dados):
+                self.recusa("--aceitar-faltando 1", "copiar_dados")
+                self.assertTrue(os.path.exists(velha))  # nela o arquivo pode estar bom
 
     def test_armazenamento_fora_do_ar_impede(self):
         with patch.object(copia, "get_media_storage") as guarda:

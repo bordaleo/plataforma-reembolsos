@@ -343,6 +343,8 @@ def _salvar_edicao(request, pk, next_url):
             messages.warning(request, f"O pedido foi salvo, mas o pedido de assinatura falhou: {detalhe}.")
         elif tag == "sem_aviso":
             messages.warning(request, f"O pedido foi salvo, mas {detalhe}.")
+        elif tag == "ok" and detalhe:
+            messages.warning(request, detalhe)
         gestor = conta_que_assina_como_gestor(sol)
         if gestor and foi_excluida(gestor):
             messages.warning(

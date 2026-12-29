@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 from datetime import timedelta
 from io import StringIO
@@ -102,8 +103,9 @@ class CampoTest(BaseReembolso):
 class TrocarChaveTest(BaseReembolso):
     def trocar(self, *chaves):
         saida = StringIO()
-        with override_settings(DADOS_CHAVES_SECRETAS=list(chaves)):
-            call_command("trocar_chave", stdout=saida)
+        with tempfile.TemporaryDirectory() as vazia:  # a pasta dos testes tem arquivos de outros
+            with override_settings(DADOS_CHAVES_SECRETAS=list(chaves), MEDIA_ROOT=vazia):
+                call_command("trocar_chave", stdout=saida)
         return saida.getvalue()
 
     def test_troca_tudo_e_a_antiga_pode_sair(self):
@@ -217,7 +219,8 @@ class TrocaAoMesmoTempoTest(TransactionTestCase):
                 linha.join(1)
             return cifrar(texto)
 
-        with patch.object(protecao, "cifrar", no_meio), override_settings(TEM_DADOS_CHAVE=True):
+        with tempfile.TemporaryDirectory() as vazia, patch.object(protecao, "cifrar", no_meio), \
+                override_settings(TEM_DADOS_CHAVE=True, MEDIA_ROOT=vazia):
             call_command("trocar_chave", stdout=StringIO())
         linha.join(20)
         self.assertEqual(S.objects.get(pk=sol.pk).pix_chave, "nova")

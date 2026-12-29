@@ -6,14 +6,16 @@ precisa ver o comprovante, e não só saber que ele existe.
 from io import BytesIO
 
 from PIL import Image, ImageOps
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfWriter
+from pypdf.errors import LimitReachedError
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject, StreamObject
 from reportlab import rl_config
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from . import protecao
+from . import leitura_pdf, protecao
 from .textos import imprimivel
 
 FORMATOS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF")
@@ -24,12 +26,27 @@ MAIOR_FOTO = 100_000_000
 MAIOR_WEBP = 16_000_000  # foto de celular tem 12 milhões
 MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões
 MAIS_PAGINAS = 20  # de um TIFF
+MAIS_PAGINAS_DE_PDF = 500
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
 PDF_COM_DEFEITO = "o PDF está com defeito e não abre. Gere o arquivo de novo."
 PDF_COM_SENHA = "o PDF pede senha para abrir. Envie uma cópia sem senha."
+PDF_PESADO = "o PDF é complexo demais para o sistema abrir. Imprima-o em um PDF novo ou envie uma foto."
+PDF_DEMOROU = "os comprovantes deste pedido demoraram demais para abrir. Tente de novo ou divida em mais de um pedido."
 PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
 NAO_MOSTRA = f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}."
 GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou um PDF."
+# O que desenha a página e as marcas sobre ela (carimbo, campo preenchido, realce). O resto fica de fora: um link
+# aponta para outra página, que traria as páginas ligadas a ela.
+DA_PAGINA = {
+    "/Type", "/Contents", "/Resources", "/MediaBox", "/CropBox", "/BleedBox", "/TrimBox", "/ArtBox", "/Rotate", "/UserUnit",
+    "/Group",
+}
+DA_MARCA = {
+    "/Type", "/Subtype", "/Rect", "/F", "/AP", "/AS", "/C", "/IC", "/CA", "/ca", "/BM", "/Border", "/BS", "/BE", "/RD",
+    "/Contents", "/Name", "/QuadPoints", "/InkList", "/Vertices", "/L", "/LE", "/LL", "/LLE", "/LLO", "/Cap", "/CP", "/CO", "/IT",
+    "/CL", "/DA", "/DS", "/RC", "/Q",
+}
+SO_COM_DESENHO = {"/Link", "/Popup", "/Widget"}  # sem desenho próprio, não aparecem fora do arquivo original
 LADO_NO_DOCUMENTO = 2500  # 300 pontos por polegada numa folha A4
 QUALIDADE = 85
 rl_config.useA85 = 0  # escreve a imagem como ela é: em texto, o documento cresce um quarto e demora mais
@@ -39,21 +56,89 @@ class Recusado(Exception):
     """Por que o arquivo não serve, para mostrar à pessoa."""
 
 
+class Demorou(Recusado):
+    """Não é defeito do arquivo: numa hora mais calma, ele pode abrir."""
+
+
 def eh_pdf(conteudo):
     return b"%PDF-" in conteudo[:1024]
 
 
-def _paginas_do_pdf(conteudo):
+def _so_o_que_aparece(pagina, conta):
+    marcas = pagina.get("/Annots")
+    marcas = marcas.get_object() if marcas is not None else None
+    _tirar(pagina, DA_PAGINA)
+    ficam = ArrayObject()
+    for marca in marcas if isinstance(marcas, ArrayObject) else ():
+        conta.gastar(10)
+        aberta = marca.get_object()
+        if not isinstance(aberta, DictionaryObject):
+            continue
+        if aberta.get("/Subtype") in SO_COM_DESENHO:
+            if aberta["/Subtype"] == "/Popup" or not _tem_desenho(aberta):
+                continue
+            aberta[NameObject("/Subtype")] = NameObject("/Stamp")  # o campo precisa do formulário inteiro; o carimbo, não
+        _tirar(aberta, DA_MARCA)
+        ficam.append(marca)
+    if ficam:
+        pagina[NameObject("/Annots")] = ficam
+    leitura_pdf.pesar(pagina, conta)
+    return pagina
+
+
+def _tem_desenho(marca):
+    """Se há o que mostrar no estado de agora. Sem isso, há leitor que inventa um carimbo no lugar."""
+    desenhos = _aberto(marca, "/AP")
+    normal = _aberto(desenhos, "/N")
+    if isinstance(normal, StreamObject):
+        return True
+    return isinstance(_aberto(normal, marca.get("/AS")), StreamObject)  # caixa: um desenho para cada estado
+
+
+def _aberto(dicionario, chave):
+    valor = dicionario.get(chave) if isinstance(dicionario, DictionaryObject) else None
+    return valor.get_object() if valor is not None else None
+
+
+def _tirar(dicionario, menos):
+    for chave in set(dicionario) - menos:
+        del dicionario[chave]
+
+
+def conta_do_envio():
+    return leitura_pdf.Conta(leitura_pdf.SEGUNDOS_NO_ENVIO)
+
+
+def conta_do_documento():
+    return leitura_pdf.Conta(leitura_pdf.SEGUNDOS_NO_DOCUMENTO)
+
+
+def _paginas_do_pdf(conteudo, no_envio=False, conta=None):
+    conta = conta or (conta_do_envio() if no_envio else conta_do_documento())
+    conta.comecar(len(conteudo))
     try:
-        leitor = PdfReader(BytesIO(conteudo))
-        com_senha = leitor.is_encrypted and not leitor.decrypt("")
-        saida = PdfWriter()
-        # A lista é lida inteira antes, para não entrar só metade de um arquivo com defeito.
-        for pagina in [] if com_senha else list(leitor.pages):
-            saida.add_page(pagina)
-        final = BytesIO()
-        saida.write(final)
+        conta.conferir()  # o tempo pode ter acabado nos arquivos anteriores
+        # Fechar o leitor solta a memória: sem isso, ela só sai na próxima limpeza do Python.
+        with leitura_pdf.limites(), leitura_pdf.Leitor(conteudo, conta) as leitor:
+            com_senha = leitor.is_encrypted and not leitor.decrypt("")
+            # A lista é lida inteira antes, para não entrar só metade de um arquivo com defeito.
+            paginas = [] if com_senha else list(leitor.pages)
+            if no_envio and len(paginas) > MAIS_PAGINAS_DE_PDF:
+                raise Recusado(f"o PDF tem {len(paginas)} páginas, e o limite é {MAIS_PAGINAS_DE_PDF}. Envie só as do comprovante.")
+            saida = PdfWriter()
+            for pagina in paginas:
+                saida.add_page(_so_o_que_aparece(pagina, conta))
+                conta.conferir()
+            final = leitura_pdf.Saida(conta)
+            saida.write(final)
+            conta.conferir()  # o pypdf pode ter engolido o erro
+    except Recusado:
+        raise
     except Exception as erro:
+        if conta.demorou:
+            raise Demorou(PDF_DEMOROU) from erro
+        if min(conta.resta, conta.bytes, conta.aberto) < 0 or isinstance(erro, LimitReachedError):
+            raise Recusado(PDF_PESADO) from erro
         raise Recusado(PDF_COM_DEFEITO) from erro
     if com_senha:
         raise Recusado(PDF_COM_SENHA)
@@ -141,13 +226,23 @@ def _paginas_das_imagens(conteudo, nome):
     return saida.getvalue()
 
 
-def em_pdf(conteudo, nome):
-    """O comprovante como páginas do documento. Levanta `Recusado` se não dá para mostrar."""
-    return _paginas_do_pdf(conteudo) if eh_pdf(conteudo) else _paginas_das_imagens(conteudo, nome)
+def em_pdf(conteudo, nome, conta=None):
+    """O comprovante como páginas do documento. Levanta `Recusado` se não dá para mostrar.
+
+    `conta`: a mesma para todos os comprovantes do documento.
+    """
+    if eh_pdf(conteudo):
+        return _paginas_do_pdf(conteudo, conta=conta)
+    if conta and conta.passou(leitura_pdf.SEGUNDOS_PARA_JUNTAR):  # a foto não pesa na conta, mas muitas levam tempo
+        raise Demorou(PDF_DEMOROU)
+    return _paginas_das_imagens(conteudo, nome)
 
 
-def erro_do_arquivo(arquivo):
-    """Por que o arquivo enviado não serve, ou vazio. Abre tudo o que o documento vai usar, sem montar a página."""
+def erro_do_arquivo(arquivo, conta=None):
+    """Por que o arquivo enviado não serve, ou vazio. Abre tudo o que o documento vai usar, sem montar a página.
+
+    `conta`: a mesma para todos os arquivos do envio.
+    """
     if not arquivo.size:
         return "o arquivo está vazio. Escolha o arquivo de novo."
     if arquivo.size > MAIOR_ARQUIVO_MB * 1024 * 1024:
@@ -158,7 +253,7 @@ def erro_do_arquivo(arquivo):
         if conteudo.startswith(protecao.MARCA_ARQUIVO):  # guardado, passaria por um arquivo que o sistema cifrou
             raise Recusado(NAO_MOSTRA)
         if eh_pdf(conteudo):
-            _paginas_do_pdf(conteudo)
+            _paginas_do_pdf(conteudo, no_envio=True, conta=conta)
         else:
             for _ in _imagens(conteudo):
                 pass

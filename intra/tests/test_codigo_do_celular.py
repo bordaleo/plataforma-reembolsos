@@ -1,6 +1,7 @@
 """Código do celular: segundo passo da entrada, códigos de reserva, obrigação por empresa e celular perdido."""
 from datetime import datetime, timedelta, timezone as fuso
 from io import BytesIO, StringIO
+from tempfile import TemporaryDirectory
 from unittest import mock
 from zipfile import ZipFile
 
@@ -387,7 +388,8 @@ class LigarTest(BaseCelular):
     def test_trocar_a_chave_de_dados_leva_o_segredo(self):
         with override_settings(DADOS_CHAVES_SECRETAS=settings.DADOS_CHAVES_SECRETAS[1:]):
             self.ligar(self.dono)
-        call_command("trocar_chave", stdout=StringIO())
+        with TemporaryDirectory() as vazia, override_settings(MEDIA_ROOT=vazia):
+            call_command("trocar_chave", stdout=StringIO())
         with override_settings(DADOS_CHAVES_SECRETAS=["n" * 40]):
             self.assertEqual(segundo_fator.conferir(self.dono, self.certo(self.dono)), "")
 

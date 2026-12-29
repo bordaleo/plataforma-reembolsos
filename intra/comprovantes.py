@@ -6,7 +6,8 @@ precisa ver o comprovante, e não só saber que ele existe.
 from io import BytesIO
 
 from PIL import Image, ImageOps
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfWriter
+from pypdf.errors import LimitReachedError
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject
 from reportlab import rl_config
 from reportlab.lib.pagesizes import A4
@@ -14,7 +15,7 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from . import protecao
+from . import leitura_pdf, protecao
 from .textos import imprimivel
 
 FORMATOS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF")
@@ -25,9 +26,11 @@ MAIOR_FOTO = 100_000_000
 MAIOR_WEBP = 16_000_000  # foto de celular tem 12 milhões
 MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões
 MAIS_PAGINAS = 20  # de um TIFF
+MAIS_PAGINAS_DE_PDF = 500
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
 PDF_COM_DEFEITO = "o PDF está com defeito e não abre. Gere o arquivo de novo."
 PDF_COM_SENHA = "o PDF pede senha para abrir. Envie uma cópia sem senha."
+PDF_PESADO = "o PDF é complexo demais para o sistema abrir. Imprima-o em um PDF novo ou envie uma foto."
 PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
 NAO_MOSTRA = f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}."
 GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou um PDF."
@@ -56,18 +59,20 @@ def eh_pdf(conteudo):
     return b"%PDF-" in conteudo[:1024]
 
 
-def _so_o_que_aparece(pagina):
+def _so_o_que_aparece(pagina, conta):
     marcas = pagina.get("/Annots")
     marcas = marcas.get_object() if marcas is not None else None
     _tirar(pagina, DA_PAGINA)
     ficam = ArrayObject()
     for marca in marcas if isinstance(marcas, ArrayObject) else ():
+        conta.gastar(10)
         aberta = marca.get_object()
         if isinstance(aberta, DictionaryObject) and aberta.get("/Subtype") not in MARCAS_SEM_DESENHO:
             _tirar(aberta, DA_MARCA)
             ficam.append(marca)
     if ficam:
         pagina[NameObject("/Annots")] = ficam
+    leitura_pdf.pesar(pagina, conta)
     return pagina
 
 
@@ -76,17 +81,27 @@ def _tirar(dicionario, menos):
         del dicionario[chave]
 
 
-def _paginas_do_pdf(conteudo):
+def _paginas_do_pdf(conteudo, segundos=leitura_pdf.SEGUNDOS_NO_DOCUMENTO):
+    conta = leitura_pdf.Conta(segundos)
     try:
-        leitor = PdfReader(BytesIO(conteudo))
-        com_senha = leitor.is_encrypted and not leitor.decrypt("")
-        saida = PdfWriter()
-        # A lista é lida inteira antes, para não entrar só metade de um arquivo com defeito.
-        for pagina in [] if com_senha else list(leitor.pages):
-            saida.add_page(_so_o_que_aparece(pagina))
-        final = BytesIO()
-        saida.write(final)
+        with leitura_pdf.limites():
+            leitor = leitura_pdf.Leitor(conteudo, conta)
+            com_senha = leitor.is_encrypted and not leitor.decrypt("")
+            # A lista é lida inteira antes, para não entrar só metade de um arquivo com defeito.
+            paginas = [] if com_senha else list(leitor.pages)
+            if len(paginas) > MAIS_PAGINAS_DE_PDF:
+                raise Recusado(f"o PDF tem {len(paginas)} páginas, e o limite é {MAIS_PAGINAS_DE_PDF}. Envie só as do comprovante.")
+            saida = PdfWriter()
+            for pagina in paginas:
+                saida.add_page(_so_o_que_aparece(pagina, conta))
+            conta.conferir()  # o pypdf pode ter engolido o erro
+            final = BytesIO()
+            saida.write(final)
+    except Recusado:
+        raise
     except Exception as erro:
+        if conta.resta < 0 or isinstance(erro, LimitReachedError):
+            raise Recusado(PDF_PESADO) from erro
         raise Recusado(PDF_COM_DEFEITO) from erro
     if com_senha:
         raise Recusado(PDF_COM_SENHA)
@@ -191,7 +206,7 @@ def erro_do_arquivo(arquivo):
         if conteudo.startswith(protecao.MARCA_ARQUIVO):  # guardado, passaria por um arquivo que o sistema cifrou
             raise Recusado(NAO_MOSTRA)
         if eh_pdf(conteudo):
-            _paginas_do_pdf(conteudo)
+            _paginas_do_pdf(conteudo, leitura_pdf.SEGUNDOS_NO_ENVIO)
         else:
             for _ in _imagens(conteudo):
                 pass

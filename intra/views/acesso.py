@@ -239,6 +239,7 @@ def home(request):
             "para_pagar": decisoes.fila_de_pagamento(request.user).count() if financeiro else 0,
             "para_assinar": assinaturas.pendentes_de(request.user),
             "teto_em": tentativas.teto_cheio_em() if financeiro else None,
+            "politica": empresa.endereco_da_politica(),
         },
     )
 

@@ -28,6 +28,7 @@ from intra.models import (
     AssinaturaReembolso,
     CentroCusto,
     Configuracao,
+    PoliticaReembolso,
     EnvioNoMes,
     GestorAutorizado,
     ItemReembolso,
@@ -81,6 +82,7 @@ class ComCopia(TransactionTestCase):
         doc = assinaturas.preparar(self.pago)
         assinaturas.assinar(self.pago, self.dono, doc.sha256, "192.0.2.1", "Navegador")
         Configuracao.objects.create(nome="Acme", logo=b"\x89PNG\x00\xff", valor_km="1.35")
+        PoliticaReembolso.objects.create(pk=1, arquivo=b"%PDF-\x00\xff", nome_arquivo="política.pdf", paginas=1)
         TipoDespesa.objects.create(codigo="COPIA", nome="Tipo do teste")
         EnvioNoMes.objects.create(pessoa=self.dono, mes="2026-12-01")
         EnvioNoMes.objects.create(pessoa=None, mes="2026-12-01")

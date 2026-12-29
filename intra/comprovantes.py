@@ -24,6 +24,9 @@ MAIOR_WEBP = 16_000_000  # foto de celular tem 12 milhões
 MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões
 MAIS_PAGINAS = 20  # de um TIFF
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
+PDF_COM_DEFEITO = "o PDF está com defeito e não abre. Gere o arquivo de novo."
+PDF_COM_SENHA = "o PDF pede senha para abrir. Envie uma cópia sem senha."
+PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
 GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou um PDF."
 LADO_NO_DOCUMENTO = 2500  # 300 pontos por polegada numa folha A4
 QUALIDADE = 85
@@ -34,7 +37,7 @@ class Recusado(Exception):
     """Por que o arquivo não serve, para mostrar à pessoa."""
 
 
-def _eh_pdf(conteudo):
+def eh_pdf(conteudo):
     return b"%PDF-" in conteudo[:1024]
 
 
@@ -49,11 +52,11 @@ def _paginas_do_pdf(conteudo):
         final = BytesIO()
         saida.write(final)
     except Exception as erro:
-        raise Recusado("o PDF está com defeito e não abre. Gere o arquivo de novo.") from erro
+        raise Recusado(PDF_COM_DEFEITO) from erro
     if com_senha:
-        raise Recusado("o PDF pede senha para abrir. Envie uma cópia sem senha.")
+        raise Recusado(PDF_COM_SENHA)
     if not saida.pages:
-        raise Recusado("o PDF não tem nenhuma página.")
+        raise Recusado(PDF_SEM_PAGINA)
     return final.getvalue()
 
 
@@ -138,7 +141,7 @@ def _paginas_das_imagens(conteudo, nome):
 
 def em_pdf(conteudo, nome):
     """O comprovante como páginas do documento. Levanta `Recusado` se não dá para mostrar."""
-    return _paginas_do_pdf(conteudo) if _eh_pdf(conteudo) else _paginas_das_imagens(conteudo, nome)
+    return _paginas_do_pdf(conteudo) if eh_pdf(conteudo) else _paginas_das_imagens(conteudo, nome)
 
 
 def erro_do_arquivo(arquivo):
@@ -150,7 +153,7 @@ def erro_do_arquivo(arquivo):
     arquivo.seek(0)
     conteudo = arquivo.read()
     try:
-        if _eh_pdf(conteudo):
+        if eh_pdf(conteudo):
             _paginas_do_pdf(conteudo)
         else:
             for _ in _imagens(conteudo):

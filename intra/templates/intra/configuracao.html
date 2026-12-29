@@ -49,6 +49,31 @@
 </form>
 
 <section class="card">
+    <div class="card-header"><h2>Política de reembolso</h2><p>O PDF que todos abrem na tela inicial. A troca vale na hora.</p></div>
+    {% if politica %}
+    <p class="texto-livre"><a href="{% url 'intra:politica' %}" target="_blank" rel="noopener">{{ politica.nome_arquivo }}</a> <span class="texto-suave">({{ politica.paginas }} página{{ politica.paginas|pluralize }}, enviada em {{ politica.enviado_em|date:"d/m/Y H:i" }})</span></p>
+    {% else %}
+    <p>Nenhuma enviada. Sem ela, o botão da política não aparece na tela inicial.</p>
+    {% endif %}
+    <form method="post" enctype="multipart/form-data" action="{% url 'intra:trocar_politica' %}">
+        {% csrf_token %}
+        <input type="hidden" name="versao" value="{% if politica %}{{ politica.versao }}{% endif %}">
+        <div class="form-group">
+            <label for="id_politica">{% if politica %}Trocar por outro PDF{% else %}Enviar o PDF{% endif %}</label>
+            <input type="file" name="politica" id="id_politica" accept="application/pdf" required>
+            <p class="form-help">Até {{ politica_mb }} MB. Salve antes o que mudou acima: este botão envia só a política.</p>
+        </div>
+        <div class="acoes">
+            <button type="submit" class="btn btn-primary">{% if politica %}Trocar{% else %}Enviar{% endif %}</button>
+            {% if politica %}<button type="submit" form="tirar-politica" name="tirar" value="{{ politica.versao }}" class="btn">Tirar a política</button>{% endif %}
+        </div>
+    </form>
+    {% if politica %}
+    <form method="post" id="tirar-politica" action="{% url 'intra:trocar_politica' %}" data-confirmar="Tirar a política? O arquivo {{ politica.nome_arquivo }} é apagado e o botão sai da tela inicial de todos.">{% csrf_token %}</form>
+    {% endif %}
+</section>
+
+<section class="card">
     <div class="card-header"><h2>Pessoas que pediram reembolso</h2><p>Quem enviou ao menos um pedido no mês conta uma vez, mesmo que ele seja rejeitado ou excluído. Rascunho não conta.</p></div>
     <table class="tabela">
         <thead><tr><th scope="col">Mês</th><th scope="col" class="valor">Pessoas</th></tr></thead>
@@ -60,7 +85,7 @@
 <section class="card">
     <div class="card-header"><h2>Últimas trocas de regras</h2></div>
     <ul>
-        {% for troca in trocas %}<li>{{ troca.criado_em|date:"d/m/Y H:i" }}: {{ troca.descricao }} <span class="texto-suave">({{ troca.quem_nome }})</span></li>{% endfor %}
+        {% for troca in trocas %}<li class="texto-livre">{{ troca.criado_em|date:"d/m/Y H:i" }}: {{ troca.descricao }} <span class="texto-suave">({{ troca.quem_nome }})</span></li>{% endfor %}
     </ul>
 </section>
 {% endif %}

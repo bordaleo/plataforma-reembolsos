@@ -8,15 +8,21 @@ from io import BytesIO
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.templatetags.static import static
+from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
+from pypdf import PdfReader
 
-from .models import Configuracao, MudancaRegra, SolicitacaoReembolso
+from . import comprovantes
+from .models import Configuracao, MudancaRegra, PoliticaReembolso, SolicitacaoReembolso
 from .pessoas import CONTA_PARADA, nome_de, segurar
-from .textos import moeda
+from .textos import moeda, nome_visivel
 
 LOGO_MAXIMO = 2 * 1024 * 1024
 LOGO_PIXELS = 20_000_000
 LOGO_GUARDADO = (480, 160)
+POLITICA_MB = 10
 CONTRASTE_MINIMO = 4.5
 
 
@@ -84,10 +90,85 @@ def salvar(form, quem, versao_da_tela):
             return TELA_VELHA  # outra pessoa gravou a primeira configuração neste instante
         for nome, valor in depois.items():
             if valor != antes[nome]:
-                MudancaRegra.objects.create(
-                    quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200],
-                    descricao=f"{nome}: {antes[nome]} → {valor}",
-                )
+                _registrar(quem, f"{nome}: {antes[nome]} → {valor}")
+    return ""
+
+
+def _registrar(quem, descricao):
+    MudancaRegra.objects.create(
+        quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200], descricao=descricao,
+    )
+
+
+# --- Política de reembolso ---
+
+
+def endereco_da_politica():
+    """O que a tela inicial abre. A de exemplo nunca aparece como se fosse a da empresa."""
+    if not settings.PERSONALIZACAO_ATIVA:
+        return static("pdfs/politica-de-reembolso.pdf")
+    return reverse("intra:politica") if PoliticaReembolso.objects.exists() else ""
+
+
+POLITICA_MUDOU = "A política mudou enquanto esta tela estava aberta. Nada foi gravado: confira qual é a de agora."
+
+
+def _paginas_da_politica(conteudo):
+    """Só abre e conta: o arquivo é guardado como veio. Levanta `Recusado` se ele não abre."""
+    try:
+        leitor = PdfReader(BytesIO(conteudo))
+        if leitor.is_encrypted and not leitor.decrypt(""):
+            raise comprovantes.Recusado(comprovantes.PDF_COM_SENHA)
+        paginas = len(leitor.pages)
+    except comprovantes.Recusado:
+        raise
+    except Exception as erro:
+        raise comprovantes.Recusado(comprovantes.PDF_COM_DEFEITO) from erro
+    if not paginas:
+        raise comprovantes.Recusado(comprovantes.PDF_SEM_PAGINA)
+    return paginas
+
+
+def trocar_politica(arquivo, versao_da_tela, quem):
+    """Passa a valer para todos na hora. Devolve por que não trocou, ou vazio."""
+    if not arquivo:
+        return "Escolha o PDF da política."
+    if arquivo.size > POLITICA_MB * 1024 * 1024:
+        return f"A política pode ter até {POLITICA_MB} MB."
+    conteudo = arquivo.read()
+    if not comprovantes.eh_pdf(conteudo):
+        return "Envie a política em PDF."
+    try:
+        paginas = _paginas_da_politica(conteudo)
+    except comprovantes.Recusado as erro:
+        return f"A política não foi gravada: {erro}"
+    nome = nome_visivel(arquivo.name)[:200] or "politica.pdf"
+    with transaction.atomic():
+        if not segurar(quem):
+            return CONTA_PARADA
+        atual = PoliticaReembolso.objects.select_for_update().defer("arquivo").first()
+        if (atual.versao if atual else "") != versao_da_tela:
+            return POLITICA_MUDOU
+        nova = PoliticaReembolso(pk=1, arquivo=conteudo, nome_arquivo=nome, paginas=paginas, enviado_em=timezone.now())
+        try:
+            with transaction.atomic():
+                nova.save(force_insert=not atual, force_update=bool(atual))
+        except IntegrityError:
+            return POLITICA_MUDOU  # outra pessoa enviou a primeira neste instante
+        _registrar(quem, f"Política de reembolso: enviado o arquivo {nome}")
+    return ""
+
+
+def tirar_politica(versao_da_tela, quem):
+    """Para o arquivo enviado por engano. Devolve por que não tirou, ou vazio."""
+    with transaction.atomic():
+        if not segurar(quem):
+            return CONTA_PARADA
+        atual = PoliticaReembolso.objects.select_for_update().defer("arquivo").first()
+        if not atual or atual.versao != versao_da_tela:
+            return POLITICA_MUDOU
+        atual.delete()
+        _registrar(quem, f"Política de reembolso: tirado o arquivo {atual.nome_arquivo}")
     return ""
 
 

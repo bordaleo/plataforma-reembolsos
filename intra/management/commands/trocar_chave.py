@@ -31,9 +31,14 @@ def regravar_arquivos(mudar, aceitar_perdidos=0):
     except Exception as erro:
         return False, f"Não consegui listar os comprovantes e documentos ({motivo(erro)})."
     texto = f"Comprovantes e documentos: {trocados}."
-    if soltos := [nome for nome in nao_abrem if nome not in em_uso]:
-        texto += f" Outros {len(soltos)} não abrem, mas nenhum pedido usa: apague com `python manage.py limpar_dados`."
-    faltam, nao_abrem = ([nome for nome in nomes if nome in em_uso] for nomes in (faltam, nao_abrem))
+    if em_uso:  # sem nenhum, o banco ainda está vazio, à espera da cópia: todos contam
+        soltos = [nome for nome in nao_abrem if nome not in em_uso]
+        faltam, nao_abrem = ([nome for nome in nomes if nome in em_uso] for nomes in (faltam, nao_abrem))
+        if soltos:
+            texto += (
+                f" Outros {len(soltos)} não abrem, e nenhum pedido usa. Se falta a chave deles, acrescente no fim de DADOS_CHAVE "
+                "e rode de novo. Se estão danificados, `python manage.py limpar_dados` os apaga."
+            )
     if faltam:
         texto += (
             f" Não achei {len(faltam)}: {_lista(onde, faltam)}. Confira se este comando usa a mesma pasta ou o mesmo bucket do "

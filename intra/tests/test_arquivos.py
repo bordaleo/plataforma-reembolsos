@@ -5,6 +5,7 @@ import tracemalloc
 from io import BytesIO, StringIO
 from unittest.mock import patch
 
+from django.apps import apps
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import TemporaryUploadedFile
@@ -53,8 +54,10 @@ class CifraTest(SimpleTestCase):
 
     def test_vazio_ou_cortado_dentro_da_marca_nao_passa_por_antigo(self):
         for ruim in (b"", protecao.MARCA_ARQUIVO[:1], protecao.MARCA_ARQUIVO[:-1], protecao.MARCA_ARQUIVO):
-            with self.subTest(ruim), self.assertRaises(protecao.ChaveErrada):
-                protecao.recifrar_arquivo(ruim)
+            for abrir in (protecao.recifrar_arquivo, protecao.decifrar_arquivo):
+                with self.subTest(ruim, abrir=abrir.__name__), self.assertRaises(protecao.ChaveErrada):
+                    abrir(ruim)
+        self.assertEqual(protecao.decifrar_arquivo(protecao.cifrar_arquivo(b"")), b"")
 
     def test_trocar_a_chave(self):
         gravado = protecao.cifrar_arquivo(PDF)
@@ -192,6 +195,10 @@ class GuardadoTest(BaseReembolso):
                 self.assertIn("--aceitar-perdidos 1", str(erro.exception))
                 self.assertNotIn("já podem sair", str(erro.exception))
                 self.assertIn("já podem sair", self.rodar(aceitar_perdidos=1))
+        self.guarda.gravar_como_esta(nome, protecao.MARCA_ARQUIVO[:5])
+        with self.assertRaisesMessage(CommandError, "1 não abrem com DADOS_CHAVE"):
+            self.rodar("decifrar_arquivos")
+        self.guarda.delete(nome)
         with self.assertRaisesMessage(CommandError, "--aceitar-perdidos 1"):
             self.rodar("decifrar_arquivos")
         self.assertIn("Publique agora a versão anterior", self.rodar("decifrar_arquivos", aceitar_perdidos=1))
@@ -269,8 +276,21 @@ class GuardadoTest(BaseReembolso):
             self.assertTrue(self.guarda.gravado(nome).startswith(protecao.MARCA_ARQUIVO))
         self.guarda.substituir(nomes[0], protecao.MARCA_ARQUIVO)
         saida = self.rodar()  # não abre, mas não prende a troca
-        self.assertIn("Outros 1 não abrem, mas nenhum pedido usa", saida)
+        self.assertIn("Outros 1 não abrem, e nenhum pedido usa. Se falta a chave deles, acrescente", saida)
         self.assertIn("As outras da lista já podem sair", saida)
+
+    def test_com_o_banco_ainda_vazio_nao_manda_apagar(self):
+        """Antes de restaurar uma cópia, nenhum pedido existe, e todo arquivo parece sem uso."""
+        S.objects.all().delete()
+        for modelo in protecao.CAMPOS:
+            apps.get_model("intra", modelo).objects.all().delete()
+        self.assertFalse(copia.arquivos_em_uso())
+        with chaves(NOVA):
+            for comando in ("trocar_chave", "decifrar_arquivos"):
+                with self.subTest(comando), self.assertRaises(CommandError) as erro:
+                    self.rodar(comando)
+                self.assertIn("Acrescente no fim da lista a chave", str(erro.exception))
+                self.assertNotIn("limpar_dados", str(erro.exception))
 
     def test_nome_no_limite_do_disco(self):
         nome = f"reembolsos/anexos/{'a' * 251}.pdf"

@@ -99,6 +99,8 @@ def _abrir_arquivo(dados, chave):
 
 def decifrar_arquivo(dados):
     """Conteúdo aberto. Sem a marca, é um arquivo antigo e volta como está."""
+    if len(dados) < len(MARCA_ARQUIVO) and MARCA_ARQUIVO.startswith(dados):
+        raise ChaveErrada("Um arquivo guardado está vazio ou foi cortado no começo.")
     if not dados.startswith(MARCA_ARQUIVO):
         return dados
     for chave in settings.DADOS_CHAVES_SECRETAS:
@@ -111,8 +113,6 @@ def recifrar_arquivo(dados):
     """Cifrado com a primeira chave. O que já está assim volta igual."""
     if dados.startswith(MARCA_ARQUIVO) and _abrir_arquivo(dados, settings.DADOS_CHAVES_SECRETAS[0]) is not None:
         return dados
-    if MARCA_ARQUIVO.startswith(dados):
-        raise ChaveErrada("Um arquivo guardado está vazio ou foi cortado no começo.")
     return cifrar_arquivo(decifrar_arquivo(dados))
 
 

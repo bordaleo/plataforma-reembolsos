@@ -66,13 +66,17 @@
             body: JSON.stringify(dados),
         });
         if (resposta.redirected) throw new Error('Sua sessão terminou. Entre de novo para exportar.');
-        if (!resposta.ok) throw new Error('Não foi possível gerar o arquivo. Tente de novo.');
+        if (!resposta.ok) {
+            const motivo = resposta.status === 409 ? (await resposta.json()).erro : '';
+            throw new Error(motivo || 'Não foi possível gerar o arquivo. Tente de novo.');
+        }
         const nome = /filename="?([^"]+)"?/.exec(resposta.headers.get('Content-Disposition') || '')?.[1];
         const link = document.createElement('a');
         link.href = URL.createObjectURL(await resposta.blob());
         link.download = nome || nomePadrao;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        return resposta.headers;
     }
 
     async function exportar(botao, tarefa) {
@@ -120,6 +124,26 @@
     campo('btn-exportar-excel').addEventListener('click', e => exportar(e.currentTarget, () => (
         baixar(TELA.urlExportExcel, { filtros: TELA.filtros }, 'dashboard_reembolsos.xlsx')
     )));
+
+    campo('btn-abrir-relatorio').addEventListener('click', () => abrirJanela('janela-relatorio'));
+
+    campo('form-relatorio').addEventListener('submit', e => {
+        e.preventDefault();
+        const filtros = { ...TELA.filtros, centro_custo: campo('relatorio_projeto').value, status: campo('relatorio_situacao').value };
+        exportar(e.submitter, async () => {
+            let parte = 1, de = 0, retrato = '', semAbrir = 0;
+            do {
+                if (parte > 1) showLoading(`Gerando a parte ${parte}...`);
+                const cabecalhos = await baixar(TELA.urlRelatorio, { filtros, parte, de, retrato }, 'relatorio.pdf');
+                de = Number(cabecalhos.get('X-Proximo'));
+                retrato = cabecalhos.get('X-Retrato');
+                semAbrir += Number(cabecalhos.get('X-Sem-Abrir'));
+                parte += 1;
+            } while (de);
+            fecharJanela(campo('janela-relatorio'));
+            if (semAbrir) showInfo(`O relatório foi gerado, mas ${semAbrir === 1 ? '1 comprovante não abriu' : `${semAbrir} comprovantes não abriram`}. No lugar, há uma página com o motivo.`, 0);
+        });
+    });
 
     // Gráficos. As cores são as das situações, iguais às do topo desta tela (dashboard_gestor.css).
     if (typeof Chart === 'undefined') {

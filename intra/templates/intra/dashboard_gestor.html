@@ -6,6 +6,7 @@
 <div class="card-header">
     <h1 class="page-title">Dashboard</h1>
     <div class="acoes">
+        <button type="button" class="btn" id="btn-abrir-relatorio">Relatório do projeto</button>
         <button type="button" class="btn" id="btn-abrir-pptx">Exportar PowerPoint</button>
         <button type="button" class="btn" id="btn-exportar-excel">Exportar Excel</button>
     </div>
@@ -141,6 +142,31 @@
             <div class="form-group"><label for="titulo_capa">Título da capa</label><input type="text" id="titulo_capa" value="Dashboard de reembolsos"></div>
             <div class="form-group"><label for="subtitulo_capa">Subtítulo da capa</label><input type="text" id="subtitulo_capa"></div>
             <div class="modal-acoes"><button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" class="btn btn-primary">Gerar arquivo</button></div>
+        </form>
+    </div>
+</div>
+
+<div id="janela-relatorio" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="relatorio-titulo">
+    <div class="modal-box">
+        <div class="modal-header"><h2 id="relatorio-titulo">Relatório do projeto</h2><button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button></div>
+        <form id="form-relatorio" class="modal-body" data-no-loading>
+            <p>Um PDF com o resumo, os pedidos e os comprovantes, para a prestação de contas. Não leva chave PIX, conta nem CPF do cadastro.</p>
+            <div class="form-group">
+                <label for="relatorio_projeto">Projeto (centro de custo)</label>
+                <select id="relatorio_projeto" required>
+                    <option value="">Escolha</option>
+                    {% for nome in centros_custo %}<option value="{{ nome }}"{% if filtros.centro_custo == nome %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="relatorio_situacao">Situação</label>
+                <select id="relatorio_situacao">
+                    <option value="">Todas</option>
+                    {% for valor, nome in status_choices %}<option value="{{ valor }}"{% if filtros.status == valor %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+                </select>
+            </div>
+            <p class="texto-suave">Período: {{ periodo|default:'qualquer data' }}. Para mudar, escolha as datas na tela e clique em Filtrar antes. Os outros filtros da tela também valem. Projeto com muitos comprovantes sai em mais de um arquivo: se o navegador perguntar, permita os downloads.</p>
+            <div class="modal-acoes"><button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" class="btn btn-primary">Gerar PDF</button></div>
         </form>
     </div>
 </div>

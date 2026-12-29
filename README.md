@@ -245,7 +245,7 @@ Teste a volta de tempos em tempos, porque cópia que nunca foi restaurada não �
 - `comprovantes`, com uma pasta por pedido, e `documentos`, com o original de cada assinatura e o documento assinado. Os que estão no DocuSign são baixados de lá; `--sem-docusign` os deixa de fora e lista quais são.
 - `LEIA-ME.txt`, com a quantidade de registros de cada aba e os arquivos que não abriram. Se faltar algum, o comando termina com erro, e o resto está pronto.
 
-Não vão senhas nem segredos do código do celular. O resultado tem CPF, dados bancários e comprovantes sem proteção: o comando recusa uma pasta dentro do sistema; entregue por um meio seguro e apague do servidor. Ele não apaga nada do sistema.
+Não vão senhas nem segredos do código do celular. O resultado tem CPF, dados bancários e comprovantes sem proteção: o comando recusa uma pasta dentro do sistema; entregue por um meio seguro e apague do servidor. Ele não apaga nada do sistema. Se for interrompido, sobra a pasta com `.parcial` no fim do nome: apague-a.
 
 ### Geração de documentos
 

@@ -4,6 +4,7 @@ Não vão senhas, segredos do código do celular nem o que é do servidor. Uma t
 """
 import os
 import re
+import tempfile
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -21,8 +22,8 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
 from . import assinaturas, copia, docusign_integration, protecao
-from .models import DocumentoAssinatura, ItemReembolso, SegundoFator, SolicitacaoReembolso
-from .pessoas import foi_excluida
+from .models import DocumentoAssinatura, HistoricoReembolso, ItemReembolso, SegundoFator, SolicitacaoReembolso
+from .pessoas import foi_excluida, nome_de
 from .textos import FORA_DO_XML
 
 User = get_user_model()
@@ -47,7 +48,7 @@ class _Pasta:
     """Onde a exportação é escrita, com o que faltou."""
 
     def __init__(self, raiz):
-        self.raiz, self.arquivos, self.faltam, self.cortados = raiz, 0, [], 0
+        self.raiz, self.arquivos, self.faltam, self.cortados, self.erro = raiz, 0, [], 0, None
 
     def gravar(self, nome, ler, o_que):
         """`ler` devolve o conteúdo. O que não abrir entra na lista do que falta, e o resto segue."""
@@ -55,6 +56,7 @@ class _Pasta:
             dados = ler()
         except Exception as erro:  # rede, chave ou arquivo perdido
             self.faltam.append(f"{o_que} ({type(erro).__name__})")
+            self.erro = erro
             return False
         destino = self.raiz / nome
         destino.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -113,6 +115,14 @@ def _conferir_pasta(pasta):
 
 
 def _planilha(saida):
+    anterior, tempfile.tempdir = tempfile.tempdir, str(saida.raiz)  # se o processo cair, sobra uma pasta só para apagar
+    try:
+        return _montar_planilha(saida)
+    finally:
+        tempfile.tempdir = anterior
+
+
+def _montar_planilha(saida):
     livro, linhas = Workbook(write_only=True), {}
     for modelo in tabelas():
         titulo = str(modelo._meta.verbose_name_plural).capitalize()[:31]
@@ -121,11 +131,21 @@ def _planilha(saida):
         aba.freeze_panes = "A2"
         for numero, campo in enumerate(campos, 1):
             aba.column_dimensions[get_column_letter(numero)].width = 12 if campo.primary_key else 24
-        aba.append([_negrito(aba, "Número" if c.primary_key else str(c.verbose_name).capitalize()) for c in campos])
+        titulos = []
+        for campo in campos:
+            titulos.append("Número" if campo.primary_key else str(campo.verbose_name).capitalize())
+            if campo.related_model is User:  # o e-mail pode se repetir, e a conta excluída não tem mais o dela
+                titulos.append(f"{titulos[-1]} - número da conta")
+        aba.append([_negrito(aba, titulo) for titulo in titulos])
         contas = [c.name for c in campos if c.is_relation and c.related_model is User]
         total = 0
         for objeto in modelo._base_manager.select_related(*contas).order_by("pk").iterator(chunk_size=500):
-            aba.append([_celula(saida, aba, objeto, campo) for campo in campos])
+            linha = []
+            for campo in campos:
+                linha.append(_celula(saida, aba, objeto, campo))
+                if campo.related_model is User:
+                    linha.append(getattr(objeto, campo.attname))
+            aba.append(linha)
             total += 1
             if total > MAIS_LINHAS:
                 raise NaoDeu(f"A tabela {titulo} tem linhas demais para uma planilha.")
@@ -146,10 +166,10 @@ def _celula(saida, aba, objeto, campo):
     if isinstance(campo, models.BinaryField):
         return _binario(saida, objeto, campo)
     if campo.is_relation:
-        if campo.related_model is not User:
-            return getattr(objeto, campo.attname)
-        pessoa = getattr(objeto, campo.name)
-        valor = "" if pessoa is None else "conta excluída" if foi_excluida(pessoa) else pessoa.email or pessoa.username
+        dela = getattr(objeto, campo.name) if campo.related_model in (User, ContentType) else getattr(objeto, campo.attname)
+        if not isinstance(dela, User):
+            return dela.name if isinstance(dela, ContentType) else dela
+        valor = f"{nome_de(dela)} (conta excluída)" if foi_excluida(dela) else dela.email or dela.username
     else:
         exibir = getattr(objeto, f"get_{campo.name}_display", None)
         valor = exibir() if exibir else getattr(objeto, campo.name)
@@ -234,13 +254,24 @@ def _assinados(saida, com_docusign):
     for pk, envelope in no_docusign.order_by("pk").values_list("pk", "envelope_id_docusign"):
         o_que = f"documento do pedido {pk}, que está no DocuSign"
         if not com_docusign or seguidas == FALHAS_SEGUIDAS:
-            saida.faltam.append(o_que)
+            saida.faltam.append(f"{o_que} (não tentado{': o DocuSign não estava respondendo' if com_docusign else ''})")
         elif saida.gravar(
             f"documentos/pedido-{pk}-docusign.pdf", lambda: docusign_integration.baixar_pdf_assinado(envelope), o_que
         ):
             seguidas = 0
+        elif isinstance(saida.erro, docusign_integration.EnvelopeRecusado):
+            seguidas = 0  # ele respondeu: o problema é deste envelope
         else:
             seguidas += 1
+
+
+def _substituidos_no_docusign():
+    """O que deixou de valer quando o pedido mudou. O número do envelope só ficou no histórico."""
+    historico = HistoricoReembolso.objects.filter(descricao__contains="Envelope do DocuSign: ").order_by("pk")
+    return [
+        f"pedido {pk}, envelope {achado[1]}" for pk, descricao in historico.values_list("solicitacao_id", "descricao")
+        if (achado := re.search(r"Envelope do DocuSign: ([\w-]+)", descricao))
+    ]
 
 
 def _leia_me(saida, linhas):
@@ -248,16 +279,18 @@ def _leia_me(saida, linhas):
     texto = [
         f"Exportação completa, feita em {timezone.localtime():%d/%m/%Y às %H:%M}. Versão dos dados: {ultima}.", "",
         "ATENÇÃO: tem CPF, dados bancários e comprovantes de pessoas, sem senha. Guarde em lugar protegido.", "",
-        f"{PLANILHA}: uma aba para cada tabela. A coluna Número liga uma aba à outra.",
+        f"{PLANILHA}: uma aba para cada tabela. A coluna Número liga uma aba à outra. O número da conta é o da aba de usuários.",
         "comprovantes: uma pasta por pedido. A coluna Anexo dos itens diz qual é cada um.",
         "documentos: o original é o que foi enviado para assinar; o assinado traz também o comprovante das assinaturas.",
         "empresa: o logo e a política, se houver.", "",
-        "Não vão: senhas, códigos do celular e registros do servidor. Quem usar outro sistema cria senha nova.", "",
+        "Não vão: senhas, códigos do celular, grupos e permissões do painel administrativo e registros do servidor. Quem usar outro sistema cria senha nova.", "",
         "Quantos registros há em cada aba:", *(f"- {titulo}: {total}" for titulo, total in linhas.items()), "",
         f"Arquivos: {saida.arquivos}.",
     ]
     if saida.cortados:
         texto += ["", f"{saida.cortados} texto(s) passavam do limite de uma célula do Excel e foram cortados."]
+    if substituidos := _substituidos_no_docusign():
+        texto += ["", "Documentos que deixaram de valer e continuam só no DocuSign:", *(f"- {item}" for item in substituidos)]
     if saida.faltam:
-        texto += ["", "Não foram achados ou não abriram:", *(f"- {item}" for item in saida.faltam)]
+        texto += ["", "Faltam estes arquivos, que não foram achados ou não abriram:", *(f"- {item}" for item in saida.faltam)]
     (saida.raiz / "LEIA-ME.txt").write_text("\n".join(texto) + "\n", encoding="utf-8-sig")

@@ -3,17 +3,19 @@ import tempfile
 from datetime import date
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.conf import settings
+from django.contrib.admin.models import LogEntry
 from django.core.files.base import ContentFile
 from django.core.management import CommandError, call_command
 from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
 from openpyxl import load_workbook
 from pypdf import PdfReader
 
-from intra import assinaturas, copia, exportacao, segundo_fator
-from intra.models import Configuracao, PoliticaReembolso, SegundoFator
+from intra import assinaturas, copia, exportacao, privacidade, segundo_fator
+from intra.models import Configuracao, ItemReembolso, PerfilSolicitante, PoliticaReembolso, SegundoFator, SolicitacaoReembolso
 
 from .base import PDF, SENHA, BaseReembolso
 from .test_assinatura import BaseAssinatura
@@ -26,7 +28,7 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
 
     def setUp(self):
         BaseReembolso.setUp(self)
-        self.lugar = tempfile.TemporaryDirectory()
+        self.lugar = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # no Windows, a planilha parada fica aberta
         self.addCleanup(self.lugar.cleanup)
         self.pasta = Path(self.lugar.name) / "empresa"
 
@@ -81,7 +83,8 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
         for modelo, aba in zip(exportacao.tabelas(), livro.worksheets, strict=True):
             fora = sum(m is modelo for m, _ in exportacao.CAMPOS_FORA)
             with self.subTest(aba.title):
-                self.assertEqual(aba.max_column, len(modelo._meta.local_concrete_fields) - fora)
+                contas = sum(c.related_model is exportacao.User for c in modelo._meta.local_concrete_fields)
+                self.assertEqual(aba.max_column, len(modelo._meta.local_concrete_fields) - fora + contas)
 
     def test_nao_leva_senha_nem_codigo_do_celular(self):
         segredo = segundo_fator.novo_segredo()
@@ -116,6 +119,67 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
             self.exportar()
         self.assertEqual(baixar.call_count, exportacao.FALHAS_SEGUIDAS)
 
+    def test_quem_e_quem_com_contas_excluidas_ou_email_repetido(self):
+        for user, nome in ((self.dono, "Ana Lima"), (self.colega, "Beto Reis")):
+            self.solicitacao(user=user, pago=True, concluido=True, pago_em=timezone.now())
+            PerfilSolicitante.objects.filter(user=user).update(nome_solicitante=nome)
+            privacidade.excluir(user, self.financeiro)
+        exportacao.User.objects.filter(pk__in=[self.chefe.pk, self.financeiro.pk]).update(email="mesmo@example.test")
+        for user in (self.chefe, self.financeiro):
+            self.solicitacao(user=user)
+        self.exportar()
+        self.assertEqual([(p["User"], p["User - número da conta"]) for p in self.aba("Solicitações de reembolso")], [
+            ("Ana Lima (conta excluída)", self.dono.pk), ("Beto Reis (conta excluída)", self.colega.pk),
+            ("mesmo@example.test", self.chefe.pk), ("mesmo@example.test", self.financeiro.pk),
+        ])
+
+    def test_registro_do_painel_diz_o_tipo(self):
+        LogEntry.objects.log_actions(self.financeiro.pk, [self.solicitacao()], 3, single_object=True)
+        self.exportar()
+        self.assertEqual(self.aba("Entradas de log")[0]["Tipo de conteúdo"], SolicitacaoReembolso._meta.verbose_name)
+
+    def test_o_que_o_openpyxl_guarda_no_meio_fica_na_pasta(self):
+        lugares, salvar = [], exportacao.Workbook.save
+
+        def ver(livro, destino):
+            lugares.append(tempfile.gettempdir())
+            salvar(livro, destino)
+
+        antes = tempfile.gettempdir()
+        with patch.object(exportacao.Workbook, "save", ver):
+            self.exportar()
+        self.assertEqual((lugares, tempfile.gettempdir()), ([str(self.pasta.resolve()) + ".parcial"], antes))
+        self.assertEqual({p.name for p in self.pasta.iterdir()}, {"dados.xlsx", "LEIA-ME.txt"})
+
+    def test_envelope_que_nao_existe_nao_impede_os_outros(self):
+        for numero in range(5):
+            self.solicitacao(envelope_id_docusign=f"env-{numero}")
+
+        def baixar(envelope):
+            if envelope != "env-4":
+                raise exportacao.docusign_integration.EnvelopeRecusado
+            return PDF
+
+        with patch.object(exportacao.docusign_integration, "baixar_pdf_assinado", side_effect=baixar), \
+                self.assertRaisesMessage(CommandError, "4 arquivo(s)"):
+            self.exportar()
+        self.assertEqual(len(list((self.pasta / "documentos").iterdir())), 1)
+
+    def test_resposta_do_docusign_diz_de_quem_e_o_problema(self):
+        docusign = exportacao.docusign_integration
+        for status, do_envelope in ((404, True), (400, True), (401, False), (500, False)):
+            with self.subTest(status), patch.object(docusign, "gerar_token", return_value="t"), \
+                    patch.object(docusign.requests, "get", return_value=Mock(status_code=status, text="x")), \
+                    self.assertRaises(Exception) as erro:
+                docusign.baixar_pdf_assinado("env")
+            self.assertEqual(isinstance(erro.exception, docusign.EnvelopeRecusado), do_envelope)
+
+    def test_documento_substituido_no_docusign_e_citado(self):
+        sol = self.solicitacao(envelope_id_docusign="env-velho", status_docusign="completed")
+        assinaturas.descartar(sol, self.financeiro)
+        self.exportar()
+        self.assertIn(f"pedido {sol.pk}, envelope env-velho", (self.pasta / "LEIA-ME.txt").read_text("utf-8-sig"))
+
     def test_docusign_que_responde_entra(self):
         sol = self.solicitacao(envelope_id_docusign="env")
         with patch.object(exportacao.docusign_integration, "baixar_pdf_assinado", return_value=PDF):
@@ -137,6 +201,35 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
                 self.assertRaisesMessage(CommandError, "DADOS_CHAVE não abre"):
             self.exportar()
         self.assertFalse(self.pasta.exists())
+
+    def test_valores_que_o_excel_nao_aceita(self):
+        sol = self.com_recibo()
+        ItemReembolso.objects.filter(solicitacao=sol).update(data_despesa=date(206, 3, 2), descricao="a\x0bb" + "c" * 40_000)
+        self.assertIn("1 texto(s)", self.exportar())
+        item, = self.aba("Itens de reembolso")
+        self.assertEqual(item["Data da despesa"], "02/03/0206")
+        self.assertEqual((item["Descricao"][:3], len(item["Descricao"])), ("abc", exportacao.MAIOR_CELULA))
+
+    def test_planilha_incompleta_ou_grande_demais_nao_passa(self):
+        self.solicitacao()
+        self.solicitacao()
+        with patch.object(exportacao, "MAIS_LINHAS", 1), self.assertRaisesMessage(CommandError, "linhas demais"):
+            self.exportar()
+        with self.assertRaisesMessage(CommandError, "exportação incompleta"):
+            self.exportar()
+        self.pasta = self.pasta.with_name("outra")
+        with patch.object(exportacao, "_escrever", side_effect=lambda saida, _: {**exportacao._planilha(saida), "Usuários": 99}), \
+                self.assertRaisesMessage(CommandError, "mesmas linhas"):
+            self.exportar()
+        self.assertFalse(self.pasta.exists())
+
+    def test_documento_substituido_nao_sai_como_assinado(self):
+        sol = self.pagar()
+        self.assinar(sol, self.dono)
+        assinaturas.descartar(sol, self.financeiro)
+        self.exportar()
+        self.assertFalse(list((self.pasta / "documentos").glob("*-assinado.pdf")))
+        self.assertTrue(list((self.pasta / "documentos").glob("*original*")))
 
     def test_nome_de_arquivo_estranho(self):
         for nome, esperado in (("../../x.pdf", "x.pdf"), ("a b:c?.PDF", "a_b_c.pdf"), ("nota" * 50 + ".jpeg", "nota" * 15 + ".jpeg"), ("...", "")):

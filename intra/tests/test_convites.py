@@ -130,7 +130,9 @@ class ConviteTest(BaseReembolso):
             self.assertEqual(convites.enviar(SemTela()), (2, 0, 3))
             self.assertEqual([m.to[0][0] for m in mail.outbox], ["d", "e"])  # os que falharam foram para o fim
             self.assertEqual(convites.enviar(SemTela()), (0, 0, 3))  # o limite é do dia, e não de cada pedido
-            self.assertContains(self.convidar(), "3 ficam para os próximos dias")
+            tela = self.convidar()
+            self.assertContains(tela, "Os 2 convites de hoje já saíram: 3 ficam para os próximos dias.")
+            self.assertEqual([m.level_tag for m in tela.context["messages"]], ["warning"])
         P.objects.filter(convite=P.CONVITE_ENVIADO).update(convite_em=timezone.now() - timedelta(hours=21))
         with mock.patch.object(convites, "POR_DIA", 2):
             self.assertEqual(convites.enviar(SemTela()), (2, 0, 1))
@@ -143,6 +145,57 @@ class ConviteTest(BaseReembolso):
         with mock.patch.object(convites, "POR_DIA", 0):
             self.convidar(beto)
         self.assertEqual([m.to for m in mail.outbox], [["beto@empresa.com"]])
+
+    def test_limite_do_dia_ja_gasto(self):
+        self.convidar()
+        self.cadastrar("beto")
+        with mock.patch.object(convites, "POR_DIA", 1):
+            self.assertContains(self.convidar(), "convites de hoje já saíram: 1 fica para os próximos dias.")
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_quem_nao_recebeu_aparece_com_a_data(self):
+        def telas():
+            return [" ".join(self.client.get(u).content.decode().split()) for u in ("/gestao-cadastros/", f"/gestao-cadastros/{self.ana.pk}/editar/")]
+
+        hoje = timezone.localtime().strftime("%d/%m/%Y")
+        convites.pedir([self.ana])
+        for tela in telas():  # ainda não tentou
+            self.assertNotRegex(tela, f"{hoje}|não saiu|última tentativa")
+        for texto, na_lista, na_edicao in (
+            (b"No Such User Here", f"O convite não saiu em {hoje}. Confira o e-mail", f"A última tentativa, em {hoje}"),
+            (b"5.1.1 nao existe", f"O endereço recusou o convite em {hoje}", f"O endereço recusou o convite em {hoje}"),
+        ):
+            with mock.patch.object(convites, "send_mail", side_effect=SMTPRecipientsRefused({"ana@empresa.com": (550, texto)})):
+                self.convidar(self.ana)
+            lista, edicao = telas()
+            self.assertIn(na_lista, lista)
+            self.assertIn(na_edicao, edicao)
+            convites.pedir([self.ana])  # pedir de novo não apaga a data
+            self.assertIn(f"O convite não saiu em {hoje}", telas()[0])
+        self.convidar(self.ana)
+        convites.pedir([self.ana])  # outro, depois de um que saiu: não é uma tentativa que falhou
+        for tela in telas():
+            self.assertNotRegex(tela, f"{hoje}|não saiu|última tentativa")
+
+    def test_cada_lote_tenta_uma_vez_cada_pessoa(self):
+        convites.pedir([self.ana, self.cadastrar("beto")])
+        enviar, tentados = convites.send_mail, []
+
+        def um_falha(assunto, texto, de, para):
+            tentados.append(para[0])
+            if para == ["ana@empresa.com"]:
+                raise OSError
+            return enviar(assunto, texto, de, para)
+
+        with mock.patch.object(convites, "send_mail", side_effect=um_falha):
+            self.assertEqual(convites.enviar(SemTela()), (1, 0, 1))
+        self.assertEqual(tentados, ["ana@empresa.com", "beto@empresa.com"])
+
+    def test_email_corrigido_enquanto_o_convite_dela_sai(self):
+        convites.pedir([self.ana])
+        with mock.patch.object(convites, "send_mail", side_effect=lambda *a: convites.esquecer(self.ana)):
+            convites.enviar(SemTela())
+        self.assertEqual(self.estado(self.ana), "")  # o que saiu foi para o endereço antigo
 
     def test_um_lote_por_vez(self):
         convites.pedir([self.ana])
@@ -341,6 +394,9 @@ class ConviteNaTarefaTest(BaseReembolso):
         self.assertNotIsInstance(erro.exception, Pendente)
         with mock.patch.object(convites, "POR_DIA", 2):  # esperar o dia seguinte não é falha
             for saem in (2, 0):
-                self.assertEqual(Command().convites(), f"{saem} enviado(s). 1 ficaram para a próxima vez. Já saíram os 2 de hoje.")
+                self.assertEqual(Command().convites(), f"{saem} enviado(s). 1 ficou para a próxima vez. Já saíram os 2 de hoje.")
         self.assertEqual(Command().convites(), "1 enviado(s).")
         self.assertEqual(Command().convites(), "nenhum na fila.")
+        na_fila("d", "e", "f", "g")  # saiu um e os outros não: o servidor manda, e alguém confere os endereços
+        with mock.patch.object(convites, "send_mail", side_effect=[1, OSError, OSError, OSError]), self.assertRaises(Pendente):
+            Command().convites()

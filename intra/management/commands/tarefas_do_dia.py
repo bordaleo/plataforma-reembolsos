@@ -202,7 +202,7 @@ class Command(BaseCommand):
         if recusados:
             texto += f" O endereço de {recusados} pessoa(s) recusou: corrija em Gestão de cadastros."
         if ficaram:
-            texto += f" {ficaram} ficaram para a próxima vez."
+            texto += f" {ficaram} {'ficou' if ficaram == 1 else 'ficaram'} para a próxima vez."
         # Com o limite do dia gasto, esperar é o normal.
         limite = ficaram and not convites.cabem_hoje()
         if limite:

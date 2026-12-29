@@ -37,7 +37,7 @@
     {% if pode_convidar %}
     <form method="post" action="{% url 'intra:convidar' %}">{% csrf_token %}
         <input type="hidden" name="pessoa" value="{{ usuario.pk }}">
-        <p>A pessoa ainda não criou a senha.{% if perfil.convite == "ENVIADO" %} Convite enviado em {{ perfil.convite_em|date:"d/m/Y H:i" }}.{% elif perfil.convite == "FILA" or perfil.convite == "SAINDO" %} O convite está na fila.{% elif perfil.convite == "FALHOU" %} O endereço recusou o convite: confira o e-mail.{% endif %}</p>
+        <p>A pessoa ainda não criou a senha.{% if perfil.convite == "ENVIADO" %} Convite enviado em {{ perfil.convite_em|date:"d/m/Y H:i" }}.{% elif perfil.convite == "FILA" or perfil.convite == "SAINDO" %} O convite está na fila.{% if perfil.convite == "FILA" and perfil.convite_em %} A última tentativa, em {{ perfil.convite_em|date:"d/m/Y H:i" }}, não deu certo: confira o e-mail.{% endif %}{% elif perfil.convite == "FALHOU" %} O endereço recusou o convite em {{ perfil.convite_em|date:"d/m/Y H:i" }}: confira o e-mail.{% endif %}</p>
         <div class="acoes acoes-fim"><button class="btn">{% if perfil.convite %}Mandar outro convite{% else %}Convidar por e-mail{% endif %}</button></div>
     </form>
     {% endif %}

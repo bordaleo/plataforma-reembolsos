@@ -17,16 +17,20 @@ from .acesso import RedefinirSenhaConfirmView
 
 
 def pedir_e_enviar(request, contas):
-    """Grava o pedido e manda a fila em segundo plano. Devolve o que dizer a quem pediu."""
+    """Grava o pedido e manda a fila em segundo plano. Devolve quantos saem agora e o que dizer a quem pediu."""
     convites.pedir(contas)
     esperam, cabem = convites.na_fila().count(), convites.cabem_hoje()
     agora = min(esperam, cabem)
     if agora:
         transaction.on_commit(partial(segundo_plano.depois, convites.enviar, request))
+    ficam = esperam - agora
+    depois = f"{ficam} {'fica' if ficam == 1 else 'ficam'} para os próximos dias."
+    if esperam and not agora:
+        return 0, f"Os {convites.POR_DIA} convites de hoje já saíram: {depois}"
     texto = f"{agora} convite{'s' if agora != 1 else ''} por e-mail saindo agora."
-    if esperam > agora:
-        texto += f" Para não passar do limite do serviço de e-mail, saem {convites.POR_DIA} por dia: {esperam - agora} ficam para os próximos dias."
-    return texto
+    if ficam:
+        texto += f" Para não passar do limite do serviço de e-mail, saem {convites.POR_DIA} por dia: {depois}"
+    return agora, texto
 
 
 def _so_uma(request, pessoa):
@@ -52,7 +56,8 @@ def convidar(request):
     elif not convites.faltam().exists() and not convites.na_fila().exists():
         messages.info(request, "Não há ninguém para convidar: quem falta já foi convidado ou já criou a senha.")
     else:
-        messages.success(request, pedir_e_enviar(request, convites.faltam()))
+        agora, texto = pedir_e_enviar(request, convites.faltam())
+        messages.add_message(request, messages.SUCCESS if agora else messages.WARNING, texto)
     return redirect("intra:gestao_cadastros")
 
 

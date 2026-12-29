@@ -61,7 +61,7 @@ def _gravar(request):
         texto += f" {_quantos(len(plano.viram_gestor), 'pessoa que já tinha conta virou gestora', 'pessoas que já tinham conta viraram gestoras')}."
     if "convidar" in request.POST and not settings.DEMO:
         novas = User.objects.filter(email__in=[email for _, email, _ in plano.pessoas])
-        texto += f" {pedir_e_enviar(request, [*novas, *antigas])}"
+        texto += f" {pedir_e_enviar(request, [*novas, *antigas])[1]}"
     messages.success(request, texto)
 
 

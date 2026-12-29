@@ -304,7 +304,7 @@ certificado() {
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=reeflua" -addext "subjectAltName=DNS:$endereco" \
       -keyout "$pasta/privkey.pem" -out "$pasta/fullchain.pem" 2>/dev/null
   elif [ ! -e "$pasta/fullchain.pem" ]; then
-    por_no_nginx "$desafio"
+    por_no_nginx "$desafio" 301 "http://$endereco/"
     certbot certonly --non-interactive --agree-tos --webroot -w /var/www/reeflua -d "$endereco" -m "$email" || morrer \
       "o certificado não saiu. O endereço $endereco já aponta para este servidor, com as portas 80 e 443 abertas? Depois, rode de novo o mesmo comando."
   fi
@@ -329,20 +329,44 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_read_timeout 70s;
     }
-}"
+}" "$(if [ -e "$casa/fechada" ]; then echo 503; else echo 200; fi)" "https://$endereco/login/"
 }
 
-por_no_nginx() {  # o recusado sai: ligado, o nginx não renovaria certificado nem subiria de novo, para todas as empresas
+# Põe a configuração $1 e só segue se a página $3 responder $2.
+# A recusada sai: ligada, o nginx não renovaria certificado nem subiria de novo, para todas as empresas.
+por_no_nginx() {
   local ligado="/etc/nginx/sites-enabled/reeflua-$empresa" antes='' ficou="ela foi retirada"
   [ ! -e "$site" ] || antes="$(cat "$site")"
   echo "$1" >"$site"
   ln -sfn "$site" "$ligado"
   if ! nginx -tq; then
-    if [ -n "$antes" ]; then echo "$antes" >"$site"; ficou="a anterior voltou"; else rm -f -- "$ligado" "$site"; fi
-    nginx -tq 2>/dev/null || rm -f -- "$ligado"
+    config_de_antes
     morrer "o nginx recusou a configuração de $empresa, e $ficou. Nada mudou para as outras empresas."
   fi
-  systemctl reload nginx
+  # O reload só dá o recado: diz que deu certo mesmo se o nginx continuar com a configuração de antes.
+  ! systemctl reload nginx || ! pagina_responde "$2" "$3" || return 0
+  dizer "O nginx não passou a usar a configuração de $empresa. Reiniciando o nginx: as outras empresas param por um instante"
+  ! systemctl restart nginx || ! pagina_responde "$2" "$3" || return 0
+  { journalctl -u nginx -n 10 --no-pager; tail -n 10 /var/log/nginx/error.log; } >&2 || true
+  config_de_antes
+  systemctl restart nginx || morrer "o nginx não liga, e nenhuma empresa deste servidor abre. O motivo está acima. Veja: systemctl status nginx"
+  morrer "$3 não respondeu pelo nginx, e a configuração de $empresa não ficou: $ficou. O motivo pode estar acima, ou outro programa usa a porta: ss -ltnp"
+}
+
+config_de_antes() {
+  if [ -n "$antes" ]; then echo "$antes" >"$site"; ficou="a anterior voltou"; else rm -f -- "$ligado" "$site"; fi
+  nginx -tq 2>/dev/null || rm -f -- "$ligado"
+}
+
+pagina_responde() {  # neste servidor, pelo nginx, como quem visita
+  local endereco="${2#*://}"
+  endereco="${endereco%%/*}"
+  for _ in $(seq 10); do
+    [ "$(curl -ks --noproxy '*' -o /dev/null --max-time 10 -w '%{http_code}' --resolve "$endereco:80:127.0.0.1" \
+      --resolve "$endereco:443:127.0.0.1" "$2")" != "$1" ] || return 0
+    sleep 1
+  done
+  return 1
 }
 
 recarregar_nginx() {

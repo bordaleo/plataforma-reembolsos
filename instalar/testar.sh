@@ -3,7 +3,19 @@
 # Roda no GitHub (.github/workflows/instalar.yml). Não rode num servidor com empresas: ele cria e estraga coisas.
 set -Eeuo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "Só numa máquina descartável."; exit 1; }
-trap 'echo "FALHOU na linha $LINENO"; journalctl -u "reeflua*" --no-pager | tail -n 80; exit 1' ERR
+falhou() {
+  trap - ERR
+  set +e
+  echo "FALHOU na linha $1"
+  journalctl -u "reeflua*" --no-pager | tail -n 80
+  systemctl status nginx --no-pager
+  journalctl -u nginx --no-pager | tail -n 40
+  tail -n 40 /var/log/nginx/error.log
+  ss -ltnp
+  ls -l /etc/nginx/sites-enabled
+  exit 1
+}
+trap 'falhou "$LINENO"' ERR
 
 export ORIGEM="$PWD"
 git config --system --add safe.directory '*'
@@ -95,9 +107,28 @@ da_200 beta-sul
 certo "endereço repetido ou que o nginx recusa não atrapalha as outras empresas"
 
 longo="$(printf 'l%.0s' $(seq 50))"  # com .example.test, 63 letras: o nginx de fábrica não liga com ele
-reeflua nova longa "$longo.example.test" dono@example.test --certificado-de-teste
+nginx_surdo() {  # o systemctl diz que deu certo, e o nginx não faz o que está em $1
+  cat >/usr/local/bin/systemctl <<FIM
+#!/bin/sh
+case "\$*" in $1) exit 0 ;; esac
+exec /usr/bin/systemctl "\$@"
+FIM
+  chmod 755 /usr/local/bin/systemctl
+}
+nginx_surdo '"reload nginx" | "restart nginx"'
+recusa_por "não respondeu pelo nginx" reeflua nova longa "$longo.example.test" dono@example.test --certificado-de-teste
+recusa grep -qF "está no ar" /tmp/saida
+test ! -e /srv/reeflua/empresas/longa/instalada
+test ! -e /etc/nginx/sites-enabled/reeflua-longa
+da_200 acme
+nginx_surdo '"reload nginx"'
+reeflua nova longa "$longo.example.test" dono@example.test --certificado-de-teste >/tmp/saida
+rm /usr/local/bin/systemctl
+hash -r
+grep -qF "Reiniciando o nginx" /tmp/saida
 da_200 "$longo"
 da_200 acme
+certo "nginx que não adota a configuração reinicia, ou a instalação para e diz"
 certo "endereço comprido abre"
 
 recusa runuser -u rf-beta-sul -- psql -XAt -d rf-acme -c 'SELECT 1' 2>/dev/null

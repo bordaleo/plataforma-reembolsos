@@ -69,6 +69,7 @@ reeflua/
 │   ├── views/                  # Telas, uma parte por assunto (acesso, listas, aprovação, pagamento...)
 │   ├── permissao.py            # Quem pode ver e decidir
 │   ├── situacao.py             # Situação de cada pedido
+│   ├── carga.py                # Pessoas, programas e códigos por planilha
 │   ├── filtros.py              # Filtros do dashboard, das listas e da exportação
 │   ├── painel.py               # Números do dashboard, usados na tela e nas exportações
 │   ├── relatorio_projeto.py    # Relatório de um projeto em PDF, com os comprovantes

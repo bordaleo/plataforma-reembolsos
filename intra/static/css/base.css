@@ -122,6 +122,7 @@ a { color: var(--azul); }
 .aviso-verde { background: var(--verde-fundo); color: var(--verde); }
 .aviso-vermelho { background: var(--vermelho-fundo); color: var(--perigo); }
 .texto-livre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.aviso, .card-header p, .card details li { overflow-wrap: anywhere; } /* e-mail e nome de arquivo compridos, no celular */
 
 /* Cartões */
 .card { margin-bottom: 1.25rem; padding: 1.25rem; background: #fff; border: 1px solid var(--linha); border-radius: var(--raio); }

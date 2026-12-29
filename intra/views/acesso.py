@@ -123,7 +123,8 @@ def _conta_do_primeiro_acesso(email):
         email=gestores.normalizar(email), situacao=GestorAutorizado.AUTORIZADO
     ).exists()
     sem_senha = User.objects.filter(
-        date_joined__gt=timezone.now() - timedelta(hours=1), password__startswith=UNUSABLE_PASSWORD_PREFIX
+        date_joined__gt=timezone.now() - timedelta(hours=1), password__startswith=UNUSABLE_PASSWORD_PREFIX,
+        perfil_solicitante__nome_solicitante="",  # com nome, foi o financeiro quem criou, por planilha
     )
     if not autorizado and sem_senha.count() >= settings.CADASTROS_POR_HORA:
         tentativas.anotar_teto()

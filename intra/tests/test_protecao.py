@@ -152,7 +152,7 @@ class TrocarChaveTest(BaseReembolso):
         self.solicitacao()
         saida = self.trocar(ANTIGA, NOVA)  # a nova deveria vir na frente
         self.assertNotIn("antiga", saida)
-        self.assertIn("só a PRIMEIRA chave de DADOS_CHAVE abre estes dados: não tire", saida)
+        self.assertIn("só a PRIMEIRA chave de DADOS_CHAVE abre estes dados e arquivos: não tire", saida)
 
     def test_banco_ocupado_diz_que_nada_mudou(self):
         with patch.object(protecao, "regravar", side_effect=OperationalError("database is locked")):

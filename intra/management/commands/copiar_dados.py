@@ -45,7 +45,7 @@ class Command(BaseCommand):
             )
         if feita["faltam"]:
             self.stderr.write(
-                f"{len(feita['faltam'])} arquivo(s) não foram achados e ficaram fora: {', '.join(feita['faltam'][:20])}"
+                f"{len(feita['faltam'])} arquivo(s) não foram achados ou não abriram e ficaram fora: {', '.join(feita['faltam'][:20])}"
                 + (" e outros." if len(feita["faltam"]) > 20 else ".")
             )
         if feita["faltam_demais"]:

@@ -11,7 +11,7 @@ from django.urls import reverse
 from PIL import Image
 from pypdf import PdfReader
 
-from intra import assinaturas, comprovantes, docusign_integration, pedido_assinatura, situacao
+from intra import assinaturas, comprovantes, docusign_integration, pedido_assinatura, protecao, situacao
 from intra.models import ItemReembolso, RegraUsuario
 from intra.pedido_assinatura import _get_status_assinatura_docusign_parallel, _guardar_status_docusign
 from intra.pdf_reembolso import gerar_pdf
@@ -167,6 +167,11 @@ class EnvioTest(BaseReembolso):
             [item[c] for c in ("indice", "tipo_despesa", "cod_despesa", "data_despesa", "descricao", "valor", "anexo_url")],
             [0, "REFEICAO", "1", "2026-12-01", "almoço", 10.0, None],
         )
+        self.assertFalse(S.objects.exists())
+
+    def test_marca_dos_arquivos_cifrados_e_recusada_no_envio(self):
+        resposta = self.enviar(protecao.MARCA_ARQUIVO + PDF, "nota.pdf")
+        self.assertIn("Comprovante do item 1: o arquivo não é um comprovante", self.avisos(resposta))
         self.assertFalse(S.objects.exists())
 
     def test_recusa_no_reenvio_mantem_cada_comprovante_no_seu_item(self):

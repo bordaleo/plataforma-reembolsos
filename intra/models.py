@@ -8,6 +8,7 @@ from django.core.files.storage import FileSystemStorage
 from django.utils import timezone
 from django.utils.deconstruct import deconstructible
 
+from .arquivos import NoDisco, no_s3
 from .pessoas import conta_do_email
 from .protecao import CampoProtegido
 
@@ -34,12 +35,10 @@ def _aws_configurado():
 
 
 def get_media_storage():
-    """Local em desenvolvimento; S3 quando AWS_* estiver configurado."""
+    """Local em desenvolvimento; S3 quando AWS_* estiver configurado. Nos dois, os arquivos ficam cifrados."""
     if _aws_configurado():
-        from storages.backends.s3boto3 import S3Boto3Storage
-
-        return S3Boto3Storage(location="", file_overwrite=False)
-    return FileSystemStorage()
+        return no_s3()(location="", file_overwrite=False)
+    return NoDisco()
 
 
 @deconstructible

@@ -573,21 +573,28 @@ def _listar(armazenamento, pasta):
         yield from _listar(armazenamento, f"{pasta}{p}/")
 
 
+PASTAS = (  # onde cada campo guarda
+    (ItemReembolso._meta.get_field("anexo"), "reembolsos/anexos/"),
+    (DocumentoAssinatura._meta.get_field("arquivo"), "reembolsos/assinaturas/"),
+)
+
+
+def arquivos_guardados():
+    """Tudo o que está no lugar dos comprovantes e documentos, em uso ou não."""
+    for campo, pasta in PASTAS:
+        for nome in _listar(campo.storage, pasta):
+            yield campo.storage, nome.replace("\\", "/")
+
+
 def arquivos_sem_dono():
     """Comprovantes trocados ou de pedidos apagados. Ignora os do último dia."""
     usados = set(ItemReembolso.objects.exclude(anexo=None).values_list("anexo", flat=True))
     usados |= set(DocumentoAssinatura.objects.values_list("arquivo", flat=True))
     ontem = timezone.now() - timedelta(days=1)
-    achados = []
-    for campo, pasta in (
-        (ItemReembolso._meta.get_field("anexo"), "reembolsos/anexos/"),
-        (DocumentoAssinatura._meta.get_field("arquivo"), "reembolsos/assinaturas/"),
-    ):
-        for nome in _listar(campo.storage, pasta):
-            nome = nome.replace("\\", "/")
-            if nome not in usados and campo.storage.get_modified_time(nome) < ontem:
-                achados.append((campo.storage, nome))
-    return achados
+    return [
+        (guarda, nome) for guarda, nome in arquivos_guardados()
+        if nome not in usados and guarda.get_modified_time(nome) < ontem
+    ]
 
 
 def contas_sem_registro(fora=()):

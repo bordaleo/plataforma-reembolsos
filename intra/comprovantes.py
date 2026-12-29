@@ -13,6 +13,7 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
+from . import protecao
 from .textos import imprimivel
 
 FORMATOS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF")
@@ -27,6 +28,7 @@ COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
 PDF_COM_DEFEITO = "o PDF está com defeito e não abre. Gere o arquivo de novo."
 PDF_COM_SENHA = "o PDF pede senha para abrir. Envie uma cópia sem senha."
 PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
+NAO_MOSTRA = f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}."
 GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou um PDF."
 LADO_NO_DOCUMENTO = 2500  # 300 pontos por polegada numa folha A4
 QUALIDADE = 85
@@ -66,7 +68,7 @@ def _abrir_imagem(conteudo):
     except Image.DecompressionBombError as erro:
         raise Recusado(GRANDE_DEMAIS) from erro
     except Exception as erro:
-        raise Recusado(f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}.") from erro
+        raise Recusado(NAO_MOSTRA) from erro
     _conferir_tamanho(imagem)
     return imagem
 
@@ -153,6 +155,8 @@ def erro_do_arquivo(arquivo):
     arquivo.seek(0)
     conteudo = arquivo.read()
     try:
+        if conteudo.startswith(protecao.MARCA_ARQUIVO):  # guardado, passaria por um arquivo que o sistema cifrou
+            raise Recusado(NAO_MOSTRA)
         if eh_pdf(conteudo):
             _paginas_do_pdf(conteudo)
         else:

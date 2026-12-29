@@ -344,6 +344,8 @@ Os PDFs da tela inicial saem de `intra/templates/intra/manual.html` e de `docs/m
 
 Para voltar à versão anterior à política pela tela, baixe o PDF, tire o sistema do ar e rode antes `python manage.py migrate intra 0052` e `python manage.py decifrar_arquivos`. O primeiro apaga a política enviada; o segundo é o que deixa a versão anterior abrir os comprovantes. Sem o primeiro, as cópias de segurança feitas pela versão anterior não se restauram. As voltas a versões mais antigas apagam a política também.
 
+A versão anterior aos convites funciona com o banco como está. Mesmo assim, para voltar a ela, tire o sistema do ar e rode antes `python manage.py migrate intra 0053`: sem ele, as cópias de segurança feitas pela versão anterior não se restauram. O comando apaga a fila e a situação dos convites. Os links já enviados param de abrir, e quem não criou a senha usa "Primeiro acesso ou esqueceu a senha?", na entrada.
+
 ## Resultado
 
 A plataforma transforma o processo de reembolso em um fluxo digital centralizado, com maior organização, rastreabilidade e controle das etapas de solicitação, aprovação, assinatura e pagamento.

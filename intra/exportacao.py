@@ -96,7 +96,10 @@ def _escrever(saida, com_docusign):
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         linhas = _planilha(saida)
         if saida.sem_chave and not saida.abertos:  # nenhum abriu: não é um dado estragado
-            raise NaoDeu("DADOS_CHAVE não abre os dados pessoais gravados, e a exportação sairia sem eles. Confira a chave.")
+            raise NaoDeu(
+                "Nenhum dado pessoal cifrado abriu, e a exportação sairia sem eles. Confira DADOS_CHAVE: a chave usada para gravar "
+                f"precisa estar na lista. Se ela estiver certa, o dado está danificado. O primeiro: {saida.fechados[0]}."
+            )
         _assinados(saida, com_docusign)
     return linhas
 

@@ -199,9 +199,21 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
     def test_chave_errada_nao_sai_incompleta(self):
         self.com_recibo()
         with override_settings(DADOS_CHAVES_SECRETAS=["outra chave, sem valor, so do teste 123"]), \
-                self.assertRaisesMessage(CommandError, "DADOS_CHAVE não abre"):
+                self.assertRaisesMessage(CommandError, "Nenhum dado pessoal cifrado abriu") as erro:
             self.exportar()
+        # Com um dado só, pode ser ele que está danificado, e não a chave.
+        self.assertRegex(str(erro.exception), r"danificado\. O primeiro: [\w ]+, número \d+, coluna \w")
         self.assertFalse(self.pasta.exists())
+
+    def test_so_dado_cortado_nao_culpa_a_chave(self):
+        sol = self.com_recibo()
+        for modelo in (PerfilSolicitante, SolicitacaoReembolso):  # nenhum outro dado cifrado no banco
+            modelo.objects.update(**{campo: "" for campo in protecao.CAMPOS[modelo.__name__]})
+        cortado = Value(protecao.cifrar("x")[:-20], output_field=TextField())
+        SolicitacaoReembolso.objects.filter(pk=sol.pk).update(pix_chave=cortado)
+        with self.assertRaisesMessage(CommandError, "mas 1 dado(s) não abriram"):  # saiu, e diz o que faltou
+            self.exportar()
+        self.assertEqual([p["Chave pix"] for p in self.aba("Solicitações de reembolso")], ["não abriu"])
 
     def test_valores_que_o_excel_nao_aceita(self):
         sol = self.com_recibo()

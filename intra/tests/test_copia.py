@@ -134,7 +134,12 @@ class VoltaTest(ComCopia):
 
         self.assertIn("Restaurada", self.comando("restaurar_dados", nome, confirmar=True))
         self.assertEqual(retrato(), antes)
-        self.assertEqual(self.arquivos(), arquivos)
+        voltaram = self.arquivos()
+        self.assertTrue(all(dados.startswith(protecao.MARCA_ARQUIVO) for dados in [*arquivos.values(), *voltaram.values()]))
+        self.assertEqual(
+            {n: protecao.decifrar_arquivo(d) for n, d in voltaram.items()},
+            {n: protecao.decifrar_arquivo(d) for n, d in arquivos.items()},
+        )
         self.assertEqual(S.objects.get(pk=self.pago.pk).pix_chave, "PIX-SECRETA")
         self.assertEqual(AssinaturaReembolso.objects.get().documento.sha256, assinaturas.documento_atual(self.pago).sha256)
         # O número do pedido excluído não volta em outro.
@@ -462,8 +467,38 @@ class CopiarTest(ComCopia):
 
     def test_avisa_quando_a_chave_dos_dados_nao_e_a_do_sistema(self):
         self.assertNotIn("DADOS_CHAVE", self.comando("copiar_dados"))
+        velha = os.path.join(self.pasta, "copia-20200101-000000-abc123.reeflua")
+        open(velha, "wb").close()
         with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
-            self.assertIn("DADOS_CHAVE não abre", self.comando("copiar_dados"))
+            self.recusa("--aceitar-faltando 2", "copiar_dados")
+        self.assertIn("DADOS_CHAVE não abre", self.avisos.getvalue())
+        self.assertIn(f"{ItemReembolso._meta.verbose_name} {self.item.pk} (não abre com DADOS_CHAVE)", self.avisos.getvalue())
+        self.assertNotIn("recibo", self.avisos.getvalue())
+        self.assertTrue(os.path.exists(velha))  # nela o comprovante ainda pode abrir
+
+    def test_comprovante_volta_mesmo_sem_a_chave_do_dia(self):
+        """Entra aberto na cópia, que já é cifrada: a volta o cifra com a chave de agora."""
+        nome = self.copiar()
+        self.esvaziar()
+        with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
+            self.comando("restaurar_dados", nome, confirmar=True, aceitar_ilegiveis=True)
+            self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), PDF)
+
+    def test_arquivo_que_ja_esta_vale_se_o_conteudo_aberto_e_o_mesmo(self):
+        nome = self.copiar()
+        guarda = get_media_storage()
+        guarda.substituir(self.item.anexo.name, PDF)  # como a versão anterior gravava
+        self.esvaziar(arquivos=False)
+        self.comando("restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
+        self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), PDF)
+
+    def test_arquivo_que_ja_esta_e_nao_abre_impede_a_volta(self):
+        nome = self.copiar()
+        with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
+            get_media_storage().substituir(self.item.anexo.name, protecao.cifrar_arquivo(PDF))
+        self.esvaziar(arquivos=False)
+        self.recusa("já está no lugar não abre", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
+        self.assertFalse(S.objects.exists())
 
     def test_marca_da_chave_que_falta(self):
         antiga = settings.DADOS_CHAVES_SECRETAS[0]

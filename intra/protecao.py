@@ -1,14 +1,17 @@
-"""CPF, chave PIX, agência, conta e o segredo do código do celular: cifrados no banco, abertos só dentro do sistema.
+"""CPF, chave PIX, agência, conta, o segredo do código do celular e os arquivos: guardados cifrados, abertos só dentro do sistema.
 
 As chaves vêm de DADOS_CHAVE: a primeira cifra, todas decifram. Para trocar, ponha a nova
 na frente, rode `python manage.py trocar_chave` e só depois tire a antiga.
 """
 import base64
+import os
 import re
 from functools import lru_cache
 
+from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
 from django.core.exceptions import FieldError
@@ -21,6 +24,9 @@ FORMATO = re.compile(PREFIXO + r"gAAAA[\w-]{93,}={0,2}")  # só o prefixo não b
 INICIO = PREFIXO + "gAAAA"  # todo texto cifrado começa assim
 CONTEXTO = b"reembolsos:dados-pessoais:1"  # não mude: outra derivação não abre o que já foi gravado
 LOTE = 500
+MARCA_ARQUIVO = b"REEFLUA-ARQUIVO-1\n"  # todo arquivo cifrado começa assim
+CONTEXTO_ARQUIVO = b"reembolsos:arquivos:1"  # não mude, pelo mesmo motivo
+SORTEIO = 12
 # Os campos cifrados de cada modelo.
 CAMPOS = {
     "PerfilSolicitante": ("chave_pix", "cpf_pix", "agencia", "conta_numero", "cpf_transferencia"),
@@ -69,6 +75,43 @@ def decifrar(texto):
             "Não consegui abrir um dado pessoal gravado. Confira DADOS_CHAVE: "
             "a chave usada para gravar precisa estar na lista."
         ) from None
+
+
+@lru_cache(maxsize=8)
+def _cofre_de_arquivos(chave):
+    return AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=CONTEXTO_ARQUIVO).derive(chave.encode()))
+
+
+def cifrar_arquivo(dados):
+    sorteio = os.urandom(SORTEIO)
+    cofre = _cofre_de_arquivos(settings.DADOS_CHAVES_SECRETAS[0])
+    return MARCA_ARQUIVO + sorteio + cofre.encrypt(sorteio, dados, MARCA_ARQUIVO)
+
+
+def _abrir_arquivo(dados, chave):
+    """O conteúdo aberto, ou None se não é desta chave ou foi danificado."""
+    inicio = len(MARCA_ARQUIVO) + SORTEIO
+    try:
+        return _cofre_de_arquivos(chave).decrypt(dados[len(MARCA_ARQUIVO):inicio], dados[inicio:], MARCA_ARQUIVO)
+    except (InvalidTag, ValueError):  # ValueError: cortado no sorteio
+        return None
+
+
+def decifrar_arquivo(dados):
+    """Conteúdo aberto. Sem a marca, é um arquivo antigo e volta como está."""
+    if not dados.startswith(MARCA_ARQUIVO):
+        return dados
+    for chave in settings.DADOS_CHAVES_SECRETAS:
+        if (aberto := _abrir_arquivo(dados, chave)) is not None:
+            return aberto
+    raise ChaveErrada("Um arquivo guardado não abre: falta a chave dele em DADOS_CHAVE, ou ele foi danificado.")
+
+
+def recifrar_arquivo(dados):
+    """Cifrado com a primeira chave. O que já está assim volta igual."""
+    if dados.startswith(MARCA_ARQUIVO) and _abrir_arquivo(dados, settings.DADOS_CHAVES_SECRETAS[0]) is not None:
+        return dados
+    return cifrar_arquivo(decifrar_arquivo(dados))
 
 
 class CampoProtegido(models.CharField):

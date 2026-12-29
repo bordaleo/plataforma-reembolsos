@@ -155,7 +155,8 @@ Para voltar à versão anterior ao código do celular, tire o sistema do ar e ro
 
 ### Dados pessoais (LGPD)
 
-* **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga. Os PDFs gerados e os documentos enviados para assinatura não são cifrados.
+* **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga.
+* **Comprovantes e documentos cifrados no disco ou no S3**, com a mesma `DADOS_CHAVE`: sem ela, não abrem. Os gravados por versões anteriores continuam abrindo, e `python manage.py trocar_chave` cifra todos eles. O comando pode ser repetido: continua de onde parou e diz quais não abrem. Os PDFs baixados da plataforma, os enviados ao DocuSign e a política da empresa não são cifrados.
 * **Registro de consultas**: quando alguém abre esses dados de outra pessoa dentro da plataforma, ela guarda quem, onde e quando. O financeiro vê o registro no cadastro da pessoa. Quem abre o documento pelo e-mail do DocuSign aparece só no histórico do DocuSign, e comprovantes enviados não entram no registro.
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
@@ -203,11 +204,11 @@ No log do servidor, os erros aparecem com o lugar e o tipo, sem o texto. As mens
 
 `python manage.py copiar_dados` junta o banco e os arquivos num arquivo só, cifrado com `COPIA_CHAVE`, grava em `COPIA_DESTINO`, lê de volta para conferir e apaga as cópias com mais de `COPIA_DIAS` dias (padrão 30). As sessões abertas não entram. Para rodar sozinho todo dia, veja [Tarefas de todo dia](#tarefas-de-todo-dia). Cada cópia leva todos os arquivos de novo; conte com esse espaço.
 
-Se algum comprovante não for achado, a cópia é feita sem ele, o comando termina com erro e nenhuma cópia antiga é apagada, porque ele pode estar nela. Se ele se perdeu de vez, use `--aceitar-faltando` com a quantidade já perdida. O número não diz quais: leia no aviso os que faltam, e baixe o número quando um pedido desses for excluído, senão outra perda passa sem erro. O comando também termina com erro se não conseguir apagar as vencidas. Faça o agendador avisar quando houver erro.
+Se algum comprovante não for achado ou não abrir com `DADOS_CHAVE`, a cópia é feita sem ele, o comando termina com erro e nenhuma cópia antiga é apagada, porque ele pode estar nela. Se ele se perdeu de vez, use `--aceitar-faltando` com a quantidade já perdida. O número não diz quais: leia no aviso os que faltam, e baixe o número quando um pedido desses for excluído, senão outra perda passa sem erro. O comando também termina com erro se não conseguir apagar as vencidas. Faça o agendador avisar quando houver erro.
 
 Defina `COPIA_CHAVE`, `COPIA_DESTINO` e `COPIA_DIAS` também no servidor do sistema, mesmo que a cópia rode em outro lugar: é daí que o aviso de privacidade tira o prazo.
 
-Guarde fora do servidor `COPIA_CHAVE` e `DADOS_CHAVE`, longe das cópias: guardadas só nele, somem junto com ele. Cada cópia leva a marca das chaves em uso naquele dia, e o comando diz qual falta. Sem a primeira, a cópia não abre; sem a segunda, CPF, PIX e contas não voltam. Ao trocar uma delas, guarde a antiga enquanto houver cópia feita com ela.
+Guarde fora do servidor `COPIA_CHAVE` e `DADOS_CHAVE`, longe das cópias: guardadas só nele, somem junto com ele. Cada cópia leva a marca das chaves em uso naquele dia, e o comando diz qual falta. Sem a primeira, a cópia não abre; sem a segunda, CPF, PIX e contas não voltam. Comprovantes e documentos voltam só com a primeira: dentro da cópia, é ela que os protege. Ao trocar uma delas, guarde a antiga enquanto houver cópia feita com ela.
 
 Para restaurar:
 
@@ -324,6 +325,8 @@ Para voltar só à versão anterior à contagem de pessoas por mês, tire o sist
 Pedido enviado pela versão antiga durante a publicação da contagem não entra nela. Antes de usar os números para cobrar, rode `python manage.py completar_contagem`: ele mostra o que falta, e `--confirmar` acrescenta, sem apagar nada. Rode logo depois da publicação: reenvios e exclusões de conta feitos depois podem esconder quem ficou de fora. Nesse caso, ele conta a menos.
 
 Para voltar à versão anterior às regras por empresa, tire o sistema do ar e rode antes `python manage.py migrate intra 0048`. O comando apaga a contagem, o registro das trocas de regras, a cidade, a exigência de duas pessoas, o valor do km da empresa e o de cada pedido. Limite por pedido, nome, logo, cor e a regra do próprio pedido continuam. Ao publicar de novo a versão atual, a cidade volta a São Paulo, a exigência de duas pessoas volta desligada e todos os pedidos voltam com R$ 1,10: anote antes as regras e confira os pedidos feitos com outro valor.
+
+Depois de publicar a versão que cifra os comprovantes e documentos, faça uma cópia de segurança e rode `python manage.py trocar_chave`: sem ele, os que já existiam continuam abertos no disco ou no S3. Para voltar a uma versão anterior a essa, mesmo por uma das voltas acima, tire antes o sistema do ar e rode, com a versão nova, `python manage.py decifrar_arquivos`. Sem o comando, a versão anterior não abre os comprovantes nem os documentos assinados.
 
 #### Trazer os dados de um sistema anterior
 

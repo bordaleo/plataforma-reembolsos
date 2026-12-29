@@ -4,7 +4,8 @@ O arquivo é um tar cifrado em blocos com COPIA_CHAVE: `inicio.json`, as linhas 
 documentos, e `fim.json` com as contagens. Cortado, alterado ou fora de ordem, ele não abre.
 
 CPF, PIX e contas entram como estão no banco, ainda cifrados: para usar o que voltou é preciso também a DADOS_CHAVE
-que valia no dia da cópia.
+que valia no dia da cópia. Os comprovantes e documentos entram abertos, protegidos por COPIA_CHAVE, e a volta os cifra de
+novo com a DADOS_CHAVE de agora.
 """
 import base64
 import json
@@ -211,7 +212,7 @@ def _partes_da_tabela(modelo):
         ultimo = lote[-1][0]
 
 
-def _arquivos():
+def arquivos_em_uso():
     """Nome de cada arquivo e onde ele é usado. O nome pode ter o de uma pessoa: não o mostre."""
     return {
         nome: f"{modelo._meta.verbose_name} {pk}"
@@ -291,7 +292,7 @@ def _escrever(saida, agora):
                     _guardar(pacote, f"banco/{modelo._meta.label}/{numero:06}.json", parte)
                     total += len(parte["linhas"])
                 linhas[modelo._meta.label] = total
-            onde = _arquivos()
+            onde = arquivos_em_uso()
             numeros = {modelo._meta.label: _ultimo_numero(modelo) for modelo in _modelos()}
         guarda = get_media_storage()
         for nome in sorted(onde):
@@ -300,6 +301,9 @@ def _escrever(saida, agora):
                     dados = arquivo.read()
             except FileNotFoundError:  # apagado agora, ou já perdido: o resto da cópia vale
                 faltam.append(onde[nome])
+                continue
+            except protecao.ChaveErrada:  # a cópia o levaria sem uso, e uma antiga pode ter ele aberto
+                faltam.append(f"{onde[nome]} (não abre com DADOS_CHAVE)")
                 continue
             _guardar(pacote, f"arquivos/{nome}", dados)
             arquivos += 1
@@ -550,9 +554,15 @@ def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
                 "excluir um pedido no teste apagaria o comprovante verdadeiro. Se é a volta definitiva, rode com "
                 "--usar-arquivos-que-ja-estao."
             )
-        with guarda.open(nome, "rb") as atual:
-            if atual.read() == dados:
-                return False
+        try:
+            with guarda.open(nome, "rb") as atual:
+                if atual.read() == dados:
+                    return False
+        except protecao.ChaveErrada as erro:
+            raise NaoDeu(
+                "Um arquivo que já está no lugar não abre com DADOS_CHAVE. Acrescente no fim da lista a chave com que ele "
+                "foi gravado, ou restaure num lugar vazio."
+            ) from erro
         raise NaoDeu("Já existe outro arquivo com o nome de um da cópia, e ele não foi trocado. Restaure num lugar vazio.")
     try:
         gravado = guarda.save(nome, ContentFile(dados))

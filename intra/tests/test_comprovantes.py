@@ -259,9 +259,9 @@ class ArquivoTest(SimpleTestCase):
 
     def test_foto_com_video_no_fim(self):
         """A foto com movimento traz um vídeo depois dela, e a miniatura vem dentro de uma parte da foto."""
-        exif = Image.Exif()
-        exif[270] = "\xff\xda" * 200
-        for foto in (imagem("JPEG"), imagem("JPEG", progressive=True), imagem("JPEG", exif=exif)):
+        por_dentro = imagem("JPEG", comment=b"\xff\xda" * 200)
+        self.assertGreater(por_dentro.count(b"\xff\xda"), 200)
+        for foto in (imagem("JPEG"), imagem("JPEG", progressive=True), por_dentro):
             self.assertEqual(self.erro(foto + b"\0\0\0\x18ftypmp42" + b"\xff\xda\0\x02" * 200), "")
         self.assertEqual(comprovantes._passadas(imagem("JPEG")), 1)
         self.assertGreater(comprovantes._passadas(b"\xff\xd8" + b"\xff\xe1\0\x02" * 6_000), comprovantes.MAIS_PASSADAS)

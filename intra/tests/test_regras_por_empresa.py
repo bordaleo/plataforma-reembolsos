@@ -254,7 +254,9 @@ class DuasPessoasTest(ComRegras):
         decisoes.decidir_como_gestor(self.sol.pk, self.dois, True, RequestFactory().get("/"))
         decisoes.aprovar_no_financeiro(self.sol.pk, self.financeiro)
         self.assertIn(self.sol, decisoes.fila_de_pagamento(self.dois))
-        decisoes.marcar_paga(self.sol.pk, self.dois, RequestFactory().get("/"))
+        request = RequestFactory().get("/")
+        request.user = self.dois
+        decisoes.marcar_paga(self.sol.pk, self.dois, request)
         self.sol.refresh_from_db()
         self.assertTrue(self.sol.pago)
 

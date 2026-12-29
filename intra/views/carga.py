@@ -69,10 +69,10 @@ def carregar(request):
                 raise carga.NaoDa("Escolha a planilha.")
             dados, erros, avisos = carga.ler(request.FILES["planilha"])
             plano = carga.conferir(dados, erros, avisos)
+            if plano.tem_novo and not plano.erros:
+                contexto["conferida"] = carga.selar(dados, plano, request.user)
         except carga.NaoDa as erro:
             messages.error(request, str(erro))
             return redirect("intra:carga")
         contexto |= {"plano": plano, "erros": plano.erros[:MAIS_ERROS], "arquivo": request.FILES["planilha"].name}
-        if plano.tem_novo and not plano.erros:
-            contexto["conferida"] = carga.selar(dados, plano, request.user)
     return render(request, "intra/carga.html", contexto)

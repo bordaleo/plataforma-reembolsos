@@ -1,9 +1,10 @@
 """Carga por planilha: erros por linha, tudo ou nada, e nada do que existe muda."""
 import re
+import tracemalloc
 from datetime import date
 from io import BytesIO
 from unittest import mock
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZipFile
 
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
@@ -12,7 +13,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from openpyxl import Workbook, load_workbook
 
-from intra import carga, gestores
+from intra import carga, gestores, planilha as leitura
 from intra.models import CentroCusto, GestorAutorizado, PerfilSolicitante, Programa, RegraUsuario
 from intra.views import acesso
 
@@ -269,7 +270,7 @@ class CargaTest(BaseReembolso):
     def test_arquivo_que_nao_serve(self):
         bomba = BytesIO()
         with ZipFile(bomba, "w", ZIP_DEFLATED) as pacote:
-            pacote.writestr("xl/workbook.xml", b"0" * (carga.MAIOR_ABERTO + 1))
+            pacote.writestr("_rels/.rels", b"0" * (leitura.MAIOR_ABERTO + 1))
         torto = BytesIO()
         with ZipFile(torto, "w") as pacote:
             pacote.writestr("nada.txt", "x")
@@ -288,6 +289,21 @@ class CargaTest(BaseReembolso):
                 self.assertIn(esperado, self.recusada(enviado))
         self.assertIn("Escolha a planilha", " ".join(str(m) for m in self.client.post(URL, {}, follow=True).context["messages"]))
 
+    def refeita(self, base, trocas=(), novas=None, compressao=ZIP_DEFLATED):
+        """A planilha com pedaços trocados: (parte, antes, depois). `novas`: outras partes, {nome: conteúdo}."""
+        saida = BytesIO()
+        with ZipFile(base) as velho, ZipFile(saida, "w", compressao) as pacote:
+            for parte in velho.namelist():
+                texto = velho.read(parte).decode()
+                for alvo, antes, depois in trocas:
+                    if alvo == parte:
+                        self.assertIn(antes, texto)
+                        texto = texto.replace(antes, depois, 1)
+                pacote.writestr(parte, texto)
+            for nome, conteudo in (novas or {}).items():
+                pacote.writestr(nome, conteudo)
+        return SimpleUploadedFile("a.xlsx", saida.getvalue())
+
     def test_arquivo_pequeno_que_cresce_ao_abrir(self):
         def trocar(antes, depois, codificacao="utf-8"):
             novo = BytesIO()
@@ -301,44 +317,181 @@ class CargaTest(BaseReembolso):
             return SimpleUploadedFile("a.xlsx", novo.getvalue())
 
         entidade = '<!DOCTYPE a [<!ENTITY b "bbbb">]><worksheet'
+        muitos = leitura.MAIS_SINAIS
         for motivo, esperado, enviado in (
             ("entidade", "não abre", trocar("<worksheet", entidade)),
             ("entidade escondida", "não abre", trocar("<worksheet", entidade, "utf-16")),
-            ("marcas", "grande demais por dentro", trocar("</row>", "<c/>" * carga.MAIS_MARCAS + "</row>")),
+            ("marcas", "grande demais por dentro", trocar("</row>", "<c/>" * muitos + "</row>")),
+            ("atributos", "grande demais por dentro", trocar("<row", "<x " + " ".join(f'a{n}=""' for n in range(muitos)) + "/><row")),
+            ("quebras de linha", "grande demais por dentro", trocar("</row>", "</row>" + "\n" * muitos)),
+            ("letras escapadas", "grande demais por dentro", trocar("</row>", "</row>" + "&#9;" * muitos)),
             ("codificação", "não abre", trocar("<worksheet", '<?xml version="1.0" encoding="UTF-7"?><worksheet')),
             ("codificação que não começa igual", "não abre", trocar("<worksheet", '<?xml version="1.0"?><worksheet', "cp037")),
             ("codificação longe do começo", "não abre", trocar("<worksheet", f'<?xml version="1.0"{" " * 600}encoding="UTF-7"?><worksheet')),
-            ("folha com prefixo", "grande demais por dentro", trocar("</row>", "</row>" + "<x:sheet />" * carga.MAIS_ABAS)),
-            ("folha com acento no prefixo", "grande demais por dentro", trocar("</row>", "</row>" + "<é:sheet />" * carga.MAIS_ABAS)),
-            ("row", "não abre", trocar('<row r="2"', '<row r="100000000000"')),
         ):
-            # Só o último chega: os outros nem passam pelo openpyxl, que montaria tudo na memória.
-            abrir = mock.patch.object(carga, "load_workbook", side_effect=AssertionError if "row" not in motivo else load_workbook)
-            with self.subTest(motivo), mock.patch.object(carga, "ULTIMA_LINHA", 5000), abrir as aberto:
+            chegou, abrir = [], leitura._montar
+            with self.subTest(motivo), mock.patch.object(
+                leitura, "_montar", side_effect=lambda dados: chegou.append(b"Programa<" in dados) or abrir(dados),
+            ):
                 self.assertIn(esperado, self.recusada(enviado))
-                self.assertEqual(aberto.called, "row" in motivo)
+                self.assertNotIn(True, chegou)  # a parte ruim nem é aberta
+        for numero in ("100000000000", "0"):
+            self.assertIn("não abre", self.recusada(trocar('<row r="2"', f'<row r="{numero}"')))
+        self.assertIn("não abre", self.recusada(self.refeita(planilha(programas=[("Novo",)]), compressao=ZIP_BZIP2)))
 
-    def test_muitas_abas(self):
+    def test_texto_comprido_repetido(self):
+        """Guardado uma vez no arquivo, o texto pode ser usado por muitas células, e cada letra é olhada em cada uma."""
+        enviada = planilha([("a" * 301, "a@empresa.com", ""), ("B" * 101, "b@empresa.com", ""), (" " * 301, None, None)])
+        with mock.patch.object(carga, "nome_visivel", wraps=carga.nome_visivel) as olhar:
+            erros = carga.ler(enviada)[1]
+        self.assertEqual([(linha, motivo) for _, linha, motivo in erros], [(n, "Nome: o texto passa de 300 letras.") for n in (2, 4)])
+        self.assertLess(max(len(chamada.args[0]) for chamada in olhar.call_args_list), 300)
+
+    def test_nome_de_aba_comprido(self):
+        aba = '<sheet xmlns:r="x" name="' + "\u0301\u0316" * 5000 + '" sheetId="9" r:id="rId1"/></sheets>'
+        enviada = self.refeita(planilha(programas=[("Novo",)]), [("xl/workbook.xml", "</sheets>", aba)])
+        with mock.patch.object(carga.unicodedata, "normalize", wraps=carga.unicodedata.normalize) as acentos:
+            self.assertEqual(carga.ler(enviada)[0]["Programas"], [[2, "Novo"]])
+        self.assertLessEqual(max(len(chamada.args[1]) for chamada in acentos.call_args_list), 100)
+
+    def test_tamanho_escrito_errado(self):
+        """O zipfile, sem dizer quanto ler, abriria tudo antes de ver que o tamanho escrito é outro."""
+        saida, folha = BytesIO(), "xl/worksheets/sheet2.xml"
+        with ZipFile(planilha(programas=[("Novo",)])) as velho, ZipFile(saida, "w", ZIP_DEFLATED) as pacote:
+            for parte in velho.namelist():
+                conteudo = velho.read(parte)
+                pacote.writestr(parte, conteudo + b" " * 20_000_000 * (parte == folha))
+                pacote.getinfo(parte).file_size = len(conteudo)
+        livro = leitura.Planilha(saida.getvalue())
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with self.assertRaises(leitura.NaoAbre):
+            livro.linhas(dict(livro.abas)["Programas"], 1)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 10_000_000)
+
+    def test_endereco_de_xmlns_nao_entra_no_nome(self):
+        """Repetido em cada nome diferente, um endereço comprido pede muita memória."""
+        raiz = leitura._montar(b'<x:a xmlns:x="endereco"><x:b x:c="1"/></x:a>')
+        self.assertEqual([raiz.tag, raiz[0].tag, raiz[0].attrib], ["x:a", "x:b", {"x:c": "1"}])
+
+    def test_marcas_com_prefixo(self):
+        with ZipFile(planilha(programas=[("Novo",)])) as pacote:
+            folha = pacote.read("xl/worksheets/sheet2.xml").decode()
+        com_prefixo = re.sub(r"<(/?)(?=[a-zA-Z])", r"<\1x:", folha).replace(" xmlns=", " xmlns:x=")
+        enviada = self.refeita(planilha(programas=[("Novo",)]), [("xl/worksheets/sheet2.xml", folha, com_prefixo)])
+        self.assertEqual(carga.ler(enviada)[0]["Programas"], [[2, "Novo"]])
+
+    def test_texto_em_muitos_pedacos_vem_junto(self):
+        montador = mock.Mock(wraps=leitura.TreeBuilder())
+        with mock.patch.object(leitura, "TreeBuilder", return_value=montador):
+            self.assertEqual(leitura._montar(b"<a><![CDATA[" + b"b]" * 1000 + b"]]></a>").text, "b]" * 1000)
+        self.assertLess(montador.data.call_count, 5)
+
+    def test_abas_demais(self):
+        aba = '<sheet xmlns:r="x" name="Outra" sheetId="9" r:id="rId1"/>'
+        for quantas, passa in ((leitura.MAIS_ABAS - 3, True), (leitura.MAIS_ABAS - 2, False)):  # fora as três do modelo
+            enviada = self.refeita(planilha(programas=[("Novo",)]), [("xl/workbook.xml", "</sheets>", aba * quantas + "</sheets>")])
+            if passa:
+                self.assertEqual(carga.ler(enviada)[0]["Programas"], [[2, "Novo"]])
+            else:
+                self.assertIn("grande demais", self.recusada(enviada))
+
+    def test_texto_demais_para_o_formulario_de_gravar(self):
+        with self.settings(DATA_UPLOAD_MAX_MEMORY_SIZE=10_100):
+            self.assertIn("texto demais", self.recusada(planilha(programas=[("Novo",)])))
+        self.assertFalse(Programa.objects.filter(nome="Novo").exists())
+
+    def test_so_junta_o_caminho_do_que_abre(self):
+        """O caminho do livro pode ter milhares de pastas, e as ligações serem milhares também."""
+        ligacoes = "".join(f'<Relationship Id="z{n}" Type="x/theme" Target="t{n}"/>' for n in range(50)) + "</Relationships>"
+        enviada = self.refeita(planilha(programas=[("Novo",)]), [("xl/_rels/workbook.xml.rels", "</Relationships>", ligacoes)])
+        with mock.patch.object(leitura, "_parte", wraps=leitura._parte) as juntar:
+            carga.ler(enviada)
+        self.assertEqual(juntar.call_count, 5)  # o livro, os estilos e as três abas
+
+    def test_formato_comprido(self):
         livro = load_workbook(planilha(programas=[("Novo",)]))
-        for n in range(carga.MAIS_ABAS - 3):
-            livro.create_sheet(f"Outra {n}")
-        self.assertEqual(self.client.post(URL, {"planilha": arquivo(livro)}).context["plano"].programas, ["Novo"])
-        livro.create_sheet("Mais uma")
-        with mock.patch.object(carga, "load_workbook", side_effect=AssertionError):
-            self.assertIn("grande demais por dentro", self.recusada(arquivo(livro)))
+        livro["Programas"]["A2"].number_format = "[Red" * 1000
+        with mock.patch.object(leitura, "is_date_format", return_value=False) as olhar:
+            self.assertEqual(carga.ler(arquivo(livro))[0]["Programas"], [[2, "Novo"]])
+        self.assertEqual(max(len(chamada.args[0]) for chamada in olhar.call_args_list), leitura.MAIOR_FORMATO)
 
-    def test_folha_grande_lida_por_muitas_abas(self):
-        livro = load_workbook(planilha(programas=[(f"P{n}",) for n in range(200)]))
-        for n in range(10):
-            livro.create_sheet(f"Outra {n}")
-        for limite, passa in ((22_000, True), (20_000, False)):  # a folha tem 1.624 marcas, e as abas são 13
-            with mock.patch.object(carga, "MAIS_LEITURAS", limite):
-                resposta = self.client.post(URL, {"planilha": arquivo(livro)}, follow=True)
-                self.assertEqual("plano" in resposta.context, passa)
+    def test_so_abre_o_que_a_carga_usa(self):
+        """Gráfico, vínculo, imagem e nome definido não são lidos: nem pesam, nem impedem a leitura."""
+        livro = load_workbook(planilha([("Ana", "ana@empresa.com", "")], [("Novo",)]))
+        livro.create_sheet("Notas").append(("x",))
+        livro.create_chartsheet("Gráfico")
+        cheia = self.refeita(
+            arquivo(livro),
+            [("xl/workbook.xml", "</sheets>", '</sheets><definedNames><definedName name="_xlnm.Print_Titles">' + "$A" * 30_000 + "</definedName></definedNames>")],
+            {"customXml/item1.xml": '<?xml version="1.0" encoding="utf-16"?><a/>'.encode("utf-16"),
+             "xl/media/image1.svg": "<!DOCTYPE svg><svg/>", "xl/media/image2.png": b"0" * (leitura.MAIOR_ABERTO + 1)},
+        )
+        abertas, abrir = [], leitura.Planilha._abrir
+        with mock.patch.object(leitura.Planilha, "_abrir", lambda livro, parte: abertas.append(parte) or abrir(livro, parte)):
+            plano = self.client.post(URL, {"planilha": cheia}).context["plano"]
+        self.assertEqual(([p[0] for p in plano.pessoas], plano.programas, plano.erros), (["Ana"], ["Novo"], []))
+        self.assertEqual([aviso[:11] for aviso in plano.avisos], ['A aba "Nota'])
+        self.assertEqual(sorted(abertas), [
+            "_rels/.rels", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/workbook.xml",
+            *(f"xl/worksheets/sheet{n}.xml" for n in (1, 2, 3)),
+        ])
+
+    def test_abas_que_apontam_para_a_mesma_folha_contam_cada_uma(self):
+        base = planilha(programas=[(f"P{n}",) for n in range(200)])
+        with mock.patch.object(leitura, "MAIOR_ABERTO", 40_000):
+            livro = leitura.Planilha(base.read())
+            folha = livro.abas[1][1]
+            with self.assertRaises(leitura.Grande):
+                for _ in range(10):
+                    livro.linhas(folha, 1)
 
     def test_modelo_cheio_cabe(self):
-        cheia = planilha(*([(f"N{n}", f"n{n}@empresa.com", "")[:tamanho] for n in range(carga.MAIS_LINHAS)] for tamanho in (3, 1)))
-        self.assertFalse(carga._conferir_por_dentro(cheia))
+        """Com folga, também com as três abas no limite."""
+        cheia = planilha(
+            [(f"N{n}", f"n{n}@empresa.com", "não") for n in range(carga.MAIS_LINHAS)], [(f"P{n}",) for n in range(carga.MAIS_LINHAS)],
+            [("P1", f"{n}", f"D{n}") for n in range(carga.MAIS_LINHAS)],
+        )
+        with mock.patch.object(leitura, "MAIS_SINAIS", leitura.MAIS_SINAIS // 3):
+            dados, *_ = carga.ler(cheia)
+        self.assertEqual([len(linhas) for linhas in dados.values()], [carga.MAIS_LINHAS] * 3)
+
+    def test_textos_guardados_a_parte(self):
+        """O Excel grava cada texto uma vez só, noutra parte do arquivo, e a célula traz o número dele."""
+        partes = [("xl/_rels/workbook.xml.rels", "</Relationships>", '<Relationship Id="t" Type="x/sharedStrings" Target="textos.xml"/></Relationships>')]
+        for celula, numero in (("A2", 1), ("B2", 0)):
+            partes.append(("xl/worksheets/sheet1.xml", f'<c r="{celula}" t="inlineStr"><is><t>x</t></is></c>', f'<c r="{celula}" t="s"><v>{numero}</v></c>'))
+        textos = '<?xml version="1.0"?><sst><si><t>ana@empresa.com</t></si><si><r><t>Ana </t></r><r><t>Lima</t></r></si></sst>'
+        enviada = self.refeita(planilha([("x", "x", "")]), partes, {"xl/textos.xml": textos})
+        self.assertEqual(carga.ler(enviada)[0]["Pessoas"], [[2, "Ana Lima", "ana@empresa.com", ""]])
+
+    def test_jeitos_de_gravar_a_mesma_celula(self):
+        """O Excel, o LibreOffice e o Google gravam de jeitos diferentes: sem o número da linha, com o texto em pedaços."""
+        texto = '<c t="inlineStr"><is>{}</is></c>'.format
+        titulos = '<row r="1">' + "".join(texto(f"<t>{nome}</t>") for nome in carga.ABAS["Pessoas"]) + "</row>"
+        linhas = (
+            "<row>" + texto("<r><t>Ana </t></r><r><t>Lima</t></r><rPh><t>x</t></rPh>") + texto("<t>ana@empresa.com</t>") + "</row>"
+            '<row r="5"><c r="C5" t="b"><v>1</v></c><c r="A5" t="str"><v>Bia_x000D__x005F_x0041_</v></c><c r="B5" t="str"><v>bia@empresa.com</v></c>'
+            '<c r="AA5"><v>9</v></c></row>'
+            # Metade de uma letra não pode ser gravada: fica como estava escrito.
+            '<row><c t="str"><v>Caio _xD83D_</v></c><c t="str"><v>caio@empresa.com</v></c><c t="b"><v>0</v></c></row>'
+            '<row r="7"><c r="A7" t="d"><v>2026-01-02</v></c><c r="B7"><v>1E3</v></c><c r="C7" s="0"><v> </v></c></row>'
+            '<row r="1048576"><c r="A1048576"/></row>'
+        )
+        enviada = self.refeita(planilha(), [("xl/worksheets/sheet1.xml", "<sheetData>", f"<sheetData>{titulos}{linhas}</sheetData><x>"),
+                                            ("xl/worksheets/sheet1.xml", "</sheetData><pageMargins", "</x><pageMargins")])
+        dados, erros, _ = carga.ler(enviada)
+        self.assertEqual(dados["Pessoas"], [
+            [2, "Ana Lima", "ana@empresa.com", ""], [5, "Bia _x0041_", "bia@empresa.com", "sim"],
+            [6, "Caio _xD83D_", "caio@empresa.com", "não"], [7, None, "1000", ""],
+        ])
+        self.assertEqual([(linha, motivo[:20]) for _, linha, motivo in erros], [(7, "Nome: o Excel transf")])
+
+    def test_titulos_fora_da_primeira_linha(self):
+        enviada = self.refeita(planilha([("Ana", "ana@empresa.com", "")]), [
+            ("xl/worksheets/sheet1.xml", '<row r="2"', '<row r="3"'), ("xl/worksheets/sheet1.xml", '<row r="1"', '<row r="2"'),
+        ])
+        self.assertIn("a primeira linha precisa ter", self.recusada(enviada))
 
     def test_duas_abas_com_o_mesmo_nome_sem_contar_o_acento(self):
         livro = load_workbook(planilha(programas=[("Novo",)]))

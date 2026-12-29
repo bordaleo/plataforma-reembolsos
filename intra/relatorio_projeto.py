@@ -34,7 +34,7 @@ from .textos import imprimivel, moeda
 
 logger = logging.getLogger(__name__)
 
-# O servidor desiste aos 60 segundos, e abrir os comprovantes de uma parte pode levar 35.
+# O servidor desiste aos 60 segundos, e abrir os comprovantes de uma parte pode levar 45, o prazo de `comprovantes.conta_do_documento`.
 SEGUNDOS_POR_PARTE = 12
 BYTES_POR_PARTE = 25_000_000
 PAGINAS_POR_PARTE = 1_000

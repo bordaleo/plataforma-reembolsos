@@ -216,7 +216,8 @@ class ConviteTest(BaseReembolso):
 
     def test_so_endereco_errado_desiste_da_pessoa(self):
         for codigo, texto, desiste in (
-            (550, b"5.1.1 nao existe", True), (550, b"user unknown", True), (552, b"5.2.2 caixa cheia", True),
+            (550, b"5.1.1 nao existe", True), (552, b"5.2.2 caixa cheia", True), (550, b"5.1.10 sem servidor", True),
+            (550, b"limite do dia", False), (550, b"5.1.8 remetente recusado", False), (550, b"5.1.0 recusado", False),
             (450, b"tente mais tarde", False), (550, b"5.4.5 limite do dia", False), (550, b"5.7.1 sem permissao", False),
             (530, b"falta entrar", False), (421, b"4.7.0 ocupado", False),
         ):
@@ -226,6 +227,28 @@ class ConviteTest(BaseReembolso):
                 convites.pedir([self.ana])
                 convites.enviar(SemTela())
                 self.assertEqual(self.estado(self.ana), P.CONVITE_FALHOU if desiste else P.CONVITE_NA_FILA)
+
+    def test_recusa_geral_para_o_lote_e_nao_culpa_ninguem(self):
+        for nome in ("b", "c", "d", "e"):
+            self.cadastrar(nome)
+        recusa = SMTPRecipientsRefused({"x@empresa.com": (550, b"Daily sending quota exceeded")})
+        with mock.patch.object(convites, "send_mail", side_effect=recusa) as mandar:
+            self.convidar()
+        self.assertEqual((mandar.call_count, convites.na_fila().count()), (convites.FALHAS_SEGUIDAS, 5))
+
+    def test_pedido_durante_um_lote_sai_no_fim_dele(self):
+        beto = self.cadastrar("beto")
+        convites.pedir([self.ana])
+        enviar = convites.send_mail
+
+        def no_meio(assunto, texto, de, para):
+            if para == ["ana@empresa.com"]:
+                convites.pedir([beto])
+                self.assertEqual(convites.enviar(SemTela())[0], 0)  # a vez está ocupada
+            return enviar(assunto, texto, de, para)
+
+        with mock.patch.object(convites, "send_mail", side_effect=no_meio):
+            self.assertEqual(convites.enviar(SemTela()), (2, 0, 0))
 
     def test_dois_envios_ao_mesmo_tempo_mandam_um(self):
         convites.pedir([self.ana])
@@ -283,11 +306,22 @@ class ConviteNaTarefaTest(BaseReembolso):
     def test_conta_o_que_houve(self):
         from intra.management.commands.tarefas_do_dia import Command, Falhou, Pendente
 
-        user = User.objects.create_user("ana@empresa.com", "ana@empresa.com")
-        P.objects.update_or_create(user=user, defaults={"nome_solicitante": "Ana", "convite": P.CONVITE_NA_FILA})
+        def na_fila(*nomes):
+            for nome in nomes:
+                user = User.objects.create_user(f"{nome}@empresa.com", f"{nome}@empresa.com")
+                P.objects.update_or_create(user=user, defaults={"nome_solicitante": nome, "convite": P.CONVITE_NA_FILA})
+
+        na_fila("ana")
         self.assertFalse(issubclass(Pendente, CommandError))
-        with mock.patch.object(convites, "send_mail", side_effect=OSError), self.assertRaises(Falhou) as erro:
-            Command().convites()
+        with mock.patch.object(convites, "send_mail", side_effect=OSError):
+            with self.assertRaises(Pendente):
+                Command().convites()
+            na_fila("b", "c")
+            with self.assertRaises(Falhou) as erro:
+                Command().convites()
         self.assertNotIsInstance(erro.exception, Pendente)
+        with mock.patch.object(convites, "POR_DIA", 2):  # esperar o dia seguinte não é falha
+            for saem in (2, 0):
+                self.assertEqual(Command().convites(), f"{saem} enviado(s). 1 ficaram para a próxima vez. Já saíram os 2 de hoje.")
         self.assertEqual(Command().convites(), "1 enviado(s).")
         self.assertEqual(Command().convites(), "nenhum na fila.")

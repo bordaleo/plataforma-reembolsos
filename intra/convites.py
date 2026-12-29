@@ -104,12 +104,14 @@ def pedir(contas):
 def enviar(request):
     """Manda os que estão na fila, até o limite do dia. Devolve quantos saíram, foram recusados e ficaram na fila."""
     sairam = recusados = seguidas = 0
-    # Se outro lote já está saindo aqui, ele ou a tarefa do dia mandam o que este mandaria.
-    if not settings.DEMO and _um_lote.acquire(blocking=False):
+    tentados = set()
+    # Olha a fila de novo depois de soltar a vez: quem pediu durante este lote achou a vez ocupada e não mandou nada.
+    while not settings.DEMO and seguidas < FALHAS_SEGUIDAS and (faltam_tentar := _proximos(tentados)):
+        if not _um_lote.acquire(blocking=False):
+            break  # o outro lote manda o que este mandaria
         try:
-            # Quem falhou vai para o fim: três recusas no começo não prendem os outros todos os dias.
-            fila = na_fila().order_by(F("convite_em").asc(nulls_first=True), "pk").values_list("pk", flat=True)
-            for pk in list(fila[:cabem_hoje()]):
+            for pk in faltam_tentar:
+                tentados.add(pk)
                 estado = _enviar_um(request, pk)
                 sairam += estado == P.CONVITE_ENVIADO
                 recusados += estado == P.CONVITE_FALHOU
@@ -119,6 +121,12 @@ def enviar(request):
         finally:
             _um_lote.release()
     return sairam, recusados, na_fila().count()
+
+
+def _proximos(tentados):
+    # Quem falhou vai para o fim: três recusas no começo não prendem os outros todos os dias.
+    fila = na_fila().order_by(F("convite_em").asc(nulls_first=True), "pk").values_list("pk", flat=True)
+    return [pk for pk in fila if pk not in tentados][:cabem_hoje()]
 
 
 def enviar_a(request, user_id):
@@ -147,10 +155,10 @@ def _enviar_um(request, pk):
 
 
 def _endereco_errado(erro):
-    """Só o que não muda amanhã. Limite do dia, servidor ocupado e falta de permissão voltam para a fila."""
+    """Só o que o servidor diz que é da pessoa. Limite do dia, remetente recusado e recusa sem motivo voltam à fila."""
     def errado(codigo, texto):
-        motivo = re.search(rb"\b[45]\.(\d+)\.\d+", texto)  # 5.1.x é endereço; 5.2.x, caixa
-        return 550 <= codigo <= 554 and (not motivo or motivo[1] in (b"1", b"2"))
+        # 5.1.x é endereço, menos os que falam de quem envia, como 5.1.8; 5.2.x é a caixa.
+        return 550 <= codigo <= 554 and re.search(rb"\b5\.(1\.([1236]|10)|2\.\d+)\b", texto)
 
     return all(errado(codigo, texto) for codigo, texto in erro.recipients.values())
 

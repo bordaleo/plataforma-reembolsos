@@ -203,8 +203,14 @@ class Command(BaseCommand):
             texto += f" O endereço de {recusados} pessoa(s) recusou: corrija em Gestão de cadastros."
         if ficaram:
             texto += f" {ficaram} ficaram para a próxima vez."
-        if recusados or ficaram:
-            raise (Falhou if ficaram and not sairam else Pendente)(texto)
+        # Com o limite do dia gasto, esperar é o normal.
+        limite = ficaram and not convites.cabem_hoje()
+        if limite:
+            texto += f" Já saíram os {convites.POR_DIA} de hoje."
+        if recusados or (ficaram and not limite):
+            # Uma recusa sozinha depende de alguém. Muitas, e nenhum que saia, é o serviço que não envia.
+            parou = ficaram >= convites.FALHAS_SEGUIDAS and not sairam and not limite
+            raise (Falhou if parou else Pendente)(texto)
         return texto
 
     def copia(self):

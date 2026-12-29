@@ -58,6 +58,8 @@ preparar() {
   [ -d "$RAIZ/codigo.git" ] || git clone -q --bare "$ORIGEM" "$RAIZ/codigo.git"
   servicos
   echo "server_names_hash_bucket_size 128;" >/etc/nginx/conf.d/reeflua.conf  # endereço comprido não cabe no de fábrica
+  # Quem já a ligou à mão no nginx.conf não pode ter as duas: o nginx recusaria tudo até este arquivo sair.
+  nginx -tq || rm -f /etc/nginx/conf.d/reeflua.conf
   recarregar_nginx
   [ "$(readlink -f "$0")" = /usr/local/sbin/reeflua ] || install -m 755 "$0" /usr/local/sbin/reeflua
   # O certbot renova sozinho. O nginx precisa reler o certificado novo.
@@ -494,7 +496,7 @@ guardar_banco() {  # põe em $copia o arquivo, que `voltar` usa
   copia="$casa/antes/$(date +%Y%m%d-%H%M%S).dump"
   # Só ganha o nome quando está inteira: a última da pasta é sempre a de antes da última mudança no banco.
   if [ "$bancos" != 1 ] || ! (umask 077 && como_postgres pg_dump -Fc "$conta" >"$copia.parcial") \
-    || ! como_postgres pg_restore -l <"$copia.parcial" >/dev/null || ! mv "$copia.parcial" "$copia"; then
+    || ! como_postgres pg_restore -l <"$copia.parcial" >/dev/null || ! sync "$copia.parcial" || ! mv "$copia.parcial" "$copia"; then
     rm -f -- "$copia.parcial"
     como_postgres dropdb --force --if-exists "${conta}_volta" || true  # o que `restaurar` montou ao lado
     ligar "$antiga" || respondeu=$?
@@ -503,6 +505,7 @@ guardar_banco() {  # põe em $copia o arquivo, que `voltar` usa
     morrer "a cópia do banco não saiu. Nada mudou, e $empresa continua como estava."
   fi
   dizer "Banco guardado em $copia"
+  sync  # se o servidor cair durante a mudança, a cópia e esta linha do registro já estão no disco
 }
 
 voltar() {

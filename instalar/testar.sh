@@ -69,6 +69,17 @@ cmp /tmp/antes.env /etc/reeflua/acme.env
 test "$(no_banco acme 'SELECT count(*) FROM auth_user')" = 1
 certo "repetir a instalação não troca chave nem duplica administrador"
 
+recusa_por "já é da empresa beta-sul" reeflua nova outra beta-sul.example.test dono@example.test --certificado-de-teste
+test ! -e /etc/reeflua/outra.env
+parte() { printf "$1%.0s" $(seq 60); }
+recusa_por "o nginx recusou" reeflua nova comprida "$(parte a).$(parte b).$(parte c).example.test" dono@example.test --certificado-de-teste
+test ! -e /etc/nginx/sites-enabled/reeflua-comprida
+nginx -tq
+systemctl restart nginx
+da_200 acme
+da_200 beta-sul
+certo "endereço repetido ou que o nginx recusa não atrapalha as outras empresas"
+
 recusa runuser -u rf-beta-sul -- psql -XAt -d rf-acme -c 'SELECT 1' 2>/dev/null
 recusa runuser -u rf-beta-sul -- ls /srv/reeflua/empresas/acme/arquivos 2>/dev/null
 recusa runuser -u rf-beta-sul -- cat /etc/reeflua/acme.env 2>/dev/null
@@ -115,7 +126,6 @@ test -s "$(comprovante)"
 recusa runuser -u rf-beta-sul -- psql -XAt -d rf-acme -c 'SELECT 1' 2>/dev/null
 test "$(pagina acme /login/)" = 503
 test "$(pagina beta-sul /login/)" = 200
-recusa_por "está fechada" reeflua atualizar acme
 systemctl start reeflua-tarefas@acme.service  # não roda enquanto está fechada
 test "$(systemctl show -P ConditionResult reeflua-tarefas@acme.service)" = no
 reeflua abrir acme --so-para 192.0.2.7
@@ -146,6 +156,25 @@ FIM
 git add intra/migrations
 git commit -qm "versao nova de teste"
 
+cat >/usr/local/bin/psql <<'FIM'
+#!/bin/sh
+case "$*" in *"count(*) FROM pg_database"*) echo "queda de teste" >&2; exit 2 ;; esac
+exec /usr/bin/psql "$@"
+FIM
+chmod 755 /usr/local/bin/psql
+guardadas="$(ls /srv/reeflua/empresas/acme/antes)"
+for acao in "atualizar acme" "restaurar acme $copia --usar-arquivos-que-ja-estao --confirmar"; do
+  # shellcheck disable=SC2086
+  recusa_por "a cópia do banco não saiu" reeflua $acao
+  test "$(versao_de acme)" = "$inicial"
+  test "$(/usr/bin/runuser -u postgres -- /usr/bin/psql -XAt -d rf-acme -c 'SELECT first_name FROM auth_user')" = fica
+  test "$(pagina acme /login/)" = 200
+  systemctl is-active reeflua-tarefas@acme.timer
+  test "$(ls /srv/reeflua/empresas/acme/antes)" = "$guardadas"
+done
+rm /usr/local/bin/psql
+certo "se o PostgreSQL não responde na hora da cópia, o banco fica como estava"
+
 install -d /etc/systemd/system/reeflua-tarefas@acme.service.d
 printf '[Service]\nExecStartPre=/bin/sleep 300\n' >/etc/systemd/system/reeflua-tarefas@acme.service.d/lento.conf
 systemctl daemon-reload
@@ -171,6 +200,18 @@ certo "atualiza uma empresa só, mesmo se a conexão cair"
 recusa_por "mais antiga que o banco" reeflua atualizar acme "$inicial"
 test "$(pagina acme /login/)" = 200
 certo "não põe código antigo num banco que já mudou"
+
+reeflua fechar acme
+reeflua comando acme migrate intra "${ultima%.py}"
+reeflua atualizar acme "$inicial"
+test "$(versao_de acme)" = "$inicial"
+test "$(pagina acme /login/)" = 503
+recusa systemctl is-active reeflua-tarefas@acme.timer
+reeflua abrir acme
+test "$(pagina acme /login/)" = 200
+test "$(no_banco acme "SELECT first_name FROM auth_user")" = fica
+reeflua atualizar acme
+certo "volta à versão anterior com a empresa fechada, e de novo à nova"
 
 boa="$(versao_de acme)"
 cat >intra/migrations/9998_estraga.py <<FIM

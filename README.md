@@ -343,11 +343,18 @@ Sobre as cópias e o próprio roteiro:
 - As cópias de segurança saem do servidor de dois jeitos: `COPIA_DESTINO=s3://bucket/pasta`, ou outro disco montado em `/srv/reeflua/empresas/acme/copias`, com dono `rf-acme`. Outra pasta não funciona. Depois de mudar, prove com `sudo systemctl start reeflua-tarefas@acme`.
 - Para restaurar uma cópia, `sudo reeflua restaurar acme <cópia>` confere se ela abre. Com `--confirmar`, faz os passos 1 a 4 de "Para restaurar": monta tudo num banco ao lado, com a empresa no ar, e só então fecha a empresa, guarda o banco que estava lá e troca. Se a cópia não servir, nada muda. Se os arquivos da empresa ainda estão no servidor, use também `--usar-arquivos-que-ja-estao`. Para uma cópia feita por uma versão anterior do sistema, comece por `sudo VERSAO=<versão> reeflua restaurar ...`: os dados entram com ela e são atualizados.
 - Depois de restaurar, a empresa fica fechada para as pessoas. Para fazer o passo 5 pelas telas, `sudo reeflua abrir acme --so-para <IP>` abre só para o seu endereço na internet. No fim, `sudo reeflua abrir acme` abre a todos e religa as tarefas do dia.
-- Se o servidor caiu no meio de uma atualização, ou o roteiro disse que o banco não voltou, a empresa fica fechada. Use a última cópia de `antes`: `sudo reeflua restaurar acme /srv/reeflua/empresas/acme/antes/<arquivo>.dump --confirmar`, e depois `abrir`.
+- Se o servidor caiu no meio de uma atualização, a empresa fica fechada. Veja o fim de `/var/log/reeflua/acme.log`. Se a última atualização chegou a "Banco guardado em", use essa cópia, conferindo a data no nome: `sudo reeflua restaurar acme /srv/reeflua/empresas/acme/antes/<arquivo>.dump --confirmar`, e depois `abrir`. Se não chegou, o banco não mudou: basta `abrir`. Uma cópia mais antiga perderia o que foi feito depois dela.
+- Se o roteiro disse que o banco não voltou, use a cópia que a mensagem mostra.
 - Se o servidor se perdeu, prepare outro e instale a empresa com `reeflua nova`. Em `/etc/reeflua/acme.env`, troque `DADOS_CHAVE` e `COPIA_CHAVE` pelas que você guardou, e `COPIA_DESTINO` pelo lugar das cópias (ou ponha a cópia em `copias`, com dono `rf-acme`). Depois, restaure.
 - Quando `atualizar` avisar que o roteiro mudou, rode o comando que ele mostra: atualizar uma empresa não troca o `reeflua` do servidor.
 
-O roteiro não apaga empresas. Voltar a uma versão antiga depois que a nova já foi usada segue os passos abaixo.
+O roteiro não apaga empresas. Para voltar a uma versão anterior depois que a nova já foi usada:
+
+1. `sudo reeflua fechar acme`
+2. `sudo reeflua comando acme copiar_dados`, para ter os dados de agora.
+3. Os comandos que as voltas abaixo pedem para aquela versão, cada um com `sudo reeflua comando acme` no lugar de `python manage.py`. Por exemplo: `sudo reeflua comando acme migrate intra 0053`.
+4. `sudo reeflua atualizar acme <versão anterior>`. Fechada, a empresa continua fechada. O roteiro recusa se faltar um comando do passo 3, e recusa versões anteriores a ele mesmo.
+5. Confira com `sudo reeflua abrir acme --so-para <IP>` e, no fim, `sudo reeflua abrir acme`.
 
 #### Atualizar um sistema em uso para a versão com dados cifrados
 

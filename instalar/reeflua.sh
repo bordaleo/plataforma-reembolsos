@@ -57,6 +57,8 @@ preparar() {
   "$RAIZ/uv/bin/pip" install -q "uv==$UV_VERSAO"
   [ -d "$RAIZ/codigo.git" ] || git clone -q --bare "$ORIGEM" "$RAIZ/codigo.git"
   servicos
+  echo "server_names_hash_bucket_size 128;" >/etc/nginx/conf.d/reeflua.conf  # endereço comprido não cabe no de fábrica
+  recarregar_nginx
   [ "$(readlink -f "$0")" = /usr/local/sbin/reeflua ] || install -m 755 "$0" /usr/local/sbin/reeflua
   # O certbot renova sozinho. O nginx precisa reler o certificado novo.
   install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
@@ -130,6 +132,8 @@ baixar_versao() {  # põe em $versao a pasta pronta para usar
   local pedida="$1" sha python
   git -C "$RAIZ/codigo.git" fetch -q --prune --tags "$ORIGEM" '+refs/heads/*:refs/heads/*'
   sha="$(git -C "$RAIZ/codigo.git" rev-parse --verify -q "$pedida^{commit}")" || morrer "não achei a versão $pedida."
+  git -C "$RAIZ/codigo.git" cat-file -e "$sha:instalar/reeflua.sh" 2>/dev/null || morrer \
+    "a versão $pedida é anterior a este roteiro, e não funciona num servidor montado por ele. Nada mudou."
   versao="$RAIZ/versoes/$sha"
   [ -e "$versao/pronta" ] && return
   dizer "Preparando a versão ${sha:0:12}"
@@ -184,6 +188,7 @@ nova() {
   if [ -e "$variaveis" ] && [ "$(endereco_dela)" != "$endereco" ]; then
     morrer "a instalação de $empresa começou com o endereço $(endereco_dela). Use o mesmo, ou corrija em $variaveis."
   fi
+  endereco_livre "$endereco"
   baixar_versao "${VERSAO:-main}"
 
   dizer "Usuário, pastas e chaves"
@@ -196,10 +201,13 @@ nova() {
 
   dizer "Banco"
   [ -n "$(como_postgres psql -XAtc "SELECT 1 FROM pg_roles WHERE rolname = '$conta'")" ] || como_postgres createuser "$conta"
-  existe_banco "$conta" || criar_banco "$conta"
+  local bancos administradores
+  bancos="$(quantos_bancos "$conta")" || morrer "o PostgreSQL não respondeu. Rode de novo o mesmo comando."
+  [ "$bancos" != 0 ] || criar_banco "$conta"
   fechar_banco "$conta"
   django "$versao" migrate --no-input
-  if [ "$(contar_administradores)" = 0 ]; then
+  administradores="$(contar_administradores)" || morrer "o PostgreSQL não respondeu. Rode de novo o mesmo comando."
+  if [ "$administradores" = 0 ]; then
     django "$versao" createsuperuser --no-input --username administrador --email "$email"
   fi
 
@@ -226,6 +234,15 @@ Falta você:
    disco montado em $casa/copias, com dono $conta. Prove com: systemctl start reeflua-tarefas@$empresa
 5. Apontar um vigia para https://$endereco/saude/
 FIM
+}
+
+endereco_livre() {  # com o mesmo endereço em duas, o nginx mandaria as pessoas de uma para a outra
+  local outra dela
+  for outra in "$CONF"/*.env; do
+    [ -e "$outra" ] && [ "$outra" != "$variaveis" ] || continue
+    dela="$(sed -n 's/^DJANGO_ALLOWED_HOSTS=//p' "$outra" | tr -d " '\"")"
+    [[ ",$dela," != *",$1,"* ]] || morrer "o endereço $1 já é da empresa $(basename "$outra" .env). Nada mudou."
+  done
 }
 
 escrever_variaveis() {
@@ -261,7 +278,8 @@ FIM
   mv "$novo" "$variaveis"  # inteiro ou nada
 }
 
-existe_banco() { [ -n "$(como_postgres psql -XAtc "SELECT 1 FROM pg_database WHERE datname = '$1'")" ]; }
+# 0 ou 1. Se a pergunta falhar, a função falha: não saber não é o mesmo que não existir.
+quantos_bancos() { como_postgres psql -XAtc "SELECT count(*) FROM pg_database WHERE datname = '$1'"; }
 
 criar_banco() { como_postgres createdb -O "$conta" -T template0 -E UTF8 "$1"; }
 
@@ -278,20 +296,17 @@ certificado() {
     location /.well-known/acme-challenge/ { root /var/www/reeflua; }
     location / { return 301 https://\$host\$request_uri; }
 }"
-  ln -sfn "$site" "/etc/nginx/sites-enabled/reeflua-$empresa"
   if [ -n "$3" ]; then
     pasta="$CONF/certificados/$empresa"
     install -d -m 700 "$pasta"
-    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$endereco" -addext "subjectAltName=DNS:$endereco" \
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=reeflua" -addext "subjectAltName=DNS:$endereco" \
       -keyout "$pasta/privkey.pem" -out "$pasta/fullchain.pem" 2>/dev/null
   elif [ ! -e "$pasta/fullchain.pem" ]; then
-    echo "$desafio" >"$site"
-    recarregar_nginx
+    por_no_nginx "$desafio"
     certbot certonly --non-interactive --agree-tos --webroot -w /var/www/reeflua -d "$endereco" -m "$email" || morrer \
       "o certificado não saiu. O endereço $endereco já aponta para este servidor, com as portas 80 e 443 abertas? Depois, rode de novo o mesmo comando."
   fi
-  cat >"$site" <<FIM
-$desafio
+  por_no_nginx "$desafio
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
@@ -300,9 +315,9 @@ server {
     ssl_certificate_key $pasta/privkey.pem;
     client_max_body_size 250m;
     # reeflua fechar e abrir. Também fica fechada enquanto uma versão nova é provada.
-    set \$fechada "";
+    set \$fechada '';
     if (-f $casa/fechada) { set \$fechada sim; }
-    if (-f $casa/so-para/\$remote_addr) { set \$fechada ""; }
+    if (-f $casa/so-para/\$remote_addr) { set \$fechada ''; }
     if (\$fechada) { return 503; }
     location / {
         proxy_pass http://unix:/run/reeflua-$empresa/web.sock;
@@ -312,13 +327,24 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_read_timeout 70s;
     }
+}"
 }
-FIM
-  recarregar_nginx
+
+por_no_nginx() {  # o recusado sai: ligado, o nginx não renovaria certificado nem subiria de novo, para todas as empresas
+  local ligado="/etc/nginx/sites-enabled/reeflua-$empresa" antes=''
+  [ ! -e "$site" ] || antes="$(cat "$site")"
+  echo "$1" >"$site"
+  ln -sfn "$site" "$ligado"
+  if ! nginx -tq; then
+    if [ -n "$antes" ]; then echo "$antes" >"$site"; else rm -f -- "$ligado" "$site"; fi
+    nginx -tq 2>/dev/null || rm -f -- "$ligado"
+    morrer "o nginx recusou a configuração de $empresa, e ela foi retirada. Nada mudou para as outras empresas."
+  fi
+  systemctl reload nginx
 }
 
 recarregar_nginx() {
-  nginx -tq || morrer "o nginx recusou a configuração. Nada mudou para as outras empresas."
+  nginx -tq || morrer "o nginx recusou a configuração do servidor. O motivo está acima."
   systemctl reload nginx
 }
 
@@ -340,7 +366,7 @@ atualizar() {
   [ $# -ge 1 ] && [ $# -le 2 ] || morrer "use: reeflua atualizar <empresa> [versão]. Uma empresa por vez."
   instalada "$1"
   local antiga copia estava_fechada=
-  [ ! -e "$casa/fechada" ] || morrer "$empresa está fechada. Se está tudo certo com ela, rode antes: reeflua abrir $empresa"
+  [ ! -e "$casa/fechada" ] || estava_fechada=sim  # e continua: é assim que se volta a uma versão anterior
   antiga="$(readlink -f "$casa/atual")"
   baixar_versao "${2:-main}"
   [ "$versao" != "$antiga" ] || { dizer "$empresa já está nesta versão."; return; }
@@ -376,6 +402,7 @@ restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia 
   if [[ " $* " != *" --confirmar "* ]]; then
     if [ "${de%.dump}" != "$de" ]; then
       como_postgres pg_restore -l <"$de" >/dev/null || morrer "essa cópia não abre."
+      data_da_copia
     else
       django "$versao" restaurar_dados "$de" "$@" || morrer "essa cópia não pode ser usada."
     fi
@@ -384,6 +411,7 @@ restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia 
   fi
   cabe
 
+  [ "${de%.dump}" = "$de" ] || data_da_copia
   dizer "Montando os dados da cópia ao lado"
   trap '' INT TERM HUP
   BANCO="$volta"
@@ -402,6 +430,8 @@ restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia 
   fi
   voltar
 }
+
+data_da_copia() { dizer "Cópia feita em $(como_postgres pg_restore -l <"$de" | sed -n 's/^; *Archive created at //p')"; }
 
 montar() {  # chamada com ||, que desliga o set -e: cada passo confere o anterior
   local de="$1"
@@ -458,16 +488,21 @@ reabrir() {  # só se estava aberta: quem fechou de propósito é quem abre
 }
 
 guardar_banco() {  # põe em $copia o arquivo, que `voltar` usa
-  local respondeu=0
-  existe_banco "$conta" || { copia=''; return 0; }  # uma troca anterior parou no meio
+  local respondeu=0 bancos
+  bancos="$(quantos_bancos "$conta")" || bancos=''
+  [ "$bancos" != 0 ] || { copia=''; return 0; }  # uma troca anterior parou no meio
   copia="$casa/antes/$(date +%Y%m%d-%H%M%S).dump"
-  if ! (umask 077 && como_postgres pg_dump -Fc "$conta" >"$copia") || ! como_postgres pg_restore -l <"$copia" >/dev/null; then
-    rm -f -- "$copia"
+  # Só ganha o nome quando está inteira: a última da pasta é sempre a de antes da última mudança no banco.
+  if [ "$bancos" != 1 ] || ! (umask 077 && como_postgres pg_dump -Fc "$conta" >"$copia.parcial") \
+    || ! como_postgres pg_restore -l <"$copia.parcial" >/dev/null || ! mv "$copia.parcial" "$copia"; then
+    rm -f -- "$copia.parcial"
+    como_postgres dropdb --force --if-exists "${conta}_volta" || true  # o que `restaurar` montou ao lado
     ligar "$antiga" || respondeu=$?
     reabrir
     [ "$respondeu" = 0 ] || morrer "a cópia do banco não saiu, e $empresa NÃO respondeu ao religar. Veja: journalctl -u reeflua@$empresa"
     morrer "a cópia do banco não saiu. Nada mudou, e $empresa continua como estava."
   fi
+  dizer "Banco guardado em $copia"
 }
 
 voltar() {
@@ -504,6 +539,7 @@ trocar_banco() {
 
 limpar_sobras() {  # as três últimas cópias ficam, com dados da empresa; dos códigos, os em uso e o que saiu agora
   local pasta em_uso
+  find "$casa/antes" -name '*.parcial' -delete
   find "$casa/antes" -name '*.dump' | sort | head -n -3 | xargs -r rm --
   em_uso="$(readlink -f "$RAIZ"/empresas/*/atual) $antiga"
   for pasta in "$RAIZ"/versoes/*; do

@@ -1,6 +1,7 @@
 """Leitura e gravação do formulário de reembolso."""
 import logging
 import re
+import time
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -22,6 +23,7 @@ from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATU
 from .textos import chave_de_pagamento, moeda
 
 logger = logging.getLogger(__name__)
+DEMORADO = 5  # segundos para abrir os comprovantes de um envio
 ZERO = Decimal("0.00")
 PRIMEIRA_DATA = date(2000, 1, 1)
 # O que cabe nas colunas do banco.
@@ -217,14 +219,38 @@ def _erros_das_datas(itens, sol=None):
     ]
 
 
-def _comprovantes_recusados(request, itens):
-    """{campo do arquivo: aviso} dos comprovantes que o documento não conseguiria mostrar."""
-    recusados, conta = {}, comprovantes.conta_do_envio()
+def _comprovantes_recusados(request, itens, guardados=None):
+    """{campo do arquivo: aviso} dos comprovantes que o documento não conseguiria mostrar.
+
+    `guardados`: os que o pedido já tem, por posição. Entram no tempo só se os novos forem demorados: o pedido montado
+    em mais de um envio passaria em cada um, e o documento, com todos juntos, não ficaria pronto.
+    """
+    recusados, conta, tempos = {}, comprovantes.conta_do_envio(), []
     for item in itens:
         campo = f"anexo_{item['idx']}"
-        erro = comprovantes.erro_do_arquivo(request.FILES[campo], conta) if campo in request.FILES else ""
+        if campo not in request.FILES:
+            continue
+        antes = time.monotonic()
+        erro = comprovantes.erro_do_arquivo(request.FILES[campo], conta)
         if erro:
             recusados[campo] = f"Comprovante do item {item['numero']}: {erro}"
+        else:
+            tempos.append((time.monotonic() - antes, item["numero"], campo))
+    if sum(tempo for tempo, *_ in tempos) < DEMORADO:
+        return recusados
+    _, numero, campo = max(tempos)
+    na_tela = {int(item["idx"]) for item in itens}
+    for idx, anexo in (guardados or {}).items():
+        if idx not in na_tela or f"anexo_{idx}" in request.FILES:
+            continue
+        try:
+            with anexo.open("rb") as arquivo:
+                comprovantes.conferir(arquivo.read(), conta)
+        except comprovantes.Demorou as erro:
+            recusados[campo] = f"Comprovante do item {numero}: {erro}"
+            break
+        except Exception:
+            continue  # o que já foi guardado não impede o envio
     return recusados
 
 
@@ -347,7 +373,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         erros.append("O campo 'Descrição' é obrigatório para todas as despesas.")
     if any(not _item_tem_anexo_obrigatorio(item, request, anexos) for item in itens):
         erros.append("Cada despesa precisa de um comprovante (menos os tipos em que ele é opcional).")
-    erros += _comprovantes_recusados(request, itens).values()
+    erros += _comprovantes_recusados(request, itens, anexos).values()
     return erros
 
 

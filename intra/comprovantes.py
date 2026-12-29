@@ -5,6 +5,8 @@ precisa ver o comprovante, e não só saber que ele existe.
 """
 import gc
 from io import BytesIO
+from itertools import count
+from math import ceil, floor
 
 from PIL import Image, ImageOps
 from pypdf import PdfWriter
@@ -24,18 +26,24 @@ ACEITOS = "PDF, JPG, PNG, WEBP, GIF, BMP ou TIFF"
 MAIOR_ARQUIVO_MB = 20
 # Em pontos. A foto JPEG abre já reduzida; os outros formatos abrem inteiros e ocupam a memória do servidor.
 MAIOR_FOTO = 100_000_000
-MAIOR_WEBP = 16_000_000  # foto de celular tem 12 milhões
 MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões
 MAIS_PAGINAS = 20  # de um TIFF
+# Em bytes, para abrir a imagem. A folha A4 colorida a 600 pontos por polegada pede 140 milhões, ou o dobro se o TIFF vier
+# numa faixa só. O documento aceita mais que o envio: o que já foi guardado precisa aparecer nele.
+MAIOR_MEMORIA = 290_000_000
+MAIOR_MEMORIA_NO_DOCUMENTO = 340_000_000
+MAIS_PASSADAS = 100  # de um JPEG, que tem por volta de 10; cada uma percorre a foto inteira
+MAIOR_TIFF = 800_000_000  # a soma das páginas: 20 folhas coloridas a 300 pontos por polegada, ou em cinza a 600
 MAIS_PAGINAS_DE_PDF = 500
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
-PDF_COM_DEFEITO = "o PDF está com defeito e não abre. Gere o arquivo de novo."
+PDF_COM_DEFEITO = "o PDF está com defeito ou incompleto e não abre. Baixe ou gere o arquivo de novo."
 PDF_COM_SENHA = "o PDF pede senha para abrir. Envie uma cópia sem senha."
 PDF_PESADO = "o PDF é complexo demais para o sistema abrir. Imprima-o em um PDF novo ou envie uma foto."
 PDF_DEMOROU = "os comprovantes deste pedido demoraram demais para abrir. Tente de novo ou divida em mais de um pedido."
 PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
 NAO_MOSTRA = f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}."
-GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou um PDF."
+TIFF_PESADO = "o TIFF é grande demais. Envie em PDF ou divida em mais de um arquivo."
+GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou salve em PDF."
 # O que desenha a página e as marcas sobre ela (carimbo, campo preenchido, realce). O resto fica de fora: um link
 # aponta para outra página, que traria as páginas ligadas a ela.
 DA_PAGINA = {
@@ -49,6 +57,9 @@ DA_MARCA = {
 }
 SO_COM_DESENHO = {"/Link", "/Popup", "/Widget"}  # sem desenho próprio, não aparecem fora do arquivo original
 LADO_NO_DOCUMENTO = 2500  # 300 pontos por polegada numa folha A4
+FAIXA = 128  # linhas prontas de cada vez
+FOLGA = 1.3  # quanto a redução rápida deixa para a cuidadosa
+EM_PE = 274  # o rótulo que diz como virar a foto
 QUALIDADE = 85
 rl_config.useA85 = 0  # escreve a imagem como ela é: em texto, o documento cresce um quarto e demora mais
 
@@ -93,7 +104,7 @@ def _tem_desenho(marca):
     normal = _aberto(desenhos, "/N")
     if isinstance(normal, StreamObject):
         return True
-    return isinstance(_aberto(normal, marca.get("/AS")), StreamObject)  # caixa: um desenho para cada estado
+    return isinstance(_aberto(normal, _aberto(marca, "/AS")), StreamObject)  # caixa: um desenho para cada estado
 
 
 def _aberto(dicionario, chave):
@@ -110,8 +121,9 @@ def conta_do_envio():
     return leitura_pdf.Conta(leitura_pdf.SEGUNDOS_NO_ENVIO)
 
 
-def conta_do_documento():
-    return leitura_pdf.Conta(leitura_pdf.SEGUNDOS_NO_DOCUMENTO)
+def conta_do_documento(comeco=None):
+    """`comeco`: de quando contar o tempo, se antes deste documento a mesma requisição já fez outros."""
+    return leitura_pdf.Conta(leitura_pdf.SEGUNDOS_NO_DOCUMENTO, comeco)
 
 
 def _paginas_do_pdf(conteudo, no_envio=False, conta=None):
@@ -138,7 +150,8 @@ def _paginas_do_pdf(conteudo, no_envio=False, conta=None):
     except Exception as erro:
         if conta.demorou:
             raise Demorou(PDF_DEMOROU) from erro
-        if min(conta.resta, conta.bytes, conta.aberto) < 0 or isinstance(erro, LimitReachedError):
+        # Reler demais é sinal de defeito, como o de um arquivo que não baixou até o fim: imprimi-lo não resolve.
+        if min(conta.resta, conta.aberto) < 0 or (conta.bytes >= 0 and _passou_do_limite(erro)):
             raise Recusado(PDF_PESADO) from erro
         raise Recusado(PDF_COM_DEFEITO) from erro
     if com_senha:
@@ -146,6 +159,13 @@ def _paginas_do_pdf(conteudo, no_envio=False, conta=None):
     if not saida.pages:
         raise Recusado(PDF_SEM_PAGINA)
     return final.getvalue()
+
+
+def _passou_do_limite(erro):
+    """O pypdf troca alguns erros por outro, mais geral, que aponta para o primeiro."""
+    while erro and not isinstance(erro, LimitReachedError):
+        erro = erro.__cause__
+    return bool(erro)
 
 
 def _abrir_imagem(conteudo):
@@ -160,59 +180,118 @@ def _abrir_imagem(conteudo):
 
 
 def _conferir_tamanho(imagem):
-    # MPO: foto de celular com mais de uma imagem. JPEG abre já reduzido; WEBP ocupa o dobro da memória do PNG.
-    maior = {"JPEG": MAIOR_FOTO, "MPO": MAIOR_FOTO, "WEBP": MAIOR_WEBP}.get(imagem.format, MAIOR_IMAGEM)
+    maior = MAIOR_FOTO if imagem.format in ("JPEG", "MPO") else MAIOR_IMAGEM  # MPO: foto de celular com mais de uma imagem
     if imagem.width * imagem.height > maior:
         raise Recusado(GRANDE_DEMAIS)
 
 
-def _imagens(conteudo):
+def _ocupa(imagem):
+    """Bytes que a imagem inteira pede ao abrir. É uma conta por alto, feita antes, só com o que o arquivo declara."""
+    pontos, cada = imagem.width * imagem.height, _bytes_por_ponto(imagem.mode)
+    if imagem.format == "WEBP":
+        return pontos * 16  # o leitor guarda outras três cópias dela
+    if imagem.format == "BMP" and imagem.info.get("compression"):
+        return pontos * cada + 765 * imagem.width  # um salto na compressão preenche até 255 linhas de uma vez
+    if imagem.format == "TIFF":
+        # Cada faixa ou bloco abre à parte antes de entrar na imagem. Deitada, a imagem é copiada ao ser virada.
+        rotulos = imagem.tag_v2
+        faixa = rotulos.get(322, imagem.width) * min(rotulos.get(323) or rotulos.get(278) or imagem.height, imagem.height)
+        return pontos * cada * (2 if rotulos.get(274, 1) != 1 else 1) + faixa * cada
+    if imagem.format in ("JPEG", "MPO") and imagem.info.get("progressive"):
+        # O progressivo guarda a foto inteira, no tamanho original, em 2 bytes por ponto de cada cor.
+        largura, altura = imagem.tamanho_no_arquivo
+        cores = [cor[1] * cor[2] for cor in imagem.layer]
+        return pontos * cada + 2 * largura * altura * sum(cores) // max(cores)
+    return pontos * cada
+
+
+def _bytes_por_ponto(modo):
+    return 1 if modo in ("1", "L", "P") else 2 if modo.startswith("I;16") else 4
+
+
+def _imagens(conteudo, conta, no_envio=False):
     """Cada imagem do arquivo, pronta para o documento. Só o TIFF tem páginas; no GIF vale a primeira."""
+    _no_prazo(conta)
     imagem = _abrir_imagem(conteudo)
-    try:
-        quantas = getattr(imagem, "n_frames", 1) if imagem.format == "TIFF" else 1
-    except Exception as erro:
-        raise Recusado(COM_DEFEITO) from erro
-    if quantas > MAIS_PAGINAS:
-        raise Recusado(f"o arquivo tem {quantas} páginas, e o limite para TIFF é {MAIS_PAGINAS}. Envie em PDF.")
-    for numero in range(quantas):
+    if imagem.format in ("JPEG", "MPO") and conteudo.count(b"\xff\xda") > MAIS_PASSADAS:
+        raise Recusado(GRANDE_DEMAIS)
+    soma = 0
+    for numero in count():
         if numero:
+            _no_prazo(conta)
             try:
-                imagem.seek(numero)
+                imagem.seek(numero)  # sem perguntar antes quantas são: a resposta já abriria todas
+            except EOFError:
+                return
             except Exception as erro:
                 raise Recusado(COM_DEFEITO) from erro
+            if numero == MAIS_PAGINAS:
+                raise Recusado(f"o arquivo passa de {MAIS_PAGINAS} páginas, o limite para TIFF. Envie em PDF.")
             _conferir_tamanho(imagem)
-        yield _preparar(imagem)
+        soma += imagem.width * imagem.height * _bytes_por_ponto(imagem.mode)
+        if no_envio and soma > MAIOR_TIFF:  # o que já foi aceito um dia continua a aparecer, enquanto houver tempo
+            raise Recusado(TIFF_PESADO)
+        yield _preparar(imagem, MAIOR_MEMORIA if no_envio else MAIOR_MEMORIA_NO_DOCUMENTO)
+        if imagem.format != "TIFF":
+            return
 
 
-def _preparar(imagem):
+def _no_prazo(conta):
+    if conta.acabou():
+        raise Demorou(PDF_DEMOROU)
+
+
+def _preparar(imagem, maior):
     """Em pé, no tamanho do documento e sem transparência."""
     if imagem.mode in ("I", "F"):  # 32 bits por ponto: não se sabe qual valor é o branco
         raise Recusado("a imagem tem 32 bits por ponto, e sairia toda branca ou toda preta. Envie em PDF ou JPG.")
     try:
+        imagem.tamanho_no_arquivo = imagem.size
         imagem.draft("RGB", (LADO_NO_DOCUMENTO, LADO_NO_DOCUMENTO))  # JPEG: já abre reduzido
-        imagem = ImageOps.exif_transpose(imagem)
-        imagem.thumbnail((LADO_NO_DOCUMENTO, LADO_NO_DOCUMENTO))
-        if imagem.mode.startswith("I;16"):  # digitalização em cinza de 16 bits
-            imagem = imagem.point(lambda tom: tom / 256).convert("L")
-        if imagem.has_transparency_data:  # transparente sairia preto
-            imagem = imagem.convert("RGBA")
-            fundo = Image.new("RGB", imagem.size, "white")
-            fundo.paste(imagem, mask=imagem.getchannel("A"))
-        else:
-            fundo = imagem.convert("RGB")
+        pesada = _ocupa(imagem) > maior
+        if not pesada:
+            imagem.load()
+            pronta = _reduzir(imagem)
+            pronta.getexif()[EM_PE] = imagem.getexif().get(EM_PE, 1)
+            ImageOps.exif_transpose(pronta, in_place=True)
     except Exception as erro:
         raise Recusado(COM_DEFEITO) from erro
-    return fundo
+    if pesada:
+        raise Recusado(GRANDE_DEMAIS)
+    return pronta
 
 
-def _paginas_das_imagens(conteudo, nome):
+def _reduzir(imagem):
+    """Copia a imagem no tamanho do documento, uma faixa de cada vez: inteira, cada conversão a repetiria na memória."""
+    largura, altura = imagem.size
+    escala = max(largura, altura, LADO_NO_DOCUMENTO) / LADO_NO_DOCUMENTO
+    tamanho = max(1, round(largura / escala)), max(1, round(altura / escala))
+    cinza = imagem.mode in ("1", "L") or imagem.mode.startswith("I;16")
+    transparente = imagem.has_transparency_data
+    pronta = Image.new("L" if cinza and not transparente else "RGB", tamanho, "white")
+    na_vertical = altura / tamanho[1]
+    borda = ceil(3 * na_vertical) + 1 if escala > 1 else 0  # reduzir olha os vizinhos: sem eles, a emenda apareceria
+    for topo in range(0, tamanho[1], FAIXA):
+        fim = min(topo + FAIXA, tamanho[1])
+        de, ate = topo * na_vertical, min(fim * na_vertical, altura)
+        comeco = max(0, floor(de) - borda)
+        faixa = imagem.crop((0, comeco, largura, min(altura, ceil(ate) + borda)))
+        if faixa.mode.startswith("I;16"):  # digitalização em cinza de 16 bits
+            faixa = faixa.convert("I").point(lambda tom: tom / 256).convert("L")
+        faixa = faixa.convert("RGBA" if transparente else pronta.mode)
+        if escala > 1:
+            faixa = faixa.resize((tamanho[0], fim - topo), Image.Resampling.BICUBIC, (0, de - comeco, largura, ate - comeco), FOLGA)
+        pronta.paste(faixa, (0, topo), faixa.getchannel("A") if transparente else None)  # transparente sairia preto
+    return pronta
+
+
+def _paginas_das_imagens(conteudo, nome, conta=None):
     """Uma página A4 por imagem, com o nome do arquivo, sem aumentar nem deformar."""
     largura, altura = A4
     margem = 20 * mm
     saida = BytesIO()
     c = canvas.Canvas(saida, pagesize=A4)
-    for imagem in _imagens(conteudo):
+    for imagem in _imagens(conteudo, conta or conta_do_documento()):
         gc.collect()  # solta a página anterior: esperar o Python juntaria todas na memória
         escala = min((largura - 2 * margem) / imagem.width, (altura - 60 * mm) / imagem.height, 1.0)
         w, h = imagem.width * escala, imagem.height * escala
@@ -235,9 +314,7 @@ def em_pdf(conteudo, nome, conta=None):
     """
     if eh_pdf(conteudo):
         return _paginas_do_pdf(conteudo, conta=conta)
-    if conta and conta.passou(leitura_pdf.SEGUNDOS_PARA_JUNTAR):  # a foto não pesa na conta, mas muitas levam tempo
-        raise Demorou(PDF_DEMOROU)
-    return _paginas_das_imagens(conteudo, nome)
+    return _paginas_das_imagens(conteudo, nome, conta)
 
 
 def erro_do_arquivo(arquivo, conta=None):
@@ -250,20 +327,24 @@ def erro_do_arquivo(arquivo, conta=None):
     if arquivo.size > MAIOR_ARQUIVO_MB * 1024 * 1024:
         return f"o arquivo passa de {MAIOR_ARQUIVO_MB} MB. Envie uma versão menor."
     arquivo.seek(0)
-    conteudo = arquivo.read()
     try:
-        if conteudo.startswith(protecao.MARCA_ARQUIVO):  # guardado, passaria por um arquivo que o sistema cifrou
-            raise Recusado(NAO_MOSTRA)
-        if eh_pdf(conteudo):
-            _paginas_do_pdf(conteudo, no_envio=True, conta=conta)
-        else:
-            for _ in _imagens(conteudo):
-                pass
+        conferir(arquivo.read(), conta or conta_do_envio())
     except Recusado as erro:
         return str(erro)
     finally:
         arquivo.seek(0)
     return ""
+
+
+def conferir(conteudo, conta):
+    """Abre o comprovante com os limites do envio. Levanta `Recusado` se não serve."""
+    if conteudo.startswith(protecao.MARCA_ARQUIVO):  # guardado, passaria por um arquivo que o sistema cifrou
+        raise Recusado(NAO_MOSTRA)
+    if eh_pdf(conteudo):
+        _paginas_do_pdf(conteudo, no_envio=True, conta=conta)
+    else:
+        for _ in _imagens(conteudo, conta, no_envio=True):
+            pass
 
 
 def aviso_em_pdf(nome, motivo):

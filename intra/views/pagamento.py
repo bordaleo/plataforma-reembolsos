@@ -58,8 +58,7 @@ def reembolso_enviar_docusign(request, pk):
                 assinaturas.descartar(sol, request.user, "O envelope foi recusado ou cancelado no DocuSign.")
     tag, extra = _pedir_assinaturas(sol, request)
     if tag == "ok":
-        texto = f"Quem falta assinar a solicitação #{sol.pk} foi avisado por e-mail."
-        messages.warning(request, f"{texto} {extra}") if extra else messages.success(request, texto)
+        messages.success(request, f"Quem falta assinar a solicitação #{sol.pk} foi avisado por e-mail.")
     elif tag == "sem_aviso":
         messages.warning(request, f"O documento está pronto, mas {extra}. Peça que entre na plataforma para assinar.")
     elif tag == "skipped":

@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from . import assinaturas
 from .docusign_integration import consultar_status_envelope, enviar_documento_para_assinatura
+from .enderecos import SemTela
 from .models import HistoricoReembolso, SolicitacaoReembolso
 from .pdf_reembolso import gerar_pdf
 from .pessoas import gestor_que_assina, nome_de
@@ -172,7 +173,7 @@ def _traduzir_status_docusign(status):
     return traducoes.get(status.lower(), status)
 
 
-def _enviar_docusign_para_solicitacao(sol):
+def _enviar_docusign_para_solicitacao(sol, comeco=None):
     """
     Gera o PDF e envia ao DocuSign se a solicitação estiver paga e ainda sem envelope.
     Evita criar um segundo envelope quando já existe ID salvo.
@@ -190,7 +191,7 @@ def _enviar_docusign_para_solicitacao(sol):
     try:
         sol.refresh_from_db()
         enviado = assinaturas.retrato(sol)
-        pdf_bytes = gerar_pdf(sol, para_assinar=True)
+        pdf_bytes = gerar_pdf(sol, para_assinar=True, comeco=comeco)
         email_gestor, nome_gestor = gestor_que_assina(sol)
         resposta = enviar_documento_para_assinatura(
             pdf_bytes=pdf_bytes,
@@ -236,16 +237,24 @@ def _guardar_envelope(sol, envelope_id, status, enviado):
     return ""
 
 
+def dizer(request, texto):
+    """Avisa na tela de quem está nela ou, no trabalho do dia, no resultado dele."""
+    if isinstance(request, SemTela):
+        request.recados.append(texto)
+    else:
+        messages.warning(request, texto, fail_silently=True)
+
+
 def _pedir_assinaturas(sol, request):
     """
     Depois de pagar: guarda o documento e avisa quem assina, ou envia ao DocuSign.
     Retorna o mesmo que _enviar_docusign_para_solicitacao, ou ('sem_aviso', motivo) quando o
-    documento está pronto e alguém não recebeu o e-mail. Com 'ok', o motivo diz que comprovante não aparece no documento. Falha fica no histórico.
+    documento está pronto e alguém não recebeu o e-mail. Falha fica no histórico.
     """
-    fora = []
+    falta, comeco = "", getattr(request, "comeco_dos_pagamentos", None)
     if assinaturas.interna(sol):
         try:
-            fora = getattr(assinaturas.preparar(sol), "sem_mostrar", [])
+            falta = getattr(assinaturas.preparar(sol, request.user, comeco), "falta", "")
             sem_aviso = assinaturas.avisar(sol, request)
             resultado = ("sem_aviso", f"o e-mail não saiu para {' e '.join(sem_aviso)}") if sem_aviso else ("ok", None)
         except assinaturas.ErroAssinatura as erro:
@@ -254,16 +263,11 @@ def _pedir_assinaturas(sol, request):
             logger.exception("Erro ao pedir assinaturas da solicitação #%s", sol.pk)
             resultado = "error", "não foi possível gerar o documento"
     else:
-        resultado = _enviar_docusign_para_solicitacao(sol)
-        fora = getattr(sol, "sem_mostrar", [])
-    if fora and resultado[0] in ("ok", "sem_aviso"):
-        # Quem paga precisa saber: o documento diz que o comprovante não aparece, e ninguém mais avisa.
-        numeros = " e ".join(filter(None, (", ".join(map(str, fora[:-1])), str(fora[-1]))))
-        falta = f"No documento não {'aparecem os comprovantes dos itens' if len(fora) > 1 else 'aparece o comprovante do item'} {numeros}."
-        HistoricoReembolso.objects.create(
-            solicitacao=sol, usuario=request.user, acao="Comprovante fora do documento", descricao=falta,
-        )
-        resultado = resultado[0], f"{resultado[1]}. {falta[:-1]}" if resultado[1] else falta
+        resultado = _enviar_docusign_para_solicitacao(sol, comeco)
+        if resultado[0] == "ok":
+            falta = assinaturas.registrar_o_que_falta(sol, sol.sem_mostrar, request.user)
+    if falta:
+        dizer(request, f"#{sol.pk}: {falta}")
     if resultado[0] in ("error", "sem_aviso"):
         falhou = resultado[0] == "error"
         HistoricoReembolso.objects.create(
@@ -288,8 +292,4 @@ def _avisar_pagamento(request, resultado, inicio=""):
             request, f"{inicio}Solicitação marcada como paga, mas {erro}. Peça que entre na plataforma para assinar.",
         )
     else:
-        texto = f"{inicio}Pedido marcado como pago. Quem precisa assinar foi avisado por e-mail."
-        if erro and tag == "ok":
-            messages.warning(request, f"{texto} {erro}")
-        else:
-            messages.success(request, texto)
+        messages.success(request, f"{inicio}Pedido marcado como pago. Quem precisa assinar foi avisado por e-mail.")

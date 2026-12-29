@@ -16,28 +16,30 @@ MAIOR_TRABALHO = 2_500_000
 # Segundos de relógio para todos os comprovantes juntos: o servidor derruba o pedido que passa de 60. O documento tem
 # folga sobre o envio, porque o que foi aceito precisa aparecer nele, e guarda o fim para juntar as páginas.
 SEGUNDOS_NO_ENVIO = 20
-SEGUNDOS_NO_DOCUMENTO = 35
+SEGUNDOS_NO_DOCUMENTO = 45  # uma folha digitalizada leva quase o dobro do envio, porque também é gravada de novo
 SEGUNDOS_PARA_JUNTAR = 50  # desde o começo
 MAIOR_FLUXO = 5_000_000  # bytes de uma tabela ou de um grupo de objetos, já aberto; as imagens não são abertas
 MAIOR_ABERTO = 15_000_000  # a soma deles num arquivo; o PDF real mais pesado abre 1,4 milhão
 MENOR_LINHA = 3  # bytes de cada linha da tabela, quando a compressão olha a linha de cima
 SOBRA_DE_LEITURA = 10_000_000
+MAIOR_RECUPERACAO = 200_000  # bytes de um fluxo estragado, que o pypdf tenta salvar um por um
 MAIS_ENTRADAS = 5_000  # páginas e grupos de páginas
 MAIS_OBJETOS = 300_000
+ANTIGOS = {"/LZWDecode", "/LZW", "/RunLengthDecode", "/RL"}
 ESPACOS = re.compile(rb"[\s\x00]*")
 LIMITES = {
     "zlib_maximum_output_length": MAIOR_FLUXO, "lzw_maximum_output_length": MAIOR_FLUXO,
     "run_length_maximum_output_length": MAIOR_FLUXO, "ascii85_maximum_output_length": MAIOR_FLUXO,
     "brotli_maximum_output_length": MAIOR_FLUXO, "stream_decoding_work_maximum_length": MAIOR_FLUXO * 6 // 5,
-    "page_tree_maximum_entries": MAIS_ENTRADAS,
+    "page_tree_maximum_entries": MAIS_ENTRADAS, "zlib_maximum_recovery_input_length": MAIOR_RECUPERACAO,
 }
 
 
 class Conta:
     """O tempo é um só, do primeiro arquivo ao último. O trabalho e a memória recomeçam a cada um."""
 
-    def __init__(self, segundos):
-        self.comeco = time.monotonic()
+    def __init__(self, segundos, comeco=None):
+        self.comeco = time.monotonic() if comeco is None else comeco
         self.ate = self.comeco + segundos
         self.demorou = False
         self.comecar(0)
@@ -45,8 +47,8 @@ class Conta:
     def comecar(self, tamanho, so_o_tempo=False):
         """Um arquivo novo. `so_o_tempo`: foi o próprio sistema que o escreveu."""
         self.resta = 10**15 if so_o_tempo else MAIOR_TRABALHO
-        # Cada parte do arquivo é lida uma vez, ou duas se há defeito.
-        self.bytes = 10**15 if so_o_tempo else 3 * tamanho + SOBRA_DE_LEITURA
+        # Um arquivo certo é lido uma vez. Com dois defeitos, o pypdf o lê inteiro até cinco vezes.
+        self.bytes = 10**15 if so_o_tempo else 6 * tamanho + SOBRA_DE_LEITURA
         self.aberto = MAIOR_ABERTO
         self.olhar = self.resta
 
@@ -69,13 +71,14 @@ class Conta:
         if self.bytes < 0:
             self.conferir()
 
-    def passou(self, segundos):
-        return time.monotonic() > self.comeco + segundos
+    def acabou(self):
+        self.demorou = time.monotonic() > self.ate
+        return self.demorou
 
     def abrir(self, fluxo, guardar=False):
         """Abre uma tabela ou um grupo de objetos. Guardado em cada um, o conteúdo de muitos ocuparia a memória."""
         self.conferir()
-        _recusar_filtro_lento(fluxo)
+        self.recusar_filtro_lento(fluxo)
         dados = fluxo.get_data()
         if not guardar:
             fluxo.decoded_self = None
@@ -83,9 +86,15 @@ class Conta:
         self.conferir()
         return dados
 
+    def recusar_filtro_lento(self, fluxo):
+        try:
+            _recusar_filtro_lento(fluxo)
+        except LimitReachedError:
+            self.resta = -1  # o pypdf às vezes engole o erro e tenta de outro jeito
+            raise
+
     def conferir(self):
-        self.demorou = time.monotonic() > self.ate
-        if self.demorou or min(self.resta, self.bytes, self.aberto) < 0:
+        if self.acabou() or min(self.resta, self.bytes, self.aberto) < 0:
             raise LimitReachedError("O PDF pede trabalho demais.")
 
 
@@ -95,7 +104,14 @@ def _valor(dicionario, chave):
 
 
 def _recusar_filtro_lento(fluxo):
-    """O preditor é desfeito linha a linha. Repetido ou com linhas de um byte, um arquivo mínimo levaria meio minuto."""
+    """O preditor é desfeito linha a linha. Repetido ou com linhas de um byte, um arquivo mínimo levaria meio minuto.
+
+    O mesmo vale para um filtro antigo por cima de outro: os programas usam só o Flate em tabelas e grupos.
+    """
+    filtros = _valor(fluxo, "/Filter")
+    filtros = [filtro.get_object() for filtro in filtros] if isinstance(filtros, ArrayObject) else []
+    if len(filtros) > 1 and ANTIGOS.intersection(filtros):
+        raise LimitReachedError("O PDF usa um filtro lento demais.")
     lista = _valor(fluxo, "/DecodeParms")
     com_preditor = 0
     for item in lista if isinstance(lista, ArrayObject) else [lista]:
@@ -140,14 +156,35 @@ class Saida(BytesIO):
 class Leitor(PdfReader):
     def __init__(self, conteudo, conta):
         self.conta = conta
-        self._grupos = set()
+        self._grupos, self._refazendo = set(), False
         super().__init__(
             Fonte(conteudo, conta), xref_stream_maximum_entries=MAIS_OBJETOS, xref_rebuild_maximum_entries=MAIS_OBJETOS,
         )
 
     def read_object_header(self, stream):
         self.conta.conferir()  # antes de cada tabela e de cada grupo, que abrem sem passar pela contagem
-        return super().read_object_header(stream)
+        cabecalho = super().read_object_header(stream)
+        if self._refazendo:  # aqui o pypdf abre os grupos por conta própria
+            # A leitura a mais não pesa na conta: a de verdade vem em seguida.
+            posicao, resta, lidos = stream.tell(), self.conta.resta, self.conta.bytes
+            objeto = read_object(stream, self)
+            self.conta.resta, self.conta.bytes = resta, lidos
+            if isinstance(objeto, StreamObject) and objeto.get("/Type") == "/ObjStm":
+                self.conta.recusar_filtro_lento(objeto)
+            stream.seek(posicao)
+        return cabecalho
+
+    def _rebuild_xref_table(self, stream):
+        self._refazendo = True
+        try:
+            super()._rebuild_xref_table(stream)
+        finally:
+            self._refazendo = False
+
+    def close(self):
+        """O documento montado continua a apontar para o leitor, e o arquivo ficaria na memória com ele."""
+        super().close()
+        self.stream.close()
 
     def _sanitize_pdf15_xref_stream_index_pairs(self, index_pairs, entry_sizes, xref_stream):
         self.conta.abrir(xref_stream, guardar=True)  # é aqui que o pypdf abre a tabela, e ele a solta depois
@@ -177,9 +214,7 @@ class Leitor(PdfReader):
         if not 0 <= quantos <= MAIS_OBJETOS:
             raise LimitReachedError("O grupo diz ter objetos demais.")
         self.conta.gastar(2 * quantos)
-        # O byte zero também separa, e o que vem depois do último número não interessa.
-        cabecalho = dados[:primeiro].replace(b"\0", b" ").split(None, 2 * quantos)
-        numeros = [int(n) for n in cabecalho[:2 * quantos]]
+        numeros = [int(n) for n in numeros_do_cabecalho(dados[:primeiro], quantos)[:2 * quantos]]
         fonte = Fonte(dados, self.conta)
         for objeto, posicao in zip(numeros[::2], numeros[1::2]):
             if self.xref_objStm.get(objeto, (None,))[0] != numero or (0, objeto) in self.resolved_objects:
@@ -190,6 +225,11 @@ class Leitor(PdfReader):
             except PdfStreamError:
                 lido = NullObject()
             self.cache_indirect_object(0, objeto, lido)
+
+
+def numeros_do_cabecalho(cabecalho, quantos):
+    """O byte zero também separa. O que vem depois do último número fica num pedaço só, para não encher a memória."""
+    return cabecalho.replace(b"\0", b" ").split(None, 2 * quantos)
 
 
 def pesar(objeto, conta):

@@ -1,29 +1,34 @@
 """Todo comprovante aceito aparece no documento, e o aviso de assinatura diz o que aconteceu."""
 import gc
+import struct
 import time
 from io import BytesIO
 from unittest.mock import Mock, patch
 
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import SimpleTestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
-from PIL import Image
+from django.utils import timezone
+from PIL import Image, ImageChops
+from PIL.TiffImagePlugin import TiffImageFile
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, RectangleObject, read_object,
 )
 
-from intra import assinaturas, comprovantes, docusign_integration, leitura_pdf, pedido_assinatura, protecao, situacao
+from intra import assinaturas, comprovantes, docusign_integration, formulario, leitura_pdf, pedido_assinatura, protecao, situacao
 from intra.models import ItemReembolso, RegraUsuario
 from intra.pedido_assinatura import _get_status_assinatura_docusign_parallel, _guardar_status_docusign
-from intra.pdf_reembolso import ComprovanteIndisponivel, gerar_pdf
+from intra.pdf_reembolso import _juntar, ComprovanteIndisponivel, FALTOU_TEMPO, gerar_pdf
 
 from .base import PDF, S, BaseReembolso, pdf
 from .test_assinatura import BaseAssinatura
 from .test_edicao_do_financeiro import Edicao
 
+SO_O_UM = "No documento não aparece o comprovante do item 1."
 ENVIAR = "intra.pedido_assinatura.enviar_documento_para_assinatura"
 
 
@@ -147,8 +152,8 @@ class ArquivoTest(SimpleTestCase):
                     NameObject("/Subtype"): NameObject("/Widget"), NameObject("/Rect"): RectangleObject((10, 10, 50, 50)),
                     NameObject("/AP"): read_object(BytesIO(forma.format(f"{ref.idnum} 0 R").encode()), saida),
                 })
-                if estado:
-                    marca[NameObject("/AS")] = NameObject(estado)
+                if estado:  # num objeto à parte, como alguns programas escrevem
+                    marca[NameObject("/AS")] = saida._add_object(NameObject(estado))
                 folha[NameObject("/Annots")] = ArrayObject([saida._add_object(marca)])
                 original = BytesIO()
                 saida.write(original)
@@ -161,13 +166,105 @@ class ArquivoTest(SimpleTestCase):
         with patch.object(comprovantes, "MAIOR_IMAGEM", 100):
             self.assertIn("grande demais", self.erro(imagem("PNG")))
             self.assertEqual(self.erro(imagem("JPEG")), "")  # a foto abre reduzida e tem o limite dela
-        with patch.object(comprovantes, "MAIOR_WEBP", 100):
-            self.assertIn("grande demais", self.erro(imagem("WEBP")))
-            self.assertEqual(self.erro(imagem("PNG")), "")
         with patch.object(comprovantes, "MAIOR_FOTO", 100):
             self.assertIn("grande demais", self.erro(imagem("JPEG")))
         with patch.object(Image, "MAX_IMAGE_PIXELS", 100):
             self.assertIn("grande demais", self.erro(imagem("PNG")))
+
+    def test_limite_do_que_a_imagem_ocupa_aberta(self):
+        uma_faixa = imagem("TIFF", compression="tiff_adobe_deflate", tiffinfo={278: 30})
+        virada = imagem("TIFF", compression="tiff_adobe_deflate", tiffinfo={278: 1, 274: 6})
+        casos = (  # o que passa e o que não passa em 6 mil bytes, com os mesmos 1.200 pontos
+            ("PNG", imagem("PNG"), imagem("WEBP")), ("JPEG", imagem("JPEG"), imagem("JPEG", progressive=True)),
+            ("TIFF", imagem("TIFF", compression="tiff_adobe_deflate", tiffinfo={278: 1}), uma_faixa),
+            ("virada", imagem("TIFF", "L", tiffinfo={274: 6}), virada),
+        )
+        for nome, passa, nao_passa in casos:
+            with self.subTest(nome), patch.object(comprovantes, "MAIOR_MEMORIA", 6_000):
+                self.assertEqual(self.erro(passa), "")
+                self.assertIn("grande demais", self.erro(nao_passa))
+            self.assertEqual(self.erro(nao_passa), "")
+
+    def test_soma_das_paginas_do_tiff_so_no_envio(self):
+        folhas = [Image.new("L", (40, 30)) for _ in range(3)]
+        folhas[0].save(saida := BytesIO(), "TIFF", save_all=True, append_images=folhas[1:])
+        with patch.object(comprovantes, "MAIOR_TIFF", 3_000):
+            self.assertEqual(self.erro(saida.getvalue()), comprovantes.TIFF_PESADO)
+            self.assertEqual(len(paginas(comprovantes.em_pdf(saida.getvalue(), "x"))), 3)
+
+    def test_fotos_tambem_olham_o_tempo_a_cada_pagina(self):
+        folhas = [Image.new("L", (40, 30)) for _ in range(4)]
+        folhas[0].save(saida := BytesIO(), "TIFF", save_all=True, append_images=folhas[1:])
+        preparar = comprovantes._preparar
+        for abrir in (comprovantes.conferir, lambda conteudo, conta: comprovantes.em_pdf(conteudo, "x", conta)):
+            with patch.object(leitura_pdf.time, "monotonic", return_value=0) as relogio:
+                def demora(*foto):
+                    relogio.return_value += 15
+                    return preparar(*foto)
+
+                conta = leitura_pdf.Conta(20)
+                with patch.object(comprovantes, "_preparar", side_effect=demora) as preparadas:
+                    self.assertRaises(comprovantes.Demorou, abrir, saida.getvalue(), conta)
+                    self.assertEqual(preparadas.call_count, 2)
+                    self.assertRaises(comprovantes.Demorou, abrir, imagem("PNG"), conta)
+                    self.assertEqual(preparadas.call_count, 2)
+
+    def test_reduzir_em_faixas_da_a_mesma_imagem(self):
+        ruido = Image.effect_noise((1200, 1700), 90)
+        cores = Image.merge("RGB", (ruido, ruido.rotate(180), ruido.transpose(Image.Transpose.FLIP_LEFT_RIGHT)))
+        inteira = (353, 500)
+        with patch.object(comprovantes, "LADO_NO_DOCUMENTO", 500), patch.object(comprovantes, "FOLGA", None):
+            for foto in (ruido, cores, cores.convert("CMYK")):
+                with self.subTest(foto.mode):
+                    pronta = comprovantes._reduzir(foto)
+                    igual = foto.convert(pronta.mode).resize(inteira, Image.Resampling.BICUBIC)
+                    self.assertEqual(pronta.size, inteira)
+                    diferenca = ImageChops.difference(pronta, igual).convert("L").getextrema()[1]
+                    self.assertLessEqual(diferenca, 2)
+            for foto in (cores.convert("P"), ruido.convert("1")):  # cor de lista e preto e branco também são suavizados
+                with self.subTest(foto.mode):
+                    self.assertGreater(len(comprovantes._reduzir(foto).convert("L").getcolors()), 50)
+        for foto in (ruido.crop((0, 0, 90, 400)), cores.crop((0, 0, 90, 400))):  # pequena, sai como entrou
+            self.assertIsNone(ImageChops.difference(comprovantes._reduzir(foto), foto).getbbox())
+
+    def test_documento_aceita_mais_que_o_envio(self):
+        """O comprovante guardado antes de um limite novo continua no documento."""
+        foto = imagem("PNG")
+        with patch.object(comprovantes, "MAIOR_MEMORIA", 100):
+            self.assertEqual(self.erro(foto), comprovantes.GRANDE_DEMAIS)
+            self.assertEqual(len(paginas(comprovantes.em_pdf(foto, "x"))), 1)
+            with patch.object(comprovantes, "MAIOR_MEMORIA_NO_DOCUMENTO", 100):
+                self.assertRaises(comprovantes.Recusado, comprovantes.em_pdf, foto, "x")
+
+    def test_tamanhos_comuns_cabem_no_envio(self):
+        webp = Mock(format="WEBP", width=4608, height=3456, mode="RGB")
+        folha = Mock(format="TIFF", width=4960, height=7016, mode="RGB", tag_v2={278: 7016})
+        deitada = Mock(format="TIFF", width=4960, height=7016, mode="RGB", tag_v2={278: 8, 274: 6})
+        for foto in (webp, folha, deitada):
+            self.assertLess(comprovantes._ocupa(foto), comprovantes.MAIOR_MEMORIA)
+
+    def test_bmp_comprimido_muito_largo(self):
+        largura, altura, pontos_ = 700_000, 57, b"\0\2\0\0\0\xff"
+        dados = (b"BM" + struct.pack("<IHHI", 1078 + len(pontos_), 0, 0, 1078)
+                 + struct.pack("<IiiHHIIiiII", 40, largura, altura, 1, 8, 1, len(pontos_), 0, 0, 256, 0) + bytes(1024) + pontos_)
+        with patch("PIL.BmpImagePlugin.BmpImageFile.load", side_effect=AssertionError):
+            self.assertEqual(self.erro(dados), comprovantes.GRANDE_DEMAIS)
+
+    def test_jpeg_com_passadas_demais(self):
+        foto = imagem("JPEG", progressive=True)
+        passadas = foto.count(b"\xff\xda")
+        for limite, erro in ((passadas, ""), (passadas - 1, comprovantes.GRANDE_DEMAIS)):
+            with patch.object(comprovantes, "MAIS_PASSADAS", limite):
+                self.assertEqual(self.erro(foto), erro)
+
+    def test_paginas_do_tiff_sao_abertas_uma_a_uma(self):
+        um, *outros = [Image.new("L", (40, 30)) for _ in range(8)]
+        um.save(saida := BytesIO(), "TIFF", save_all=True, append_images=outros)
+        ir, idas = TiffImageFile.seek, []
+        with patch.object(comprovantes, "MAIS_PAGINAS", 3), \
+                patch.object(TiffImageFile, "seek", lambda foto, n: idas.append(n) or ir(foto, n)):
+            self.assertIn("passa de 3 páginas", self.erro(saida.getvalue()))
+        self.assertEqual(max(idas), 3)
 
     def test_tiff_de_32_bits_e_recusado_com_o_motivo(self):
         for modo in ("I", "F"):
@@ -185,7 +282,7 @@ class ArquivoTest(SimpleTestCase):
         self.assertEqual(self.erro(tres), "")
         self.assertEqual([pontos(p).size for p in paginas(comprovantes.em_pdf(tres, "x"))], [(40, 30), (2500, 50), (20, 50)])
         with patch.object(comprovantes, "MAIS_PAGINAS", 2):
-            self.assertIn("tem 3 páginas, e o limite para TIFF é 2", self.erro(tres))
+            self.assertIn("passa de 2 páginas, o limite para TIFF", self.erro(tres))
         with patch.object(comprovantes, "MAIOR_IMAGEM", 2000):
             self.assertIn("grande demais", self.erro(tres))
         cortado = folhas((40, 30), (40, 30))
@@ -196,9 +293,9 @@ class ArquivoTest(SimpleTestCase):
         um.save(saida := BytesIO(), "TIFF", save_all=True, append_images=outros)
         vivas, preparar = [], comprovantes._preparar
 
-        def contando(foto):
+        def contando(*foto):
             vivas.append(sum(isinstance(objeto, Image.Image) for objeto in gc.get_objects()))
-            return preparar(foto)
+            return preparar(*foto)
 
         gc.collect()
         gc.disable()  # senão o Python poderia limpar por conta própria no meio do teste
@@ -241,8 +338,9 @@ class ArquivoTest(SimpleTestCase):
         self.assertEqual(vazia.getpixel((5, 5)), (255, 255, 255))
 
     def test_cinza_de_16_bits_nao_sai_branco(self):
-        meio = pontos(paginas(comprovantes.em_pdf(imagem("TIFF", "I;16", cor=32768), "scan"))[0])
-        self.assertAlmostEqual(meio.getpixel((5, 5))[0], 128, delta=3)
+        for modo in ("I;16", "I;16B"):
+            meio = pontos(paginas(comprovantes.em_pdf(imagem("TIFF", modo, cor=32768), "scan"))[0])
+            self.assertAlmostEqual(meio.getpixel((5, 5))[0], 128, delta=3)
 
 
 class EnvioTest(BaseReembolso):
@@ -292,6 +390,57 @@ class EnvioTest(BaseReembolso):
                         valor_1="5,00", anexo_1=SimpleUploadedFile("b.pdf", PDF))
         self.assertEqual((len(contas), len(set(map(id, contas)))), (2, 1))
 
+    def test_comprovante_demorado_conta_tambem_os_que_ja_estavam(self):
+        """Montado em mais de um envio, o pedido passaria em cada um, e o documento não ficaria pronto."""
+        self.enviar(PDF, "a.pdf", acao="rascunho")
+        sol = S.objects.get()
+        segundo = {
+            "tipo_despesa_1": "REFEICAO", "cod_despesa_1": "1", "data_despesa_1": "2026-12-01", "descricao_1": "x", "valor_1": "5,00",
+        }
+        abrir = comprovantes._paginas_do_pdf
+        for demora, abertos, recusa in ((1, 1, False), (8, 2, False), (12, 2, True)):
+            with self.subTest(demora), patch("time.monotonic", return_value=0) as relogio:
+                def lento(*args, **kwargs):
+                    relogio.return_value += demora
+                    return abrir(*args, **kwargs)
+
+                with patch.object(comprovantes, "_paginas_do_pdf", side_effect=lento) as aberto:
+                    erros = formulario._comprovantes_recusados(
+                        Mock(FILES={"anexo_1": SimpleUploadedFile("b.pdf", PDF)}), [{"idx": "0", "numero": 1}, {"idx": "1", "numero": 2}],
+                        {1: sol.itens.get().anexo, 0: sol.itens.get().anexo},  # o do item 2 está sendo trocado
+                    )
+                self.assertEqual(aberto.call_count, abertos)
+                self.assertEqual(erros, {"anexo_1": f"Comprovante do item 2: {comprovantes.PDF_DEMOROU}"} if recusa else {})
+        with patch("intra.formulario._comprovantes_recusados", return_value={}) as conferir, \
+                patch("intra.views.reembolso._comprovantes_recusados", conferir):
+            for acao in ("rascunho", "enviar"):
+                self.enviar(PDF, "b.pdf", editar_id=sol.pk, versao=situacao.versao(sol.pk), acao=acao, **segundo)
+        self.assertEqual([list(chamada.args[2]) for chamada in conferir.call_args_list], [[0], [0]])
+
+    def test_varios_envios_somados_nao_passam_do_tempo_pelas_telas(self):
+        segundo = {"tipo_despesa_1": "REFEICAO", "cod_despesa_1": "1", "data_despesa_1": "2026-12-01", "descricao_1": "x", "valor_1": "5,00"}
+        terceiro = {campo.replace("1", "2", 1): valor for campo, valor in segundo.items()}
+        abrir = comprovantes._paginas_do_pdf
+        for demora, erro in ((3, ""), (8, comprovantes.PDF_DEMOROU)):
+            S.objects.all().delete()
+            self.enviar(PDF, "a.pdf", acao="rascunho")
+            sol = S.objects.get()
+            with self.subTest(demora), patch.object(leitura_pdf.time, "monotonic", return_value=0) as relogio:
+                def lento(*args, **kwargs):
+                    relogio.return_value += demora + aberto.call_count  # cada um demora mais que o anterior
+                    return abrir(*args, **kwargs)
+
+                with patch.object(comprovantes, "_paginas_do_pdf", side_effect=lento) as aberto:
+                    resposta = self.enviar(
+                        PDF, "x.pdf", anexo_0="", editar_id=sol.pk, versao=situacao.versao(sol.pk), **segundo, **terceiro,
+                        anexo_1=SimpleUploadedFile("b.pdf", PDF), anexo_2=SimpleUploadedFile("c.pdf", PDF),
+                    )
+                self.assertEqual(aberto.call_count, 3)  # os dois novos, juntos, já pedem conferir o guardado
+            sol.refresh_from_db()
+            self.assertEqual(sol.status == S.STATUS_RASCUNHO, bool(erro))
+            if erro:  # aponta o mais demorado dos que vieram agora
+                self.assertIn(f"Comprovante do item 3: {erro}", self.avisos(resposta))
+
     def test_marca_dos_arquivos_cifrados_e_recusada_no_envio(self):
         resposta = self.enviar(protecao.MARCA_ARQUIVO + PDF, "nota.pdf")
         self.assertIn("Comprovante do item 1: o arquivo não é um comprovante", self.avisos(resposta))
@@ -335,7 +484,7 @@ class EnvioTest(BaseReembolso):
         self.assertIn("continua guardado na plataforma", texto)
 
 
-class DocumentoCompletoTest(BaseAssinatura):
+class ComRecibo(BaseAssinatura):
     def com_recibo(self):
         sol = self.aprovada(aprovado_por_gestor=self.chefe)
         sol.itens.get().anexo.save("r.png", ContentFile(imagem("PNG")))
@@ -353,6 +502,68 @@ class DocumentoCompletoTest(BaseAssinatura):
         sol.refresh_from_db()
         return " ".join(str(m) for m in resposta.context["messages"])
 
+    def com_docx(self, **campos):
+        sol = self.aprovada(aprovado_por_gestor=self.chefe, **campos)
+        sol.itens.get().anexo.save("x.docx", ContentFile(b"PK\x03\x04"))
+        return sol
+
+
+class AvisoDoComprovanteTest(ComRecibo):
+    def test_comprovante_fora_e_dito_ao_pedir_assinatura_e_ao_modificar(self):
+        sol = self.com_docx()
+        with patch("intra.assinaturas.gerar_pdf", side_effect=OSError):
+            self.assertNotIn("não aparece", self.pagar_e_ver(sol))
+        self.assertIn(f"#{sol.pk}: {SO_O_UM}", self.pedir(sol))
+        tela = {**Edicao.tela(self, sol), "descricao_0": "outra"}
+        resposta = self.client.post(reverse("intra:reembolso_admin_editar", args=[sol.pk]), tela, follow=True)
+        self.assertIn(f"#{sol.pk}: {SO_O_UM}", " ".join(str(m) for m in resposta.context["messages"]))
+        self.assertEqual(sol.historico.filter(acao="Comprovante fora do documento").count(), 2)
+
+    def test_comprovante_fora_e_dito_no_lote_e_nos_agendados(self):
+        self.entrar(self.financeiro)
+        sol = self.com_docx(status_gestor_admin=S.STATUS_PENDENTE, status=S.STATUS_PENDENTE)
+        resposta = self.client.post(reverse("intra:reembolso_decidir_lote"), {
+            "acao": "aprovar", "marcar_como_pago": "on", "ids": [sol.pk], "versoes": self.versoes(sol)}, follow=True)
+        self.assertIn(f"#{sol.pk}: {SO_O_UM}", " ".join(str(m) for m in resposta.context["messages"]))
+        cache.clear()
+        agendada = self.com_docx(status=S.STATUS_PAGAMENTO_AGENDADO, data_pagamento_programada=timezone.localdate())
+        resposta = self.client.get(reverse("intra:ultimos_reembolsos"))
+        self.assertIn(f"#{agendada.pk}: {SO_O_UM}", " ".join(str(m) for m in resposta.context["messages"]))
+
+    def test_documento_que_nasce_na_tela_de_assinar_tambem_registra(self):
+        sol = self.com_docx(pago=True, pago_em=timezone.now(), status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS)
+        self.entrar(self.dono).get(reverse("intra:reembolso_assinar", args=[sol.pk]))
+        self.assertEqual(sol.historico.get(acao="Comprovante fora do documento").descricao, SO_O_UM)
+
+    def test_email_que_falha_nao_se_mistura_com_o_comprovante_que_falta(self):
+        sol = self.com_docx()
+        with patch("intra.assinaturas.send_mail", side_effect=OSError):
+            aviso = self.pagar_e_ver(sol)
+        self.assertIn("o e-mail não saiu para Dono e Chefe. Peça que entre", aviso)
+        self.assertEqual(aviso.count(SO_O_UM), 1)
+        self.assertNotIn("comprovante", sol.historico.get(acao="Aviso de assinatura não enviado").descricao)
+
+    def test_juntar_solta_cada_parte_e_nao_pesa_o_que_o_sistema_escreveu(self):
+        leitores = []
+
+        class Anotado(leitura_pdf.Leitor):
+            def __init__(leitor, *args):
+                self.assertTrue(all(outro.stream.closed for outro in leitores))
+                super().__init__(*args)
+                leitores.append(leitor)
+
+        conta = comprovantes.conta_do_documento()
+        with patch.object(leitura_pdf, "Leitor", Anotado), patch.object(leitura_pdf, "MAIOR_TRABALHO", 1), \
+                patch.object(leitura_pdf, "SOBRA_DE_LEITURA", -10**9):
+            junto = _juntar([PDF, PDF, PDF], conta)
+        self.assertEqual((len(leitores), len(paginas(junto))), (3, 3 * len(paginas(PDF))))
+        for acaba in (0, 3):  # ao ler e ao escrever
+            partes, vezes = [PDF, PDF], []
+            with patch.object(leitura_pdf.Conta, "acabou", lambda c: vezes.append(1) or len(vezes) > acaba):
+                self.assertRaises(leitura_pdf.LimitReachedError, _juntar, partes, conta)
+
+
+class DocumentoCompletoTest(ComRecibo):
     def test_armazenamento_fora_nao_gera_documento_incompleto(self):
         sol = self.com_recibo()
         with patch("django.core.files.storage.InMemoryStorage.open", side_effect=OSError), \
@@ -367,7 +578,7 @@ class DocumentoCompletoTest(BaseAssinatura):
 
     def test_tempo_que_acaba_nao_vira_pagina_no_documento_que_sera_assinado(self):
         sol = self.com_recibo()
-        with patch.object(leitura_pdf, "SEGUNDOS_PARA_JUNTAR", -1), self.assertRaisesMessage(ComprovanteIndisponivel, "do item 1"):
+        with patch.object(leitura_pdf, "SEGUNDOS_NO_DOCUMENTO", -1), self.assertRaisesMessage(ComprovanteIndisponivel, "do item 1"):
             gerar_pdf(sol, para_assinar=True)  # as fotos também levam tempo
         sol.itens.get().anexo.save("r.pdf", ContentFile(PDF))
         contas, abrir = [], comprovantes.em_pdf
@@ -385,14 +596,22 @@ class DocumentoCompletoTest(BaseAssinatura):
             resposta = self.client.get(reverse("intra:reembolso_pdf", args=[sol.pk]))
             self.assertContains(resposta, "demoraram demais para juntar", status_code=503)
         self.assertEqual(len(paginas(gerar_pdf(sol, para_assinar=True))), 2)
+        antes = time.monotonic() - 1_000  # o tempo dos outros documentos da mesma requisição também conta
+        with self.assertRaisesMessage(ComprovanteIndisponivel, FALTOU_TEMPO):
+            gerar_pdf(sol, para_assinar=True, comeco=antes)
+        with patch.object(leitura_pdf, "SEGUNDOS_NO_DOCUMENTO", 2_000), self.assertRaisesMessage(ComprovanteIndisponivel, FALTOU_TEMPO):
+            gerar_pdf(sol, para_assinar=True, comeco=antes)  # ao juntar
+        with patch.object(leitura_pdf, "SEGUNDOS_NO_DOCUMENTO", -1), self.assertRaisesMessage(ComprovanteIndisponivel, "do item 1"):
+            gerar_pdf(sol, para_assinar=True, comeco=time.monotonic())  # é o primeiro: a demora é dele
 
     def test_quem_paga_sabe_que_comprovante_nao_aparece(self):
         sol = self.com_recibo()
         for _ in range(2):
             sol.itens.create(tipo_despesa="REFEICAO", valor=1).anexo.save("x.docx", ContentFile(b"PK\x03\x04"))
         falta = "No documento não aparecem os comprovantes dos itens 2 e 3."
-        self.assertIn(falta, self.pagar_e_ver(sol))
-        self.assertEqual(sol.historico.get(acao="Comprovante fora do documento").descricao, falta)
+        self.assertIn(f"#{sol.pk}: {falta}", self.pagar_e_ver(sol))
+        registro = sol.historico.get(acao="Comprovante fora do documento")
+        self.assertEqual((registro.descricao, registro.usuario), (falta, self.financeiro))
         self.assertNotIn("não aparece", self.pedir(sol))  # o documento é o mesmo, e o aviso já foi dado
 
     @override_settings(ASSINATURA_PROVEDOR="docusign")
@@ -566,7 +785,7 @@ class EnvelopeTest(Edicao, DocumentoCompletoTest):
         with patch.object(pedido_assinatura, "gerar_pdf", return_value=b"") as gerar:
             self.assertEqual(pedido_assinatura._enviar_docusign_para_solicitacao(velho), ("ok", None))
         self.assertEqual(gerar.call_args.args[0].valor_total, 77)
-        self.assertEqual(gerar.call_args.kwargs, {"para_assinar": True})
+        self.assertEqual(gerar.call_args.kwargs, {"para_assinar": True, "comeco": None})
 
     def test_so_a_leitura_travada_decide_se_o_envelope_vale(self):
         sol = self.com_recibo()

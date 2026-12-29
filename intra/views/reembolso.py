@@ -343,8 +343,6 @@ def _salvar_edicao(request, pk, next_url):
             messages.warning(request, f"O pedido foi salvo, mas o pedido de assinatura falhou: {detalhe}.")
         elif tag == "sem_aviso":
             messages.warning(request, f"O pedido foi salvo, mas {detalhe}.")
-        elif tag == "ok" and detalhe:
-            messages.warning(request, detalhe)
         gestor = conta_que_assina_como_gestor(sol)
         if gestor and foi_excluida(gestor):
             messages.warning(
@@ -503,7 +501,7 @@ def _salvar_rascunho(request, sol):
         valor_total = ZERO  # não cabe no banco; a conta é refeita no envio
     recusados = _dados_recusados(dados_pagamento)
     dados_pagamento.update(dict.fromkeys(recusados, ""))
-    sem_comprovante = _comprovantes_recusados(request, itens)
+    sem_comprovante = _comprovantes_recusados(request, itens, _anexos_atuais(sol, request) if sol else {})
     for campo in sem_comprovante:
         del request.FILES[campo]
     with transaction.atomic():

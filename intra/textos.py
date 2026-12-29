@@ -87,3 +87,12 @@ def numero(texto):
     """Número de pedido ou de página que caiba no banco, ou None."""
     texto = (texto or "").strip()
     return int(texto) if texto.isascii() and texto.isdecimal() and len(texto) <= 18 else None
+
+
+MAIS_CITADOS = 20
+
+
+def quais(pks):
+    """Os números, para a pessoa achar cada um. Numa lista enorme, os primeiros e quantos faltam."""
+    texto = ", ".join(f"#{pk}" for pk in pks[:MAIS_CITADOS])
+    return texto + (f" e mais {len(pks) - MAIS_CITADOS}" if len(pks) > MAIS_CITADOS else "")

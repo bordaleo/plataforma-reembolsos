@@ -14,6 +14,7 @@ from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
 from django.db import connection, transaction
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.urls import reverse
 from django.utils import timezone
 
@@ -94,6 +95,13 @@ def motivo_para_nao_indicar(email):
     return ""
 
 
+def _abertos(emails):
+    """Os pedidos em andamento que indicam estes e-mails, já normalizados, pelo nome ou pela conta."""
+    return SolicitacaoReembolso.objects.annotate(
+        indicado=Lower("nome_gestor"), da_conta=Lower("gestor__email")
+    ).filter(Q(indicado__in=emails) | Q(da_conta__in=emails), pago=False, concluido=False)
+
+
 def travar(*emails, pedidos=False):
     """Segura a situação destes e-mails na lista e, se pedido, as solicitações abertas que os indicam.
 
@@ -119,11 +127,7 @@ def travar(*emails, pedidos=False):
         if registro:
             registros[email] = registro
     if pedidos and emails:
-        quais = Q()
-        for email in emails:
-            quais |= Q(nome_gestor__iexact=email) | Q(gestor__email__iexact=email)
-        abertos = SolicitacaoReembolso.objects.filter(quais, pago=False, concluido=False)
-        list(abertos.select_for_update(of=("self",)).order_by("pk"))
+        list(_abertos(emails).select_for_update(of=("self",)).order_by("pk"))
     return registros
 
 

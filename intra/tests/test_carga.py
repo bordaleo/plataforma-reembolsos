@@ -109,6 +109,71 @@ class CargaTest(BaseReembolso):
         self.assertIn("um zero no fim se perde", achados[0][2])
         self.assertIn("em data", achados[1][2])
 
+    def codigos_escritos(self, *celulas):
+        """Uma planilha só com códigos, cada um com o valor e o formato pedidos."""
+        Programa.objects.get_or_create(nome="P")
+        livro = Workbook()
+        livro.active.title = "Códigos"
+        livro.active.append(carga.ABAS["Códigos"])
+        for linha, (valor, formato) in enumerate(celulas, 2):
+            livro.active.append(("P", valor, "D"))
+            livro.active.cell(linha, 2).number_format = formato
+        return self.client.post(URL, {"planilha": arquivo(livro)}).context["plano"]
+
+    def test_numero_mostrado_de_outro_jeito_e_recusado(self):
+        estranhos = [(1100, "#,##0"), (2, "0.00"), (1234, "000.000"), (7, '"A-"0'), (1, "0%")]
+        achados = self.codigos_escritos(*estranhos, (8, "General"), (9, "@")).erros
+        self.assertEqual([linha for _, linha, _ in achados], [2, 3, 4, 5, 6])
+        self.assertIn("mostra o número de um jeito", achados[0][2])
+
+    def test_formula_com_erro_e_so_sinais_sao_recusados(self):
+        achados = self.erros(
+            [("#N/A", "a@empresa.com", ""), ("Ana", "b@empresa.com", "✓"), ("Beto", "c@empresa.com", "*"), ("Caio", "d@empresa.com", "да"),
+             ("Dora", "e@empresa.com", "\u200b")], [("#REF!",)],
+        )
+        self.assertEqual([(aba, linha) for aba, linha, _ in achados], [*(("Pessoas", n) for n in (2, 3, 4, 5)), ("Programas", 2)])
+        self.assertIn("fórmula", achados[0][2])
+        self.assertIn('"✓"', achados[1][2])
+
+    def test_autorizado_antes_entra_como_gestor_e_a_conferencia_avisa(self):
+        GestorAutorizado.objects.create(email="ana@empresa.com", situacao=GestorAutorizado.AUTORIZADO)
+        plano = self.conferir([("Ana", "ana@empresa.com", "não")]).context["plano"]
+        self.assertIn("entra como gestor", " ".join(plano.avisos))
+
+    def test_avisos_de_quem_foi_recusado(self):
+        for quem in (self.colega.email, "ana@empresa.com"):
+            GestorAutorizado.objects.create(email=quem, situacao=GestorAutorizado.RECUSADO)
+        linhas = [("Colega", self.colega.email, "sim"), ("Ana", "ana@empresa.com", "sim")]
+        self.assertEqual(" ".join(self.conferir(linhas).context["plano"].avisos).count("passa a ser gestor"), 2)
+        User.objects.filter(pk=self.colega.pk).update(is_active=False)
+        self.assertEqual(" ".join(self.conferir(linhas).context["plano"].avisos).count("passa a ser gestor"), 1)
+
+    def test_so_grava_quem_a_tela_mostrou(self):
+        conferida = self.conferir([("Chefe", self.chefe.email, "sim")], [("Novo",)]).context["conferida"]
+        self.chefe.regras_usuario.all().delete()
+        GestorAutorizado.objects.update_or_create(email=self.chefe.email, defaults={"situacao": GestorAutorizado.RECUSADO})
+        self.assertContains(self.client.post(URL, {"conferida": conferida}, follow=True), "mudaram depois da conferência")
+        self.assertFalse(self.chefe.regras_usuario.exists())
+        self.colega.email = "outro@empresa.com"
+        conferida = self.conferir([("Colega", User.objects.get(pk=self.colega.pk).email, "")], [("Novo",)]).context["conferida"]
+        self.colega.save()
+        self.assertContains(self.client.post(URL, {"conferida": conferida}, follow=True), "mudaram depois da conferência")
+
+    def test_aba_com_outro_nome_e_avisada(self):
+        livro = load_workbook(planilha(programas=[("Novo",)]))
+        livro["Pessoas"].title = "Pessoas RH"
+        livro.create_sheet(carga.AJUDA)
+        avisos = self.client.post(URL, {"planilha": arquivo(livro)}).context["plano"].avisos
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("Pessoas RH", avisos[0])
+
+    def test_programa_gravado_com_dois_espacos_ou_acento_solto(self):
+        Programa.objects.create(nome="Escola  Aberta")
+        Programa.objects.create(nome="Sa\u0303o Joa\u0303o")
+        plano = self.conferir(programas=[("Escola  Aberta",)], codigos=[("escola aberta", "1.1", "D"), ("São João", "1.2", "D")]).context["plano"]
+        self.assertEqual((plano.programas, plano.erros), ([], []))
+        self.assertEqual([p for p, _, _ in plano.codigos], ["Escola  Aberta", "Sa\u0303o Joa\u0303o"])
+
     def test_zeros_na_frente_ficam(self):
         Programa.objects.create(nome="P")
         livro = Workbook()
@@ -168,8 +233,8 @@ class CargaTest(BaseReembolso):
 
     def test_gravar_duas_vezes_nao_repete(self):
         conferida = self.conferir([("Ana", "ana@empresa.com", "")], [("Novo",)], [("Novo", "1.1", "D")]).context["conferida"]
-        for _ in range(2):
-            self.client.post(URL, {"conferida": conferida})
+        self.client.post(URL, {"conferida": conferida})
+        self.assertContains(self.client.post(URL, {"conferida": conferida}, follow=True), "já estava cadastrado")
         self.assertEqual(User.objects.filter(email="ana@empresa.com").count(), 1)
         self.assertEqual(CentroCusto.objects.filter(PROGRAMA="Novo").count(), 1)
 
@@ -194,10 +259,10 @@ class CargaTest(BaseReembolso):
                 self.assertEqual(self.client.get("/carga/modelo/").status_code, 403)
 
     def test_quem_perde_o_papel_enquanto_espera_nao_grava(self):
-        dados, _ = carga.ler(planilha(programas=[("Novo",)]))
+        dados, *_ = carga.ler(planilha(programas=[("Novo",)]))
         RegraUsuario.objects.filter(user=self.financeiro).delete()
         with self.assertRaisesMessage(carga.NaoDa, "restrito"):
-            carga.gravar(dados, self.financeiro)
+            carga.gravar(dados, [[], []], self.financeiro)
         self.assertFalse(Programa.objects.filter(nome="Novo").exists())
 
     def test_arquivo_que_nao_serve(self):
@@ -221,6 +286,42 @@ class CargaTest(BaseReembolso):
             with self.subTest(esperado):
                 self.assertIn(esperado, self.recusada(enviado))
         self.assertIn("Escolha a planilha", " ".join(str(m) for m in self.client.post(URL, {}, follow=True).context["messages"]))
+
+    def test_arquivo_pequeno_que_cresce_ao_abrir(self):
+        def trocar(antes, depois, codificacao="utf-8"):
+            novo = BytesIO()
+            with ZipFile(planilha(programas=[("Novo",)])) as velho, ZipFile(novo, "w", ZIP_DEFLATED) as pacote:
+                for parte in velho.namelist():
+                    texto = velho.read(parte).decode()
+                    if parte == "xl/worksheets/sheet2.xml":
+                        self.assertIn(antes, texto)
+                        texto = texto.replace(antes, depois, 1)
+                    pacote.writestr(parte, texto.encode(codificacao if parte == "xl/worksheets/sheet2.xml" else "utf-8"))
+            return SimpleUploadedFile("a.xlsx", novo.getvalue())
+
+        entidade = '<!DOCTYPE a [<!ENTITY b "bbbb">]><worksheet'
+        for motivo, esperado, enviado in (
+            ("entidade", "não abre", trocar("<worksheet", entidade)),
+            ("entidade escondida", "não abre", trocar("<worksheet", entidade, "utf-16")),
+            ("marcas", "grande demais por dentro", trocar("</row>", "<c/>" * carga.MAIS_MARCAS + "</row>")),
+            ("row", "não abre", trocar('<row r="2"', '<row r="100000000000"')),
+        ):
+            # Os três primeiros nem chegam ao openpyxl, que montaria tudo na memória.
+            abrir = mock.patch.object(carga, "load_workbook", side_effect=AssertionError if "row" not in motivo else load_workbook)
+            with self.subTest(motivo), mock.patch.object(carga, "ULTIMA_LINHA", 5000), abrir as aberto:
+                self.assertIn(esperado, self.recusada(enviado))
+                self.assertEqual(aberto.called, "row" in motivo)
+
+    def test_travar_muitos_emails(self):
+        """Uma condição por e-mail passava do que o SQLite aceita numa consulta."""
+        self.assertEqual(gestores.travar(*(f"p{n}@empresa.com" for n in range(1100)), pedidos=True), {})
+
+    def test_pedidos_travados_pelo_nome_e_pela_conta(self):
+        pelo_nome = self.solicitacao(nome_gestor="ANA@empresa.com", gestor=None)
+        pela_conta = self.solicitacao(nome_gestor="antigo@empresa.com", gestor=self.colega)
+        self.solicitacao(nome_gestor="outro@empresa.com", gestor=None)
+        self.solicitacao(nome_gestor="ana@empresa.com", gestor=None, pago=True)
+        self.assertEqual(set(gestores._abertos(["ana@empresa.com", self.colega.email])), {pelo_nome, pela_conta})
 
     def test_modelo_volta_vazio_e_guarda_texto(self):
         resposta = self.client.get("/carga/modelo/")

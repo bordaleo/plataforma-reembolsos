@@ -36,7 +36,10 @@ def _quantos(numero, um, varios):
 
 
 def _gravar(request):
-    plano, esperavam = carga.gravar(carga.abrir_selo(request.POST["conferida"], request.user), request.user)
+    plano, esperavam = carga.gravar(*carga.abrir_selo(request.POST["conferida"], request.user), request.user)
+    if not plano.tem_novo:
+        messages.info(request, "Tudo desta planilha já estava cadastrado. Nada foi repetido.")
+        return
     for sol, email in esperavam:
         _enviar_email_nova_solicitacao_gestor(sol, request, email)
     partes = [
@@ -59,12 +62,12 @@ def carregar(request):
                 return redirect("intra:carga")
             if not request.FILES.get("planilha"):
                 raise carga.NaoDa("Escolha a planilha.")
-            dados, erros = carga.ler(request.FILES["planilha"])
-            plano = carga.conferir(dados, erros)
+            dados, erros, avisos = carga.ler(request.FILES["planilha"])
+            plano = carga.conferir(dados, erros, avisos)
         except carga.NaoDa as erro:
             messages.error(request, str(erro))
             return redirect("intra:carga")
         contexto |= {"plano": plano, "erros": plano.erros[:MAIS_ERROS], "arquivo": request.FILES["planilha"].name}
         if plano.tem_novo and not plano.erros:
-            contexto["conferida"] = carga.selar(dados, request.user)
+            contexto["conferida"] = carga.selar(dados, plano, request.user)
     return render(request, "intra/carga.html", contexto)

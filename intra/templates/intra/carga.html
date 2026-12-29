@@ -10,8 +10,8 @@
     {% if plano.erros %}
     <div class="aviso aviso-vermelho">{{ plano.erros|length }} linha{{ plano.erros|length|pluralize }} com erro. Nada foi gravado. Corrija e envie de novo.</div>
     <div class="tabela-wrapper"><table class="tabela tabela-cartoes">
-        <thead><tr><th>Aba</th><th>Linha</th><th>O que corrigir</th></tr></thead>
-        <tbody>{% for aba, linha, motivo in erros %}<tr><td data-label="Aba">{{ aba }}</td><td data-label="Linha">{{ linha }}</td><td data-label="O que corrigir">{{ motivo }}</td></tr>{% endfor %}</tbody>
+        <thead><tr><th>Onde</th><th>O que corrigir</th></tr></thead>
+        <tbody>{% for aba, linha, motivo in erros %}<tr><td data-label="Onde">{{ aba }}, linha {{ linha }}</td><td data-label="O que corrigir">{{ motivo }}</td></tr>{% endfor %}</tbody>
     </table></div>
     {% if plano.erros|length > erros|length %}<p class="texto-suave">Só os {{ erros|length }} primeiros aparecem aqui.</p>{% endif %}
     {% else %}

@@ -7,7 +7,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZipFile
 
 from django.contrib.auth import get_user_model
 from django.core import signing
@@ -32,9 +32,13 @@ PESSOAS, PROGRAMAS, CODIGOS = "Pessoas", "Programas", "Códigos"
 ABAS = {PESSOAS: ("Nome", "E-mail", "Gestor"), PROGRAMAS: ("Programa",), CODIGOS: ("Programa", "Código", "Descrição")}
 MAIS_LINHAS = 1000  # por aba
 MAIOR_ARQUIVO_MB = 2
-MAIOR_ABERTO = 20_000_000  # o xlsx é um zip: o tamanho que conta é o de depois de abrir
+# O xlsx é um zip de XML: o que pesa é o tamanho depois de abrir e a quantidade de marcas.
+MAIOR_ABERTO = 10_000_000
+MAIS_MARCAS = 300_000  # o modelo cheio tem perto de 40 mil
+ULTIMA_LINHA = 1_048_576  # a última que o Excel tem
 MAIOR_NOME = PerfilSolicitante._meta.get_field("nome_solicitante").max_length
 MAIOR_DESCRICAO = 200
+AJUDA = "Como preencher"
 SIM_OU_NAO = {"sim": True, "s": True, "x": True, "nao": False, "n": False, "": False}
 VALIDADE = timedelta(hours=1)
 SELO = "intra.carga"
@@ -66,7 +70,7 @@ def modelo():
     """A planilha vazia. As colunas são texto, para o Excel não trocar um código por data ou número."""
     livro = Workbook()
     ajuda = livro.active
-    ajuda.title = "Como preencher"
+    ajuda.title = AJUDA
     for linha in (
         "Preencha as abas Pessoas, Programas e Códigos. A aba que você não usar pode ficar vazia.",
         "Não mude o nome das abas nem os títulos da primeira linha.",
@@ -102,9 +106,16 @@ def _igual(texto):
     return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().lower())
 
 
+def _chave(nome):
+    """Para comparar nomes de programa: os gravados pela tela podem ter dois espaços ou o acento solto da letra."""
+    return unicodedata.normalize("NFC", nome_visivel(nome) or nome).lower()
+
+
 def _texto(celula):
     """O que a pessoa vê na célula. Levanta ValueError se o Excel trocou o que ela digitou."""
     valor = celula.value
+    if celula.data_type == "e":
+        raise ValueError("a fórmula desta célula deu erro. Corrija ou digite o valor.")
     if valor is None:
         return ""
     if isinstance(valor, bool):
@@ -114,24 +125,23 @@ def _texto(celula):
     if isinstance(valor, float) and not valor.is_integer():
         raise ValueError("o Excel guardou como número, e um zero no fim se perde. Formate a coluna como Texto e digite de novo.")
     if isinstance(valor, (int, float)):
-        zeros = re.fullmatch("0+", celula.number_format or "")
-        return str(int(valor)).zfill(len(zeros[0]) if zeros else 0)
-    return nome_visivel(str(valor))
+        formato = celula.number_format or "General"
+        if not re.fullmatch("General|@|0+", formato):  # aparece 1.100 e está guardado 1100
+            raise ValueError("a célula mostra o número de um jeito e guarda de outro. Formate a coluna como Texto e digite de novo.")
+        return str(int(valor)).zfill(len(formato) if formato[0] == "0" else 0)
+    texto = unicodedata.normalize("NFC", nome_visivel(str(valor)))
+    if not texto and (sobra := "".join(c for c in str(valor) if unicodedata.category(c)[0] not in "CZ")):
+        raise ValueError(f'só tem "{sobra[:20]}". Escreva com letras ou números.')
+    return texto
 
 
 def ler(arquivo):
-    """As linhas preenchidas de cada aba, com o número da linha, e os erros da leitura."""
+    """As linhas preenchidas de cada aba, com o número da linha, os erros da leitura e os avisos."""
     if arquivo.size > MAIOR_ARQUIVO_MB * 1024 * 1024:
         raise NaoDa(f"A planilha passa de {MAIOR_ARQUIVO_MB} MB. Use o modelo, só com os dados pedidos.")
     try:
-        with ZipFile(arquivo) as pacote:
-            aberto = sum(parte.file_size for parte in pacote.infolist())
-    except (BadZipFile, ValueError, OSError) as erro:
-        raise NaoDa(NAO_ABRE) from erro
-    if aberto > MAIOR_ABERTO:
-        raise NaoDa("A planilha é grande demais por dentro. Copie só os dados para o modelo e envie de novo.")
-    arquivo.seek(0)
-    try:
+        _conferir_por_dentro(arquivo)
+        arquivo.seek(0)
         livro = load_workbook(arquivo, read_only=True, data_only=True)
         return _ler_abas(livro)
     except NaoDa:
@@ -140,11 +150,31 @@ def ler(arquivo):
         raise NaoDa(NAO_ABRE) from erro
 
 
+def _conferir_por_dentro(arquivo):
+    """Antes do openpyxl, que monta tudo na memória: um arquivo de poucos KB pode virar centenas de MB."""
+    with ZipFile(arquivo) as pacote:
+        partes = pacote.infolist()
+        grande, marcas = sum(parte.file_size for parte in partes) > MAIOR_ABERTO, 0
+        for parte in [] if grande else partes:
+            conteudo = pacote.read(parte)
+            # O Excel não usa entidades nem UTF-16, que as esconderia desta busca.
+            if b"<!DOCTYPE" in conteudo or b"<!ENTITY" in conteudo or conteudo[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\0", b"\0<"):
+                raise NaoDa(NAO_ABRE)
+            marcas += conteudo.count(b"<")
+    if grande or marcas > MAIS_MARCAS:
+        raise NaoDa("A planilha é grande demais por dentro. Copie só os dados para o modelo e envie de novo.")
+
+
 def _ler_abas(livro):
     abas = {_igual(aba.title): aba for aba in livro.worksheets}
     dados, erros = {nome: [] for nome in ABAS}, []
     if not any(_igual(nome) in abas for nome in ABAS):
         raise NaoDa(f"A planilha não tem as abas {', '.join(ABAS)}. Baixe o modelo e preencha nele.")
+    conhecidas = {_igual(nome) for nome in (*ABAS, AJUDA)}
+    avisos = [
+        f'A aba "{aba.title[:40]}" não foi lida. Só valem as abas {", ".join(ABAS)}, com esses nomes.'
+        for chave, aba in abas.items() if chave not in conhecidas
+    ][:10]
     for nome, colunas in ABAS.items():
         aba = abas.get(_igual(nome))
         if aba is None:
@@ -155,6 +185,8 @@ def _ler_abas(livro):
         if titulos != [_igual(coluna) for coluna in colunas]:
             raise NaoDa(f"Na aba {nome}, a primeira linha precisa ter: {', '.join(colunas)}. Baixe o modelo e preencha nele.")
         for numero, celulas in enumerate(linhas, 2):
+            if numero > ULTIMA_LINHA:  # o openpyxl devolve uma linha vazia para cada número que falta
+                raise NaoDa(NAO_ABRE)
             if all(celula.value is None or not str(celula.value).strip() for celula in celulas):
                 continue
             if len(dados[nome]) == MAIS_LINHAS:
@@ -170,15 +202,15 @@ def _ler_abas(livro):
             dados[nome].append([numero, *textos])
     if not any(dados.values()):
         raise NaoDa("A planilha está vazia.")
-    return dados, erros
+    return dados, erros, avisos
 
 
 # --- Conferir ---
 
 
-def conferir(dados, erros=()):
+def conferir(dados, erros=(), avisos=()):
     """O plano com o que é novo, o que já existe e os erros por linha. Não grava nada."""
-    plano = Plano(erros=list(erros))
+    plano = Plano(erros=list(erros), avisos=list(avisos))
     _conferir_pessoas(dados[PESSOAS], plano)
     programas = _conferir_programas(dados[PROGRAMAS], plano)
     _conferir_codigos(dados[CODIGOS], programas, plano)
@@ -206,7 +238,7 @@ def _conferir_pessoas(linhas, plano):
     papeis = {}
     for email, papel in RegraUsuario.objects.values_list("user__email", "role"):
         papeis.setdefault(gestores.normalizar(email), set()).add(papel)
-    recusados = set(GestorAutorizado.objects.filter(situacao=GestorAutorizado.RECUSADO).values_list("email", flat=True))
+    situacoes = dict(GestorAutorizado.objects.values_list("email", "situacao"))
     vistos = {}
     for numero, nome, escrito, marca in linhas:
         erro = lambda texto: plano.erros.append((PESSOAS, numero, texto))  # noqa: B023, E731
@@ -220,7 +252,7 @@ def _conferir_pessoas(linhas, plano):
             erro(f"{email} já está na linha {vistos[email]}.")
             continue
         vistos[email] = numero
-        gestor = SIM_OU_NAO.get(_igual(marca))
+        gestor = SIM_OU_NAO.get(_igual(marca) or marca)
         if gestor is None:
             erro(f'Gestor: escreva sim ou não. Está "{marca[:40]}".')
             continue
@@ -247,27 +279,30 @@ def _conferir_pessoas(linhas, plano):
             continue
         else:
             plano.pessoas.append((nome, email, gestor))
-        if gestor and email in recusados:
+            if not gestor and situacoes.get(email) == GestorAutorizado.AUTORIZADO:
+                plano.avisos.append(f"{email} já está autorizado em Gestores e entra como gestor. Para tirar, use a tela Gestores.")
+        vira = gestor and (email not in contas or email in plano.viram_gestor[-1:])
+        if vira and situacoes.get(email) == GestorAutorizado.RECUSADO:
             plano.avisos.append(f"{email} estava como não autorizado e passa a ser gestor.")
 
 
 def _conferir_programas(linhas, plano):
-    """Devolve {nome em minúsculas: nome como está ou vai ficar gravado}."""
-    programas = {nome.lower(): nome for nome in reversed(_programas_centro_custo())}
+    """Devolve {nome para comparar: nome como está ou vai ficar gravado}."""
+    programas = {_chave(nome): nome for nome in reversed(_programas_centro_custo())}
     vistos = {}
     for numero, nome in linhas:
         if nome is None:
             continue
         if not nome or len(nome) > MAIOR_CENTRO_DE_CUSTO:
             plano.erros.append((PROGRAMAS, numero, f"o nome pode ter até {MAIOR_CENTRO_DE_CUSTO} letras." if nome else "falta o nome."))
-        elif nome.lower() in vistos:
-            plano.erros.append((PROGRAMAS, numero, f"{nome} já está na linha {vistos[nome.lower()]}."))
+        elif _chave(nome) in vistos:
+            plano.erros.append((PROGRAMAS, numero, f"{nome} já está na linha {vistos[_chave(nome)]}."))
         else:
-            vistos[nome.lower()] = numero
-            if nome.lower() in programas:
+            vistos[_chave(nome)] = numero
+            if _chave(nome) in programas:
                 plano.ja_existem += 1
             else:
-                programas[nome.lower()] = nome
+                programas[_chave(nome)] = nome
                 plano.programas.append(nome)
     return programas
 
@@ -284,7 +319,7 @@ def _conferir_codigos(linhas, programas, plano):
             continue
         maior = MAIOR_TEXTO["cod_despesa"]
         faltam = [nome for nome, texto in zip(ABAS[CODIGOS], (programa, codigo, descricao)) if not texto]
-        oficial = programas.get(programa.lower())
+        oficial = programas.get(_chave(programa))
         if faltam:
             motivo = f"falta preencher: {', '.join(faltam)}."
         elif oficial is None:
@@ -312,36 +347,36 @@ def _conferir_codigos(linhas, programas, plano):
 # --- Entre a conferência e a gravação ---
 
 
-def selar(dados, quem):
-    """Os dados conferidos, para a tela devolver ao gravar. Quem mexer no texto invalida o selo."""
-    return signing.dumps([quem.pk, dados], salt=SELO, compress=True)
+def selar(dados, plano, quem):
+    """Os dados conferidos e quem a tela mostrou, para ela devolver ao gravar. Quem mexer no texto invalida o selo."""
+    return signing.dumps([quem.pk, dados, [email for _, email, _ in plano.pessoas], plano.viram_gestor], salt=SELO, compress=True)
 
 
 def abrir_selo(texto, quem):
     try:
-        dono, dados = signing.loads(texto or "", salt=SELO, max_age=VALIDADE)
+        dono, dados, *mostrados = signing.loads(texto or "", salt=SELO, max_age=VALIDADE)
     except signing.BadSignature as erro:  # inclui o vencido
         raise NaoDa("A conferência venceu. Envie a planilha de novo.") from erro
     if dono != quem.pk:
         raise NaoDa("Esta planilha foi conferida por outra pessoa. Envie de novo.")
-    return dados
+    return dados, mostrados
 
 
 # --- Gravar ---
 
 
-def gravar(dados, quem):
+def gravar(dados, mostrados, quem):
     """Grava tudo ou nada. Devolve o plano feito e os pedidos que passaram a esperar por um gestor."""
     try:
         with transaction.atomic():
-            return _gravar(dados, quem)
+            return _gravar(dados, mostrados, quem)
     except IntegrityError as erro:  # alguém criou a mesma conta ou o mesmo programa neste instante
         raise NaoDa("Alguém mudou os cadastros agora, e nada foi gravado. Envie a planilha de novo.") from erro
     except gestores.NaoPodeAutorizar as erro:
         raise NaoDa(f"{erro} Nada foi gravado.") from erro
 
 
-def _gravar(dados, quem):
+def _gravar(dados, mostrados, quem):
     if connection.vendor == "postgresql":  # uma carga por vez: o código não tem trava no banco contra repetição
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [SELO])
@@ -361,6 +396,8 @@ def _gravar(dados, quem):
     if plano.erros:
         aba, linha, motivo = plano.erros[0]
         raise NaoDa(f"Algo mudou depois da conferência, e nada foi gravado. {aba}, linha {linha}: {motivo}")
+    if not {email for _, email, _ in plano.pessoas} <= set(mostrados[0]) or not set(plano.viram_gestor) <= set(mostrados[1]):
+        raise NaoDa("Os cadastros mudaram depois da conferência, e nada foi gravado. Envie a planilha de novo e confira.")
 
     ordem = Programa.objects.aggregate(maior=Max("ordem"))["maior"] or 0
     Programa.objects.bulk_create(Programa(nome=nome, ordem=min(ordem + n, 32767)) for n, nome in enumerate(plano.programas, 1))

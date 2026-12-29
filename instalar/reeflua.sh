@@ -1,0 +1,487 @@
+#!/usr/bin/env bash
+# Instala e atualiza as empresas num servidor Ubuntu 24.04. Rode como root. O passo a passo está no README.
+#
+#   reeflua preparar                                    uma vez por servidor
+#   reeflua nova <empresa> <endereço> <e-mail>          instala uma empresa do zero
+#   reeflua atualizar <empresa> [versão]                atualiza só esta empresa; se falhar, volta sozinho
+#   reeflua restaurar <empresa> <cópia> [--confirmar]   troca os dados desta empresa pelos de uma cópia de segurança
+#   reeflua comando <empresa> <comando do manage.py>    roda um comando com as variáveis dela
+#   reeflua listar                                      empresas, versões e situação
+#
+# Cada empresa tem usuário do Linux, banco, chaves, arquivos e cópias só dela. O código de cada versão fica uma vez no
+# servidor, e cada empresa aponta para a sua. Repetir `preparar` ou uma `nova` que parou no meio continua de onde parou.
+set -Eeuo pipefail
+umask 022
+
+ORIGEM="${ORIGEM:-https://github.com/bordaleo/reeflua}"
+UV_VERSAO="0.14.0"
+RAIZ=/srv/reeflua
+CONF=/etc/reeflua
+export UV_PYTHON_INSTALL_DIR="$RAIZ/python" UV_CACHE_DIR="$RAIZ/cache" UV_NO_PROGRESS=1
+
+dizer() { echo "==> $*" || true; }  # a tela pode ter sumido
+morrer() { echo "ERRO: $*" >&2; exit 1; }
+como_postgres() { (cd / && runuser -u postgres -- "$@"); }
+
+usar() {  # as variáveis de uma empresa
+  empresa="$1"
+  [[ "$empresa" =~ ^[a-z][a-z0-9-]{1,20}$ ]] || morrer "o nome curto da empresa usa letras minúsculas, números e hífen, até 21."
+  conta="rf-$empresa" casa="$RAIZ/empresas/$empresa" variaveis="$CONF/$empresa.env"
+}
+
+instalada() {
+  usar "$1"
+  [ -e "$casa/instalada" ] || morrer "a empresa $empresa não está instalada. Veja: reeflua listar"
+}
+
+variavel() { sed -n "s/^$1=//p" "$variaveis"; }
+
+endereco_dela() { variavel DJANGO_ALLOWED_HOSTS | cut -d, -f1 | tr -d " '\""; }  # pode haver mais de um, com vírgula
+
+# --- Servidor ---
+
+preparar() {
+  # shellcheck source=/dev/null
+  . /etc/os-release
+  [ "${ID:-}-${VERSION_ID:-}" = "ubuntu-24.04" ] || morrer "este roteiro é para o Ubuntu 24.04. Aqui é ${PRETTY_NAME:-outro sistema}."
+  dizer "Programas do servidor"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -q
+  apt-get install -yq git curl openssl python3-venv postgresql nginx certbot
+  systemctl enable --now postgresql nginx
+  install -d -m 755 "$RAIZ" "$RAIZ/versoes" "$RAIZ/empresas" /var/www/reeflua
+  install -d -m 700 "$CONF" "$CONF/certificados"
+  [ -x "$RAIZ/uv/bin/uv" ] || python3 -m venv "$RAIZ/uv"
+  "$RAIZ/uv/bin/pip" install -q "uv==$UV_VERSAO"
+  [ -d "$RAIZ/codigo.git" ] || git clone -q --bare "$ORIGEM" "$RAIZ/codigo.git"
+  servicos
+  [ "$(readlink -f "$0")" = /usr/local/sbin/reeflua ] || install -m 755 "$0" /usr/local/sbin/reeflua
+  # O certbot renova sozinho. O nginx precisa reler o certificado novo.
+  install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
+  printf '#!/bin/sh\nsystemctl reload nginx\n' >/etc/letsencrypt/renewal-hooks/deploy/reeflua
+  chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reeflua
+  dizer "Servidor pronto. Agora: reeflua nova <empresa> <endereço> <e-mail do administrador>"
+}
+
+servicos() {
+  local comum="User=rf-%i
+Group=rf-%i
+EnvironmentFile=$CONF/%i.env
+WorkingDirectory=$RAIZ/empresas/%i/atual/codigo
+UMask=0007
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict"
+  cat >/etc/systemd/system/reeflua@.service <<FIM
+[Unit]
+Description=Reeflua, empresa %i
+After=network.target postgresql.service
+
+[Service]
+$comum
+ReadWritePaths=$RAIZ/empresas/%i/arquivos
+RuntimeDirectory=reeflua-%i
+RuntimeDirectoryMode=0750
+ExecStart=$RAIZ/empresas/%i/atual/venv/bin/gunicorn base.wsgi --bind unix:/run/reeflua-%i/web.sock --workers 2 --timeout 60
+Restart=always
+RestartSec=3
+# Uma empresa com problema não ocupa a memória das outras.
+MemoryMax=800M
+
+[Install]
+WantedBy=multi-user.target
+FIM
+  cat >/etc/systemd/system/reeflua-tarefas@.service <<FIM
+[Unit]
+Description=Tarefas do dia da Reeflua, empresa %i
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+$comum
+ReadWritePaths=$RAIZ/empresas/%i/arquivos $RAIZ/empresas/%i/copias
+ExecStart=$RAIZ/empresas/%i/atual/venv/bin/python manage.py tarefas_do_dia
+TimeoutStartSec=3h
+FIM
+  cat >/etc/systemd/system/reeflua-tarefas@.timer <<FIM
+[Unit]
+Description=Tarefas do dia da Reeflua, empresa %i
+
+[Timer]
+OnCalendar=*-*-* 05:00:00 America/Sao_Paulo
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+FIM
+  systemctl daemon-reload
+}
+
+# --- Versões do código ---
+
+baixar_versao() {  # põe em $versao a pasta pronta para usar
+  local pedida="$1" sha python
+  git -C "$RAIZ/codigo.git" fetch -q --prune --tags "$ORIGEM" '+refs/heads/*:refs/heads/*'
+  sha="$(git -C "$RAIZ/codigo.git" rev-parse --verify -q "$pedida^{commit}")" || morrer "não achei a versão $pedida."
+  versao="$RAIZ/versoes/$sha"
+  [ -e "$versao/pronta" ] && return
+  dizer "Preparando a versão ${sha:0:12}"
+  rm -rf "$versao"  # sobra de uma preparação que parou no meio
+  install -d -m 755 "$versao/codigo"
+  git -C "$RAIZ/codigo.git" archive "$sha" | tar -x -C "$versao/codigo"
+  python="$(cat "$versao/codigo/.python-version")"
+  "$RAIZ/uv/bin/uv" python install -q "$python"
+  "$RAIZ/uv/bin/uv" venv -q --python "$python" "$versao/venv"
+  "$RAIZ/uv/bin/uv" pip install -q --python "$versao/venv/bin/python" --no-deps --compile-bytecode -r "$versao/codigo/requirements.txt"
+  "$RAIZ/uv/bin/uv" pip check -q --python "$versao/venv/bin/python"
+  (cd "$versao/codigo" && env -i PATH=/usr/bin DJANGO_DEBUG=True "$versao/venv/bin/python" manage.py collectstatic --no-input >/dev/null)
+  "$versao/venv/bin/python" -m compileall -q "$versao/codigo"
+  touch "$versao/pronta"
+}
+
+django() {  # roda o manage.py da pasta $1 como a empresa, com as mesmas variáveis do serviço
+  local pasta="$1" tela=--pipe
+  shift
+  [ -t 0 ] && [ -t 1 ] && tela=--pty
+  systemd-run --quiet --collect --wait "$tela" -p User="$conta" -p Group="$conta" -p EnvironmentFile="$variaveis" \
+    -p WorkingDirectory="$pasta/codigo" -p UMask=0077 -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectSystem=strict \
+    -p ReadWritePaths="$casa/arquivos $casa/copias $casa/saida" "$pasta/venv/bin/python" manage.py "$@"
+}
+
+responde() {
+  local endereco
+  endereco="$(endereco_dela)"
+  for _ in $(seq 30); do
+    curl -fsS -o /dev/null --max-time 10 --unix-socket "/run/reeflua-$empresa/web.sock" -H "Host: $endereco" \
+      -H "X-Forwarded-Proto: https" http://localhost/login/ 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# --- Empresa nova ---
+
+nova() {
+  [ $# -ge 3 ] || morrer "use: reeflua nova <empresa> <endereço> <e-mail do administrador>"
+  local endereco="$2" email="$3" de_teste="${4:-}"
+  usar "$1"
+  [ -d "$RAIZ/codigo.git" ] || morrer "rode antes: reeflua preparar"
+  [[ "$endereco" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || morrer "o endereço vai sem https:// e em minúsculas: reembolsos.empresa.com.br"
+  [[ "$email" =~ ^[^[:space:]@,\;\<\>]+@[^[:space:]@,\;\<\>]+\.[^[:space:]@,\;\<\>]+$ ]] || morrer "o e-mail do administrador não parece certo."
+  [ -z "$de_teste" ] || [ "$de_teste" = --certificado-de-teste ] || morrer "não conheço a opção $de_teste."
+  [ ! -e "$casa/instalada" ] || morrer "a empresa $empresa já está instalada. Para atualizar: reeflua atualizar $empresa"
+  if [ -e "$variaveis" ] && [ "$(endereco_dela)" != "$endereco" ]; then
+    morrer "a instalação de $empresa começou com o endereço $(endereco_dela). Use o mesmo, ou corrija em $variaveis."
+  fi
+  baixar_versao "${VERSAO:-main}"
+
+  dizer "Usuário, pastas e chaves"
+  id "$conta" >/dev/null 2>&1 || useradd --system --user-group --home-dir "$casa" --no-create-home --shell /usr/sbin/nologin "$conta"
+  install -d -m 755 "$casa"
+  install -d -m 700 -o "$conta" -g "$conta" "$casa/arquivos" "$casa/copias" "$casa/saida"
+  install -d -m 700 "$casa/antes"
+  # Nunca por cima: outra chave deixaria os dados desta empresa sem abrir.
+  [ -e "$variaveis" ] || escrever_variaveis "$endereco"
+
+  dizer "Banco"
+  [ -n "$(como_postgres psql -XAtc "SELECT 1 FROM pg_roles WHERE rolname = '$conta'")" ] || como_postgres createuser "$conta"
+  existe_banco "$conta" || criar_banco "$conta"
+  fechar_banco
+  django "$versao" migrate --no-input
+  if [ "$(contar_administradores)" = 0 ]; then
+    django "$versao" createsuperuser --no-input --username administrador --email "$email"
+  fi
+
+  dizer "Serviço"
+  ln -sfn "$versao" "$casa/atual"
+  systemctl enable -q "reeflua@$empresa" "reeflua-tarefas@$empresa.timer"
+  systemctl restart "reeflua@$empresa"
+  responde || morrer "o sistema não respondeu. Veja: journalctl -u reeflua@$empresa"
+  systemctl start "reeflua-tarefas@$empresa.timer"
+
+  dizer "Endereço"
+  usermod -aG "$conta" www-data  # para o nginx alcançar o serviço, e só ele
+  certificado "$endereco" "$email" "$de_teste"
+  touch "$casa/instalada"
+  cat <<FIM
+
+$empresa está no ar em https://$endereco
+
+Falta você:
+1. Guardar DADOS_CHAVE e COPIA_CHAVE fora deste servidor. Sem elas, os dados não voltam. Estão em $variaveis
+2. Criar a senha do administrador: reeflua comando $empresa changepassword administrador
+3. Preencher o e-mail (EMAIL_*, DEFAULT_FROM_EMAIL e AVISO_DE_ERRO_EMAIL) em $variaveis e rodar: systemctl restart reeflua@$empresa
+4. Mandar as cópias para fora deste servidor, senão elas somem junto com ele: COPIA_DESTINO=s3://bucket/pasta, ou outro
+   disco montado em $casa/copias, com dono $conta. Prove com: systemctl start reeflua-tarefas@$empresa
+5. Apontar um vigia para https://$endereco/saude/
+FIM
+}
+
+escrever_variaveis() {
+  local chave="import secrets; print(secrets.token_urlsafe(48))" novo="$variaveis.novo"
+  (
+    umask 077
+    cat >"$novo" <<FIM
+# Variáveis de $empresa. O que cada uma faz está em .env.example. Depois de mudar: systemctl restart reeflua@$empresa
+# Valor com várias linhas (a chave do DocuSign), espaço ou barra invertida vai entre aspas simples: VARIAVEL='valor'
+DJANGO_DEBUG=False
+DJANGO_SECRET_KEY=$(python3 -c "$chave")
+DJANGO_ALLOWED_HOSTS=$1
+DJANGO_CSRF_TRUSTED_ORIGINS=https://$1
+ATRAS_DE_PROXY=True
+DATABASE_URL=postgresql:///$conta?host=/var/run/postgresql
+ARQUIVOS_PASTA=$casa/arquivos
+# Guarde estas duas fora do servidor, longe das cópias.
+DADOS_CHAVE=$(python3 -c "$chave")
+COPIA_CHAVE=$(python3 -c "$chave")
+COPIA_DESTINO=$casa/copias
+COPIA_DIAS=30
+PERSONALIZACAO_ATIVA=False
+EMAIL_HOST=
+EMAIL_PORT=587
+EMAIL_USE_TLS=True
+EMAIL_HOST_USER=
+EMAIL_HOST_PASSWORD=
+DEFAULT_FROM_EMAIL=
+AVISO_DE_ERRO_EMAIL=
+PRIVACIDADE_CONTATO=
+FIM
+  )
+  mv "$novo" "$variaveis"  # inteiro ou nada
+}
+
+existe_banco() { [ -n "$(como_postgres psql -XAtc "SELECT 1 FROM pg_database WHERE datname = '$1'")" ]; }
+
+criar_banco() { como_postgres createdb -O "$conta" -T template0 -E UTF8 "$1"; }
+
+fechar_banco() { como_postgres psql -Xqc "REVOKE ALL ON DATABASE \"$conta\" FROM PUBLIC"; }
+
+contar_administradores() { como_postgres psql -XAt -d "$conta" -c "SELECT count(*) FROM auth_user WHERE is_superuser"; }
+
+certificado() {
+  local endereco="$1" email="$2" pasta="/etc/letsencrypt/live/$1" site="/etc/nginx/sites-available/reeflua-$empresa"
+  local desafio="server {
+    listen 80;
+    listen [::]:80;
+    server_name $endereco;
+    location /.well-known/acme-challenge/ { root /var/www/reeflua; }
+    location / { return 301 https://\$host\$request_uri; }
+}"
+  ln -sfn "$site" "/etc/nginx/sites-enabled/reeflua-$empresa"
+  if [ -n "$3" ]; then
+    pasta="$CONF/certificados/$empresa"
+    install -d -m 700 "$pasta"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$endereco" -addext "subjectAltName=DNS:$endereco" \
+      -keyout "$pasta/privkey.pem" -out "$pasta/fullchain.pem" 2>/dev/null
+  elif [ ! -e "$pasta/fullchain.pem" ]; then
+    echo "$desafio" >"$site"
+    recarregar_nginx
+    certbot certonly --non-interactive --agree-tos --webroot -w /var/www/reeflua -d "$endereco" -m "$email" || morrer \
+      "o certificado não saiu. O endereço $endereco já aponta para este servidor, com as portas 80 e 443 abertas? Depois, rode de novo o mesmo comando."
+  fi
+  cat >"$site" <<FIM
+$desafio
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name $endereco;
+    ssl_certificate $pasta/fullchain.pem;
+    ssl_certificate_key $pasta/privkey.pem;
+    client_max_body_size 250m;
+    location / {
+        proxy_pass http://unix:/run/reeflua-$empresa/web.sock;
+        proxy_set_header Host \$host;
+        # Escritos aqui, por cima do que o navegador mandar: entram no registro das assinaturas.
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 70s;
+    }
+}
+FIM
+  recarregar_nginx
+}
+
+recarregar_nginx() {
+  nginx -tq || morrer "o nginx recusou a configuração. Nada mudou para as outras empresas."
+  systemctl reload nginx
+}
+
+# --- Atualizar e restaurar ---
+
+a_salvo() {  # o servidor faz o trabalho: se a conexão de quem mandou cair, ele termina do mesmo jeito
+  instalada "$2"
+  local registro="/var/log/reeflua/$empresa.log" saida=0
+  install -d -m 700 /var/log/reeflua
+  echo "--- $(date '+%d/%m/%Y %H:%M:%S') reeflua $*" >>"$registro"
+  tail --pid=$$ -n "+$(($(wc -l <"$registro") + 1))" -f "$registro" &
+  systemd-run --quiet --collect --wait --unit "reeflua-trabalho-$empresa" -E REEFLUA_A_SALVO=1 -E ORIGEM="$ORIGEM" -E HOME=/root \
+    -E LANG=C.UTF-8 -p StandardOutput="append:$registro" -p StandardError="append:$registro" /usr/local/sbin/reeflua "$@" </dev/null || saida=$?
+  sleep 1.5  # o tail ainda está mostrando o fim
+  exit "$saida"
+}
+
+atualizar() {
+  [ $# -ge 1 ] && [ $# -le 2 ] || morrer "use: reeflua atualizar <empresa> [versão]. Uma empresa por vez."
+  instalada "$1"
+  local antiga copia
+  antiga="$(readlink -f "$casa/atual")"
+  baixar_versao "${2:-main}"
+  [ "$versao" != "$antiga" ] || { dizer "$empresa já está nesta versão."; return; }
+  so_para_frente
+  # Com a nova ainda parada: variável que falta ou programa que não abre aparece antes de tirar a empresa do ar.
+  django "$versao" check || morrer "a versão nova não liga com as variáveis de $empresa. Nada mudou."
+
+  tirar_do_ar
+  guardar_banco
+  if django "$versao" migrate --no-input && ligar "$versao"; then
+    systemctl start "reeflua-tarefas@$empresa.timer"
+    dizer "$empresa está na versão ${versao##*/}"
+    # Ficam as três últimas cópias. Elas têm dados da empresa.
+    find "$casa/antes" -name '*.dump' | sort | head -n -3 | xargs -r rm --
+    if [ $# = 1 ] && ! cmp -s "$versao/codigo/instalar/reeflua.sh" /usr/local/sbin/reeflua; then
+      dizer "Este roteiro também mudou. Para trocar o do servidor: sudo bash $versao/codigo/instalar/reeflua.sh preparar"
+    fi
+    return
+  fi
+  voltar
+}
+
+restaurar() {
+  [ $# -ge 2 ] || morrer "use: reeflua restaurar <empresa> <cópia> [--confirmar]. As cópias: reeflua comando <empresa> restaurar_dados"
+  instalada "$1"
+  local antiga copia opcao
+  local so_conferir=()
+  shift
+  antiga="$(readlink -f "$casa/atual")"
+  for opcao in "$@"; do [ "$opcao" = --confirmar ] || so_conferir+=("$opcao"); done
+  django "$antiga" restaurar_dados "${so_conferir[@]}" || morrer "a cópia não pode ser usada. Nada mudou."
+  [[ " $* " = *" --confirmar "* ]] || { dizer "Só conferi. Para trocar os dados de $empresa pelos da cópia, repita com --confirmar."; return; }
+
+  tirar_do_ar
+  guardar_banco
+  if como_postgres dropdb --force "$conta" && criar_banco "$conta" && fechar_banco && django "$antiga" migrate --no-input \
+    && django "$antiga" restaurar_dados "$@"; then
+    dizer "$empresa tem os dados da cópia e está FORA DO AR. O banco que estava aqui ficou em $copia"
+    dizer "Siga o passo 5 de \"Para restaurar\", no README, e ligue: systemctl start reeflua@$empresa reeflua-tarefas@$empresa.timer"
+    return
+  fi
+  voltar
+}
+
+so_para_frente() {  # o código antigo não entende o banco que a versão nova já mudou
+  local migracao aplicadas
+  aplicadas="$(como_postgres psql -XAt -d "$conta" -c "SELECT name FROM django_migrations WHERE app = 'intra'")"
+  while read -r migracao; do
+    [ -e "$versao/codigo/intra/migrations/$migracao.py" ] || morrer \
+      "a versão pedida é mais antiga que o banco de $empresa ($migracao). Nada mudou. O README explica como voltar."
+  done <<<"$aplicadas"
+}
+
+tarefas_rodando() {
+  case "$(systemctl show -P ActiveState "reeflua-tarefas@$empresa.service")" in inactive | failed) return 1 ;; esac
+}
+
+tirar_do_ar() {
+  dizer "Tirando $empresa do ar"
+  trap '' INT TERM HUP  # daqui até o fim, ou termina ou volta
+  systemctl stop "reeflua-tarefas@$empresa.timer"
+  if tarefas_rodando; then
+    systemctl start "reeflua-tarefas@$empresa.timer"
+    morrer "as tarefas do dia de $empresa estão rodando. Nada mudou. Espere terminarem."
+  fi
+  systemctl stop "reeflua@$empresa"
+}
+
+guardar_banco() {  # põe em $copia o arquivo, que `voltar` usa
+  copia="$casa/antes/$(date +%Y%m%d-%H%M%S).dump"
+  if ! (umask 077 && como_postgres pg_dump -Fc "$conta" >"$copia") || ! como_postgres pg_restore -l <"$copia" >/dev/null; then
+    ligar "$antiga" || true
+    systemctl start "reeflua-tarefas@$empresa.timer"
+    morrer "a cópia do banco não saiu. Nada mudou, e $empresa continua como estava."
+  fi
+}
+
+voltar() {
+  local respondeu=0
+  dizer "Não deu certo. Voltando ao que era antes"
+  systemctl stop "reeflua@$empresa" || true
+  devolver_banco || morrer "o banco NÃO voltou, e $empresa está fora do ar. A cópia está em $copia"
+  ligar "$antiga" || respondeu=$?
+  systemctl start "reeflua-tarefas@$empresa.timer"
+  [ "$respondeu" = 0 ] || morrer "o banco voltou, mas $empresa não respondeu. Veja: journalctl -u reeflua@$empresa"
+  morrer "$empresa voltou à versão e aos dados de antes. O motivo está acima."
+}
+
+ligar() {
+  ln -sfn "$1" "$casa/atual.novo" && mv -T "$casa/atual.novo" "$casa/atual" && systemctl restart "reeflua@$empresa" && responde
+}
+
+devolver_banco() {  # o banco com problema só sai depois que a cópia voltou inteira
+  local volta="${conta}_volta"  # com sublinhado, que nome de empresa não tem
+  como_postgres dropdb --if-exists "$volta" \
+    && criar_banco "$volta" \
+    && como_postgres pg_restore --exit-on-error -d "$volta" <"$copia" \
+    && como_postgres dropdb --force --if-exists "$conta" \
+    && como_postgres psql -Xqc "ALTER DATABASE \"$volta\" RENAME TO \"$conta\"" \
+    && fechar_banco
+}
+
+# --- O resto ---
+
+comando() {
+  [ $# -ge 2 ] || morrer "use: reeflua comando <empresa> <comando>. Por exemplo: reeflua comando acme changepassword administrador"
+  instalada "$1"
+  shift
+  django "$(readlink -f "$casa/atual")" "$@"
+}
+
+listar() {
+  local pasta
+  for pasta in "$RAIZ"/empresas/*/; do
+    [ -d "$pasta" ] || { echo "Nenhuma empresa."; return; }
+    usar "$(basename "$pasta")"
+    [ -e "$casa/instalada" ] || { echo "$empresa: instalação incompleta. Rode de novo o comando nova."; continue; }
+    echo "$empresa: https://$(endereco_dela), versão $(basename "$(readlink -f "$casa/atual")" | cut -c1-12)," \
+      "serviço $(systemctl is-active "reeflua@$empresa"), tarefas do dia: $(situacao_das_tarefas)"
+  done
+}
+
+situacao_das_tarefas() {
+  local ultima
+  ultima="$(systemctl show -P LastTriggerUSec "reeflua-tarefas@$empresa.timer")"
+  if ! systemctl is-active -q "reeflua-tarefas@$empresa.timer"; then
+    echo "DESLIGADAS"
+  elif tarefas_rodando; then
+    echo "rodando agora"
+  elif [ "$(systemctl show -P Result "reeflua-tarefas@$empresa.service")" != success ]; then
+    echo "FALHARAM. Veja: journalctl -u reeflua-tarefas@$empresa"
+  elif [ -z "$ultima" ] || [ "$ultima" = n/a ]; then
+    echo "ainda não rodaram"
+  else
+    echo "certas, a última em $ultima"
+  fi
+}
+
+principal() {
+  local acao="${1:-}"
+  case "$acao" in
+    preparar | nova | atualizar | restaurar | comando | listar) ;;
+    *) sed -n '2,9p' "$0" | cut -c3-; exit 1 ;;
+  esac
+  [ "$(id -u)" = 0 ] || morrer "rode como root: sudo reeflua $acao"
+  if [[ "$acao" = atualizar || "$acao" = restaurar ]] && [ $# -ge 2 ] && [ -z "${REEFLUA_A_SALVO:-}" ]; then
+    a_salvo "$@"
+  fi
+  shift
+  if [ "$acao" != listar ] && [ "$acao" != comando ]; then
+    exec 9>/run/reeflua.lock
+    flock -n 9 || morrer "outro reeflua está trabalhando neste servidor. Espere terminar."
+  fi
+  "$acao" "$@"
+}
+
+principal "$@"

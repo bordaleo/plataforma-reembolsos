@@ -279,7 +279,11 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # Media storage. Configure AWS_* environment variables to use S3 in production.
 MEDIA_URL = "/media/"
-MEDIA_ROOT = BASE_DIR / "media"
+# Onde ficam os comprovantes sem S3. Fora da pasta do código, trocar a versão não mexe neles.
+ARQUIVOS_PASTA = os.environ.get("ARQUIVOS_PASTA", "").strip()
+if ARQUIVOS_PASTA and not os.path.isabs(ARQUIVOS_PASTA):
+    raise ImproperlyConfigured("ARQUIVOS_PASTA precisa ser o caminho inteiro da pasta.")
+MEDIA_ROOT = Path(ARQUIVOS_PASTA) if ARQUIVOS_PASTA else BASE_DIR / "media"
 
 AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID", "")
 AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")

@@ -245,7 +245,7 @@ Teste a volta de tempos em tempos, porque cópia que nunca foi restaurada não �
 - `comprovantes`, com uma pasta por pedido, e `documentos`, com o original de cada assinatura e o documento assinado. Os que estão no DocuSign são baixados de lá; `--sem-docusign` os deixa de fora e lista quais são.
 - `LEIA-ME.txt`, com a quantidade de registros de cada aba e o que não saiu direito: arquivo que não abriu, documento diferente do que foi criado para assinar, dado cifrado danificado. Se houver algum, o comando termina com erro, e o resto está pronto. Texto que não cabe numa célula do Excel sai inteiro na pasta `textos`.
 
-Não vão senhas nem segredos do código do celular. O resultado tem CPF, dados bancários e comprovantes sem proteção: o comando recusa uma pasta dentro do sistema; entregue por um meio seguro e apague do servidor. Ele não apaga nada do sistema. Se for interrompido, sobra a pasta com `.parcial` no fim do nome: apague-a.
+Não vão senhas nem segredos do código do celular. O resultado tem CPF, dados bancários e comprovantes sem proteção: o comando recusa uma pasta dentro do sistema; entregue por um meio seguro e apague do servidor. Num servidor montado pelo roteiro: `sudo reeflua comando acme exportar_dados /srv/reeflua/empresas/acme/saida/tudo`. Ele não apaga nada do sistema. Se for interrompido, sobra a pasta com `.parcial` no fim do nome: apague-a.
 
 ### Geração de documentos
 
@@ -318,6 +318,34 @@ No Render, use `bash build.sh` como comando de build. Ele instala as dependênci
 Os comprovantes só são abertos pelo sistema, com permissão. No S3, deixe o bucket privado.
 
 Para uma demonstração grátis com dados fictícios, crie um Blueprint no Render a partir do `render.yaml`. As contas são `ana`, `diego` (solicitantes), `bruno` (gestor) e `carla` (financeiro), todas `@empresa.example`. A senha fica na variável `DEMO_SENHA` do serviço.
+
+#### Instalar uma empresa num servidor próprio
+
+`instalar/reeflua.sh` monta tudo num servidor Ubuntu 24.04 (2 GB de memória atendem poucas empresas pequenas). Cada empresa tem usuário do Linux, banco, chaves, arquivos e cópias só dela, e aponta para a versão do código que usa. O roteiro é testado do zero no GitHub quando algo da instalação muda (`instalar/testar.sh`).
+
+1. Crie o servidor, com as portas 80 e 443 abertas, e aponte o endereço da empresa para ele.
+2. No servidor, uma vez só:
+   ```bash
+   git clone https://github.com/bordaleo/reeflua && sudo bash reeflua/instalar/reeflua.sh preparar
+   ```
+3. Para cada empresa: `sudo reeflua nova acme reembolsos.acme.com.br pessoa@acme.com.br`. O certificado HTTPS é do Let's Encrypt; ao rodar, você aceita os termos dele. Se parar no meio, corrija e repita o mesmo comando: ele continua de onde parou, sem trocar as chaves.
+4. Siga a lista que aparece no fim: guardar as chaves fora do servidor, criar a senha do administrador, preencher o e-mail, mandar as cópias para outro lugar e apontar o vigia.
+
+No dia a dia:
+
+- `sudo reeflua atualizar acme` atualiza só essa empresa, para a versão da `main` ou a que você disser. Ela sai do ar por alguns segundos, com uma cópia do banco antes. Se a versão nova não funcionar, volta sozinha a de antes, com os mesmos dados. As cópias antes de atualizar ficam em `/srv/reeflua/empresas/acme/antes`: são as três últimas, com os dados cifrados como no banco.
+  Quem trabalha é o servidor: se a sua conexão cair, a atualização termina do mesmo jeito. O que aconteceu fica em `/var/log/reeflua/acme.log`.
+- `sudo reeflua comando acme <comando>` roda um comando do `manage.py` com as variáveis dela. Para comandos que pedem o sistema fora do ar: `sudo systemctl stop reeflua@acme`, e `start` no fim. Como nas tarefas do dia, o comando só grava em `arquivos`, `copias` e `saida`, dentro de `/srv/reeflua/empresas/acme`.
+- `sudo reeflua listar` mostra as empresas, a versão de cada uma e a situação das tarefas do dia. As mensagens ficam em `journalctl -u reeflua@acme` e `journalctl -u reeflua-tarefas@acme`.
+
+Sobre as cópias e o próprio roteiro:
+
+- As cópias de segurança saem do servidor de dois jeitos: `COPIA_DESTINO=s3://bucket/pasta`, ou outro disco montado em `/srv/reeflua/empresas/acme/copias`, com dono `rf-acme`. Outra pasta não funciona. Depois de mudar, prove com `sudo systemctl start reeflua-tarefas@acme`.
+- Para restaurar uma cópia, `sudo reeflua restaurar acme <cópia>` confere e, com `--confirmar`, faz os passos 1 a 4 de "Para restaurar": tira a empresa do ar, guarda o banco que estava lá, põe a cópia num banco novo e, se falhar, volta ao que era. Se os arquivos da empresa ainda estão no servidor, use também `--usar-arquivos-que-ja-estao`. No fim, a empresa continua fora do ar: siga o passo 5 e ligue com o comando que ele mostra.
+- Se o servidor se perdeu, prepare outro e instale a empresa com a versão do dia da cópia: `sudo VERSAO=<versão> reeflua nova ...`. Em `/etc/reeflua/acme.env`, troque `DADOS_CHAVE` e `COPIA_CHAVE` pelas que você guardou, e `COPIA_DESTINO` pelo lugar das cópias (ou ponha a cópia em `copias`, com dono `rf-acme`). Depois, restaure.
+- Quando `atualizar` avisar que o roteiro mudou, rode o comando que ele mostra: atualizar uma empresa não troca o `reeflua` do servidor.
+
+O roteiro não apaga empresas. Voltar a uma versão antiga depois que a nova já foi usada segue os passos abaixo.
 
 #### Atualizar um sistema em uso para a versão com dados cifrados
 

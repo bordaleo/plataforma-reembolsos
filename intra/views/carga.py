@@ -5,7 +5,7 @@ from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
 
-from .. import carga
+from .. import carga, segundo_plano
 from ..emails import _enviar_email_nova_solicitacao_gestor
 from ..models import RegraUsuario
 from ..permissao import tem_papel
@@ -35,13 +35,18 @@ def _quantos(numero, um, varios):
     return f"{numero} {um if numero == 1 else varios}"
 
 
+def _avisar_gestores(request, esperavam):
+    for sol, email in esperavam:
+        _enviar_email_nova_solicitacao_gestor(sol, request, email)
+
+
 def _gravar(request):
     plano, esperavam = carga.gravar(*carga.abrir_selo(request.POST["conferida"], request.user), request.user)
     if not plano.tem_novo:
         messages.info(request, "Tudo desta planilha já estava cadastrado. Nada foi repetido.")
         return
-    for sol, email in esperavam:
-        _enviar_email_nova_solicitacao_gestor(sol, request, email)
+    if esperavam:
+        segundo_plano.depois(_avisar_gestores, request, esperavam)
     partes = [
         _quantos(len(plano.pessoas), "pessoa", "pessoas"), _quantos(len(plano.programas), "programa", "programas"),
         _quantos(len(plano.codigos), "código", "códigos"),
@@ -54,7 +59,7 @@ def _gravar(request):
 
 @_so_financeiro
 def carregar(request):
-    contexto = {"limite": carga.MAIS_LINHAS}
+    contexto = {"limite": carga.MAIS_LINHAS, "gestores": carga.MAIS_GESTORES}
     if request.method == "POST":
         try:
             if "conferida" in request.POST:

@@ -42,7 +42,7 @@
 {% endif %}
 
 <section class="card">
-    <div class="card-header"><h2>1. Baixe o modelo</h2><p>Uma aba para cada cadastro, até {{ limite }} linhas em cada uma. Não ponha CPF, PIX nem conta: cada pessoa preenche no primeiro acesso.</p></div>
+    <div class="card-header"><h2>1. Baixe o modelo</h2><p>Uma aba para cada cadastro, até {{ limite }} linhas em cada uma e {{ gestores }} gestores novos por planilha. Não ponha CPF, PIX nem conta: cada pessoa preenche no primeiro acesso.</p></div>
     <a class="btn" href="{% url 'intra:carga_modelo' %}" download>Baixar modelo</a>
 </section>
 <section class="card">

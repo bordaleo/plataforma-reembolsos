@@ -1,4 +1,5 @@
 """Carga por planilha: erros por linha, tudo ou nada, e nada do que existe muda."""
+import re
 from datetime import date
 from io import BytesIO
 from unittest import mock
@@ -304,13 +305,75 @@ class CargaTest(BaseReembolso):
             ("entidade", "não abre", trocar("<worksheet", entidade)),
             ("entidade escondida", "não abre", trocar("<worksheet", entidade, "utf-16")),
             ("marcas", "grande demais por dentro", trocar("</row>", "<c/>" * carga.MAIS_MARCAS + "</row>")),
+            ("codificação", "não abre", trocar("<worksheet", '<?xml version="1.0" encoding="UTF-7"?><worksheet')),
+            ("codificação que não começa igual", "não abre", trocar("<worksheet", '<?xml version="1.0"?><worksheet', "cp037")),
+            ("folha com prefixo", "grande demais por dentro", trocar("</row>", "</row>" + "<x:sheet />" * carga.MAIS_ABAS)),
             ("row", "não abre", trocar('<row r="2"', '<row r="100000000000"')),
         ):
-            # Os três primeiros nem chegam ao openpyxl, que montaria tudo na memória.
+            # Só o último chega: os outros nem passam pelo openpyxl, que montaria tudo na memória.
             abrir = mock.patch.object(carga, "load_workbook", side_effect=AssertionError if "row" not in motivo else load_workbook)
             with self.subTest(motivo), mock.patch.object(carga, "ULTIMA_LINHA", 5000), abrir as aberto:
                 self.assertIn(esperado, self.recusada(enviado))
                 self.assertEqual(aberto.called, "row" in motivo)
+
+    def test_muitas_abas(self):
+        livro = load_workbook(planilha(programas=[("Novo",)]))
+        for n in range(carga.MAIS_ABAS - 3):
+            livro.create_sheet(f"Outra {n}")
+        self.assertEqual(self.client.post(URL, {"planilha": arquivo(livro)}).context["plano"].programas, ["Novo"])
+        livro.create_sheet("Mais uma")
+        with mock.patch.object(carga, "load_workbook", side_effect=AssertionError):
+            self.assertIn("grande demais por dentro", self.recusada(arquivo(livro)))
+
+    def test_duas_abas_com_o_mesmo_nome_sem_contar_o_acento(self):
+        livro = load_workbook(planilha(programas=[("Novo",)]))
+        livro.create_sheet("codigos")
+        self.assertIn("mais de uma aba Códigos", self.recusada(arquivo(livro)))
+
+    def test_formula_que_ninguem_calculou_e_erro_na_linha(self):
+        """O openpyxl grava a fórmula sem o resultado, como outros programas que não calculam."""
+        achados = self.erros([("Ana", "ana@empresa.com", '=IF(1=1,"sim","")'), ("Bia", "bia@empresa.com", ""), ('="C"', '="c"', '="sim"')])
+        self.assertEqual([(aba, linha) for aba, linha, _ in achados], [("Pessoas", 2)] + [("Pessoas", 4)] * 3)
+        self.assertIn("Gestor: a fórmula desta célula está sem resultado", achados[0][2])
+
+    def test_formula_com_resultado_vale_e_a_vazia_e_vazia(self):
+        novo = BytesIO()
+        with ZipFile(planilha([("Ana", "ana@empresa.com", "="), ("Bia", "bia@empresa.com", "=")])) as velho, ZipFile(novo, "w") as pacote:
+            for parte in velho.namelist():
+                texto = velho.read(parte).decode()
+                if parte == "xl/worksheets/sheet1.xml":
+                    for linha, valor in ((2, "sim"), (3, "")):
+                        texto, vezes = re.subn(
+                            rf'<c r="C{linha}"[^>]*>.*?</c>', f'<c r="C{linha}" t="str"><f>A1</f><v>{valor}</v></c>', texto,
+                        )
+                        self.assertEqual(vezes, 1)
+                pacote.writestr(parte, texto)
+        plano = self.client.post(URL, {"planilha": SimpleUploadedFile("a.xlsx", novo.getvalue())}).context["plano"]
+        self.assertEqual((plano.erros, plano.pessoas), ([], [("Ana", "ana@empresa.com", True), ("Bia", "bia@empresa.com", False)]))
+
+    def test_gestores_demais_numa_planilha(self):
+        with mock.patch.object(carga, "MAIS_GESTORES", 2):
+            linhas = [("G", self.colega.email, "sim"), *((f"G{n}", f"g{n}@empresa.com", "sim") for n in range(3)), ("P", "p@empresa.com", "")]
+            self.assertEqual([(linha, texto[:29]) for _, linha, texto in self.erros(linhas)], [(4, "daqui em diante passa de 2 ge")])
+            self.assertEqual(self.conferir([linhas[0], linhas[1], linhas[4]]).context["plano"].erros, [])
+
+    def test_email_que_cresce_em_minusculas(self):
+        comprido = "x" * 60 + "@" + ".".join(["\u0130" * 20] * 9) + ".com"
+        self.assertLessEqual(len(comprido), 254)
+        self.assertIn("até 254", self.erros([("A", comprido, "")])[0][2])
+
+    def test_emails_iguais_no_que_vira_nome_de_usuario(self):
+        base = "b" * 64 + "@" + ".".join(["c" * 60] * 2)
+        achados = self.erros([("A", base + ".um.com", ""), ("B", base + ".dois.com", "")])
+        self.assertEqual([linha for _, linha, _ in achados], [3])
+        self.assertIn("começa igual ao e-mail da linha 2", achados[0][2])
+
+    def test_avisos_aos_gestores_nao_seguram_a_tela(self):
+        self.solicitacao(nome_gestor=self.colega.email, gestor=None)
+        GestorAutorizado.objects.create(email=self.colega.email)
+        with mock.patch("intra.segundo_plano.depois") as depois:
+            self.gravar([("Colega", self.colega.email, "sim")])
+        self.assertEqual([len(chamada.args[2]) for chamada in depois.call_args_list if chamada.args[0].__name__ == "_avisar_gestores"], [1])
 
     def test_travar_muitos_emails(self):
         """Uma condição por e-mail passava do que o SQLite aceita numa consulta."""

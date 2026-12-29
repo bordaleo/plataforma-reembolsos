@@ -7,6 +7,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
+from itertools import repeat
 from zipfile import ZipFile
 
 from django.contrib.auth import get_user_model
@@ -31,10 +32,19 @@ User = get_user_model()
 PESSOAS, PROGRAMAS, CODIGOS = "Pessoas", "Programas", "Códigos"
 ABAS = {PESSOAS: ("Nome", "E-mail", "Gestor"), PROGRAMAS: ("Programa",), CODIGOS: ("Programa", "Código", "Descrição")}
 MAIS_LINHAS = 1000  # por aba
+MAIS_GESTORES = 100  # novos em cada planilha: autorizar um pede perto de 30 consultas
 MAIOR_ARQUIVO_MB = 2
 # O xlsx é um zip de XML: o que pesa é o tamanho depois de abrir e a quantidade de marcas.
 MAIOR_ABERTO = 10_000_000
 MAIS_MARCAS = 300_000  # o modelo cheio tem perto de 40 mil
+MAIS_ABAS = 20  # o openpyxl lê a folha de cada uma já ao abrir, e várias abas podem apontar para a mesma
+ABA = re.compile(rb"<(?:[\w.-]+:)?sheet[\s/>]")
+FORMULA = re.compile(rb"<(?:[\w.-]+:)?f[\s/>]")
+CODIFICACAO = re.compile(rb"\s*<\?xml[^>]*?encoding\s*=\s*[\"']([^\"']*)")
+# Nestas, os sinais do XML são os mesmos bytes que as contagens procuram.
+CODIFICACOES = {b"utf-8", b"utf8", b"us-ascii", b"ascii", b"iso-8859-1", b"windows-1252"}
+OUTROS_INICIOS = (b"\xff\xfe", b"\xfe\xff", b"<\0", b"\0<", b"\0\0\0<", b"\x4c\x6f\xa7\x94")  # UTF-16, UTF-32 e EBCDIC
+GRANDE = "A planilha é grande demais por dentro. Copie só os dados para o modelo e envie de novo."
 ULTIMA_LINHA = 1_048_576  # a última que o Excel tem
 MAIOR_NOME = PerfilSolicitante._meta.get_field("nome_solicitante").max_length
 MAIOR_DESCRICAO = 200
@@ -80,7 +90,7 @@ def modelo():
         "Códigos: o programa, o código do orçamento e a descrição. O programa pode estar na aba Programas ou já existir.",
         "",
         "Cada pessoa completa os dados de pagamento no primeiro acesso. Não ponha CPF, PIX nem conta aqui.",
-        f"Até {MAIS_LINHAS} linhas em cada aba. O que já existe na plataforma não é mudado.",
+        f"Até {MAIS_LINHAS} linhas em cada aba e {MAIS_GESTORES} gestores novos por planilha. O que já existe não é mudado.",
     ):
         ajuda.append([linha])
     ajuda.column_dimensions["A"].width = 110
@@ -140,10 +150,12 @@ def ler(arquivo):
     if arquivo.size > MAIOR_ARQUIVO_MB * 1024 * 1024:
         raise NaoDa(f"A planilha passa de {MAIOR_ARQUIVO_MB} MB. Use o modelo, só com os dados pedidos.")
     try:
-        _conferir_por_dentro(arquivo)
+        tem_formula = _conferir_por_dentro(arquivo)
         arquivo.seek(0)
-        livro = load_workbook(arquivo, read_only=True, data_only=True)
-        return _ler_abas(livro)
+        conteudo = arquivo.read()
+        livro = load_workbook(BytesIO(conteudo), read_only=True, data_only=True)
+        # Só com o resultado, a fórmula que ninguém calculou pareceria uma célula vazia.
+        return _ler_abas(livro, load_workbook(BytesIO(conteudo), read_only=True) if tem_formula else None)
     except NaoDa:
         raise
     except Exception as erro:  # o openpyxl levanta de tudo com arquivo estragado
@@ -151,22 +163,39 @@ def ler(arquivo):
 
 
 def _conferir_por_dentro(arquivo):
-    """Antes do openpyxl, que monta tudo na memória: um arquivo de poucos KB pode virar centenas de MB."""
+    """Antes do openpyxl, que monta tudo na memória: um arquivo de poucos KB pode virar centenas de MB.
+
+    Devolve se há fórmula.
+    """
     with ZipFile(arquivo) as pacote:
         partes = pacote.infolist()
         grande, marcas = sum(parte.file_size for parte in partes) > MAIOR_ABERTO, 0
+        abas, tem_formula = 0, False
         for parte in [] if grande else partes:
             conteudo = pacote.read(parte)
-            # O Excel não usa entidades nem UTF-16, que as esconderia desta busca.
-            if b"<!DOCTYPE" in conteudo or b"<!ENTITY" in conteudo or conteudo[:2] in (b"\xff\xfe", b"\xfe\xff", b"<\0", b"\0<"):
+            # O Excel grava em UTF-8 e sem entidades. Outra codificação as esconderia desta busca.
+            declarada = CODIFICACAO.match(conteudo.removeprefix(b"\xef\xbb\xbf")[:500])
+            if (b"<!DOCTYPE" in conteudo or b"<!ENTITY" in conteudo or conteudo.startswith(OUTROS_INICIOS)
+                    or (declarada and declarada[1].lower() not in CODIFICACOES)):
                 raise NaoDa(NAO_ABRE)
             marcas += conteudo.count(b"<")
-    if grande or marcas > MAIS_MARCAS:
-        raise NaoDa("A planilha é grande demais por dentro. Copie só os dados para o modelo e envie de novo.")
+            abas += len(ABA.findall(conteudo))
+            tem_formula = tem_formula or bool(FORMULA.search(conteudo))
+    if grande or marcas > MAIS_MARCAS or abas > MAIS_ABAS:
+        raise NaoDa(GRANDE)
+    return tem_formula
 
 
-def _ler_abas(livro):
+def _sem_resultado(celula, escrita):
+    """A fórmula foi gravada sem o valor que ela dá. Com resultado vazio, o Excel grava o tipo do texto."""
+    return escrita.data_type == "f" and celula.value is None and celula.data_type != "str"
+
+
+def _ler_abas(livro, formulas=None):
     abas = {_igual(aba.title): aba for aba in livro.worksheets}
+    for nome in ABAS:
+        if sum(_igual(aba.title) == _igual(nome) for aba in livro.worksheets) > 1:
+            raise NaoDa(f"A planilha tem mais de uma aba {nome}, contando sem acento. Deixe só uma e envie de novo.")
     dados, erros = {nome: [] for nome in ABAS}, []
     if not any(_igual(nome) in abas for nome in ABAS):
         raise NaoDa(f"A planilha não tem as abas {', '.join(ABAS)}. Baixe o modelo e preencha nele.")
@@ -181,19 +210,27 @@ def _ler_abas(livro):
             continue
         aba.reset_dimensions()  # o tamanho escrito no arquivo pode estar errado, e as linhas sumiriam
         linhas = aba.iter_rows(max_col=len(colunas))
+        escritas = repeat(None)
+        if formulas:
+            formulas[aba.title].reset_dimensions()
+            escritas = formulas[aba.title].iter_rows(max_col=len(colunas))
         titulos = [_igual(celula.value) for celula in next(linhas, ())]
+        next(escritas, None)
         if titulos != [_igual(coluna) for coluna in colunas]:
             raise NaoDa(f"Na aba {nome}, a primeira linha precisa ter: {', '.join(colunas)}. Baixe o modelo e preencha nele.")
-        for numero, celulas in enumerate(linhas, 2):
+        for numero, (celulas, escrita) in enumerate(zip(linhas, escritas), 2):
             if numero > ULTIMA_LINHA:  # o openpyxl devolve uma linha vazia para cada número que falta
                 raise NaoDa(NAO_ABRE)
-            if all(celula.value is None or not str(celula.value).strip() for celula in celulas):
+            faltam = [_sem_resultado(*par) for par in zip(celulas, escrita)] if escrita else [False] * len(celulas)
+            if not any(faltam) and all(celula.value is None or not str(celula.value).strip() for celula in celulas):
                 continue
             if len(dados[nome]) == MAIS_LINHAS:
                 raise NaoDa(f"A aba {nome} tem mais de {MAIS_LINHAS} linhas. Divida em mais de uma planilha.")
             textos = []
-            for coluna, celula in zip(colunas, celulas):
+            for coluna, celula, falta in zip(colunas, celulas, faltam):
                 try:
+                    if falta:
+                        raise ValueError("a fórmula desta célula está sem resultado. Abra e salve no Excel, ou digite o valor.")
                     textos.append(_texto(celula))
                 except ValueError as erro:
                     erros.append((nome, numero, f"{coluna}: {erro}"))
@@ -224,6 +261,8 @@ def _email(texto):
         email = EmailQueRecebe(max_length=254, error_messages={"required": "falta o e-mail."}).clean(texto).lower()
     except ValidationError as erro:
         return "", " ".join(erro.messages)
+    if len(email) > 254:  # há letra que vira duas ao passar para minúscula
+        return "", "o e-mail pode ter até 254 letras."
     return email, ""
 
 
@@ -239,7 +278,7 @@ def _conferir_pessoas(linhas, plano):
     for email, papel in RegraUsuario.objects.values_list("user__email", "role"):
         papeis.setdefault(gestores.normalizar(email), set()).add(papel)
     situacoes = dict(GestorAutorizado.objects.values_list("email", "situacao"))
-    vistos = {}
+    vistos, curtos, gestores_novos = {}, {}, 0
     for numero, nome, escrito, marca in linhas:
         erro = lambda texto: plano.erros.append((PESSOAS, numero, texto))  # noqa: B023, E731
         if None in (nome, escrito, marca):
@@ -277,11 +316,18 @@ def _conferir_pessoas(linhas, plano):
         elif email[:150] in usuarios:
             erro(f"{email} é o nome de usuário de uma conta sem este e-mail. Peça ao administrador para completar a conta.")
             continue
+        elif email[:150] in curtos:  # o nome de usuário, que não se repete, tem só estas letras
+            erro(f"{email} começa igual ao e-mail da linha {curtos[email[:150]]}. Cadastre um deles pelo Primeiro acesso.")
+            continue
         else:
+            curtos[email[:150]] = numero
             plano.pessoas.append((nome, email, gestor))
             if not gestor and situacoes.get(email) == GestorAutorizado.AUTORIZADO:
                 plano.avisos.append(f"{email} já está autorizado em Gestores e entra como gestor. Para tirar, use a tela Gestores.")
         vira = gestor and (email not in contas or email in plano.viram_gestor[-1:])
+        gestores_novos += bool(vira)
+        if vira and gestores_novos == MAIS_GESTORES + 1:
+            erro(f"daqui em diante passa de {MAIS_GESTORES} gestores novos. Divida em mais de uma planilha.")
         if vira and situacoes.get(email) == GestorAutorizado.RECUSADO:
             plano.avisos.append(f"{email} estava como não autorizado e passa a ser gestor.")
 

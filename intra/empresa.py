@@ -110,7 +110,26 @@ def endereco_da_politica():
     return reverse("intra:politica") if PoliticaReembolso.objects.exists() else ""
 
 
-def trocar_politica(arquivo, quem):
+POLITICA_MUDOU = "A política mudou enquanto esta tela estava aberta. Nada foi gravado: confira qual é a de agora."
+
+
+def _paginas_da_politica(conteudo):
+    """Só abre e conta: o arquivo é guardado como veio. Levanta `Recusado` se ele não abre."""
+    try:
+        leitor = PdfReader(BytesIO(conteudo))
+        if leitor.is_encrypted and not leitor.decrypt(""):
+            raise comprovantes.Recusado(comprovantes.PDF_COM_SENHA)
+        paginas = len(leitor.pages)
+    except comprovantes.Recusado:
+        raise
+    except Exception as erro:
+        raise comprovantes.Recusado(comprovantes.PDF_COM_DEFEITO) from erro
+    if not paginas:
+        raise comprovantes.Recusado(comprovantes.PDF_SEM_PAGINA)
+    return paginas
+
+
+def trocar_politica(arquivo, versao_da_tela, quem):
     """Passa a valer para todos na hora. Devolve por que não trocou, ou vazio."""
     if not arquivo:
         return "Escolha o PDF da política."
@@ -120,16 +139,22 @@ def trocar_politica(arquivo, quem):
     if not comprovantes.eh_pdf(conteudo):
         return "Envie a política em PDF."
     try:
-        paginas = len(PdfReader(BytesIO(comprovantes.em_pdf(conteudo, ""))).pages)
+        paginas = _paginas_da_politica(conteudo)
     except comprovantes.Recusado as erro:
-        return f"A política não foi trocada: {erro}"
+        return f"A política não foi gravada: {erro}"
     nome = nome_visivel(arquivo.name)[:200] or "politica.pdf"
     with transaction.atomic():
         if not segurar(quem):
             return CONTA_PARADA
-        PoliticaReembolso.objects.update_or_create(pk=1, defaults={
-            "arquivo": conteudo, "nome_arquivo": nome, "paginas": paginas, "enviado_em": timezone.now(),
-        })
+        atual = PoliticaReembolso.objects.select_for_update().defer("arquivo").first()
+        if (atual.versao if atual else "") != versao_da_tela:
+            return POLITICA_MUDOU
+        nova = PoliticaReembolso(pk=1, arquivo=conteudo, nome_arquivo=nome, paginas=paginas, enviado_em=timezone.now())
+        try:
+            with transaction.atomic():
+                nova.save(force_insert=not atual, force_update=bool(atual))
+        except IntegrityError:
+            return POLITICA_MUDOU  # outra pessoa enviou a primeira neste instante
         _registrar(quem, f"Política de reembolso: enviado o arquivo {nome}")
     return ""
 
@@ -141,7 +166,7 @@ def tirar_politica(versao_da_tela, quem):
             return CONTA_PARADA
         atual = PoliticaReembolso.objects.select_for_update().defer("arquivo").first()
         if not atual or atual.versao != versao_da_tela:
-            return "A política mudou enquanto esta tela estava aberta. Nada foi tirado: confira qual é a de agora."
+            return POLITICA_MUDOU
         atual.delete()
         _registrar(quem, f"Política de reembolso: tirado o arquivo {atual.nome_arquivo}")
     return ""

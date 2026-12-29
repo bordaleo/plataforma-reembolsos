@@ -57,6 +57,7 @@
     {% endif %}
     <form method="post" enctype="multipart/form-data" action="{% url 'intra:trocar_politica' %}">
         {% csrf_token %}
+        <input type="hidden" name="versao" value="{% if politica %}{{ politica.versao }}{% endif %}">
         <div class="form-group">
             <label for="id_politica">{% if politica %}Trocar por outro PDF{% else %}Enviar o PDF{% endif %}</label>
             <input type="file" name="politica" id="id_politica" accept="application/pdf" required>

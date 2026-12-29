@@ -57,16 +57,16 @@ def configuracao(request):
 def trocar_politica(request):
     _so_financeiro(request.user)
     if request.method == "POST":
-        tirar = "tirar" in request.POST
+        tirar, da_tela = "tirar" in request.POST, request.POST.get("versao", "")
         erro = empresa.tirar_politica(request.POST["tirar"], request.user) if tirar else (
-            empresa.trocar_politica(request.FILES.get("politica"), request.user)
+            empresa.trocar_politica(request.FILES.get("politica"), da_tela, request.user)
         )
         if erro:
             messages.error(request, erro)
         elif tirar:
             messages.success(request, "Política tirada. O botão saiu da tela inicial de todos.")
         else:
-            messages.success(request, "Política trocada. Todos já veem a nova na tela inicial.")
+            messages.success(request, f"Política {'trocada' if da_tela else 'enviada'}. Todos já veem a nova na tela inicial.")
     return redirect("intra:configuracao")
 
 

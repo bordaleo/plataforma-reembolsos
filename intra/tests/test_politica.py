@@ -1,17 +1,19 @@
 """Política de reembolso: o financeiro troca o PDF pela tela e todos passam a ver o novo."""
 import re
+import threading
 from io import BytesIO
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, connection, transaction
-from django.test import override_settings
+from django.db import IntegrityError, connection, connections, transaction
+from django.test import TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from pypdf import PdfWriter
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject
 
 from intra import empresa
-from intra.models import Configuracao, MudancaRegra, PoliticaReembolso
+from intra.models import Configuracao, MudancaRegra, PoliticaReembolso, RegraUsuario
 
 from .base import BaseReembolso
 
@@ -33,18 +35,20 @@ def pdf(paginas=1, senha=""):
 class PoliticaTest(BaseReembolso):
     def enviar(self, conteudo, nome="politica.pdf", quem=None):
         self.entrar(quem or self.financeiro)
-        return self.client.post(TROCAR, {"politica": SimpleUploadedFile(nome, conteudo)}, follow=True)
+        dados = {"politica": SimpleUploadedFile(nome, conteudo), "versao": self.versao()}
+        return self.client.post(TROCAR, dados, follow=True)
 
     def versao(self):
-        return PoliticaReembolso.objects.get().versao
+        gravada = PoliticaReembolso.objects.first()
+        return gravada.versao if gravada else ""
 
     def recusa(self, conteudo, motivo, **outros):
         self.assertContains(self.enviar(conteudo, **outros), motivo)
 
     def test_todos_veem_a_nova(self):
         primeira, segunda = pdf(1), pdf(3)
-        for conteudo in (primeira, segunda):
-            self.assertContains(self.enviar(conteudo), "Política trocada")
+        for conteudo, aviso in ((primeira, "Política enviada."), (segunda, "Política trocada.")):
+            self.assertContains(self.enviar(conteudo), aviso)
             for pessoa in (self.dono, self.chefe, self.colega, self.financeiro):
                 with self.subTest(pessoa=pessoa):
                     self.entrar(pessoa)
@@ -89,6 +93,9 @@ class PoliticaTest(BaseReembolso):
         for parte in partes:
             self.assertIn("csrfmiddlewaretoken", parte)
         self.assertIn('type="file" name="politica"', partes[0])
+        self.assertIn(f'name="versao" value="{self.versao()}"', partes[0])
+        PoliticaReembolso.objects.all().delete()
+        self.assertContains(self.client.get(CONFIGURAR), 'name="versao" value=""', count=2)  # as regras e a política
 
     def test_a_tela_mostra_qual_e_e_registra_quem_trocou(self):
         tela = self.enviar(pdf(2), nome="Política 2027.pdf")
@@ -134,8 +141,39 @@ class PoliticaTest(BaseReembolso):
         da_tela = self.versao()
         self.enviar(pdf(2), nome="nova.pdf")
         for versao in (da_tela, "1", ""):
-            self.assertContains(self.client.post(TROCAR, {"tirar": versao}, follow=True), "Nada foi tirado")
+            self.assertContains(self.client.post(TROCAR, {"tirar": versao}, follow=True), "Nada foi gravado")
         self.assertEqual(PoliticaReembolso.objects.get().nome_arquivo, "nova.pdf")
+
+    def test_a_tela_antiga_nao_troca_a_que_o_colega_enviou(self):
+        self.entrar(self.financeiro)
+        da_tela = ""  # aberta quando não havia nenhuma, e depois quando havia a primeira
+        for vez in ("primeira.pdf", "segunda.pdf"):
+            self.enviar(pdf(2), nome=vez)
+            velha = {"politica": SimpleUploadedFile("velha.pdf", pdf()), "versao": da_tela}
+            tela = self.client.post(TROCAR, velha, follow=True)
+            self.assertContains(tela, "A política mudou enquanto esta tela estava aberta. Nada foi gravado")
+            self.assertEqual(PoliticaReembolso.objects.get().nome_arquivo, vez)
+            da_tela = self.versao()
+        self.client.post(TROCAR, {"tirar": da_tela})
+        velha = {"politica": SimpleUploadedFile("velha.pdf", pdf()), "versao": da_tela}
+        self.assertContains(self.client.post(TROCAR, velha, follow=True), "Nada foi gravado")  # o colega tirou
+        self.assertFalse(PoliticaReembolso.objects.exists())
+        self.assertFalse(MudancaRegra.objects.filter(descricao__contains="velha").exists())
+
+    def test_paginas_ligadas_umas_as_outras(self):
+        saida, escrito = PdfWriter(), BytesIO()
+        folhas = [saida.add_blank_page(200, 200) for _ in range(200)]
+        for numero, folha in enumerate(folhas):
+            folha[NameObject("/Annots")] = ArrayObject(
+                DictionaryObject({
+                    NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Link"),
+                    NameObject("/Rect"): ArrayObject(map(NumberObject, (0, 0, 50, 50))),
+                    NameObject("/Dest"): ArrayObject([vizinha.indirect_reference, NameObject("/Fit")]),
+                })
+                for vizinha in folhas[max(numero - 1, 0):numero + 2]
+            )
+        saida.write(escrito)
+        self.assertContains(self.enviar(escrito.getvalue()), "200 páginas")
 
     def test_so_tira_se_ficar_registrado(self):
         self.enviar(pdf())
@@ -185,6 +223,38 @@ class PoliticaTest(BaseReembolso):
             with self.subTest(tela), CaptureQueriesContext(connection) as consultas:
                 self.client.get(tela)
             self.assertFalse([c for c in consultas.captured_queries if '"arquivo"' in c["sql"] and "politica" in c["sql"]])
+
+
+@override_settings(PERSONALIZACAO_ATIVA=True)
+class DoisEnviosTest(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update", "test_db_allows_multiple_connections")
+    def test_primeiro_envio_dos_dois_ao_mesmo_tempo(self):
+        """Os dois veem que não há nenhuma antes de gravar: um grava, e o outro é avisado."""
+        pessoas = [BaseReembolso.pessoa(self, nome, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO) for nome in ("um", "dois")]
+        juntos, gravar, erros = threading.Barrier(2), PoliticaReembolso.save, {}
+
+        def esperar_e_gravar(politica, **opcoes):
+            juntos.wait(20)
+            return gravar(politica, **opcoes)
+
+        def enviar(pessoa):
+            try:
+                erros[pessoa.username] = empresa.trocar_politica(
+                    SimpleUploadedFile(f"{pessoa.username}.pdf", pdf()), "", pessoa
+                )
+            finally:
+                connections.close_all()
+
+        with mock.patch.object(PoliticaReembolso, "save", esperar_e_gravar):
+            linhas = [threading.Thread(target=enviar, args=[pessoa]) for pessoa in pessoas]
+            for linha in linhas:
+                linha.start()
+            for linha in linhas:
+                linha.join(30)
+        self.assertEqual(sorted(erros.values()), ["", empresa.POLITICA_MUDOU])
+        (gravou,) = [nome for nome, erro in erros.items() if not erro]
+        self.assertEqual(PoliticaReembolso.objects.get().nome_arquivo, f"{gravou}.pdf")
+        self.assertEqual(MudancaRegra.objects.get().quem.username, gravou)
 
 
 class DesligadaTest(BaseReembolso):

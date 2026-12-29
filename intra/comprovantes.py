@@ -24,6 +24,9 @@ MAIOR_WEBP = 16_000_000  # foto de celular tem 12 milhões
 MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões
 MAIS_PAGINAS = 20  # de um TIFF
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
+PDF_COM_DEFEITO = "o PDF está com defeito e não abre. Gere o arquivo de novo."
+PDF_COM_SENHA = "o PDF pede senha para abrir. Envie uma cópia sem senha."
+PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
 GRANDE_DEMAIS = "a imagem é grande demais. Envie uma foto menor ou um PDF."
 LADO_NO_DOCUMENTO = 2500  # 300 pontos por polegada numa folha A4
 QUALIDADE = 85
@@ -49,11 +52,11 @@ def _paginas_do_pdf(conteudo):
         final = BytesIO()
         saida.write(final)
     except Exception as erro:
-        raise Recusado("o PDF está com defeito e não abre. Gere o arquivo de novo.") from erro
+        raise Recusado(PDF_COM_DEFEITO) from erro
     if com_senha:
-        raise Recusado("o PDF pede senha para abrir. Envie uma cópia sem senha.")
+        raise Recusado(PDF_COM_SENHA)
     if not saida.pages:
-        raise Recusado("o PDF não tem nenhuma página.")
+        raise Recusado(PDF_SEM_PAGINA)
     return final.getvalue()
 
 

@@ -1,4 +1,5 @@
 """Todo comprovante aceito aparece no documento, e o aviso de assinatura diz o que aconteceu."""
+import gc
 import time
 from io import BytesIO
 from unittest.mock import Mock, patch
@@ -189,6 +190,25 @@ class ArquivoTest(SimpleTestCase):
             self.assertIn("grande demais", self.erro(tres))
         cortado = folhas((40, 30), (40, 30))
         self.assertIn("defeito", self.erro(cortado[:len(cortado) // 2 + 200]))
+
+    def test_paginas_do_tiff_nao_ficam_juntas_na_memoria(self):
+        um, *outros = [Image.new("RGB", (60, 40), (tom, 0, 0)) for tom in range(8)]
+        um.save(saida := BytesIO(), "TIFF", save_all=True, append_images=outros)
+        vivas, preparar = [], comprovantes._preparar
+
+        def contando(foto):
+            vivas.append(sum(isinstance(objeto, Image.Image) for objeto in gc.get_objects()))
+            return preparar(foto)
+
+        gc.collect()
+        gc.disable()  # senão o Python poderia limpar por conta própria no meio do teste
+        try:
+            with patch.object(comprovantes, "_preparar", side_effect=contando):
+                comprovantes.em_pdf(saida.getvalue(), "x.tif")
+        finally:
+            gc.enable()
+        self.assertEqual(len(vivas), 8)
+        self.assertLessEqual(vivas[-1], vivas[1] + 1)
 
     def test_foto_grande_entra_leve(self):
         foto = Image.effect_noise((3000, 4000), 40).convert("RGB")

@@ -3,6 +3,7 @@
 Vale o conteúdo, não o nome do arquivo. Só entra o que o documento consegue mostrar: quem assina
 precisa ver o comprovante, e não só saber que ele existe.
 """
+import gc
 from io import BytesIO
 
 from PIL import Image, ImageOps
@@ -212,6 +213,7 @@ def _paginas_das_imagens(conteudo, nome):
     saida = BytesIO()
     c = canvas.Canvas(saida, pagesize=A4)
     for imagem in _imagens(conteudo):
+        gc.collect()  # solta a página anterior: esperar o Python juntaria todas na memória
         escala = min((largura - 2 * margem) / imagem.width, (altura - 60 * mm) / imagem.height, 1.0)
         w, h = imagem.width * escala, imagem.height * escala
         # Em JPEG, a foto entra como está no arquivo. Sem isto, cada ponto seria gravado sem compressão de foto.

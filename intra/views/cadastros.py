@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.timezone import localtime
 
-from .. import cadastro, consultas, gestores, privacidade, segundo_fator, tentativas
+from .. import cadastro, consultas, convites, gestores, privacidade, segundo_fator, tentativas
 from ..comum import _is_gestor
 from ..emails import _enviar_email_nova_solicitacao_gestor, avisar_troca
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
@@ -79,6 +79,8 @@ def gestao_cadastros(request):
         "tipo": tipo,
         "total": paginator.count,
         "teto_em": tentativas.teto_cheio_em(),
+        "sem_convite": 0 if settings.DEMO else convites.faltam().count(),
+        "convites_na_fila": 0 if settings.DEMO else convites.na_fila().count(),
         "exclusoes": PedidoExclusao.objects.filter(situacao=PedidoExclusao.ABERTO, user__isnull=False)
         .select_related("user__perfil_solicitante").order_by("criado_em"),
     })
@@ -303,6 +305,7 @@ def gestao_cadastro_editar(request, user_id):
         "usuario": usuario,
         "muda_entrada": muda_entrada,
         "propria": usuario.pk == request.user.pk,
+        "pode_convidar": not settings.DEMO and convites.pode_convidar().filter(pk=usuario.pk).exists(),
         "celular": segundo_fator.do_usuario(usuario),
         "perfil": perfil,
         "acesso_form": acesso_form,

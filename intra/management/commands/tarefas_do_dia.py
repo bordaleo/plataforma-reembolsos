@@ -1,6 +1,6 @@
 """O que precisa acontecer todo dia sem ninguém abrir uma tela. Chame uma vez por dia no agendador do servidor.
 
-Pagamentos programados, assinaturas, lembretes por e-mail, cópia de segurança e prazo de guarda, nesta ordem. Uma falha
+Pagamentos programados, assinaturas, lembretes e convites por e-mail, cópia de segurança e prazo de guarda, nesta ordem. Uma falha
 não impede as outras tarefas, mas o comando termina com erro, para o agendador avisar.
 """
 import traceback
@@ -11,7 +11,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import Error, connection
 
-from intra import correio, decisoes, lembretes, privacidade, saude
+from intra import convites, correio, decisoes, lembretes, privacidade, saude
 from intra.enderecos import SemTela
 from intra.registro import motivo
 from intra.management.commands.copiar_dados import VencidaFicou
@@ -99,6 +99,7 @@ class Command(BaseCommand):
                     ("Pagamentos programados", self.pagamentos),
                     ("Assinaturas não pedidas", self.assinaturas),
                     ("Lembretes", self.lembretes),
+                    ("Convites", self.convites),
                     ("Cópia de segurança", self.copia),
                     ("Prazo de guarda", self.guarda),
                     ("Sessões vencidas", self.sessoes),
@@ -191,6 +192,19 @@ class Command(BaseCommand):
             )
             ninguem = muitas and not sairam
             raise (Falhou if quebraram or ninguem else Pendente)(texto)
+        return texto
+
+    def convites(self):
+        if not convites.na_fila().exists():
+            return "nenhum na fila."
+        sairam, recusados, ficaram = convites.enviar(self._sem_tela())
+        texto = f"{sairam} enviado(s)."
+        if recusados:
+            texto += f" O endereço de {recusados} pessoa(s) recusou: corrija em Gestão de cadastros."
+        if ficaram:
+            texto += f" {ficaram} ficaram para a próxima vez."
+        if recusados or ficaram:
+            raise (Falhou if ficaram and not sairam else Pendente)(texto)
         return texto
 
     def copia(self):

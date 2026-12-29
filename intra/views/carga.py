@@ -1,5 +1,7 @@
 """Carga por planilha, para o financeiro: baixar o modelo, conferir e gravar."""
+from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
@@ -9,8 +11,10 @@ from .. import carga, segundo_plano
 from ..emails import _enviar_email_nova_solicitacao_gestor
 from ..models import RegraUsuario
 from ..permissao import tem_papel
+from .convites import pedir_e_enviar
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+User = get_user_model()
 MAIS_ERROS = 100
 
 
@@ -54,6 +58,8 @@ def _gravar(request):
     texto = f"Cadastrados: {', '.join(partes)}."
     if plano.viram_gestor:
         texto += f" {_quantos(len(plano.viram_gestor), 'pessoa que já tinha conta virou gestora', 'pessoas que já tinham conta viraram gestoras')}."
+    if "convidar" in request.POST and not settings.DEMO:
+        texto += f" {pedir_e_enviar(request, User.objects.filter(email__in=[email for _, email, _ in plano.pessoas]))}"
     messages.success(request, texto)
 
 

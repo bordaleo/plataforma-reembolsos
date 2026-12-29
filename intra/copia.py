@@ -283,7 +283,7 @@ def _escrever(saida, agora):
                 with connection.cursor() as cursor:  # todas as tabelas como estavam no mesmo instante
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             _guardar(pacote, "inicio.json", {
-                "criada_em": agora.isoformat(), "migracoes": _migracoes(),
+                "criada_em": agora.isoformat(), "migracoes": _migracoes(), "arquivos_abertos": True,
                 "chaves_dos_dados": [marca(chave).hex() for chave in settings.DADOS_CHAVES_SECRETAS],
             })
             for modelo in _modelos():
@@ -477,6 +477,17 @@ def _nao_abrem(modelo, parte):
     return total
 
 
+def _abre(dados, inicio):
+    """A versão anterior copiava cada arquivo como estava guardado: alguns podem estar cifrados."""
+    if (inicio or {}).get("arquivos_abertos"):
+        return True
+    try:
+        protecao.decifrar_arquivo(dados)
+    except protecao.ChaveErrada:
+        return False
+    return True
+
+
 def conferir(entrada):
     """Lê a cópia inteira sem gravar nada."""
     inicio = fim = None
@@ -492,6 +503,7 @@ def conferir(entrada):
             nao_abrem += _nao_abrem(modelo, parte)
         else:
             arquivos += 1
+            nao_abrem += not _abre(dados, inicio)
     if not inicio or not fim or arquivos != fim["arquivos"] or linhas != Counter(fim["linhas"]):
         raise NaoDeu(DANIFICADA)
     return {**inicio, "fim": fim, "nao_abrem": nao_abrem}
@@ -545,19 +557,11 @@ def _inserir(modelo, parte):
         modelo._base_manager._insert(objetos[i:i + lote], fields=campos, using=connection.alias, raw=True)
 
 
-def _aberto(dados):
-    """A versão anterior copiava o arquivo como estava. Se ele já era cifrado, abre aqui, para não ser cifrado duas vezes."""
-    try:
-        return protecao.decifrar_arquivo(dados)
-    except protecao.ChaveErrada as erro:
-        raise NaoDeu(
-            "Um arquivo desta cópia está cifrado e não abre com DADOS_CHAVE. Acrescente no fim da lista a chave que valia no "
-            "dia da cópia."
-        ) from erro
+def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao, como_esta=False):
+    """Grava com o mesmo nome. Devolve se gravou; o que já está lá, igual, só fica se quem restaura pediu.
 
-
-def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
-    """Grava com o mesmo nome. Devolve se gravou; o que já está lá, igual, só fica se quem restaura pediu."""
+    `como_esta`: já cifrado, com uma chave que não temos.
+    """
     if guarda.exists(nome):
         if not usar_os_que_ja_estao:
             raise NaoDeu(
@@ -566,9 +570,8 @@ def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
                 "--usar-arquivos-que-ja-estao."
             )
         try:
-            with guarda.open(nome, "rb") as atual:
-                if atual.read() == dados:
-                    return False
+            if (guarda.gravado(nome) if como_esta else guarda.open(nome).read()) == dados:
+                return False
         except protecao.ChaveErrada as erro:
             raise NaoDeu(
                 "Um arquivo que já está no lugar não abre com DADOS_CHAVE. Acrescente no fim da lista a chave com que ele "
@@ -576,7 +579,7 @@ def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
             ) from erro
         raise NaoDeu("Já existe outro arquivo com o nome de um da cópia, e ele não foi trocado. Restaure num lugar vazio.")
     try:
-        gravado = guarda.save(nome, ContentFile(dados))
+        gravado = guarda.gravar_como_esta(nome, dados) if como_esta else guarda.save(nome, ContentFile(dados))
     except BaseException as erro:
         _desfazer(guarda, [nome], erro, COMPROVANTE_FICOU)  # o disco pode ter enchido no meio
         raise
@@ -629,7 +632,7 @@ def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
         tenho = {marca(chave).hex() for chave in settings.DADOS_CHAVES_SECRETAS}
         faltam = [usada for usada in lida["chaves_dos_dados"] if usada not in tenho]
         raise NaoDeu(
-            f"DADOS_CHAVE não abre {lida['nao_abrem']} dado(s) desta cópia (CPF, PIX ou conta). "
+            f"DADOS_CHAVE não abre {lida['nao_abrem']} dado(s) desta cópia (CPF, PIX, conta ou arquivo). "
             + (
                 f"Acrescente no fim da lista a chave que valia no dia da cópia, de marca {' ou '.join(faltam)}. "
                 "Se ela se perdeu, " if faltam else
@@ -649,7 +652,10 @@ def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
                         _inserir(_modelo_da_parte(nome), json.loads(dados))
                     elif nome.startswith("arquivos/"):
                         nome = nome.removeprefix("arquivos/")
-                        if _devolver_arquivo(guarda, nome, _aberto(dados), usar_os_que_ja_estao):
+                        fechado = not _abre(dados, lida)  # só com aceitar_ilegiveis
+                        if not lida.get("arquivos_abertos") and not fechado:
+                            dados = protecao.decifrar_arquivo(dados)
+                        if _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao, como_esta=fechado):
                             gravados.append(nome)
             for modelo in modelos:
                 _continuar_de(modelo, lida["fim"]["numeros"][modelo._meta.label])

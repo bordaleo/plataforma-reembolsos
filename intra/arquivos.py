@@ -5,6 +5,7 @@ Vale para tudo o que passa pelos campos de arquivo. O que foi gravado antes, abe
 import os
 import secrets
 from functools import lru_cache
+from io import BytesIO
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
@@ -12,16 +13,33 @@ from django.core.files.storage import FileSystemStorage
 from . import protecao
 
 
+class Aberto(ContentFile):
+    """O conteúdo aberto, na memória só até fechar. Reabrir lê de novo do lugar."""
+
+    def __init__(self, guarda, nome):
+        self._ler = lambda: protecao.decifrar_arquivo(guarda.gravado(nome))
+        super().__init__(self._ler(), name=nome)
+
+    def open(self, mode=None):
+        if self.closed:
+            self.file = BytesIO(self._ler())
+        return super().open(mode)
+
+    def close(self):
+        self.file.close()
+
+
 class Cifrados:
     """Vem antes da classe que grava: ela só vê o conteúdo cifrado."""
 
     def _save(self, name, content):
-        return self._gravar(name, protecao.cifrar_arquivo(b"".join(content.chunks())))
+        return self.gravar_como_esta(name, protecao.cifrar_arquivo(b"".join(content.chunks())))
 
     def _open(self, name, mode="rb"):
-        return ContentFile(protecao.decifrar_arquivo(self.gravado(name)), name=name)
+        return Aberto(self, name)
 
-    def _gravar(self, nome, dados):
+    def gravar_como_esta(self, nome, dados):
+        """Sem cifrar. Devolve o nome usado, que é outro se este já existia."""
         return super()._save(nome, ContentFile(dados))
 
     def gravado(self, nome):
@@ -31,14 +49,15 @@ class Cifrados:
 
     def substituir(self, nome, dados):
         """Troca o conteúdo guardado, no mesmo nome. Se cair no meio, fica o antigo inteiro."""
-        self._gravar(nome, dados)  # no S3, gravar no mesmo nome já é assim
+        self.gravar_como_esta(nome, dados)  # no S3, gravar no mesmo nome já é assim
 
 
 class NoDisco(Cifrados, FileSystemStorage):
     def substituir(self, nome, dados):
         # Nome curto: o do arquivo já pode estar no limite do disco.
-        novo = self._gravar(os.path.join(os.path.dirname(nome), f"{secrets.token_hex(8)}.troca"), dados)
+        novo = os.path.join(os.path.dirname(nome), f"{secrets.token_hex(8)}.troca")
         try:
+            self.gravar_como_esta(novo, dados)
             os.replace(self.path(novo), self.path(nome))
         except BaseException:
             self.delete(novo)
@@ -68,15 +87,19 @@ def regravar(guarda, nomes, mudar):
     trocados, nao_abrem, faltam = 0, [], []
     for nome in nomes:
         try:
-            antes = guarda.gravado(nome)
-            depois = mudar(antes)
+            try:
+                antes = guarda.gravado(nome)
+            except FileNotFoundError:
+                faltam.append(nome)
+                continue
+            try:
+                depois = mudar(antes)
+            except protecao.ChaveErrada:
+                nao_abrem.append(nome)
+                continue
             if depois != antes:
                 guarda.substituir(nome, depois)
                 trocados += 1
-        except FileNotFoundError:
-            faltam.append(nome)
-        except protecao.ChaveErrada:
-            nao_abrem.append(nome)
         except Exception as erro:
             raise Parou(nome) from erro
     return trocados, nao_abrem, faltam

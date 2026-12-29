@@ -486,16 +486,35 @@ class CopiarTest(ComCopia):
 
     def test_copia_feita_pela_versao_anterior_com_arquivo_ja_cifrado(self):
         """Ela levava o arquivo como estava: o servidor da cópia pode ter ficado para trás."""
-        with patch.object(protecao, "decifrar_arquivo", side_effect=lambda dados: dados):
+        guardar = copia._guardar
+
+        def sem_o_aviso(pacote, nome, dados):
+            if nome == "inicio.json":
+                del dados["arquivos_abertos"]
+            guardar(pacote, nome, dados)
+
+        with patch.object(protecao, "decifrar_arquivo", side_effect=lambda dados: dados), \
+                patch.object(copia, "_guardar", sem_o_aviso):
             nome = self.copiar()
         self.esvaziar()
         with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
-            self.recusa(
-                "está cifrado e não abre com DADOS_CHAVE", "restaurar_dados", nome, confirmar=True, aceitar_ilegiveis=True
-            )
-        self.assertEqual((S.objects.count(), self.arquivos()), (0, {}))
+            self.assertRegex(self.comando("restaurar_dados", nome), r"não abre \d+ dado\(s\) ou arquivo\(s\)")
+            self.recusa("não abre", "restaurar_dados", nome, confirmar=True)
+            self.comando("restaurar_dados", nome, confirmar=True, aceitar_ilegiveis=True)
+        self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), PDF)  # com a chave certa, abre
+        self.esvaziar()
         self.comando("restaurar_dados", nome, confirmar=True)
         self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), PDF)
+
+    def test_comprovante_que_comeca_com_a_marca_nao_impede_a_volta(self):
+        estranho = protecao.MARCA_ARQUIVO + PDF
+        guarda = get_media_storage()
+        guarda.substituir(self.item.anexo.name, protecao.cifrar_arquivo(estranho))
+        nome = self.copiar()
+        self.assertNotIn("DADOS_CHAVE", self.comando("restaurar_dados", nome))
+        self.esvaziar()
+        self.comando("restaurar_dados", nome, confirmar=True)
+        self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), estranho)
 
     def test_arquivo_que_ja_esta_vale_se_o_conteudo_aberto_e_o_mesmo(self):
         nome = self.copiar()

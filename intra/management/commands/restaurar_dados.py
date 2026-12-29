@@ -18,7 +18,7 @@ class Command(BaseCommand):
         parser.add_argument("copia", nargs="?", help="Nome da cópia em COPIA_DESTINO, ou o caminho de um arquivo.")
         parser.add_argument("--confirmar", action="store_true", help="Restaura de verdade. Sem isto, só confere.")
         parser.add_argument(
-            "--aceitar-ilegiveis", action="store_true", help="Restaura mesmo que DADOS_CHAVE não abra algum CPF, PIX ou conta."
+            "--aceitar-ilegiveis", action="store_true", help="Restaura mesmo que DADOS_CHAVE não abra algum CPF, PIX, conta ou arquivo."
         )
 
         parser.add_argument(
@@ -74,7 +74,7 @@ class Command(BaseCommand):
         if fim["faltam"]:
             self.stdout.write(f"{len(fim['faltam'])} arquivo(s) já faltavam no dia da cópia.")
         if lida["nao_abrem"]:
-            self.stdout.write(f"DADOS_CHAVE não abre {lida['nao_abrem']} dado(s) pessoais desta cópia.")
+            self.stdout.write(f"DADOS_CHAVE não abre {lida['nao_abrem']} dado(s) ou arquivo(s) desta cópia.")
         if not confirmar:
             self.stdout.write("Nada foi gravado. Para restaurar num banco vazio, use --confirmar.")
             return

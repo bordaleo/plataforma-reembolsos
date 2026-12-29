@@ -3,7 +3,7 @@
 {% block title %}Catálogo de despesas{% endblock %}
 {% block content %}
 <h1 class="page-title">Catálogo de despesas</h1>
-<p class="page-intro">As opções que aparecem no formulário de reembolso.</p>
+<p class="page-intro">As opções que aparecem no formulário de reembolso. São muitas? <a href="{% url 'intra:carga' %}">Cadastre por planilha</a>.</p>
 
 <section class="card">
     <div class="card-header"><h2>Programas ({{ total_programas }})</h2><a class="btn btn-small btn-primary" href="{% url 'intra:gestao_programa_novo' %}">Adicionar programa</a></div>

@@ -21,7 +21,7 @@
     <div class="acoes"><button class="btn btn-primary">Filtrar</button>{% if q or tipo %}<a href="{% url 'intra:gestao_cadastros' %}" class="btn">Limpar</a>{% endif %}</div>
 </form>
 <div class="card">
-    <div class="card-header"><h2>{{ total }} pessoa{{ total|pluralize }}</h2></div>
+    <div class="card-header"><h2>{{ total }} pessoa{{ total|pluralize }}</h2><a class="btn btn-small" href="{% url 'intra:carga' %}">Cadastrar por planilha</a></div>
     {% if page_obj.object_list %}
     <div class="tabela-wrapper">
         <table class="tabela tabela-cartoes">

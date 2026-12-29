@@ -1,0 +1,55 @@
+{% extends "intra/base.html" %}
+{% block title %}Cadastrar por planilha{% endblock %}
+{% block content %}
+<h1 class="page-title">Cadastrar por planilha</h1>
+<p class="page-intro">Pessoas, gestores, programas e códigos de uma vez. Nada é gravado antes de você conferir, e o que já existe não muda.</p>
+
+{% if plano %}
+<section class="card">
+    <div class="card-header"><h2>{% if plano.erros %}Corrija a planilha{% elif conferida %}Confira antes de gravar{% else %}Nada para cadastrar{% endif %}</h2><p>{{ arquivo }}</p></div>
+    {% if plano.erros %}
+    <div class="aviso aviso-vermelho">{{ plano.erros|length }} linha{{ plano.erros|length|pluralize }} com erro. Nada foi gravado. Corrija e envie de novo.</div>
+    <div class="tabela-wrapper"><table class="tabela tabela-cartoes">
+        <thead><tr><th>Aba</th><th>Linha</th><th>O que corrigir</th></tr></thead>
+        <tbody>{% for aba, linha, motivo in erros %}<tr><td data-label="Aba">{{ aba }}</td><td data-label="Linha">{{ linha }}</td><td data-label="O que corrigir">{{ motivo }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% if plano.erros|length > erros|length %}<p class="texto-suave">Só os {{ erros|length }} primeiros aparecem aqui.</p>{% endif %}
+    {% else %}
+    {% if plano.ja_existem %}<p>{{ plano.ja_existem }} linha{{ plano.ja_existem|pluralize }} da planilha já {{ plano.ja_existem|pluralize:"existe,existem" }} na plataforma.</p>{% endif %}
+    {% if plano.avisos %}<div class="aviso aviso-ambar"><ul>{% for aviso in plano.avisos %}<li>{{ aviso }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if plano.pessoas %}
+    <details open><summary>Pessoas novas ({{ plano.pessoas|length }})</summary>
+        <ul>{% for nome, email, gestor in plano.pessoas %}<li>{{ nome }} · {{ email }}{% if gestor %} · <strong>gestor</strong>{% endif %}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% if plano.viram_gestor %}
+    <details open><summary>Já têm conta e viram gestores ({{ plano.viram_gestor|length }})</summary><ul>{% for email in plano.viram_gestor %}<li>{{ email }}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% if plano.programas %}
+    <details open><summary>Programas novos ({{ plano.programas|length }})</summary><ul>{% for nome in plano.programas %}<li>{{ nome }}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% if plano.codigos %}
+    <details open><summary>Códigos novos ({{ plano.codigos|length }})</summary><ul>{% for programa, codigo, descricao in plano.codigos %}<li>{{ programa }} · {{ codigo }} · {{ descricao }}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% if conferida %}
+    <form method="post" class="acoes">{% csrf_token %}
+        <input type="hidden" name="conferida" value="{{ conferida }}">
+        <a class="btn" href="{% url 'intra:carga' %}">Cancelar</a>
+        <button class="btn btn-primary">Gravar</button>
+    </form>
+    {% endif %}
+    {% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+    <div class="card-header"><h2>1. Baixe o modelo</h2><p>Uma aba para cada cadastro, até {{ limite }} linhas em cada uma. Não ponha CPF, PIX nem conta: cada pessoa preenche no primeiro acesso.</p></div>
+    <a class="btn" href="{% url 'intra:carga_modelo' %}" download>Baixar modelo</a>
+</section>
+<section class="card">
+    <div class="card-header"><h2>2. Envie preenchido</h2><p>Você vê o que vai ser criado antes de gravar.</p></div>
+    <form method="post" enctype="multipart/form-data">{% csrf_token %}
+        <div class="form-group"><label for="planilha">Planilha (.xlsx)</label><input type="file" id="planilha" name="planilha" accept=".xlsx" required></div>
+        <button class="btn btn-primary">Conferir</button>
+    </form>
+</section>
+{% endblock %}

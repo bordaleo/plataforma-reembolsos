@@ -50,7 +50,7 @@
                 {% endif %}
                 {% if is_gestor_admin %}
                 <li><a href="{% url 'intra:ultimos_reembolsos' %}" {% if tela_atual == 'ultimos_reembolsos' %}class="active"{% endif %}>Últimos reembolsos</a></li>
-                <li><a href="{% url 'intra:gestao_cadastros' %}" {% if 'gestao_cadastro' in tela_atual %}class="active"{% endif %}>Gestão de cadastros{% if exclusoes_pendentes %} ({{ exclusoes_pendentes }}){% endif %}</a></li>
+                <li><a href="{% url 'intra:gestao_cadastros' %}" {% if 'gestao_cadastro' in tela_atual or tela_atual == 'carga' %}class="active"{% endif %}>Gestão de cadastros{% if exclusoes_pendentes %} ({{ exclusoes_pendentes }}){% endif %}</a></li>
                 <li><a href="{% url 'intra:gestores' %}" {% if tela_atual == 'gestores' %}class="active"{% endif %}>Gestores{% if gestores_pendentes %} ({{ gestores_pendentes }}){% endif %}</a></li>
                 <li><a href="{% url 'intra:gestao_despesas' %}" {% if 'gestao_despesas' in tela_atual or 'gestao_tipo' in tela_atual or 'gestao_codigo' in tela_atual or 'gestao_programa' in tela_atual %}class="active"{% endif %}>Catálogo de despesas</a></li>
                 {% if PERSONALIZACAO_ATIVA %}<li><a href="{% url 'intra:configuracao' %}" {% if tela_atual == 'configuracao' %}class="active"{% endif %}>Configurações</a></li>{% endif %}

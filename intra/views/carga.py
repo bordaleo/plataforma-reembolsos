@@ -1,0 +1,70 @@
+"""Carga por planilha, para o financeiro: baixar o modelo, conferir e gravar."""
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.http import HttpResponse
+from django.shortcuts import redirect, render
+
+from .. import carga
+from ..emails import _enviar_email_nova_solicitacao_gestor
+from ..models import RegraUsuario
+from ..permissao import tem_papel
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAIS_ERROS = 100
+
+
+def _so_financeiro(view):
+    @login_required
+    def protegida(request):
+        if not tem_papel(request.user, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO):
+            raise PermissionDenied("Acesso restrito ao financeiro.")
+        return view(request)
+
+    return protegida
+
+
+@_so_financeiro
+def modelo(request):
+    return HttpResponse(carga.modelo(), content_type=XLSX, headers={
+        "Content-Disposition": 'attachment; filename="modelo-de-cadastros.xlsx"'
+    })
+
+
+def _quantos(numero, um, varios):
+    return f"{numero} {um if numero == 1 else varios}"
+
+
+def _gravar(request):
+    plano, esperavam = carga.gravar(carga.abrir_selo(request.POST["conferida"], request.user), request.user)
+    for sol, email in esperavam:
+        _enviar_email_nova_solicitacao_gestor(sol, request, email)
+    partes = [
+        _quantos(len(plano.pessoas), "pessoa", "pessoas"), _quantos(len(plano.programas), "programa", "programas"),
+        _quantos(len(plano.codigos), "código", "códigos"),
+    ]
+    texto = f"Cadastrados: {', '.join(partes)}."
+    if plano.viram_gestor:
+        texto += f" {_quantos(len(plano.viram_gestor), 'pessoa que já tinha conta virou gestora', 'pessoas que já tinham conta viraram gestoras')}."
+    messages.success(request, texto)
+
+
+@_so_financeiro
+def carregar(request):
+    contexto = {"limite": carga.MAIS_LINHAS}
+    if request.method == "POST":
+        try:
+            if "conferida" in request.POST:
+                _gravar(request)
+                return redirect("intra:carga")
+            if not request.FILES.get("planilha"):
+                raise carga.NaoDa("Escolha a planilha.")
+            dados, erros = carga.ler(request.FILES["planilha"])
+            plano = carga.conferir(dados, erros)
+        except carga.NaoDa as erro:
+            messages.error(request, str(erro))
+            return redirect("intra:carga")
+        contexto |= {"plano": plano, "erros": plano.erros[:MAIS_ERROS], "arquivo": request.FILES["planilha"].name}
+        if plano.tem_novo and not plano.erros:
+            contexto["conferida"] = carga.selar(dados, request.user)
+    return render(request, "intra/carga.html", contexto)

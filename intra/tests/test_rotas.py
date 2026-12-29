@@ -46,6 +46,8 @@ ROTAS = {
     "dashboard_solicitacoes_json": SO_FINANCEIRO,
     "gestao_cadastros": CADASTROS,
     "gestores": SO_FINANCEIRO,
+    "carga": SO_FINANCEIRO,
+    "carga_modelo": SO_FINANCEIRO,
     "gestao_despesas": CADASTROS,
     "gestao_tipo_despesa_novo": CADASTROS,
     "gestao_codigo_orcamento_novo": CADASTROS,

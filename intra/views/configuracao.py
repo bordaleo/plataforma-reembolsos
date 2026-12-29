@@ -48,7 +48,7 @@ def configuracao(request):
         # Depois de um erro, a tela continua com a versão que leu.
         "form": form, "versao": request.POST.get("versao", versao), "trocas": MudancaRegra.objects.all()[:10],
         "uso": uso.por_mes(), "sem_quem_decida": decisoes.sem_quem_decida(),
-        "politica": empresa.politica(), "politica_mb": empresa.POLITICA_MB,
+        "politica": PoliticaReembolso.objects.defer("arquivo").first(), "politica_mb": empresa.POLITICA_MB,
     })
 
 
@@ -58,7 +58,7 @@ def trocar_politica(request):
     _so_financeiro(request.user)
     if request.method == "POST":
         tirar = "tirar" in request.POST
-        erro = empresa.tirar_politica(request.user) if tirar else (
+        erro = empresa.tirar_politica(request.POST["tirar"], request.user) if tirar else (
             empresa.trocar_politica(request.FILES.get("politica"), request.user)
         )
         if erro:
@@ -78,7 +78,6 @@ def politica(request):
     )
     resposta["Content-Disposition"] = 'inline; filename="politica-de-reembolso.pdf"'
     resposta["Cache-Control"] = "private, no-store"  # a trocada não pode continuar aparecendo
-    resposta["X-Content-Type-Options"] = "nosniff"
     return resposta
 
 

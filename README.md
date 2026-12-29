@@ -333,7 +333,7 @@ Antes de abrir o sistema às pessoas, entre com a conta do financeiro, abra **Ge
 
 Os PDFs da tela inicial saem de `intra/templates/intra/manual.html` e de `docs/modelos/politica-de-reembolso.html`. Depois de mudar um deles, rode `python docs/gerar_pdfs.py`. A política é um modelo com valores de exemplo. Com `PERSONALIZACAO_ATIVA`, ele não aparece: o financeiro envia o PDF da empresa em Configurações, e todos passam a ver o novo na hora. Fica guardada só a última versão, no banco, e entra na cópia de segurança. Cada troca fica registrada.
 
-Voltar só o código à versão anterior à política pela tela não pede comando: a tabela fica parada, e a tela inicial mostra o modelo de exemplo. As voltas que rodam `migrate` apagam a política enviada: baixe o PDF antes.
+Para voltar à versão anterior à política pela tela, baixe o PDF, tire o sistema do ar e rode antes `python manage.py migrate intra 0052`: isso apaga a política enviada. Sem o comando, as cópias de segurança feitas pela versão anterior não se restauram. As voltas a versões mais antigas apagam a política também.
 
 ## Resultado
 

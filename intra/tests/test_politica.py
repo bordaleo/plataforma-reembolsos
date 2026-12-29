@@ -1,4 +1,5 @@
 """Política de reembolso: o financeiro troca o PDF pela tela e todos passam a ver o novo."""
+import re
 from io import BytesIO
 from unittest import mock
 
@@ -34,6 +35,9 @@ class PoliticaTest(BaseReembolso):
         self.entrar(quem or self.financeiro)
         return self.client.post(TROCAR, {"politica": SimpleUploadedFile(nome, conteudo)}, follow=True)
 
+    def versao(self):
+        return PoliticaReembolso.objects.get().versao
+
     def recusa(self, conteudo, motivo, **outros):
         self.assertContains(self.enviar(conteudo, **outros), motivo)
 
@@ -58,7 +62,33 @@ class PoliticaTest(BaseReembolso):
         self.assertEqual(resposta["Content-Disposition"], 'inline; filename="politica-de-reembolso.pdf"')
         self.assertEqual(resposta["X-Content-Type-Options"], "nosniff")
         self.assertEqual(resposta["Cache-Control"], "private, no-store")
-        self.assertNotContains(self.client.get(CONFIGURAR), "<b>x</b>")
+
+    def test_nome_com_html(self):
+        tela = self.enviar(pdf(), nome="<b>x<i>.pdf")
+        self.assertNotContains(tela, "<b>x")
+        self.assertContains(tela, "&lt;b&gt;x&lt;i&gt;.pdf", count=3)  # no link, na pergunta e nas trocas
+
+    def test_nome_guardado(self):
+        for enviado, guardado in (("---.", "politica.pdf"), ("a\u202efdp.pdf", "afdp.pdf"), ("a" * 230 + ".pdf", "a" * 200)):
+            self.enviar(pdf(), nome=enviado)
+            self.assertEqual(PoliticaReembolso.objects.get().nome_arquivo, guardado)
+
+    def test_limite_que_a_tela_diz(self):
+        self.entrar(self.financeiro)
+        self.assertContains(self.client.get(CONFIGURAR), "Até 10 MB")
+        self.recusa(pdf() + b"\n" * (10 * 1024 * 1024), "pode ter até 10 MB")
+
+    def test_formularios_da_tela(self):
+        tela = self.enviar(pdf())
+        self.assertContains(tela, f'<form method="post" enctype="multipart/form-data" action="{TROCAR}">')
+        self.assertContains(tela, f'<form method="post" id="tirar-politica" action="{TROCAR}" data-confirmar=')
+        self.assertContains(tela, f'form="tirar-politica" name="tirar" value="{self.versao()}"')
+        self.assertContains(tela, f'href="{VER}"')
+        partes = [p for p in re.findall(r"<form.*?</form>", tela.content.decode(), re.S) if f'action="{TROCAR}"' in p]
+        self.assertEqual(len(partes), 2)
+        for parte in partes:
+            self.assertIn("csrfmiddlewaretoken", parte)
+        self.assertIn('type="file" name="politica"', partes[0])
 
     def test_a_tela_mostra_qual_e_e_registra_quem_trocou(self):
         tela = self.enviar(pdf(2), nome="Política 2027.pdf")
@@ -70,9 +100,6 @@ class PoliticaTest(BaseReembolso):
         self.assertContains(self.enviar(pdf()), "1 página,")
         self.assertNotContains(self.client.get(CONFIGURAR), "02/01/2020")
 
-    def test_nome_comprido_cabe(self):
-        self.assertContains(self.enviar(pdf(), nome="a" * 400 + ".pdf"), "Política trocada")
-
     def test_recusa_o_que_nao_e_um_pdf_que_abre(self):
         self.enviar(pdf(2))
         antes = PoliticaReembolso.objects.values().get()
@@ -81,8 +108,6 @@ class PoliticaTest(BaseReembolso):
         self.recusa(pdf(senha="x"), "o PDF pede senha")
         self.recusa(pdf(0), "não tem nenhuma página")
         self.recusa(b"", "Envie a política em PDF.")
-        with mock.patch.object(empresa, "POLITICA_MB", 0.0001):
-            self.recusa(pdf(), "pode ter até")
         self.assertContains(self.client.post(TROCAR, follow=True), "Escolha o PDF da política.")
         self.assertEqual(PoliticaReembolso.objects.values().get(), antes)
         self.assertEqual(MudancaRegra.objects.count(), 1)
@@ -97,31 +122,43 @@ class PoliticaTest(BaseReembolso):
 
     def test_tirar(self):
         self.enviar(pdf())
-        tela = self.client.get(CONFIGURAR)
-        self.assertContains(tela, 'form="tirar-politica" name="tirar" value="1"')
-        self.assertContains(tela, f'id="tirar-politica" action="{TROCAR}" data-confirmar=')
-        self.assertContains(self.client.post(TROCAR, {"tirar": "1"}, follow=True), "Política tirada")
+        versao = self.versao()
+        self.assertContains(self.client.post(TROCAR, {"tirar": versao}, follow=True), "Política tirada")
         self.assertFalse(PoliticaReembolso.objects.exists())
         self.assertNotContains(self.client.get("/"), "Política de reembolso")
-        self.client.post(TROCAR, {"tirar": "1"})  # já não havia: nada a registrar
-        self.assertEqual(MudancaRegra.objects.filter(descricao="Política de reembolso: tirada").count(), 1)
+        self.client.post(TROCAR, {"tirar": versao})  # já não havia: nada a registrar
+        self.assertEqual(MudancaRegra.objects.filter(descricao="Política de reembolso: tirado o arquivo politica.pdf").count(), 1)
+
+    def test_a_tela_antiga_nao_tira_a_que_o_colega_enviou(self):
+        self.enviar(pdf())
+        da_tela = self.versao()
+        self.enviar(pdf(2), nome="nova.pdf")
+        for versao in (da_tela, "1", ""):
+            self.assertContains(self.client.post(TROCAR, {"tirar": versao}, follow=True), "Nada foi tirado")
+        self.assertEqual(PoliticaReembolso.objects.get().nome_arquivo, "nova.pdf")
+
+    def test_so_tira_se_ficar_registrado(self):
+        self.enviar(pdf())
+        with mock.patch.object(empresa, "_registrar", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.client.post(TROCAR, {"tirar": self.versao()})
+        self.assertTrue(PoliticaReembolso.objects.exists())
 
     def test_so_o_financeiro_troca_e_so_quem_entrou_ve(self):
         self.enviar(pdf())
         antes = PoliticaReembolso.objects.values().get()
         for pessoa in (self.dono, self.chefe, self.colega):
-            for dados in ({"tirar": "1"}, {"politica": SimpleUploadedFile("x.pdf", pdf(5))}):
+            for dados in ({"tirar": self.versao()}, {"politica": SimpleUploadedFile("x.pdf", pdf(5))}):
                 self.entrar(pessoa)
                 self.assertEqual(self.client.post(TROCAR, dados).status_code, 403)
             self.assertEqual(self.client.get(TROCAR).status_code, 403)
         self.client.logout()
-        for resposta in (self.client.get(VER), self.client.post(TROCAR, {"tirar": "1"})):
+        for resposta in (self.client.get(VER), self.client.post(TROCAR, {"tirar": self.versao()})):
             self.assertIn("/login/", resposta["Location"])
         self.assertEqual(PoliticaReembolso.objects.values().get(), antes)
 
     def test_abrir_o_endereco_nao_muda_nada(self):
         self.enviar(pdf())
-        self.assertRedirects(self.client.get(TROCAR, {"tirar": "1"}), CONFIGURAR)
+        self.assertRedirects(self.client.get(TROCAR, {"tirar": self.versao()}), CONFIGURAR)
         self.assertTrue(PoliticaReembolso.objects.exists())
 
     def test_conta_desativada_no_meio_nao_troca(self):
@@ -129,7 +166,7 @@ class PoliticaTest(BaseReembolso):
             self.recusa(pdf(), "não está mais ativa")
             self.assertFalse(PoliticaReembolso.objects.exists())
             PoliticaReembolso.objects.create(pk=1, arquivo=b"x", nome_arquivo="x", paginas=1)
-            self.assertContains(self.client.post(TROCAR, {"tirar": "1"}, follow=True), "não está mais ativa")
+            self.assertContains(self.client.post(TROCAR, {"tirar": self.versao()}, follow=True), "não está mais ativa")
         self.assertTrue(PoliticaReembolso.objects.exists())
 
     def test_so_troca_se_ficar_registrada(self):
@@ -157,5 +194,6 @@ class DesligadaTest(BaseReembolso):
         self.entrar(self.financeiro)
         self.assertContains(self.client.get("/"), EXEMPLO)
         self.assertEqual(self.client.get(VER).status_code, 404)
-        self.assertEqual(self.client.post(TROCAR, {"tirar": "1"}).status_code, 404)
+        versao = PoliticaReembolso.objects.get().versao
+        self.assertEqual(self.client.post(TROCAR, {"tirar": versao}).status_code, 404)
         self.assertTrue(PoliticaReembolso.objects.exists())

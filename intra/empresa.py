@@ -103,13 +103,6 @@ def _registrar(quem, descricao):
 # --- Política de reembolso ---
 
 
-def politica():
-    """A política enviada pela empresa, sem carregar o PDF, ou nada."""
-    if not settings.PERSONALIZACAO_ATIVA:
-        return None
-    return PoliticaReembolso.objects.defer("arquivo").first()
-
-
 def endereco_da_politica():
     """O que a tela inicial abre. A de exemplo nunca aparece como se fosse a da empresa."""
     if not settings.PERSONALIZACAO_ATIVA:
@@ -141,13 +134,16 @@ def trocar_politica(arquivo, quem):
     return ""
 
 
-def tirar_politica(quem):
+def tirar_politica(versao_da_tela, quem):
     """Para o arquivo enviado por engano. Devolve por que não tirou, ou vazio."""
     with transaction.atomic():
         if not segurar(quem):
             return CONTA_PARADA
-        if PoliticaReembolso.objects.all().delete()[0]:
-            _registrar(quem, "Política de reembolso: tirada")
+        atual = PoliticaReembolso.objects.select_for_update().defer("arquivo").first()
+        if not atual or atual.versao != versao_da_tela:
+            return "A política mudou enquanto esta tela estava aberta. Nada foi tirado: confira qual é a de agora."
+        atual.delete()
+        _registrar(quem, f"Política de reembolso: tirado o arquivo {atual.nome_arquivo}")
     return ""
 
 

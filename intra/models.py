@@ -729,6 +729,10 @@ class PoliticaReembolso(models.Model):
     def __str__(self):
         return self.nome_arquivo
 
+    @property
+    def versao(self):
+        return self.enviado_em.isoformat()
+
 
 class MudancaRegra(models.Model):
     """Regra da empresa trocada em Configurações: o que era, o que ficou e quem trocou."""

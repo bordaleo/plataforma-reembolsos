@@ -64,11 +64,11 @@
         </div>
         <div class="acoes">
             <button type="submit" class="btn btn-primary">{% if politica %}Trocar{% else %}Enviar{% endif %}</button>
-            {% if politica %}<button type="submit" form="tirar-politica" name="tirar" value="1" class="btn">Tirar a política</button>{% endif %}
+            {% if politica %}<button type="submit" form="tirar-politica" name="tirar" value="{{ politica.versao }}" class="btn">Tirar a política</button>{% endif %}
         </div>
     </form>
     {% if politica %}
-    <form method="post" id="tirar-politica" action="{% url 'intra:trocar_politica' %}" data-confirmar="Tirar a política? O arquivo é apagado e o botão sai da tela inicial de todos.">{% csrf_token %}</form>
+    <form method="post" id="tirar-politica" action="{% url 'intra:trocar_politica' %}" data-confirmar="Tirar a política? O arquivo {{ politica.nome_arquivo }} é apagado e o botão sai da tela inicial de todos.">{% csrf_token %}</form>
     {% endif %}
 </section>
 

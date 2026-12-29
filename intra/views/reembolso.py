@@ -1,4 +1,5 @@
 """Criar, editar e excluir pedidos."""
+import time
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -227,6 +228,8 @@ def _mudar_situacao(sol, alvo, usuario, motivo, data):
 
 def _salvar_edicao(request, pk, next_url):
     """Relê o pedido com trava, confere se a tela ainda vale e grava tudo junto."""
+    # A conferência dos comprovantes e o documento, se já foi pago, cabem juntos no tempo do servidor.
+    request.comeco_dos_pagamentos = time.monotonic()
     centro_custo, itens, _, dados_pagamento = _ler_formulario(
         request, sol=get_object_or_404(SolicitacaoReembolso, pk=pk)
     )

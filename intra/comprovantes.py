@@ -4,6 +4,7 @@ Vale o conteúdo, não o nome do arquivo. Só entra o que o documento consegue m
 precisa ver o comprovante, e não só saber que ele existe.
 """
 import gc
+import re
 from io import BytesIO
 from itertools import count
 from math import ceil, floor
@@ -33,6 +34,8 @@ MAIS_PAGINAS = 20  # de um TIFF
 MAIOR_MEMORIA = 290_000_000
 MAIOR_MEMORIA_NO_DOCUMENTO = 340_000_000
 MAIS_PASSADAS = 100  # de um JPEG, que tem por volta de 10; cada uma percorre a foto inteira
+MAIS_PARTES = 5_000  # de um JPEG, com as passadas; o de verdade tem poucas centenas
+MARCA_DO_JPEG = re.compile(rb"\xff+([^\x00\xd0-\xd7\xff])")  # as outras são da própria foto
 MAIOR_TIFF = 800_000_000  # a soma das páginas: 20 folhas coloridas a 300 pontos por polegada, ou em cinza a 600
 MAIS_PAGINAS_DE_PDF = 500
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
@@ -213,7 +216,7 @@ def _imagens(conteudo, conta, no_envio=False):
     """Cada imagem do arquivo, pronta para o documento. Só o TIFF tem páginas; no GIF vale a primeira."""
     _no_prazo(conta)
     imagem = _abrir_imagem(conteudo)
-    if imagem.format in ("JPEG", "MPO") and conteudo.count(b"\xff\xda") > MAIS_PASSADAS:
+    if imagem.format in ("JPEG", "MPO") and _passadas(conteudo) > MAIS_PASSADAS:
         raise Recusado(GRANDE_DEMAIS)
     soma = 0
     for numero in count():
@@ -234,6 +237,21 @@ def _imagens(conteudo, conta, no_envio=False):
         yield _preparar(imagem, MAIOR_MEMORIA if no_envio else MAIOR_MEMORIA_NO_DOCUMENTO)
         if imagem.format != "TIFF":
             return
+
+
+def _passadas(conteudo):
+    """Quantas vezes o JPEG percorre a foto. Depois do fim dela pode vir um vídeo, com os mesmos bytes por acaso."""
+    lugar = quantas = 0
+    for _ in range(MAIS_PARTES):
+        marca = MARCA_DO_JPEG.search(conteudo, lugar)
+        if not marca or marca[1] == b"\xd9":  # o fim da foto
+            return quantas
+        lugar = marca.end()
+        if marca[1] in b"\x01\xd8":  # estas não têm tamanho
+            continue
+        quantas += marca[1] == b"\xda"
+        lugar += int.from_bytes(conteudo[lugar:lugar + 2])
+    return MAIS_PASSADAS + 1
 
 
 def _no_prazo(conta):

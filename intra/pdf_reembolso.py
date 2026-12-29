@@ -9,7 +9,7 @@ from . import comprovantes, leitura_pdf
 from .pdf_folha import gerar_folha
 
 logger = logging.getLogger(__name__)
-FALTOU_TEMPO = "o tempo acabou, porque outros pedidos foram pagos junto com este. Peça a assinatura de novo"
+FALTOU_TEMPO = "o tempo acabou antes de o documento ficar pronto. Peça a assinatura de novo"
 
 
 class ComprovanteIndisponivel(Exception):
@@ -20,9 +20,9 @@ def gerar_pdf(solicitacao, para_assinar=False, comeco=None):
     """Um comprovante que não abre vira uma página que diz isso, e o item dele vai para `solicitacao.sem_mostrar`.
 
     `para_assinar`: se o arquivo não abriu agora, não gera nada, porque o documento assinado não muda depois.
-    `comeco`: quando a requisição começou, se ela gera mais de um documento.
+    `comeco`: quando a requisição começou, se ela faz outras coisas demoradas antes, como outro documento.
     """
-    depois_de_outros = comeco is not None and time.monotonic() - comeco > 1  # a demora pode não ser deste pedido
+    ja_gastou = comeco is not None and time.monotonic() - comeco > 1  # a demora pode não ser destes comprovantes
     conta = comprovantes.conta_do_documento(comeco)  # uma só: o servidor derruba o pedido que passa do tempo
     partes, solicitacao.sem_mostrar = [gerar_folha(solicitacao)], []
     for numero, item in enumerate(solicitacao.itens.all(), 1):
@@ -44,7 +44,7 @@ def gerar_pdf(solicitacao, para_assinar=False, comeco=None):
             partes.append(comprovantes.em_pdf(conteudo, nome, conta))
         except comprovantes.Demorou as erro:
             if para_assinar:  # senão o que se assina dependeria de quão ocupado o servidor estava
-                if depois_de_outros:
+                if ja_gastou:
                     raise ComprovanteIndisponivel(FALTOU_TEMPO) from erro
                 raise ComprovanteIndisponivel(
                     f"os comprovantes demoraram demais para abrir, e o tempo acabou no do item {numero}. Tente de novo mais "
@@ -59,7 +59,7 @@ def gerar_pdf(solicitacao, para_assinar=False, comeco=None):
     except Exception as erro:
         if not conta.demorou:
             raise
-        if depois_de_outros:
+        if ja_gastou:
             raise ComprovanteIndisponivel(FALTOU_TEMPO) from erro
         raise ComprovanteIndisponivel(
             "os comprovantes deste pedido demoraram demais para juntar. Tente de novo mais tarde"

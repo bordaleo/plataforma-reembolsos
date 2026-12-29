@@ -217,6 +217,7 @@ class ConviteTest(BaseReembolso):
     def test_so_endereco_errado_desiste_da_pessoa(self):
         for codigo, texto, desiste in (
             (550, b"5.1.1 nao existe", True), (552, b"5.2.2 caixa cheia", True), (550, b"5.1.10 sem servidor", True),
+            (554, b"5.7.1 Client host [45.5.2.10] blocked", False), (550, b"5.7.606 banned IP [185.5.1.3]", False),
             (550, b"limite do dia", False), (550, b"5.1.8 remetente recusado", False), (550, b"5.1.0 recusado", False),
             (450, b"tente mais tarde", False), (550, b"5.4.5 limite do dia", False), (550, b"5.7.1 sem permissao", False),
             (530, b"falta entrar", False), (421, b"4.7.0 ocupado", False),
@@ -249,6 +250,24 @@ class ConviteTest(BaseReembolso):
 
         with mock.patch.object(convites, "send_mail", side_effect=no_meio):
             self.assertEqual(convites.enviar(SemTela()), (2, 0, 0))
+
+    def test_email_corrigido_durante_o_lote_sai_no_fim_dele(self):
+        beto = self.cadastrar("beto")
+        convites.pedir([self.ana, beto])
+        enviar = convites.send_mail
+
+        def no_meio(assunto, texto, de, para):
+            if para == ["ana@empresa.com"]:
+                raise SMTPRecipientsRefused({para[0]: (550, b"5.1.1 nao existe")})
+            if para == ["beto@empresa.com"]:
+                User.objects.filter(pk=self.ana.pk).update(email="ana.certa@empresa.com")
+                convites.esquecer(self.ana)
+                convites.pedir([self.ana])
+            return enviar(assunto, texto, de, para)
+
+        with mock.patch.object(convites, "send_mail", side_effect=no_meio):
+            self.assertEqual(convites.enviar(SemTela()), (2, 1, 0))
+        self.assertEqual(mail.outbox[-1].to, ["ana.certa@empresa.com"])
 
     def test_dois_envios_ao_mesmo_tempo_mandam_um(self):
         convites.pedir([self.ana])

@@ -104,14 +104,13 @@ def pedir(contas):
 def enviar(request):
     """Manda os que estão na fila, até o limite do dia. Devolve quantos saíram, foram recusados e ficaram na fila."""
     sairam = recusados = seguidas = 0
-    tentados = set()
+    inicio = timezone.now()
     # Olha a fila de novo depois de soltar a vez: quem pediu durante este lote achou a vez ocupada e não mandou nada.
-    while not settings.DEMO and seguidas < FALHAS_SEGUIDAS and (faltam_tentar := _proximos(tentados)):
+    while not settings.DEMO and seguidas < FALHAS_SEGUIDAS and (faltam_tentar := _proximos(inicio)):
         if not _um_lote.acquire(blocking=False):
             break  # o outro lote manda o que este mandaria
         try:
             for pk in faltam_tentar:
-                tentados.add(pk)
                 estado = _enviar_um(request, pk)
                 sairam += estado == P.CONVITE_ENVIADO
                 recusados += estado == P.CONVITE_FALHOU
@@ -123,10 +122,11 @@ def enviar(request):
     return sairam, recusados, na_fila().count()
 
 
-def _proximos(tentados):
+def _proximos(inicio):
+    # Quem este lote já tentou fica de fora, a não ser que o e-mail tenha sido corrigido: `esquecer` apaga a hora.
     # Quem falhou vai para o fim: três recusas no começo não prendem os outros todos os dias.
-    fila = na_fila().order_by(F("convite_em").asc(nulls_first=True), "pk").values_list("pk", flat=True)
-    return [pk for pk in fila if pk not in tentados][:cabem_hoje()]
+    fila = na_fila().exclude(convite_em__gte=inicio).order_by(F("convite_em").asc(nulls_first=True), "pk")
+    return list(fila.values_list("pk", flat=True)[:cabem_hoje()])
 
 
 def enviar_a(request, user_id):
@@ -157,8 +157,9 @@ def _enviar_um(request, pk):
 def _endereco_errado(erro):
     """Só o que o servidor diz que é da pessoa. Limite do dia, remetente recusado e recusa sem motivo voltam à fila."""
     def errado(codigo, texto):
-        # 5.1.x é endereço, menos os que falam de quem envia, como 5.1.8; 5.2.x é a caixa.
-        return 550 <= codigo <= 554 and re.search(rb"\b5\.(1\.([1236]|10)|2\.\d+)\b", texto)
+        # 5.1.x é endereço, menos os que falam de quem envia, como 5.1.8; 5.2.x é a caixa. Só no começo: adiante, pode
+        # ser parte de um número de IP.
+        return 550 <= codigo <= 554 and re.match(rb"\s*5\.(1\.([1236]|10)|2\.\d+)(?![\d.])", texto)
 
     return all(errado(codigo, texto) for codigo, texto in erro.recipients.values())
 

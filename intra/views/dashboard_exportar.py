@@ -5,14 +5,15 @@ from io import BytesIO
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
+from django.utils.text import slugify
 from django.utils.timezone import localtime, make_naive
 from django.views.decorators.http import require_POST
 from PIL.Image import DecompressionBombError
 from pptx import Presentation
 from pptx.util import Inches, Pt
 
-from .. import painel
+from .. import painel, relatorio_projeto
 from ..catalogo import _tipos_despesa_labels
 from ..comum import _is_gestor
 from ..excel_dashboard import gerar_excel_dashboard
@@ -35,7 +36,7 @@ def _so_do_financeiro(view):
             raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
         try:
             return view(request, json.loads(request.body))
-        except (ValueError, TypeError, KeyError, AttributeError, OSError, DecompressionBombError):
+        except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError, DecompressionBombError):
             return HttpResponse("Requisição inválida.", status=400)
 
     return conferida
@@ -109,3 +110,25 @@ def dashboard_export_excel(request, dados):
     filtros = Filtros.de(dados["filtros"])
     pedidos, itens = _linhas(filtros)
     return _baixar(gerar_excel_dashboard(painel.calcular(filtros), filtros, pedidos, itens), XLSX, "xlsx")
+
+
+@_so_do_financeiro
+def dashboard_relatorio(request, dados):
+    """O relatório de um projeto com os comprovantes. A tela pede a próxima parte até acabar."""
+    filtros, numero = Filtros.de(dados["filtros"]), int(str(dados.get("parte") or 1))
+    try:
+        parte = relatorio_projeto.gerar(
+            filtros, request.user, de=int(str(dados.get("de") or 0)), numero=numero, retrato=str(dados.get("retrato") or "")
+        )
+    except relatorio_projeto.NaoDa as erro:
+        return JsonResponse({"erro": str(erro)}, status=409)
+    nome = slugify(filtros.centro_custo) or "projeto"
+    if numero > 1 or parte.proximo:
+        nome += f"_parte_{numero}"
+    return HttpResponse(parte.conteudo, content_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="relatorio_{nome}.pdf"',
+        "Cache-Control": "private, no-store",
+        "X-Proximo": parte.proximo or "",
+        "X-Retrato": parte.retrato,
+        "X-Sem-Abrir": parte.sem_abrir,
+    })

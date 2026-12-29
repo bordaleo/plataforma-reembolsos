@@ -72,6 +72,7 @@ FORA = {
     "redefinir_senha",
     "dashboard_export_pptx",
     "dashboard_export_excel",
+    "dashboard_relatorio",
     "reembolso_decidir_lote",
     "reembolso_decidir",
     "reembolso_marcar_pago",

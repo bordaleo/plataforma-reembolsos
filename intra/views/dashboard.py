@@ -46,6 +46,7 @@ def dashboard_gestor(request):
         "area_maior_taxa_rejeicao": _primeira(areas, "taxa_rejeicao"),
         "areas_por_rejeicao": sorted(areas, key=lambda area: area["taxa_rejeicao"], reverse=True),
         "filtros": filtros.como_dict(),
+        "periodo": ", ".join(e["texto"].lower() for e in etiquetas if e["campo"] in ("data_inicio", "data_fim")),
         "active_filter_badges": etiquetas,
         "centros_custo": centros_de_custo(),
         "tipos_despesa": _tipos_despesa_choices(ativos_apenas=False),
@@ -56,6 +57,7 @@ def dashboard_gestor(request):
             "descricao": " | ".join(e["texto"] for e in etiquetas) or "Todos os pedidos",
             "urlExportPptx": reverse("intra:dashboard_export_pptx"),
             "urlExportExcel": reverse("intra:dashboard_export_excel"),
+            "urlRelatorio": reverse("intra:dashboard_relatorio"),
             "urlSolicitacoesJson": reverse("intra:dashboard_solicitacoes_json"),
         },
     })

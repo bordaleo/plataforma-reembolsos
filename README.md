@@ -61,7 +61,7 @@ Atuei na construção técnica da plataforma, desde o entendimento dos requisito
 A aplicação foi estruturada em Django, separando as configurações do projeto da aplicação principal e mantendo integrações e responsabilidades específicas organizadas em módulos.
 
 ```text
-plataforma-reembolsos/
+reeflua/
 ├── base/                       # Configurações e URLs do projeto
 ├── intra/                      # Aplicação principal
 │   ├── models.py               # Modelos e dados
@@ -261,8 +261,8 @@ Os documentos de reembolso são gerados dinamicamente em PDF, permitindo padroni
 ### Instalação
 
 ```bash
-git clone https://github.com/bordaleo/plataforma-reembolsos.git
-cd plataforma-reembolsos
+git clone https://github.com/bordaleo/reeflua.git
+cd reeflua
 
 python -m venv venv
 venv\Scripts\activate

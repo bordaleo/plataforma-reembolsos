@@ -484,6 +484,19 @@ class CopiarTest(ComCopia):
             self.comando("restaurar_dados", nome, confirmar=True, aceitar_ilegiveis=True)
             self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), PDF)
 
+    def test_copia_feita_pela_versao_anterior_com_arquivo_ja_cifrado(self):
+        """Ela levava o arquivo como estava: o servidor da cópia pode ter ficado para trás."""
+        with patch.object(protecao, "decifrar_arquivo", side_effect=lambda dados: dados):
+            nome = self.copiar()
+        self.esvaziar()
+        with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
+            self.recusa(
+                "está cifrado e não abre com DADOS_CHAVE", "restaurar_dados", nome, confirmar=True, aceitar_ilegiveis=True
+            )
+        self.assertEqual((S.objects.count(), self.arquivos()), (0, {}))
+        self.comando("restaurar_dados", nome, confirmar=True)
+        self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), PDF)
+
     def test_arquivo_que_ja_esta_vale_se_o_conteudo_aberto_e_o_mesmo(self):
         nome = self.copiar()
         guarda = get_media_storage()

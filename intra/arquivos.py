@@ -3,6 +3,7 @@
 Vale para tudo o que passa pelos campos de arquivo. O que foi gravado antes, aberto, continua abrindo.
 """
 import os
+import secrets
 from functools import lru_cache
 
 from django.core.files.base import ContentFile
@@ -35,7 +36,8 @@ class Cifrados:
 
 class NoDisco(Cifrados, FileSystemStorage):
     def substituir(self, nome, dados):
-        novo = self._gravar(f"{nome}.troca", dados)
+        # Nome curto: o do arquivo já pode estar no limite do disco.
+        novo = self._gravar(os.path.join(os.path.dirname(nome), f"{secrets.token_hex(8)}.troca"), dados)
         try:
             os.replace(self.path(novo), self.path(nome))
         except BaseException:
@@ -50,20 +52,31 @@ def no_s3():
     return type("NoS3", (Cifrados, S3Boto3Storage), {})
 
 
+class Parou(Exception):
+    """Um erro que não é do arquivo: rede, permissão ou disco cheio. `nome` diz onde, `__cause__` diz por quê."""
+
+    def __init__(self, nome):
+        super().__init__("A troca parou no meio.")
+        self.nome = nome
+
+
 def regravar(guarda, nomes, mudar):
-    """Troca o conteúdo guardado por `mudar(conteúdo)`. Devolve quantos mudaram, os que não abrem e os que não existem."""
+    """Troca o conteúdo guardado por `mudar(conteúdo)`. Devolve quantos mudaram, os que não abrem e os que não existem.
+
+    Só com o sistema parado: um arquivo excluído entre a leitura e a gravação voltaria.
+    """
     trocados, nao_abrem, faltam = 0, [], []
     for nome in nomes:
         try:
             antes = guarda.gravado(nome)
             depois = mudar(antes)
+            if depois != antes:
+                guarda.substituir(nome, depois)
+                trocados += 1
         except FileNotFoundError:
             faltam.append(nome)
-            continue
         except protecao.ChaveErrada:
             nao_abrem.append(nome)
-            continue
-        if depois != antes:
-            guarda.substituir(nome, depois)
-            trocados += 1
+        except Exception as erro:
+            raise Parou(nome) from erro
     return trocados, nao_abrem, faltam

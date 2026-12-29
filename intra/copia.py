@@ -545,6 +545,17 @@ def _inserir(modelo, parte):
         modelo._base_manager._insert(objetos[i:i + lote], fields=campos, using=connection.alias, raw=True)
 
 
+def _aberto(dados):
+    """A versão anterior copiava o arquivo como estava. Se ele já era cifrado, abre aqui, para não ser cifrado duas vezes."""
+    try:
+        return protecao.decifrar_arquivo(dados)
+    except protecao.ChaveErrada as erro:
+        raise NaoDeu(
+            "Um arquivo desta cópia está cifrado e não abre com DADOS_CHAVE. Acrescente no fim da lista a chave que valia no "
+            "dia da cópia."
+        ) from erro
+
+
 def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
     """Grava com o mesmo nome. Devolve se gravou; o que já está lá, igual, só fica se quem restaura pediu."""
     if guarda.exists(nome):
@@ -638,7 +649,7 @@ def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
                         _inserir(_modelo_da_parte(nome), json.loads(dados))
                     elif nome.startswith("arquivos/"):
                         nome = nome.removeprefix("arquivos/")
-                        if _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao):
+                        if _devolver_arquivo(guarda, nome, _aberto(dados), usar_os_que_ja_estao):
                             gravados.append(nome)
             for modelo in modelos:
                 _continuar_de(modelo, lida["fim"]["numeros"][modelo._meta.label])

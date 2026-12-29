@@ -1,27 +1,41 @@
 """Cifra de novo CPF, PIX, agência, conta, comprovantes e documentos com a primeira chave de DADOS_CHAVE."""
+from collections import defaultdict
+
 from django.apps import apps
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
 
-from intra import copia, protecao
-from intra.arquivos import regravar
+from intra import copia, privacidade, protecao
+from intra.arquivos import Parou, regravar
 from intra.models import get_media_storage
 from intra.registro import motivo
 
 
 def regravar_arquivos(mudar):
-    """Passa por todos os arquivos em uso. Devolve se deu certo e o que contar a quem rodou. Repetir continua de onde parou."""
-    onde = copia.arquivos_em_uso()
+    """Passa por todos os arquivos, em uso ou não. Devolve se deu certo e o que contar a quem rodou. Repetir continua de onde parou."""
+    em_uso = copia.arquivos_em_uso()
+    onde = defaultdict(lambda: "um arquivo que nenhum pedido usa", em_uso)
     try:
-        trocados, nao_abrem, faltam = regravar(get_media_storage(), sorted(onde), mudar)
-    except Exception as erro:  # o texto do erro traz o nome do arquivo, que pode ter o de uma pessoa
-        return False, f"Os comprovantes e documentos pararam no meio ({motivo(erro)}). Parte já mudou."
+        nomes = {nome for _, nome in privacidade.arquivos_guardados()} | set(em_uso)
+        trocados, nao_abrem, faltam = regravar(get_media_storage(), sorted(nomes), mudar)
+    except Parou as erro:  # o texto do erro de origem traz o nome do arquivo, que pode ter o de uma pessoa
+        return False, f"Os arquivos pararam no meio, em {onde[erro.nome]} ({motivo(erro.__cause__)}). Parte já mudou."
+    except Exception as erro:
+        return False, f"Não consegui listar os comprovantes e documentos ({motivo(erro)})."
     texto = f"Comprovantes e documentos: {trocados}."
     if faltam:
         texto += f" Não achei {len(faltam)}: {_lista(onde, faltam)}."
+    if em_uso and len(faltam) == len(em_uso):
+        return False, f"{texto} Nenhum foi achado: confira se este comando usa a mesma pasta ou o mesmo bucket do sistema."
+    if soltos := [nome for nome in nao_abrem if nome not in em_uso]:
+        nao_abrem = [nome for nome in nao_abrem if nome in em_uso]
+        texto += f" Outros {len(soltos)} não abrem, mas nenhum pedido usa: apague com `python manage.py limpar_dados`."
     if nao_abrem:
-        texto += f" {len(nao_abrem)} não abrem com DADOS_CHAVE: {_lista(onde, nao_abrem)}."
+        texto += (
+            f" {len(nao_abrem)} não abrem com DADOS_CHAVE: {_lista(onde, nao_abrem)}. Acrescente no fim da lista a chave com que "
+            "foram gravados. Se estão danificados, ponha no lugar os de uma cópia de segurança ou troque o comprovante no pedido."
+        )
     return not nao_abrem, texto
 
 

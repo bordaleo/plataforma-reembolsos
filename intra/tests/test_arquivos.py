@@ -1,5 +1,6 @@
 """Comprovantes e documentos cifrados no disco e no S3; os antigos continuam abrindo."""
 import os
+import tempfile
 from io import BytesIO, StringIO
 from unittest.mock import patch
 
@@ -59,8 +60,22 @@ class CifraTest(SimpleTestCase):
             self.assertEqual(protecao.decifrar_arquivo(protecao.recifrar_arquivo(PDF)), PDF)
 
 
+    def test_formato_gravado_continua_abrindo(self):
+        """Se isto cair, os arquivos já gravados não abrem mais: mude o código, e não o teste."""
+        gravado = bytes.fromhex(
+            "524545464c55412d4152515549564f2d310a000102030405060708090a0b6f48d4c399ed179b82747171a1caa889038956c8a73f8798127979"
+        )
+        with chaves("chave fixa so do teste de formato, sem valor"):
+            self.assertEqual(protecao.decifrar_arquivo(gravado), b"recibo de 1")
+
+
 class GuardadoTest(BaseReembolso):
     def setUp(self):
+        pasta = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # só os arquivos deste teste
+        self.addCleanup(pasta.cleanup)
+        ajuste = override_settings(MEDIA_ROOT=pasta.name)
+        ajuste.enable()
+        self.addCleanup(ajuste.disable)
         super().setUp()
         self.sol = self.aprovada(
             pago=True, pago_em=timezone.now(), status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS, aprovado_por_gestor=self.chefe,
@@ -139,8 +154,7 @@ class GuardadoTest(BaseReembolso):
         self.assertEqual([n for n in self.guarda.listdir("reembolsos/anexos")[1] if "troca" in n], [])
 
     def test_trocar_chave_diz_o_que_nao_abre_e_segue(self):
-        outro = ItemReembolso.objects.create(solicitacao=self.sol, tipo_despesa="X", descricao="b", valor=1)
-        outro.anexo.save("outro.pdf", ContentFile(PDF))
+        outro = self.outro_item("outro.pdf")
         self.guarda.substituir(self.item.anexo.name, protecao.MARCA_ARQUIVO + b"estragado")
         with chaves(NOVA, ANTIGA), self.assertRaises(CommandError) as erro:
             self.rodar()
@@ -152,9 +166,56 @@ class GuardadoTest(BaseReembolso):
         with chaves(NOVA):
             self.assertEqual(ItemReembolso.objects.get(pk=outro.pk).anexo.read(), PDF)
 
+    def outro_item(self, nome):
+        item = ItemReembolso.objects.create(solicitacao=self.sol, tipo_despesa="X", descricao="b", valor=1)
+        item.anexo.save(nome, ContentFile(PDF))
+        return item
+
     def test_trocar_chave_com_arquivo_perdido_avisa_e_termina(self):
+        self.outro_item("outro.pdf")
         self.guarda.delete(self.item.anexo.name)
         self.assertIn(f"Não achei 1: {ItemReembolso._meta.verbose_name} {self.item.pk}.", self.rodar())
+
+    def test_sem_achar_nenhum_a_pasta_e_outra(self):
+        self.outro_item("outro.pdf")
+        with tempfile.TemporaryDirectory() as vazia, override_settings(MEDIA_ROOT=vazia):
+            for comando in ("trocar_chave", "decifrar_arquivos"):
+                with self.subTest(comando), self.assertRaisesMessage(CommandError, "mesma pasta ou o mesmo bucket"):
+                    self.rodar(comando)
+
+    def test_ruim_ou_perdido_antes_nao_impede_os_seguintes(self):
+        for estragar in (lambda n: self.guarda.substituir(n, protecao.MARCA_ARQUIVO + b"x"), self.guarda.delete):
+            with self.subTest(estragar):
+                primeiro = self.outro_item("a.pdf")
+                self.guarda.substituir(self.item.anexo.name, PDF)
+                estragar(primeiro.anexo.name)
+                try:
+                    self.rodar()
+                except CommandError:
+                    pass
+                self.assertTrue(self.no_disco().startswith(protecao.MARCA_ARQUIVO))
+                self.guarda.delete(primeiro.anexo.name)
+                primeiro.delete()
+
+    def test_tambem_cifra_o_que_nenhum_pedido_usa(self):
+        """Comprovante trocado que não saiu na hora, ou a sobra de uma queda no meio da troca."""
+        nomes = "reembolsos/anexos/trocado.pdf", "reembolsos/assinaturas/0a1b.troca"
+        for nome in nomes:
+            self.guarda._gravar(nome, PDF)
+        self.assertIn("Comprovantes e documentos: 2.", self.rodar())
+        for nome in nomes:
+            self.assertTrue(self.guarda.gravado(nome).startswith(protecao.MARCA_ARQUIVO))
+        self.guarda.substituir(nomes[0], protecao.MARCA_ARQUIVO)
+        saida = self.rodar()  # não abre, mas não prende a troca
+        self.assertIn("Outros 1 não abrem, mas nenhum pedido usa", saida)
+        self.assertIn("As outras da lista já podem sair", saida)
+
+    def test_nome_no_limite_do_disco(self):
+        nome = f"reembolsos/anexos/{'a' * 251}.pdf"
+        self.guarda._gravar(nome, PDF)
+        self.rodar()
+        self.assertEqual(self.guarda.open(nome).read(), PDF)
+        self.guarda.delete(nome)
 
     def test_queda_no_meio_da_troca_deixa_o_antigo_inteiro(self):
         antes = self.no_disco()
@@ -162,6 +223,7 @@ class GuardadoTest(BaseReembolso):
             with self.assertRaises(CommandError) as erro:
                 self.rodar()
         self.assertIn("Não tire nenhuma chave", str(erro.exception))
+        self.assertIn(f"em {ItemReembolso._meta.verbose_name} {self.item.pk} (OSError", str(erro.exception))
         self.assertNotIn("recibo", str(erro.exception))
         self.assertEqual(self.no_disco(), antes)
         self.assertEqual([n for n in self.guarda.listdir("reembolsos/anexos")[1] if "troca" in n], [])
@@ -210,3 +272,7 @@ class NoS3Test(SimpleTestCase):
         self.assertEqual(list(self.balde), [nome])
         with chaves(NOVA):
             self.assertEqual(self.guarda.open(nome).read(), PDF)
+
+    def test_dois_envios_com_o_mesmo_nome_nao_se_apagam(self):
+        um, dois = (self.guarda.save("a.pdf", ContentFile(dados)) for dados in (b"um", b"dois"))
+        self.assertEqual((self.guarda.open(um).read(), self.guarda.open(dois).read()), (b"um", b"dois"))

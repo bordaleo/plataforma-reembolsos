@@ -155,8 +155,8 @@ Para voltar à versão anterior ao código do celular, tire o sistema do ar e ro
 
 ### Dados pessoais (LGPD)
 
-* **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga.
-* **Comprovantes e documentos cifrados no disco ou no S3**, com a mesma `DADOS_CHAVE`: sem ela, não abrem. Os gravados por versões anteriores continuam abrindo, e `python manage.py trocar_chave` cifra todos eles. O comando pode ser repetido: continua de onde parou e diz quais não abrem. Os PDFs baixados da plataforma, os enviados ao DocuSign e a política da empresa não são cifrados.
+* **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), tire o sistema do ar, rode `python manage.py trocar_chave` e só depois tire a antiga.
+* **Comprovantes e documentos cifrados no disco ou no S3**, com a mesma `DADOS_CHAVE`: sem ela, não abrem. Os gravados por versões anteriores continuam abrindo, e `python manage.py trocar_chave` cifra todos eles. Rode com o sistema fora do ar e no mesmo servidor, ou com as mesmas variáveis: ele precisa alcançar os arquivos, e não só o banco. Pode ser repetido: continua de onde parou e diz quais não abrem. Os PDFs baixados da plataforma, os enviados ao DocuSign e a política da empresa não são cifrados.
 * **Registro de consultas**: quando alguém abre esses dados de outra pessoa dentro da plataforma, ela guarda quem, onde e quando. O financeiro vê o registro no cadastro da pessoa. Quem abre o documento pelo e-mail do DocuSign aparece só no histórico do DocuSign, e comprovantes enviados não entram no registro.
 * **Aviso de privacidade** público em `/privacidade/`. Preencha `PRIVACIDADE_CONTATO` e revise o texto com a sua empresa antes de usar.
 * **Meus dados e privacidade**: cada pessoa baixa uma cópia, corrige o cadastro e pede a exclusão.
@@ -310,7 +310,7 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
 4. Quando a versão nova estiver no ar, rode `python manage.py trocar_chave`: ele cifra o que a versão anterior tiver gravado durante a troca.
 5. Para voltar atrás, ninguém pode usar o sistema do primeiro ao último destes passos:
    1. Tire o sistema do ar. No Render, em plano pago, ligue *Settings > Maintenance Mode*: o site para de responder e o acesso por SSH continua. Espere um minuto, para terminar o que já estava em andamento.
-   2. Rode `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave. Ele apaga também o registro de quem consultou dados pessoais e o que apagam as voltas ao `0036`, ao `0037`, ao `0048` e ao `0049`, abaixo.
+   2. Rode `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave, e depois `python manage.py decifrar_arquivos`: sem ele, a versão anterior não abre os comprovantes. O primeiro apaga também o registro de quem consultou dados pessoais e o que apagam as voltas ao `0036`, ao `0037`, ao `0048` e ao `0049`, abaixo.
    3. Publique a versão anterior.
    4. Só então volte a abrir o sistema. Depois do passo 2, a versão nova também dá erro ao salvar.
 
@@ -326,7 +326,7 @@ Pedido enviado pela versão antiga durante a publicação da contagem não entra
 
 Para voltar à versão anterior às regras por empresa, tire o sistema do ar e rode antes `python manage.py migrate intra 0048`. O comando apaga a contagem, o registro das trocas de regras, a cidade, a exigência de duas pessoas, o valor do km da empresa e o de cada pedido. Limite por pedido, nome, logo, cor e a regra do próprio pedido continuam. Ao publicar de novo a versão atual, a cidade volta a São Paulo, a exigência de duas pessoas volta desligada e todos os pedidos voltam com R$ 1,10: anote antes as regras e confira os pedidos feitos com outro valor.
 
-Depois de publicar a versão que cifra os comprovantes e documentos, faça uma cópia de segurança e rode `python manage.py trocar_chave`: sem ele, os que já existiam continuam abertos no disco ou no S3. Para voltar a uma versão anterior a essa, mesmo por uma das voltas acima, tire antes o sistema do ar e rode, com a versão nova, `python manage.py decifrar_arquivos`. Sem o comando, a versão anterior não abre os comprovantes nem os documentos assinados.
+Depois de publicar a versão que cifra os comprovantes e documentos, atualize junto o servidor que roda `copiar_dados`, faça uma cópia de segurança e rode `python manage.py trocar_chave`: sem ele, os que já existiam continuam abertos no disco ou no S3. Se o bucket guarda versões antigas dos arquivos, elas continuam abertas: apague-as. Para voltar a uma versão anterior a essa, por qualquer uma das voltas deste manual, tire antes o sistema do ar e rode, com a versão nova, `python manage.py decifrar_arquivos`. Sem o comando, a versão anterior não abre os comprovantes nem os documentos assinados.
 
 #### Trazer os dados de um sistema anterior
 
@@ -336,7 +336,7 @@ Antes de abrir o sistema às pessoas, entre com a conta do financeiro, abra **Ge
 
 Os PDFs da tela inicial saem de `intra/templates/intra/manual.html` e de `docs/modelos/politica-de-reembolso.html`. Depois de mudar um deles, rode `python docs/gerar_pdfs.py`. A política é um modelo com valores de exemplo. Com `PERSONALIZACAO_ATIVA`, ele não aparece: o financeiro envia o PDF da empresa em Configurações, e todos passam a ver o novo na hora. Fica guardada só a última versão, no banco, e entra na cópia de segurança. Cada troca fica registrada.
 
-Para voltar à versão anterior à política pela tela, baixe o PDF, tire o sistema do ar e rode antes `python manage.py migrate intra 0052`: isso apaga a política enviada. Sem o comando, as cópias de segurança feitas pela versão anterior não se restauram. As voltas a versões mais antigas apagam a política também.
+Para voltar à versão anterior à política pela tela, baixe o PDF, tire o sistema do ar e rode antes `python manage.py migrate intra 0052` e `python manage.py decifrar_arquivos`. O primeiro apaga a política enviada; o segundo é o que deixa a versão anterior abrir os comprovantes. Sem o primeiro, as cópias de segurança feitas pela versão anterior não se restauram. As voltas a versões mais antigas apagam a política também.
 
 ## Resultado
 

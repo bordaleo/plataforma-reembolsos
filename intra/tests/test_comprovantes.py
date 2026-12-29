@@ -14,7 +14,7 @@ from pypdf.generic import (
     ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, RectangleObject,
 )
 
-from intra import assinaturas, comprovantes, docusign_integration, pedido_assinatura, protecao, situacao
+from intra import assinaturas, comprovantes, docusign_integration, leitura_pdf, pedido_assinatura, protecao, situacao
 from intra.models import ItemReembolso, RegraUsuario
 from intra.pedido_assinatura import _get_status_assinatura_docusign_parallel, _guardar_status_docusign
 from intra.pdf_reembolso import gerar_pdf
@@ -110,10 +110,22 @@ class ArquivoTest(SimpleTestCase):
         pronta = paginas(comprovantes.em_pdf(original.getvalue(), "formulario"))[0]
         self.assertEqual(pronta.rotation, 90)
         prontas = [marca.get_object() for marca in pronta["/Annots"]]
-        self.assertEqual([marca["/Subtype"] for marca in prontas], ["/Stamp", "/Widget"])
-        for marca in prontas:
-            self.assertIn(marca["/Subtype"].encode(), marca["/AP"]["/N"].get_data())
+        for marca, tipo in zip(prontas, (b"/Stamp", b"/Widget"), strict=True):
+            self.assertEqual(marca["/Subtype"], "/Stamp")  # fora do formulário, o leitor não desenha o campo
+            self.assertIn(tipo, marca["/AP"]["/N"].get_data())
             self.assertNotIn("/P", marca)
+
+    def test_formulario_preenchido_mostra_o_valor(self):
+        saida = BytesIO()
+        folha = comprovantes.canvas.Canvas(saida)
+        folha.acroForm.textfield(name="valor", value="R$ 1.234,56", x=100, y=500, width=200)
+        folha.acroForm.checkbox(name="pago", checked=True, x=100, y=400)
+        folha.showPage()
+        folha.save()
+        campo, caixa = (m.get_object() for m in paginas(comprovantes.em_pdf(saida.getvalue(), "recibo"))[0]["/Annots"])
+        self.assertIn(b"1.234,56", campo["/AP"]["/N"].get_data())
+        self.assertIn(caixa["/AS"], caixa["/AP"]["/N"])
+        self.assertEqual((campo["/Subtype"], caixa["/Subtype"]), ("/Stamp", "/Stamp"))
 
     def test_limites_de_tamanho(self):
         with patch.object(comprovantes, "MAIOR_ARQUIVO_MB", 0):
@@ -213,6 +225,12 @@ class EnvioTest(BaseReembolso):
             [item[c] for c in ("indice", "tipo_despesa", "cod_despesa", "data_despesa", "descricao", "valor", "anexo_url")],
             [0, "REFEICAO", "1", "2026-12-01", "almoço", 10.0, None],
         )
+        self.assertFalse(S.objects.exists())
+
+    def test_pdf_pesado_e_recusado_com_o_item(self):
+        with patch.object(leitura_pdf, "MAIOR_TRABALHO", 10):
+            resposta = self.enviar(PDF, "nota.pdf")
+        self.assertIn(f"Comprovante do item 1: {comprovantes.PDF_PESADO}", self.avisos(resposta))
         self.assertFalse(S.objects.exists())
 
     def test_marca_dos_arquivos_cifrados_e_recusada_no_envio(self):

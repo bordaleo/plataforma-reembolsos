@@ -3,9 +3,11 @@ import zlib
 from io import BytesIO
 from unittest.mock import patch
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from pypdf import PdfReader, PdfWriter
 
+from base import settings
 from intra import comprovantes, leitura_pdf
 
 CATALOGO = b"<</Type/Catalog/Pages 2 0 R>>"
@@ -51,14 +53,22 @@ def lista(quantos):
     return b"[" + b"0 " * quantos + b"]"
 
 
+class ValoresTest(SimpleTestCase):
+    def test_teto_de_verdade_deixa_passar_o_relatorio_e_para_o_abuso(self):
+        objetos = [CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO)]
+        self.assertTrue(comprovantes._paginas_do_pdf(montar(objetos, [b"[" + lista(90_000) * 4 + b"]"]), no_envio=True))
+        with self.assertRaisesMessage(comprovantes.Recusado, comprovantes.PDF_PESADO):
+            comprovantes._paginas_do_pdf(montar(objetos, [b"[" + lista(90_000) * 20 + b"]"]), no_envio=True)
+
+
 class TetoTest(SimpleTestCase):
     def setUp(self):
         self.enterContext(patch.object(leitura_pdf, "MAIOR_TRABALHO", 60_000))
 
     def recusa(self, conteudo):
-        for segundos in (leitura_pdf.SEGUNDOS_NO_ENVIO, leitura_pdf.SEGUNDOS_NO_DOCUMENTO):
+        for no_envio in (True, False):
             with self.assertRaisesMessage(comprovantes.Recusado, comprovantes.PDF_PESADO):
-                comprovantes._paginas_do_pdf(conteudo, segundos)
+                comprovantes._paginas_do_pdf(conteudo, no_envio)
 
     def test_pdf_comum_passa(self):
         folha = PAGINA % b"/Resources<</X 5 0 R>>"
@@ -69,6 +79,13 @@ class TetoTest(SimpleTestCase):
             self.assertEqual(len(prontas), 3)
             self.assertEqual(prontas[2]["/Contents"].get_data(), DESENHO)
             self.assertEqual(len(prontas[2]["/Resources"]["/X"]), 50)
+
+    def test_zero_e_vazio_num_grupo_nao_viram_nulo(self):
+        usa = b"/Resources<</Zero 5 0 R/Lista 6 0 R/Dic 7 0 R>>"
+        objetos = [CATALOGO, paginas(), PAGINA % usa, fluxo(b"", DESENHO)]
+        pronta = comprovantes._paginas_do_pdf(montar(objetos, [b"0", b"[]", b"<<>>"]))
+        recursos = PdfReader(BytesIO(pronta)).pages[0]["/Resources"]
+        self.assertEqual([recursos["/Zero"], recursos["/Lista"], recursos["/Dic"]], [0, [], {}])
 
     def test_soma_das_listas(self):
         objetos = [CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO)]
@@ -99,30 +116,72 @@ class TetoTest(SimpleTestCase):
 
     def test_o_que_cada_pagina_repete(self):
         herdado = montar([CATALOGO, paginas(300, b"/Resources<</X %s>>" % lista(500)), PAGINA % b"", fluxo(b"", DESENHO)])
-        marcas = montar([
-            CATALOGO, paginas(300), PAGINA % b"/Annots 5 0 R", fluxo(b"", DESENHO),
-            b"[" + b"6 0 R " * 500 + b"]", b"<</Subtype/Stamp/Rect[0 0 1 1]>>",
-        ])
         self.recusa(herdado)
-        self.recusa(marcas)
+        texto = b"/Resources<</X<%s>>>" % (b"FF" * 2_000)
+        self.recusa(montar([CATALOGO, paginas(300, texto), PAGINA % b"", fluxo(b"", DESENHO)]))
+        for tipo in (b"Stamp", b"Link"):  # o link não vai para o documento, mas é lido em cada página
+            self.recusa(montar([
+                CATALOGO, paginas(300), PAGINA % b"/Annots 5 0 R", fluxo(b"", DESENHO),
+                b"[" + b"6 0 R " * 500 + b"]", b"<</Subtype/%s/Rect[0 0 1 1]>>" % tipo,
+            ]))
+
+    def test_texto_custa_pelo_tamanho(self):
+        objetos = [CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO)]
+        self.recusa(montar(objetos, [b"<" + b"FF" * 500_000 + b">"]))
+
+    def test_fluxos_sobre_os_mesmos_bytes(self):
+        quantos, dados = 40, b"x" * 100_000
+        usa = b"/Resources<</X[%s]>>" % b"".join(b"%d 0 R " % (5 + i) for i in range(quantos))
+        cabecas = [b"%d 0 obj\n<</Length %06d>>\nstream\n" % (5 + i, 0) for i in range(quantos)]
+        saida = montar([CATALOGO, paginas(), PAGINA % usa, fluxo(b"", DESENHO)])
+        base, tabela = saida + b"\n", int(saida.rsplit(b"startxref\n", 1)[1].split()[0])
+        lugares, fim = [], len(base) + sum(map(len, cabecas)) + len(dados)
+        for i in range(quantos):
+            lugares.append(len(base))
+            depois = len(base) + len(cabecas[i])
+            base += b"%d 0 obj\n<</Length %06d>>\nstream\n" % (5 + i, fim - depois)
+        base += dados + b"\nendstream\nendobj\n"
+        entradas = b"".join(b"\x01" + x.to_bytes(4, "big") + b"\0\0" for x in lugares)
+        dic = b"/Type/XRef/W[1 4 2]/Index[5 %d]/Size %d/Root 1 0 R/Prev %d" % (quantos, 6 + quantos, tabela)
+        conteudo = base + b"%d 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF" % (5 + quantos, fluxo(dic, entradas), len(base))
+        self.assertTrue(comprovantes._paginas_do_pdf(conteudo))
+        with patch.object(leitura_pdf, "MAIOR_FLUXO", 300_000):  # 40 vezes 100 KB, num arquivo de 100 KB
+            self.recusa(conteudo)
+
+    def test_tabela_com_objetos_demais(self):
+        conteudo = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO)])
+        with patch.object(leitura_pdf, "MAIS_OBJETOS", 3), self.assertRaises(comprovantes.Recusado):
+            comprovantes._paginas_do_pdf(conteudo)
+
+    def test_grupo_que_pede_a_si_mesmo(self):
+        objetos = [CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO)]
+        volta = montar(objetos, [b"<</Length 6 0 R>>\nstream\nabc\nendstream", b"3"])
+        try:
+            comprovantes._paginas_do_pdf(volta)
+        except comprovantes.Recusado as erro:
+            self.assertEqual(str(erro), comprovantes.PDF_COM_DEFEITO)
+
+    def test_defeito_no_pdf_nao_enche_o_log(self):
+        self.assertEqual(settings.LOGGING["loggers"]["pypdf"]["level"], "ERROR")  # o pypdf avisa a cada defeito
 
     def test_paginas_demais(self):
         with patch.object(comprovantes, "MAIS_PAGINAS_DE_PDF", 3):
             for quantas, passa in ((3, True), (4, False)):
                 conteudo = montar([CATALOGO, paginas(quantas), PAGINA % b"", fluxo(b"", DESENHO)])
+                self.assertTrue(comprovantes._paginas_do_pdf(conteudo))  # o que já estava guardado continua no documento
                 if passa:
-                    self.assertTrue(comprovantes._paginas_do_pdf(conteudo))
+                    self.assertTrue(comprovantes._paginas_do_pdf(conteudo, no_envio=True))
                 else:
                     with self.assertRaisesMessage(comprovantes.Recusado, "tem 4 páginas, e o limite é 3"):
-                        comprovantes._paginas_do_pdf(conteudo)
+                        comprovantes._paginas_do_pdf(conteudo, no_envio=True)
 
     def test_tempo_do_processador(self):
         conteudo = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO)])
-        with self.assertRaisesMessage(comprovantes.Recusado, comprovantes.PDF_PESADO):
-            comprovantes._paginas_do_pdf(conteudo, -1)
-        with patch.object(comprovantes, "_paginas_do_pdf") as ler:
+        with patch.object(leitura_pdf, "SEGUNDOS_NO_ENVIO", -1):
+            self.assertEqual(comprovantes.erro_do_arquivo(SimpleUploadedFile("nota.pdf", conteudo)), comprovantes.PDF_PESADO)
+            self.assertTrue(comprovantes.em_pdf(conteudo, "nota.pdf"))  # no documento, a folga de quem já foi aceito
+        with patch.object(leitura_pdf, "SEGUNDOS_NO_DOCUMENTO", -1), self.assertRaises(comprovantes.Recusado):
             comprovantes.em_pdf(conteudo, "nota.pdf")
-            self.assertEqual(ler.call_args.args, (conteudo,))  # no documento, a folga de quem já foi aceito
         self.assertGreater(leitura_pdf.SEGUNDOS_NO_DOCUMENTO, 2 * leitura_pdf.SEGUNDOS_NO_ENVIO)
 
     def test_fluxo_que_abre_enorme(self):

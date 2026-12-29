@@ -409,6 +409,12 @@ LOGGING = {
             'level': 'WARNING',
             'propagate': False,
         },
+        # Avisa a cada defeito do PDF enviado, e um arquivo pode ter milhares.
+        'pypdf': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
         'boto3': {
             'handlers': ['console'],
             'level': 'WARNING',

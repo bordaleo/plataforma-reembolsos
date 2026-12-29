@@ -10,13 +10,16 @@ from pypdf import PdfReader, apply_configuration
 from pypdf.errors import LimitReachedError, PdfStreamError
 from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NullObject, StreamObject, read_object
 
-MAIOR_TRABALHO = 1_500_000  # leituras: o mesmo arquivo gasta sempre o mesmo; um relatório de 300 páginas gasta 95 mil
+# Leituras: o mesmo arquivo gasta sempre o mesmo. Um relatório de 300 páginas gasta 95 mil; o PDF real mais pesado
+# que medimos, 1,6 milhão.
+MAIOR_TRABALHO = 2_500_000
 # Segundos de processador, para o que não passa pela contagem. O documento tem folga sobre o envio: o que foi
 # aceito precisa aparecer nele.
 SEGUNDOS_NO_ENVIO = 10
 SEGUNDOS_NO_DOCUMENTO = 40
 MAIOR_FLUXO = 10_000_000  # bytes de uma tabela ou de um grupo de objetos, já aberto; as imagens não são abertas
 MAIS_ENTRADAS = 5_000  # páginas e grupos de páginas
+MAIS_OBJETOS = 300_000
 ESPACOS = re.compile(rb"[\s\x00]*")
 LIMITES = {
     "zlib_maximum_output_length": MAIOR_FLUXO, "lzw_maximum_output_length": MAIOR_FLUXO,
@@ -27,8 +30,9 @@ LIMITES = {
 
 
 class Conta:
-    def __init__(self, segundos):
+    def __init__(self, segundos, tamanho):
         self.resta = MAIOR_TRABALHO
+        self.bytes = 3 * tamanho + 3 * MAIOR_FLUXO  # cada parte do arquivo é lida uma vez, ou duas se há defeito
         self.ate = time.thread_time() + segundos
         self.olhar = self.resta
 
@@ -38,8 +42,15 @@ class Conta:
             self.olhar = self.resta - 5_000
             self.conferir()
 
+    def ler(self, quantos):
+        self.bytes -= quantos
+        # O texto em hexadecimal vem em pedaços de 256 e custa pelo tamanho, também ao ser escrito.
+        self.gastar(1 + (quantos // 2 if quantos == 256 else 0))
+        if self.bytes < 0:
+            self.conferir()
+
     def conferir(self):
-        if self.resta < 0 or time.thread_time() > self.ate:
+        if self.resta < 0 or self.bytes < 0 or time.thread_time() > self.ate:
             self.resta = -1  # quem engolir o erro o recebe de novo na leitura seguinte
             raise LimitReachedError("O PDF pede trabalho demais.")
 
@@ -52,15 +63,33 @@ class Fonte(BytesIO):
         self.conta = conta
 
     def read(self, *quanto):
-        self.conta.gastar(1)
-        return super().read(*quanto)
+        lido = super().read(*quanto)
+        self.conta.ler(len(lido))
+        return lido
+
+
+class Saida(BytesIO):
+    """Olha o tempo enquanto o resultado é escrito."""
+
+    def __init__(self, conta):
+        super().__init__()
+        self.conta = conta
+        self.vezes = 0
+
+    def write(self, dados):
+        self.vezes += 1
+        if self.vezes % 100 == 0 or len(dados) > 10_000:
+            self.conta.conferir()
+        return super().write(dados)
 
 
 class Leitor(PdfReader):
     def __init__(self, conteudo, conta):
         self.conta = conta
         self._grupos = set()
-        super().__init__(Fonte(conteudo, conta))
+        super().__init__(
+            Fonte(conteudo, conta), xref_stream_maximum_entries=MAIS_OBJETOS, xref_rebuild_maximum_entries=MAIS_OBJETOS,
+        )
 
     def read_object_header(self, stream):
         self.conta.conferir()  # antes de cada tabela e de cada grupo, que abrem sem passar pela contagem
@@ -72,7 +101,7 @@ class Leitor(PdfReader):
             ref = IndirectObject(ref, 0, self)
         if ref.generation == 0 and ref.idnum in self.xref_objStm and (0, ref.idnum) not in self.resolved_objects:
             self._abrir_grupo(self.xref_objStm[ref.idnum][0])
-            return self.resolved_objects.get((0, ref.idnum)) or NullObject()
+            return self.resolved_objects.get((0, ref.idnum), NullObject())  # 0 e lista vazia também valem
         return super().get_object(ref)
 
     def _abrir_grupo(self, numero):
@@ -107,6 +136,8 @@ def pesar(objeto, conta):
         if isinstance(atual, (DictionaryObject, ArrayObject)):
             conta.gastar(3 * len(atual))
             falta.extend(atual.values() if isinstance(atual, DictionaryObject) else atual)
+        elif isinstance(atual, (str, bytes)):
+            conta.gastar(len(atual))
 
 
 def limites():

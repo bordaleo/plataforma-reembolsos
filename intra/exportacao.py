@@ -203,7 +203,11 @@ def _decifrado(saida, aba, objeto, campo):
         saida.sem_chave += protecao.cifrado(gravado)  # sem o formato, está danificado, seja qual for a chave
         saida.fechados.append(f"{aba.title}, número {objeto.pk}, coluna {_titulo(campo)}")
         return "não abriu"
-    saida.abertos += bool(gravado) and protecao.cifrado(gravado)
+    if gravado and protecao.cifrado(gravado):
+        saida.abertos += 1
+    elif gravado and gravado.startswith(protecao.PREFIXO):
+        # Danificado logo no começo, ou alguém digitou isto antes de os dados serem cifrados: sai como está, e é listado.
+        saida.fechados.append(f"{aba.title}, número {objeto.pk}, coluna {_titulo(campo)}")
     return aberto
 
 

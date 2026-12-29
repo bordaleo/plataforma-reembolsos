@@ -233,16 +233,18 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
 
     def test_dado_danificado_e_dito_e_o_resto_sai(self):
         estragados, bom = [self.com_recibo(), self.com_recibo()], self.com_recibo()
+        no_comeco = self.com_recibo()
+        SolicitacaoReembolso.objects.filter(pk=no_comeco.pk).update(pix_chave=Value("c1:X" + protecao.cifrar("x")[4:], output_field=TextField()))
         cifrado = protecao.cifrar("x")
         for sol, gravado in zip(estragados, (cifrado[:-20], cifrado[:30] + "A" * 20 + cifrado[50:])):  # cortado e trocado
             SolicitacaoReembolso.objects.filter(pk=sol.pk).update(pix_chave=Value(gravado, output_field=TextField()))
-        with self.assertRaisesMessage(CommandError, "mas 2 dado(s) não abriram"):
+        with self.assertRaisesMessage(CommandError, "mas 3 dado(s) não abriram"):
             self.exportar()
         self.assertEqual(
-            {p["Número"]: p["Chave pix"] for p in self.aba("Solicitações de reembolso")},
+            {p["Número"]: p["Chave pix"] for p in self.aba("Solicitações de reembolso") if p["Número"] != no_comeco.pk},
             {**{sol.pk: "não abriu" for sol in estragados}, bom.pk: "chave-pix-da-ana"},
         )
-        for sol in estragados:
+        for sol in (*estragados, no_comeco):
             self.assertIn(f"Solicitações de reembolso, número {sol.pk}, coluna Chave pix", (self.pasta / "LEIA-ME.txt").read_text("utf-8-sig"))
 
     def test_erro_no_meio_nao_deixa_nada_aberto(self):

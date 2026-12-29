@@ -70,6 +70,7 @@ reeflua/
 │   ├── permissao.py            # Quem pode ver e decidir
 │   ├── situacao.py             # Situação de cada pedido
 │   ├── carga.py                # Pessoas, programas e códigos por planilha
+│   ├── convites.py             # Link com prazo para a pessoa cadastrada criar a senha
 │   ├── filtros.py              # Filtros do dashboard, das listas e da exportação
 │   ├── painel.py               # Números do dashboard, usados na tela e nas exportações
 │   ├── relatorio_projeto.py    # Relatório de um projeto em PDF, com os comprovantes
@@ -126,7 +127,9 @@ As credenciais e a chave privada são mantidas em variáveis de ambiente, evitan
 
 ### Primeiro acesso
 
-Qualquer e-mail pode criar conta, e ela começa como solicitante. Para ninguém usar a tela para mandar e-mail a estranhos, há um teto de contas novas sem senha por hora (`CADASTROS_POR_HORA`, padrão 100). Acima dele, nada é enviado, o log registra e o financeiro vê um aviso no Início e em Gestão de cadastros por um dia. Recuperar a senha de quem já tem conta não entra no teto, nem o primeiro acesso de quem já está autorizado em Gestores. Antes de convidar mais de 100 pessoas de uma vez, aumente o número.
+Qualquer e-mail pode criar conta, e ela começa como solicitante. Para ninguém usar a tela para mandar e-mail a estranhos, há um teto de contas novas sem senha por hora (`CADASTROS_POR_HORA`, padrão 100). Acima dele, nada é enviado, o log registra e o financeiro vê um aviso no Início e em Gestão de cadastros por um dia. Recuperar a senha de quem já tem conta não entra no teto, nem o primeiro acesso de quem já está autorizado em Gestores. O convite que o financeiro manda também não. Se muita gente for se cadastrar sozinha no mesmo dia, aumente o número.
+
+Quem o financeiro cadastra, na tela ou por planilha, recebe um **convite** com um link de 7 dias para criar a senha (`intra/convites.py`). Saem até 300 por dia, porque os serviços de e-mail têm limite: o resto fica na fila, e quem manda é `tarefas_do_dia` ou o botão em Gestão de cadastros. Endereço que o servidor diz que não existe aparece na lista para ser corrigido; servidor fora do ar, limite atingido ou recusa sem esse motivo só devolve o convite à fila, e três seguidas param o lote. A planilha aceita até 1.000 linhas por aba e só acrescenta: não muda nem apaga o que existe.
 
 A tela responde na hora e com o mesmo texto para todos, sem dizer se o e-mail saiu: a busca da conta e o envio vêm depois, em segundo plano (`intra/segundo_plano.py`). Se o correio falhar, o erro vai para o log e a tentativa não conta no limite.
 
@@ -179,9 +182,10 @@ Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon 
 1. marca como pagos os pedidos cuja data programada chegou e pede as assinaturas;
 2. pede de novo, por 7 dias, as assinaturas que não foram pedidas no pagamento. Com o DocuSign, só aponta quais são, por 60 dias: o envelope pode ter sido criado sem a resposta chegar. Confira lá e peça na tela;
 3. manda os lembretes de assinatura e os avisos de rascunho parado;
-4. faz a cópia de segurança, se `COPIA_CHAVE` e `COPIA_DESTINO` estiverem definidas;
-5. diz quantos pedidos passaram do prazo de guarda. Só com `LIMPEZA_AUTOMATICA=True`, e só se esta mesma execução fez uma cópia completa, ele os apaga. Os arquivos que nenhum pedido usa não entram em cópia nenhuma: ele só diz quantos são, e quem os apaga é `limpar_dados --confirmar`;
-6. apaga as sessões vencidas.
+4. manda os convites que estão na fila;
+5. faz a cópia de segurança, se `COPIA_CHAVE` e `COPIA_DESTINO` estiverem definidas;
+6. diz quantos pedidos passaram do prazo de guarda. Só com `LIMPEZA_AUTOMATICA=True`, e só se esta mesma execução fez uma cópia completa, ele os apaga. Os arquivos que nenhum pedido usa não entram em cópia nenhuma: ele só diz quantos são, e quem os apaga é `limpar_dados --confirmar`;
+7. apaga as sessões vencidas.
 
 Se uma tarefa falha, as outras rodam, menos a limpeza sem cópia, e o comando termina com erro. Faça o agendador avisar. Rodar de novo no mesmo dia não repete pagamento nem e-mail que saiu, mas faz outra cópia, que ocupa espaço. Os links dos e-mails usam o primeiro endereço `https://` com nome de `DJANGO_CSRF_TRUSTED_ORIGINS` ou, sem ela, de `DJANGO_ALLOWED_HOSTS`; sem nenhum nome, um IP. O da própria máquina não serve.
 
@@ -339,6 +343,8 @@ Antes de abrir o sistema às pessoas, entre com a conta do financeiro, abra **Ge
 Os PDFs da tela inicial saem de `intra/templates/intra/manual.html` e de `docs/modelos/politica-de-reembolso.html`. Depois de mudar um deles, rode `python docs/gerar_pdfs.py`. A política é um modelo com valores de exemplo. Com `PERSONALIZACAO_ATIVA`, ele não aparece: o financeiro envia o PDF da empresa em Configurações, e todos passam a ver o novo na hora. Fica guardada só a última versão, no banco, e entra na cópia de segurança. Cada troca fica registrada.
 
 Para voltar à versão anterior à política pela tela, baixe o PDF, tire o sistema do ar e rode antes `python manage.py migrate intra 0052` e `python manage.py decifrar_arquivos`. O primeiro apaga a política enviada; o segundo é o que deixa a versão anterior abrir os comprovantes. Sem o primeiro, as cópias de segurança feitas pela versão anterior não se restauram. As voltas a versões mais antigas apagam a política também.
+
+A versão anterior aos convites funciona com o banco como está. Mesmo assim, para voltar a ela, tire o sistema do ar e rode antes `python manage.py migrate intra 0053`: sem ele, as cópias de segurança feitas pela versão anterior não se restauram. O comando apaga a fila e a situação dos convites. Os links já enviados param de abrir, e quem não criou a senha usa "Primeiro acesso ou esqueceu a senha?", na entrada.
 
 ## Resultado
 

@@ -56,6 +56,7 @@ class Plano:
     programas: list = field(default_factory=list)
     codigos: list = field(default_factory=list)  # (programa, código, descrição)
     ja_existem: int = 0
+    contas: list = field(default_factory=list)  # as ativas que já existem
     avisos: list = field(default_factory=list)
     erros: list = field(default_factory=list)
 
@@ -252,7 +253,10 @@ def _conferir_pessoas(linhas, plano):
             continue
         if email in contas:
             plano.ja_existem += 1
-            if not contas[email][1]:
+            pk, ativa = contas[email]
+            if ativa:
+                plano.contas.append(pk)
+            if not ativa:
                 plano.avisos.append(f"{email}: a conta está desativada e continua assim.")
             elif gestor and RegraUsuario.ROLE_GESTOR not in dele:
                 plano.viram_gestor.append(email)

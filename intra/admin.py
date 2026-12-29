@@ -14,7 +14,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
-from . import consultas, gestores, privacidade, saude, segundo_fator, tentativas
+from . import consultas, convites, gestores, privacidade, saude, segundo_fator, tentativas
 from .emails import _enviar_email_nova_solicitacao_gestor, avisar_codigo_do_celular
 from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ErroDoSistema, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SegundoFator, SinalDoSistema, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
@@ -183,6 +183,8 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         if change and gestores.normalizar(antes) != gestores.normalizar(obj.email):
             for sol in gestores.trocar_email(obj, antes):
                 transaction.on_commit(partial(_enviar_email_nova_solicitacao_gestor, sol, request, obj.email))
+            if convites.esquecer(obj):
+                messages.warning(request, "O convite mandado ao e-mail antigo não vale mais. O financeiro pode convidar de novo.")
             if aviso := gestores.aviso_dos_proprios(obj):
                 messages.warning(request, aviso)
 

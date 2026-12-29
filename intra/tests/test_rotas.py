@@ -86,6 +86,8 @@ FORA = {
     "reembolso_admin_excluir",
     "gestores_adicionar",
     "gestores_decidir",
+    "convidar",
+    "convite",
 }
 
 

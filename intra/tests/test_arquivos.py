@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from django.apps import apps
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import TemporaryUploadedFile
 from django.core.management import CommandError, call_command
@@ -279,11 +280,20 @@ class GuardadoTest(BaseReembolso):
         self.assertIn("Outros 1 não abrem, e nenhum pedido usa. Se falta a chave deles, acrescente", saida)
         self.assertIn("As outras da lista já podem sair", saida)
 
+    def test_banco_com_contas_e_sem_comprovante_nao_e_banco_vazio(self):
+        for item in ItemReembolso.objects.all():
+            item.anexo.delete()
+        self.assertFalse(copia.arquivos_em_uso())
+        self.guarda.gravar_como_esta("reembolsos/anexos/solto.pdf", protecao.MARCA_ARQUIVO)
+        for comando in ("trocar_chave", "decifrar_arquivos"):
+            self.assertIn("Outros 1 não abrem, e nenhum pedido usa", self.rodar(comando))
+
     def test_com_o_banco_ainda_vazio_nao_manda_apagar(self):
         """Antes de restaurar uma cópia, nenhum pedido existe, e todo arquivo parece sem uso."""
         S.objects.all().delete()
         for modelo in protecao.CAMPOS:
             apps.get_model("intra", modelo).objects.all().delete()
+        get_user_model().objects.all().delete()
         self.assertFalse(copia.arquivos_em_uso())
         with chaves(NOVA):
             for comando in ("trocar_chave", "decifrar_arquivos"):

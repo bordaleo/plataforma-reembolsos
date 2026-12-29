@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader, PdfWriter, filters
 
 from base import settings
 from intra import comprovantes, leitura_pdf
@@ -67,9 +67,9 @@ class TetoTest(SimpleTestCase):
     def setUp(self):
         self.enterContext(patch.object(leitura_pdf, "MAIOR_TRABALHO", 60_000))
 
-    def recusa(self, conteudo):
+    def recusa(self, conteudo, motivo=comprovantes.PDF_PESADO):
         for no_envio in (True, False):
-            with self.assertRaisesMessage(comprovantes.Recusado, comprovantes.PDF_PESADO):
+            with self.assertRaisesMessage(comprovantes.Recusado, motivo):
                 comprovantes._paginas_do_pdf(conteudo, no_envio)
 
     def test_pdf_comum_passa(self):
@@ -147,7 +147,7 @@ class TetoTest(SimpleTestCase):
         dic = b"/Type/XRef/W[1 4 2]/Index[5 %d]/Size %d/Root 1 0 R/Prev %d" % (quantos, 6 + quantos, tabela)
         conteudo = base + b"%d 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF" % (5 + quantos, fluxo(dic, entradas), len(base))
         self.assertTrue(comprovantes._paginas_do_pdf(conteudo))
-        with patch.object(leitura_pdf, "MAIOR_FLUXO", 300_000):  # 40 vezes 100 KB, num arquivo de 100 KB
+        with patch.object(leitura_pdf, "SOBRA_DE_LEITURA", 300_000):  # 40 vezes 100 KB, num arquivo de 100 KB
             self.recusa(conteudo)
 
     def test_tabela_com_objetos_demais(self):
@@ -176,14 +176,126 @@ class TetoTest(SimpleTestCase):
                     with self.assertRaisesMessage(comprovantes.Recusado, "tem 4 páginas, e o limite é 3"):
                         comprovantes._paginas_do_pdf(conteudo, no_envio=True)
 
-    def test_tempo_do_processador(self):
+    def test_tempo_de_cada_lado(self):
         conteudo = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO)])
         with patch.object(leitura_pdf, "SEGUNDOS_NO_ENVIO", -1):
-            self.assertEqual(comprovantes.erro_do_arquivo(SimpleUploadedFile("nota.pdf", conteudo)), comprovantes.PDF_PESADO)
+            self.assertEqual(comprovantes.erro_do_arquivo(SimpleUploadedFile("nota.pdf", conteudo)), comprovantes.PDF_DEMOROU)
             self.assertTrue(comprovantes.em_pdf(conteudo, "nota.pdf"))  # no documento, a folga de quem já foi aceito
-        with patch.object(leitura_pdf, "SEGUNDOS_NO_DOCUMENTO", -1), self.assertRaises(comprovantes.Recusado):
+        with patch.object(leitura_pdf, "SEGUNDOS_NO_DOCUMENTO", -1), self.assertRaises(comprovantes.Demorou):
             comprovantes.em_pdf(conteudo, "nota.pdf")
-        self.assertGreater(leitura_pdf.SEGUNDOS_NO_DOCUMENTO, 2 * leitura_pdf.SEGUNDOS_NO_ENVIO)
+        self.assertGreater(leitura_pdf.SEGUNDOS_NO_DOCUMENTO, 1.5 * leitura_pdf.SEGUNDOS_NO_ENVIO)
+        self.assertLess(leitura_pdf.SEGUNDOS_PARA_JUNTAR, 60)  # o servidor derruba o pedido
+
+    def test_o_tempo_e_um_so_e_o_resto_recomeca_a_cada_arquivo(self):
+        folha = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO)])
+        pesada = montar([CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO), b"[" + lista(5_000) * 2 + b"]"])
+        with patch.object(leitura_pdf.time, "monotonic", return_value=0) as relogio:
+            conta = comprovantes.conta_do_envio()
+            for _ in range(3):  # juntas passariam do trabalho de uma
+                self.assertTrue(comprovantes._paginas_do_pdf(pesada, conta=conta))
+            relogio.return_value = leitura_pdf.SEGUNDOS_NO_ENVIO + 1
+            with patch.object(leitura_pdf, "Leitor", side_effect=AssertionError("abriu depois do tempo")):
+                with self.assertRaises(comprovantes.Demorou):
+                    comprovantes._paginas_do_pdf(folha, conta=conta)
+
+    def relogio_que_para_na_primeira(self):
+        """O tempo acaba enquanto o primeiro fluxo abre. Devolve a lista com um item para cada fluxo aberto."""
+        relogio = self.enterContext(patch.object(leitura_pdf.time, "monotonic", return_value=0))
+        abertos, abrir = [], filters.decompress
+
+        def contar(dados):
+            abertos.append(1)
+            relogio.return_value = 1_000
+            return abrir(dados)
+
+        self.enterContext(patch.object(filters, "decompress", contar))
+        return abertos
+
+    def test_sem_tempo_nao_abre_o_grupo_seguinte_nem_ao_refazer_a_tabela(self):
+        abertos = self.relogio_que_para_na_primeira()
+        grupos = [fluxo(b"/Type/ObjStm/N 1/First 5/Filter/FlateDecode", zlib.compress(b"%d 0 9" % (90 + i))) for i in range(4)]
+        inteiro = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO), *grupos])
+        sem_tabela = inteiro[:inteiro.rindex(b"startxref")] + b"startxref\n7\n%%EOF"
+        with self.assertRaises(comprovantes.Demorou):
+            comprovantes._paginas_do_pdf(sem_tabela)
+        self.assertEqual(len(abertos), 1)
+
+    def test_escrever_tambem_olha_o_tempo(self):
+        with patch.object(leitura_pdf.time, "monotonic", return_value=0) as relogio:
+            saida = leitura_pdf.Saida(comprovantes.conta_do_envio())
+            saida.write(b"x" * 20_000)
+            relogio.return_value = 1_000
+            with self.assertRaises(leitura_pdf.LimitReachedError):
+                saida.write(b"x" * 20_000)
+            with self.assertRaises(leitura_pdf.LimitReachedError):
+                for _ in range(100):
+                    saida.write(b"x")
+
+    def test_limite_engolido_no_caminho_ainda_recusa(self):
+        escrever = PdfWriter.write
+
+        def engolir(quem, saida):
+            escrever(quem, saida)
+            try:
+                saida.conta.gastar(10**9)
+            except leitura_pdf.LimitReachedError:
+                pass
+
+        with patch.object(PdfWriter, "write", engolir):
+            self.recusa(montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO)]))
+
+    def _grupo(self, dicionario, dados):
+        """Um PDF em que o objeto 5 está no grupo dado."""
+        conteudo = montar([CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO)], [b"0"])
+        return self._com_outro_grupo(conteudo, fluxo(b"/Type/ObjStm" + dicionario, dados), 6)
+
+    def test_preditor_repetido_ou_de_linha_estreita(self):
+        def com_preditor(dados, colunas):
+            linhas = [dados[i:i + colunas].ljust(colunas) for i in range(0, len(dados), colunas)]
+            return zlib.compress(b"".join(b"\0" + linha for linha in linhas))
+
+        um = b"<</Predictor 12/Columns %d>>"
+        conteudo = self._grupo(b"/N 1/First 4/Filter/FlateDecode/DecodeParms" + um % 4, com_preditor(b"5 0 [7]", 4))
+        pronta = PdfReader(BytesIO(comprovantes._paginas_do_pdf(conteudo))).pages[0]
+        self.assertEqual(pronta["/Resources"]["/X"], [7])
+        self.recusa(self._grupo(b"/N 1/First 4/Filter/FlateDecode/DecodeParms" + um % 1, com_preditor(b"5 0 [7]", 1)))
+        base = montar([CATALOGO, paginas(), PAGINA % b"", fluxo(b"", DESENHO)]) + b"\n"
+        tabela = int(base.rsplit(b"startxref\n", 1)[1].split()[0])
+        for colunas, passa in ((7, True), (1, False)):  # a tabela do arquivo também
+            dic = b"/Type/XRef/W[1 4 2]/Index[9 1]/Size 10/Root 1 0 R/Prev %d/Filter/FlateDecode/DecodeParms" % tabela + um % colunas
+            nova = base + b"9 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF" % (
+                fluxo(dic, com_preditor(b"\x01" + len(base).to_bytes(4, "big") + b"\0\0", colunas)), len(base),
+            )
+            self.assertTrue(comprovantes._paginas_do_pdf(nova)) if passa else self.recusa(nova, comprovantes.PDF_COM_DEFEITO)
+        dois = b"/N 1/First 4/Filter[/FlateDecode/FlateDecode]/DecodeParms[%s%s]" % (um % 4, um % 4)
+        self.recusa(self._grupo(dois, com_preditor(com_preditor(b"5 0 [7]", 4), 4)))
+
+    def test_soma_dos_grupos_abertos_e_o_que_fica_na_memoria(self):
+        quantos, cheio = 8, b" " * 50_000
+        grupos = [
+            fluxo(b"/Type/ObjStm/N 1/First 5/Filter/FlateDecode", zlib.compress(b"%d 0 " % (20 + i) + b"9" + cheio)) for i in range(quantos)
+        ]
+        usa = b"/Resources<</X[%s]>>" % b"".join(b"%d 0 R " % (20 + i) for i in range(quantos))
+        objetos = [CATALOGO, paginas(), PAGINA % usa, fluxo(b"", DESENHO), *grupos]
+        base = montar(objetos) + b"\n"
+        tabela = int(base.rsplit(b"startxref\n", 1)[1].split()[0])
+        entradas = b"".join(b"\x02" + (5 + i).to_bytes(4, "big") + b"\0\0" for i in range(quantos))
+        dic = b"/Type/XRef/W[1 4 2]/Index[20 %d]/Size 40/Root 1 0 R/Prev %d" % (quantos, tabela)
+        conteudo = base + b"39 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF" % (fluxo(dic, entradas), len(base))
+        with leitura_pdf.limites(), leitura_pdf.Leitor(conteudo, comprovantes.conta_do_envio()) as leitor:
+            self.assertEqual([x.get_object() for x in leitor.pages[0]["/Resources"]["/X"]], [9] * quantos)
+            self.assertEqual({leitor.get_object(5 + i).decoded_self for i in range(quantos)}, {None})
+        with patch.object(leitura_pdf, "MAIOR_ABERTO", 300_000):  # cada um cabe, a soma não
+            self.recusa(conteudo)
+
+    def test_cabecalho_do_grupo(self):
+        zero = PdfReader(BytesIO(comprovantes._paginas_do_pdf(self._grupo(b"/N 1/First 4", b"5\x000\x00[7]")))).pages[0]
+        self.assertEqual(zero["/Resources"]["/X"], [7])  # o byte zero também separa
+        for quantos in (-1, leitura_pdf.MAIS_OBJETOS + 1):
+            self.recusa(self._grupo(b"/N %d/First 4" % quantos, b"5 0 [7]"))
+        lixo = b"5 0 " + b"x " * 5_000  # cortado antes do /N: não vira milhares de pedaços nem erro
+        sobra = comprovantes._paginas_do_pdf(self._grupo(b"/N 1/First %d" % len(lixo), lixo + b"[7]"))
+        self.assertEqual(PdfReader(BytesIO(sobra)).pages[0]["/Resources"]["/X"], [7])
 
     def test_fluxo_que_abre_enorme(self):
         grupo = montar([CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO)], [b" " * 50_000 + b"0"])

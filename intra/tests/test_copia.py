@@ -532,6 +532,8 @@ class CopiarTest(ComCopia):
             get_media_storage().substituir(self.item.anexo.name, protecao.cifrar_arquivo(PDF))
         self.esvaziar(arquivos=False)
         self.recusa("já está no lugar não abre", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
+        get_media_storage().substituir(self.item.anexo.name, b"")
+        self.recusa("Se está vazio ou danificado, tire-o", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
         self.assertFalse(S.objects.exists())
 
     def test_marca_da_chave_que_falta(self):

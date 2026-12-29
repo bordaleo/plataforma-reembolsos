@@ -3,6 +3,7 @@ from collections import defaultdict
 
 from django.apps import apps
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
 
@@ -31,7 +32,7 @@ def regravar_arquivos(mudar, aceitar_perdidos=0):
     except Exception as erro:
         return False, f"Não consegui listar os comprovantes e documentos ({motivo(erro)})."
     texto = f"Comprovantes e documentos: {trocados}."
-    if em_uso:  # sem nenhum, o banco ainda está vazio, à espera da cópia: todos contam
+    if get_user_model()._base_manager.exists():  # sem conta, o banco está à espera da cópia, e todos contam
         soltos = [nome for nome in nao_abrem if nome not in em_uso]
         faltam, nao_abrem = ([nome for nome in nomes if nome in em_uso] for nomes in (faltam, nao_abrem))
         if soltos:

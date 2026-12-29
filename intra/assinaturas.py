@@ -181,6 +181,7 @@ def preparar(sol):
             solicitacao=sol, sha256=hashlib.sha256(conteudo).hexdigest()
         )
         doc.arquivo.save(f"{sol.pk}-{secrets.token_hex(16)}.pdf", ContentFile(conteudo))
+        doc.sem_mostrar = sol.sem_mostrar
         return doc
 
 

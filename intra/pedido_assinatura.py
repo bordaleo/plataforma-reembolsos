@@ -240,11 +240,12 @@ def _pedir_assinaturas(sol, request):
     """
     Depois de pagar: guarda o documento e avisa quem assina, ou envia ao DocuSign.
     Retorna o mesmo que _enviar_docusign_para_solicitacao, ou ('sem_aviso', motivo) quando o
-    documento está pronto e alguém não recebeu o e-mail. Falha fica no histórico.
+    documento está pronto e alguém não recebeu o e-mail. Com 'ok', o motivo diz que comprovante não aparece no documento. Falha fica no histórico.
     """
+    fora = []
     if assinaturas.interna(sol):
         try:
-            assinaturas.preparar(sol)
+            fora = getattr(assinaturas.preparar(sol), "sem_mostrar", [])
             sem_aviso = assinaturas.avisar(sol, request)
             resultado = ("sem_aviso", f"o e-mail não saiu para {' e '.join(sem_aviso)}") if sem_aviso else ("ok", None)
         except assinaturas.ErroAssinatura as erro:
@@ -254,6 +255,15 @@ def _pedir_assinaturas(sol, request):
             resultado = "error", "não foi possível gerar o documento"
     else:
         resultado = _enviar_docusign_para_solicitacao(sol)
+        fora = getattr(sol, "sem_mostrar", [])
+    if fora and resultado[0] in ("ok", "sem_aviso"):
+        # Quem paga precisa saber: o documento diz que o comprovante não aparece, e ninguém mais avisa.
+        numeros = " e ".join(filter(None, (", ".join(map(str, fora[:-1])), str(fora[-1]))))
+        falta = f"No documento não {'aparecem os comprovantes dos itens' if len(fora) > 1 else 'aparece o comprovante do item'} {numeros}."
+        HistoricoReembolso.objects.create(
+            solicitacao=sol, usuario=request.user, acao="Comprovante fora do documento", descricao=falta,
+        )
+        resultado = resultado[0], f"{resultado[1]}. {falta[:-1]}" if resultado[1] else falta
     if resultado[0] in ("error", "sem_aviso"):
         falhou = resultado[0] == "error"
         HistoricoReembolso.objects.create(
@@ -278,7 +288,8 @@ def _avisar_pagamento(request, resultado, inicio=""):
             request, f"{inicio}Solicitação marcada como paga, mas {erro}. Peça que entre na plataforma para assinar.",
         )
     else:
-        messages.success(
-            request,
-            f"{inicio}Pedido marcado como pago. Quem precisa assinar foi avisado por e-mail.",
-        )
+        texto = f"{inicio}Pedido marcado como pago. Quem precisa assinar foi avisado por e-mail."
+        if erro and tag == "ok":
+            messages.warning(request, f"{texto} {erro}")
+        else:
+            messages.success(request, texto)

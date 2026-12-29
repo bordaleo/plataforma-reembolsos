@@ -574,8 +574,8 @@ def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao, como_esta=False
                 return False
         except protecao.ChaveErrada as erro:
             raise NaoDeu(
-                "Um arquivo que já está no lugar não abre com DADOS_CHAVE. Acrescente no fim da lista a chave com que ele "
-                "foi gravado, ou restaure num lugar vazio."
+                "Um arquivo que já está no lugar não abre com DADOS_CHAVE. Se está vazio ou danificado, tire-o de lá. Se não, "
+                "acrescente no fim da lista a chave com que ele foi gravado. Ou restaure num lugar vazio."
             ) from erro
         raise NaoDeu("Já existe outro arquivo com o nome de um da cópia, e ele não foi trocado. Restaure num lugar vazio.")
     try:

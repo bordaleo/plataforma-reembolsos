@@ -498,7 +498,9 @@ class CopiarTest(ComCopia):
             nome = self.copiar()
         self.esvaziar()
         with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
-            self.assertRegex(self.comando("restaurar_dados", nome), r"não abre \d+ dado\(s\) ou arquivo\(s\)")
+            with copia.destino().open(nome) as aberta, patch.object(copia, "_nao_abrem", return_value=0):
+                self.assertEqual(copia.conferir(aberta)["nao_abrem"], 2)  # o comprovante e o documento
+            self.assertIn("dado(s) ou arquivo(s) desta cópia", self.comando("restaurar_dados", nome))
             self.recusa("não abre", "restaurar_dados", nome, confirmar=True)
             self.comando("restaurar_dados", nome, confirmar=True, aceitar_ilegiveis=True)
         self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), PDF)  # com a chave certa, abre

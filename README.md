@@ -71,6 +71,7 @@ reeflua/
 │   ├── situacao.py             # Situação de cada pedido
 │   ├── carga.py                # Pessoas, programas e códigos por planilha
 │   ├── convites.py             # Link com prazo para a pessoa cadastrada criar a senha
+│   ├── exportacao.py           # Planilha e arquivos abertos, para a saída do cliente
 │   ├── filtros.py              # Filtros do dashboard, das listas e da exportação
 │   ├── painel.py               # Números do dashboard, usados na tela e nas exportações
 │   ├── relatorio_projeto.py    # Relatório de um projeto em PDF, com os comprovantes
@@ -235,6 +236,16 @@ Para restaurar:
 No plano grátis do Render o comando não roda dentro do servidor, e o disco se perde a cada publicação. Rode num servidor ou serviço agendado que alcance o banco e os arquivos, com outro bucket como destino.
 
 Teste a volta de tempos em tempos, porque cópia que nunca foi restaurada não é garantia. Use outro banco **e outro lugar para os arquivos** (outro bucket ou, sem S3, outra pasta do projeto): com o mesmo lugar, excluir um pedido no teste apaga o comprovante verdadeiro. Use também outro `COPIA_DESTINO`, e não agende nada nele. Desligue o e-mail nesse ambiente.
+
+### Saída de um cliente
+
+`python manage.py exportar_dados <pasta>` escreve numa pasta nova tudo o que é da empresa, aberto, para ser usado sem o sistema:
+
+- `dados.xlsx`, com uma aba para cada tabela. Uma tabela nova entra sozinha.
+- `comprovantes`, com uma pasta por pedido, e `documentos`, com o original de cada assinatura e o documento assinado. Os que estão no DocuSign são baixados de lá; `--sem-docusign` os deixa de fora e lista quais são.
+- `LEIA-ME.txt`, com a quantidade de registros de cada aba e os arquivos que não abriram. Se faltar algum, o comando termina com erro, e o resto está pronto.
+
+Não vão senhas nem segredos do código do celular. O resultado tem CPF, dados bancários e comprovantes sem proteção: o comando recusa uma pasta dentro do sistema; entregue por um meio seguro e apague do servidor. Ele não apaga nada do sistema.
 
 ### Geração de documentos
 

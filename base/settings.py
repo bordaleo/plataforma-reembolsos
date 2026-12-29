@@ -194,6 +194,7 @@ MIDDLEWARE = [
     "intra.correio.CorreioMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "intra.middleware.SessaoTerminadaMiddleware",
+    "intra.middleware.SegundoFatorMiddleware",
     "intra.middleware.ExigeCadastroCompletoMiddleware",
 ]
 

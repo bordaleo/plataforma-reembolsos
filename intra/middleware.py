@@ -1,5 +1,5 @@
 """
-Limpeza do que chega, volta ao login e cadastro completo.
+Limpeza do que chega, volta ao login, código do celular e cadastro completo.
 
 ExigeCadastroCompletoMiddleware redireciona usuário logado que ainda não completou nome e dados de pagamento
 para /completar-cadastro/. Usa request.path para evitar loop (resolver_match
@@ -16,11 +16,14 @@ from django.db import IntegrityError
 from django.http import HttpResponseBadRequest, UnreadablePostError
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
+from django.utils.http import urlencode
+from . import segundo_fator
 from .models import PerfilSolicitante, RegraUsuario
 
 # URLs que não exigem cadastro completo (prefixos)
 _PATH_PODE_NAO_TER_CADASTRO = (
     "/login",
+    "/codigo-do-celular/",
     "/logout",
     "/esqueceu-acesso",
     "/completar-cadastro",
@@ -146,6 +149,28 @@ class SessaoTerminadaMiddleware:
         if sessao.session_key and sessao.modified and not sessao.exists(sessao.session_key):
             return self._sair(request)  # a sessão acabou no meio: gravá-la daria erro
         return resposta
+
+
+class SegundoFatorMiddleware:
+    """A sessão que entrou só com a senha abre a tela do passo que falta e as páginas públicas. Mais nada."""
+
+    LIVRES = ("logout", "login", "privacidade", "manual", "marca_logo", "saude", "sessao")
+    TELAS = {segundo_fator.CODIGO: "intra:login_codigo", segundo_fator.CADASTRAR: "intra:codigo_do_celular"}
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        falta = segundo_fator.falta(request)
+        if not falta:
+            return self.get_response(request)
+        tela = reverse(self.TELAS[falta])
+        if request.path in (tela, *(reverse(f"intra:{nome}") for nome in self.LIVRES)):
+            return self.get_response(request)
+        if request.method in ("GET", "HEAD"):
+            return redirect(f"{tela}?{urlencode({'next': request.get_full_path()})}")
+        messages.error(request, "Falta o código do celular para terminar de entrar. O que você enviou não foi gravado.")
+        return redirect(tela)
 
 
 class ExigeCadastroCompletoMiddleware:

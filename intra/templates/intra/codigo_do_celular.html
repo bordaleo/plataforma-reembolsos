@@ -1,0 +1,61 @@
+{% extends "intra/_acesso.html" %}
+{% load static %}
+{% block title %}Código do celular{% endblock %}
+{% block largura %} box-larga{% endblock %}
+{% block marca %}
+<h1>{% if fator %}Trocar de celular{% else %}Ligar o código do celular{% endif %}</h1>
+<p class="subtitle">{% if presa %}Na sua empresa, o financeiro e os administradores entram com a senha e um código do celular. Cadastre o seu para continuar.{% elif fator %}Ligado desde {{ fator.ligado_em|date:"d/m/Y" }}. Para usar outro celular, siga os passos abaixo.{% else %}Depois da senha, a plataforma pede seis números que só o seu celular mostra. Assim, quem descobrir a sua senha não entra.{% endif %}</p>
+{% endblock %}
+{% block content %}
+{% if erro %}<p class="aviso aviso-vermelho" role="alert">{{ erro }}</p>{% endif %}
+{% url 'intra:codigo_do_celular' as aqui %}
+<form method="post" action="{{ aqui }}{% if next %}?next={{ next|urlencode:'' }}{% endif %}">
+    {% csrf_token %}
+    <input type="hidden" name="acao" value="ligar">
+    <ol class="passos">
+        <li>Instale no celular um aplicativo autenticador, como o Google Authenticator ou o Microsoft Authenticator.</li>
+        <li>No aplicativo, adicione uma conta e leia este QR code.
+            {{ qr_code }}
+            <details><summary>Não consigo ler o QR code</summary>
+                <p>Se está no próprio celular, <a href="{{ endereco }}">abra no aplicativo</a>. Ou digite esta chave nele, do tipo “baseada em tempo”:</p>
+                <p class="chave">{{ segredo }}</p>
+            </details>
+        </li>
+        <li>Digite os seis números que o aplicativo mostrar e confirme com a sua senha.</li>
+    </ol>
+    <div class="form-group"><label for="codigo">Código{% if fator %} do celular novo{% endif %}</label><input id="codigo" name="codigo" inputmode="numeric" autocomplete="off" maxlength="12" required></div>
+    {% if fator %}
+    <div class="form-group"><label for="atual">Código do celular atual</label><input id="atual" name="codigo_atual" inputmode="numeric" autocomplete="off" maxlength="12"></div>
+    <div class="form-group"><label for="reserva-troca">Ou, se perdeu o atual, um código de reserva</label><input id="reserva-troca" name="reserva" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30"></div>
+    {% endif %}
+    <div class="form-group"><label for="senha">Sua senha</label><input type="password" id="senha" name="senha" autocomplete="current-password" required></div>
+    <button type="submit" class="btn btn-primary">{% if fator %}Trocar de celular{% else %}Ligar{% endif %}</button>
+</form>
+{% if fator %}
+<details class="reserva"{% if acao == "reservas" %} open{% endif %}>
+    <summary>Gerar novos códigos de reserva</summary>
+    <form method="post" action="{{ aqui }}">
+        {% csrf_token %}
+        <input type="hidden" name="acao" value="reservas">
+        <div class="form-group"><label for="atual-reservas">Código do celular</label><input id="atual-reservas" name="codigo_atual" inputmode="numeric" autocomplete="off" maxlength="12" required></div>
+        <div class="form-group"><label for="senha-reservas">Sua senha</label><input type="password" id="senha-reservas" name="senha" autocomplete="current-password" required></div>
+        <button type="submit" class="btn">Gerar códigos</button>
+    </form>
+</details>
+{% if not exigido %}
+<details class="reserva"{% if acao == "desligar" %} open{% endif %}>
+    <summary>Desligar o código do celular</summary>
+    <form method="post" action="{{ aqui }}">
+        {% csrf_token %}
+        <input type="hidden" name="acao" value="desligar">
+        <div class="form-group"><label for="atual-desligar">Código do celular</label><input id="atual-desligar" name="codigo_atual" inputmode="numeric" autocomplete="off" maxlength="12"></div>
+        <div class="form-group"><label for="reserva-desligar">Ou um código de reserva</label><input id="reserva-desligar" name="reserva" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30"></div>
+        <div class="form-group"><label for="senha-desligar">Sua senha</label><input type="password" id="senha-desligar" name="senha" autocomplete="current-password" required></div>
+        <button type="submit" class="btn btn-danger">Desligar</button>
+    </form>
+</details>
+{% endif %}
+{% endif %}
+<div class="box-links">{% if presa %}<a href="{% url 'intra:logout' %}">Sair</a>{% else %}<a href="{% url 'intra:meu_perfil' %}">Voltar para Meu perfil</a>{% endif %}</div>
+{% endblock %}
+{% block extra_js %}<script src="{% static 'js/codigo_do_celular.js' %}"></script>{% endblock %}

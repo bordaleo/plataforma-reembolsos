@@ -35,6 +35,7 @@
         <div class="card-header"><h2>Regras</h2></div>
         <label class="opcao-box">{{ form.financeiro_aprova_proprio }}<span><strong>O financeiro pode aprovar o próprio pedido</strong><small>Desmarque se houver mais de uma pessoa no financeiro. Vale para a segunda aprovação.</small></span></label>
         <label class="opcao-box">{{ form.pessoas_diferentes }}<span><strong>Exigir duas pessoas diferentes nas aprovações</strong><small>Quem dá a primeira aprovação não pode dar a segunda. Se alguém do financeiro também for gestor, é preciso haver outra pessoa no financeiro.</small></span></label>
+        <label class="opcao-box">{{ form.exigir_segundo_fator }}<span><strong>Exigir o código do celular do financeiro e dos administradores</strong><small>Além da senha, a pessoa digita um código do aplicativo autenticador. Vale na próxima vez que cada um entrar: quem ainda não tem cadastra na hora. Os demais ligam se quiserem, em Meu perfil.</small></span></label>
         <div class="form-group">
             <label for="id_limite_por_pedido">Limite por pedido (R$)</label>{{ form.limite_por_pedido }}{{ form.limite_por_pedido.errors }}
             <p class="form-help">Quem pede não consegue enviar acima deste valor. Vazio: sem limite.</p>

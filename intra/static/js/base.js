@@ -102,8 +102,10 @@ window.addEventListener('load', () => {
     const mensagens = [...document.querySelectorAll('#mensagens li')];
     if (!mensagens.length) return;
     const tem = tipo => mensagens.some(m => m.dataset.tipo.includes(tipo));
-    const mostrar = tem('error') || tem('warning') ? showError : tem('success') ? showSuccess : showInfo;
-    mostrar(mensagens.map(m => m.textContent).join('\n'));
+    const texto = mensagens.map(m => m.textContent).join('\n');
+    if (tem('error') || tem('warning')) showError(texto);
+    else if (tem('fica')) showInfo(texto, 0); // espera a pessoa fechar
+    else (tem('success') ? showSuccess : showInfo)(texto);
 });
 
 (function () {

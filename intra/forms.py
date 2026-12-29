@@ -913,7 +913,8 @@ class ConfiguracaoForm(forms.ModelForm):
     class Meta:
         model = Configuracao
         fields = [
-            "nome", "cor", "cidade", "financeiro_aprova_proprio", "pessoas_diferentes", "limite_por_pedido", "valor_km",
+            "nome", "cor", "cidade", "financeiro_aprova_proprio", "pessoas_diferentes",
+            "exigir_segundo_fator", "limite_por_pedido", "valor_km",
         ]
         widgets = {
             "cor": forms.TextInput(attrs={"type": "color"}),

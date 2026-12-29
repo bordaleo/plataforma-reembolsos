@@ -14,9 +14,9 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
-from . import consultas, gestores, privacidade, saude, tentativas
-from .emails import _enviar_email_nova_solicitacao_gestor
-from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ErroDoSistema, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SinalDoSistema, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
+from . import consultas, gestores, privacidade, saude, segundo_fator, tentativas
+from .emails import _enviar_email_nova_solicitacao_gestor, avisar_codigo_do_celular
+from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ErroDoSistema, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SegundoFator, SinalDoSistema, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
 
 User = get_user_model()
@@ -312,6 +312,45 @@ class ConsultaDadosAdmin(admin.ModelAdmin):
 class MudancaAcessoAdmin(ConsultaDadosAdmin):
     list_display = ("criado_em", "quem", "pessoa", "o_que")
     list_filter = ("o_que", "criado_em")
+
+
+@admin.register(SegundoFator)
+class SegundoFatorAdmin(ExcluiEmLote, admin.ModelAdmin):
+    """Excluir é a saída de quem perdeu o celular. O segredo e os códigos de reserva nunca aparecem."""
+
+    fields = readonly_fields = ("user", "ligado_em")
+    list_display = ("user", "ligado_em")
+    list_select_related = ("user",)
+    search_fields = ("user__email", "user__username")
+
+    def get_queryset(self, request):
+        """Sem abrir os campos cifrados: a lista e a exclusão funcionam mesmo com a DADOS_CHAVE perdida."""
+        return super().get_queryset(request).defer("segredo", "reservas")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def delete_model(self, request, obj):
+        with transaction.atomic():
+            travar_contas(request.user.pk, obj.user_id)
+            tirou = segundo_fator.tirar(obj.user, request.user)
+        if tirou:
+            # A tela de um só já está numa transação: o e-mail espera, para não prender a conta.
+            transaction.on_commit(partial(self._avisar, request, obj.user))
+
+    def _avisar(self, request, pessoa):
+        if not avisar_codigo_do_celular(pessoa.email, "foi desligado pelo administrador"):
+            messages.warning(request, f"O aviso por e-mail a {pessoa} não saiu: conte à pessoa.")
+
+    def delete_queryset(self, request, queryset):
+        fatores = list(queryset.select_related("user"))
+        for fator in fatores:
+            self.registrar(request, fator)
+            self.delete_model(request, fator)
+        self.contar(request, len(fatores))
 
 
 @admin.register(MudancaRegra)

@@ -21,9 +21,11 @@ def financeiro_ativo():
 
 def pode_mudar_entrada(user, pessoa):
     """Trocar senha ou e-mail de outra pessoa. As contas de administrador e do financeiro mudam só no painel."""
-    return pessoa.pk == user.pk or not (
-        pessoa.is_superuser or pessoa.is_staff or tem_papel(pessoa, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
-    )
+    return pessoa.pk == user.pk or pode_ser_mudada_pelo_financeiro(pessoa)
+
+
+def pode_ser_mudada_pelo_financeiro(pessoa):
+    return not (pessoa.is_superuser or pessoa.is_staff or tem_papel(pessoa, RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO))
 
 
 def eh_gestor_indicado(user, solicitacao):

@@ -1,0 +1,12 @@
+{% extends "intra/_acesso.html" %}
+{% block title %}Códigos de reserva{% endblock %}
+{% block largura %} box-larga{% endblock %}
+{% block marca %}
+<h1>Guarde estes códigos</h1>
+<p class="subtitle">Se perder o celular, cada um deles serve para entrar uma vez. Eles aparecem só agora: imprima ou guarde fora do celular.</p>
+{% endblock %}
+{% block content %}
+<ul class="reservas">{% for reserva in reservas %}<li>{{ reserva }}</li>{% endfor %}</ul>
+<p>Códigos de reserva gerados antes não valem mais. Se perder estes, gere outros em Meu perfil, em Código do celular.</p>
+<a class="btn btn-primary" href="{% if next %}{{ next }}{% else %}{% url 'intra:meu_perfil' %}{% endif %}">Já guardei</a>
+{% endblock %}

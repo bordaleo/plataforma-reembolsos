@@ -140,6 +140,19 @@ Para quem mexer no código: as telas, a exclusão de dados e o painel, ao apagar
 
 Cada troca de senha, e-mail ou dados de pagamento feita pelo financeiro na conta de outra pessoa, e a do próprio e-mail, fica registrada (quem, de quem e quando, sem os valores), e a plataforma avisa a dona da conta por e-mail. Se o e-mail não sair, a tela diz ao financeiro para contar à pessoa. Na demonstração, o aviso não é enviado. Trocar a senha encerra as sessões abertas dela. Ao dar a alguém o papel de administrador ou do financeiro, confira o e-mail e defina uma senha nova: a antiga pode ter sido escolhida por outra pessoa.
 
+### Código do celular
+
+Segundo fator de login: depois da senha, a pessoa digita seis números de um aplicativo autenticador. Cada um liga o seu em Meu perfil. Com `PERSONALIZACAO_ATIVA`, a empresa pode exigir do financeiro e dos administradores, em Configurações: quem ainda não tem cadastra ao entrar. Vale na entrada pela tela e pelo painel (`/admin/`). Quem já está com a conta aberta continua até sair; trocar a senha encerra as sessões abertas.
+
+* Ao ligar, aparecem dez códigos de reserva, que entram uma vez cada.
+* Quinze códigos errados: 24 horas de espera para o aplicativo. Os códigos de reserva continuam valendo. Criar senha nova não zera a contagem nem dispensa o código.
+* **Celular perdido, sem códigos de reserva**: o financeiro desliga o código de solicitantes e gestores em Gestão de cadastros. O das contas do financeiro e de administradores, o administrador desliga no painel, em Códigos do celular. Se o próprio administrador ficou de fora: `python manage.py tirar_codigo_do_celular usuario`, com o nome de usuário ou o e-mail. Se servir para mais de uma conta, o comando mostra o número de cada uma: rode com `--numero 12`. Confirme antes que é a própria pessoa: depois disso, a conta abre só com a senha.
+* Ligar, desligar e usar código de reserva ficam registrados. Ligar e desligar avisam a pessoa por e-mail, menos pelo comando do servidor.
+* O segredo e os códigos de reserva ficam cifrados com `DADOS_CHAVE`. Sem ela, ninguém com o código ligado entra: tire o do administrador com o comando acima e os outros no painel. O relógio do servidor precisa estar certo.
+* Na demonstração fica desligado, porque as contas são de todos.
+
+Para voltar à versão anterior ao código do celular, tire o sistema do ar e rode antes `python manage.py migrate intra 0051`: isso apaga os códigos ligados e a exigência, e todos entram só com a senha. Sem o comando, a versão anterior dá erro ao apagar a conta de quem ligou. As voltas a versões mais antigas, em [Atualizar](#atualizar-um-sistema-em-uso-para-a-versão-com-dados-cifrados), apagam isso também.
+
 ### Dados pessoais (LGPD)
 
 * **CPF, chave PIX, agência e conta cifrados no banco**, com a chave em `DADOS_CHAVE` (obrigatória para publicar). Guarde uma cópia dela fora do servidor: sem a chave, esses dados não voltam. Para trocar, ponha a nova na frente (`nova,antiga`), rode `python manage.py trocar_chave` e só depois tire a antiga. Os PDFs gerados e os documentos enviados para assinatura não são cifrados.
@@ -206,6 +219,7 @@ Para restaurar:
    - Exclua de novo as contas e os pedidos excluídos depois dela. O log do servidor guarda só os números, em linhas como "Excluído: conta 12" e "Excluído: pedido 34"; no sistema restaurado, o painel administrativo mostra quem é a conta com aquele número. Se o banco antigo ainda abrir, os pedidos estão também em "Pedidos excluídos", no painel dele. **Se nem o log nem o banco antigo existem mais, o sistema não tem como saber quem saiu**: procure nos e-mails e pergunte a quem administra e ao financeiro. Copiar todo dia limita isso a um dia; guarde o log fora do servidor.
    - Os comprovantes enviados depois dela ainda estão no lugar dos arquivos, mas nenhum pedido os usa. `limpar_dados --confirmar` os apaga: antes de rodar, veja se precisa de algum.
    - Desative de novo quem foi desligado e retire os papéis que tinham sido retirados: contas e acessos voltam como estavam naquele dia, com a senha daquele dia.
+   - Os códigos do celular também voltam como naquele dia: o aparelho trocado ou perdido depois da cópia vale de novo, o novo não vale, e os códigos de reserva já usados voltam a valer. Desligue o código de quem trocou de aparelho, desligou o código ou usou um de reserva depois dela, no painel ou com `tirar_codigo_do_celular`, e peça que cadastre de novo.
    - Confira no banco os pagamentos feitos depois dela, que voltam como não pagos. O pagamento que estava agendado volta como "aguardando pagamento", para o sistema não o marcar como pago sozinho; o comando mostra quais são. Lembretes por e-mail podem se repetir.
    - Um link de nova senha enviado nas últimas 24 horas antes de tirar o sistema do ar pode voltar a valer, mesmo já usado. Espere completar 24 horas do último ou, se `DADOS_CHAVE` está definida, troque `DJANGO_SECRET_KEY`.
    - Com DocuSign, confira lá os pedidos enviados ou assinados depois dela: o sistema não os conhece, e pedir de novo cria outro documento.

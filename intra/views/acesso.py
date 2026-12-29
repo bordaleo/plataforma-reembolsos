@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from .. import assinaturas, cadastro, decisoes, empresa, gestores, lembretes, segundo_plano, tentativas
+from .. import assinaturas, cadastro, decisoes, empresa, gestores, lembretes, segundo_fator, segundo_plano, tentativas
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url, medir_tempo
 from ..enderecos import url_publica
 from ..forms import (
@@ -296,4 +296,5 @@ def meu_perfil(request):
         "form": form or EditarPagamentoForm(instance=perfil),
         "acesso_form": acesso_form or EditarDadosAcessoForm(instance=perfil),
         "senha_form": senha_form,
+        "celular": segundo_fator.do_usuario(request.user),
     })

@@ -49,6 +49,7 @@ def _regras(config):
     return {
         "Financeiro aprova o próprio pedido": sim(config.financeiro_aprova_proprio),
         "Duas pessoas diferentes nas aprovações": sim(config.pessoas_diferentes),
+        "Código do celular obrigatório no financeiro": sim(config.exigir_segundo_fator),
         "Limite por pedido": "sem limite" if config.limite_por_pedido is None else moeda(config.limite_por_pedido),
         "Valor do km": moeda(config.valor_km),
     }

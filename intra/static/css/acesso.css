@@ -36,3 +36,14 @@ body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 46%); 
     .box-links { margin-top: 1rem; padding-top: 0.6rem; }
     .box-links a { display: flex; align-items: center; min-height: 44px; padding: 0; }
 }
+
+/* Código do celular */
+.box details > summary { padding: 0.6rem 0; cursor: pointer; }
+.box .reserva { margin-top: 1rem; border-top: 1px solid var(--linha); }
+.box .passos { margin: 0 0 1.25rem; padding-left: 1.25rem; }
+.box .passos li { margin-bottom: 0.6rem; }
+.box .qr { display: block; width: 260px; max-width: 100%; margin: 0.75rem 0; }
+.box .chave { font-family: monospace; font-size: 1.05rem; overflow-wrap: anywhere; }
+.box .reservas { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.5rem; margin: 0 0 1.25rem; padding: 1rem; list-style: none; border: 1px solid var(--linha); font-family: monospace; font-size: 1.05rem; }
+.box > a.btn { min-height: 48px; }
+.box .subtitle { overflow-wrap: anywhere; }

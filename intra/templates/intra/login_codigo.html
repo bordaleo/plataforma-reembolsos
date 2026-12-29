@@ -1,0 +1,27 @@
+{% extends "intra/_acesso.html" %}
+{% load static %}
+{% block title %}Código do celular{% endblock %}
+{% block marca %}
+<h1>Código do celular</h1>
+<p class="subtitle">Abra o aplicativo autenticador e digite os seis números desta conta: {{ request.user.email|default:request.user.username }}.</p>
+{% endblock %}
+{% block content %}
+{% if erro %}<p class="aviso aviso-vermelho" role="alert">{{ erro }}</p>{% endif %}
+<form method="post" action="{% url 'intra:login_codigo' %}{% if next %}?next={{ next|urlencode:'' }}{% endif %}">
+    {% csrf_token %}
+    <div class="form-group"><label for="codigo">Código</label><input id="codigo" name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required autofocus></div>
+    <button type="submit" class="btn btn-primary">Entrar</button>
+</form>
+<details class="reserva"{% if com_reserva %} open{% endif %}>
+    <summary>Estou sem o celular</summary>
+    <form method="post" action="{% url 'intra:login_codigo' %}{% if next %}?next={{ next|urlencode:'' }}{% endif %}">
+        {% csrf_token %}
+        <div class="form-group"><label for="reserva">Código de reserva</label><input id="reserva" name="reserva" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30" required>
+            <p class="form-help">Um dos dez que você guardou ao ligar o código. Cada um vale uma vez.</p></div>
+        <button type="submit" class="btn">Entrar com o código de reserva</button>
+    </form>
+    <p>Também não tem os códigos de reserva? Fale com o financeiro. Se você é do financeiro, fale com o administrador. Se você é o administrador, fale com quem cuida do servidor.</p>
+</details>
+<div class="box-links"><a href="{% url 'intra:logout' %}">Sair</a></div>
+{% endblock %}
+{% block extra_js %}<script src="{% static 'js/codigo_do_celular.js' %}"></script>{% endblock %}

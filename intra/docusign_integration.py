@@ -395,6 +395,10 @@ def cancelar_envelope(envelope_id, motivo="O pedido mudou.", bastam=("voided", "
         return False
 
 
+class EnvelopeRecusado(Exception):
+    """O DocuSign respondeu, e o problema é deste envelope: os outros podem abrir."""
+
+
 def baixar_pdf_assinado(envelope_id):
     """
     Baixa o PDF assinado de um envelope no DocuSign.
@@ -421,7 +425,8 @@ def baixar_pdf_assinado(envelope_id):
             response = requests.get(base, headers=headers, timeout=ESPERA)
         if response.status_code not in [200, 201]:
             logger.error(f"Erro ao baixar PDF DocuSign: {response.text}")
-            raise Exception(f"Erro ao baixar PDF: {response.text}")
+            erro = EnvelopeRecusado if response.status_code in (400, 404) else Exception
+            raise erro(f"Erro ao baixar PDF: {response.text}")
         return response.content
 
     except Exception as e:

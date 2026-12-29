@@ -156,7 +156,7 @@ django() {  # roda o manage.py da pasta $1 como a empresa, com as mesmas variáv
   local pasta="$1" tela=--pipe outro=()
   shift
   if [ -n "${BANCO:-}" ]; then  # o último arquivo vale por cima
-    echo "DATABASE_URL=postgresql:///$BANCO?host=/var/run/postgresql" >"$CONF/_outro_banco.env"
+    echo "DATABASE_URL=postgresql:///$BANCO?host=/var/run/postgresql" >"$CONF/_outro_banco.env" || return 1
     outro=(-p EnvironmentFile="$CONF/_outro_banco.env")
   fi
   [ -t 0 ] && [ -t 1 ] && tela=--pty
@@ -333,14 +333,14 @@ server {
 }
 
 por_no_nginx() {  # o recusado sai: ligado, o nginx não renovaria certificado nem subiria de novo, para todas as empresas
-  local ligado="/etc/nginx/sites-enabled/reeflua-$empresa" antes=''
+  local ligado="/etc/nginx/sites-enabled/reeflua-$empresa" antes='' ficou="ela foi retirada"
   [ ! -e "$site" ] || antes="$(cat "$site")"
   echo "$1" >"$site"
   ln -sfn "$site" "$ligado"
   if ! nginx -tq; then
-    if [ -n "$antes" ]; then echo "$antes" >"$site"; else rm -f -- "$ligado" "$site"; fi
+    if [ -n "$antes" ]; then echo "$antes" >"$site"; ficou="a anterior voltou"; else rm -f -- "$ligado" "$site"; fi
     nginx -tq 2>/dev/null || rm -f -- "$ligado"
-    morrer "o nginx recusou a configuração de $empresa, e ela foi retirada. Nada mudou para as outras empresas."
+    morrer "o nginx recusou a configuração de $empresa, e $ficou. Nada mudou para as outras empresas."
   fi
   systemctl reload nginx
 }
@@ -396,6 +396,7 @@ restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia 
     "use: reeflua restaurar <empresa> <cópia> [--confirmar]. As cópias: reeflua comando <empresa> restaurar_dados"
   instalada "$1"
   local antiga copia estava_fechada='' de="$2" volta="${conta}_volta" BANCO='' montou=0
+  local postos=''  # o que dizer se parar depois de os comprovantes da cópia irem para a pasta da empresa
   shift 2
   [ ! -e "$casa/fechada" ] || estava_fechada=sim
   antiga="$(readlink -f "$casa/atual")"
@@ -411,7 +412,9 @@ restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia 
     dizer "Só conferi. Para trocar os dados de $empresa pelos da cópia, repita com --confirmar."
     return
   fi
-  cabe
+  cabe "$(tamanho_da_copia)"
+  # Antes de montar: recusar só na hora de tirar do ar deixaria os comprovantes da cópia já na pasta.
+  ! tarefas_rodando || morrer "as tarefas do dia de $empresa estão rodando. Nada mudou. Espere terminarem."
 
   [ "${de%.dump}" = "$de" ] || data_da_copia
   dizer "Montando os dados da cópia ao lado"
@@ -420,7 +423,7 @@ restaurar() {  # monta tudo num banco ao lado, com a empresa no ar: se a cópia 
   montar "$de" "$@" || montou=$?
   if [ "$montou" != 0 ]; then
     como_postgres dropdb --force --if-exists "$volta" || true
-    morrer "a cópia não pôde ser usada. O motivo está acima. Nada mudou em $empresa."
+    morrer "a cópia não pôde ser usada. O motivo está acima.${postos:- Nada mudou em $empresa.}"
   fi
   BANCO=''
   tirar_do_ar
@@ -444,6 +447,7 @@ montar() {  # chamada com ||, que desliga o set -e: cada passo confere o anterio
     (versao="$antiga" && so_para_frente "$volta") || return 1
   else
     django "$versao" migrate --no-input && django "$versao" restaurar_dados "$de" "$@" || return 1
+    postos=" O banco não mudou, mas os comprovantes da cópia já estão na pasta de $empresa. Ao repetir, use também --usar-arquivos-que-ja-estao."
   fi
   django "$antiga" migrate --no-input  # se a cópia é de uma versão anterior
 }
@@ -461,23 +465,41 @@ tarefas_rodando() {
   case "$(systemctl show -P ActiveState "reeflua-tarefas@$empresa.service")" in inactive | failed) return 1 ;; esac
 }
 
-cabe() {  # a cópia e o segundo banco, com folga: disco cheio pararia todas as empresas
+tamanho_da_copia() {  # quanto ela pode ocupar depois de aberta
+  local arquivo="$de" onde
+  onde="$(variavel COPIA_DESTINO | tr -d "'\"")"
+  [ -f "$arquivo" ] || arquivo="$onde/$de"
+  if [ ! -f "$arquivo" ]; then  # noutro lugar, ou não existe: quem monta diz
+    echo 0
+  elif [ "${de%.dump}" != "$de" ]; then
+    echo $(($(stat -Lc %s "$arquivo") * 5))  # a do banco é comprimida
+  else
+    stat -Lc %s "$arquivo"
+  fi
+}
+
+cabe() {  # a cópia e o segundo banco, com folga: disco cheio pararia todas as empresas. $1: o que mais vai entrar
   local tamanho livre
   tamanho="$(como_postgres psql -XAtc "SELECT coalesce(max(pg_database_size(datname)), 0) FROM pg_database WHERE datname = '$conta'")"
   livre="$(df --output=avail -B1 "$casa" /var/lib/postgresql | tail -n +2 | sort -n | head -n 1)"
-  [ "$livre" -gt $((tamanho * 3 + 300000000)) ] || morrer "falta espaço em disco no servidor para guardar o banco. Nada mudou."
+  [ "$livre" -gt $((tamanho * 3 + ${1:-0} + 300000000)) ] || morrer "falta espaço em disco no servidor. Nada mudou."
 }
 
 tirar_do_ar() {
   dizer "Tirando $empresa do ar"
   trap '' INT TERM HUP  # daqui até o fim, ou termina ou volta
   touch "$casa/fechada"  # vale também se o servidor reiniciar no meio
-  systemctl stop "reeflua-tarefas@$empresa.timer"
+  systemctl stop "reeflua-tarefas@$empresa.timer" || nao_parou
   if tarefas_rodando; then
+    como_postgres dropdb --force --if-exists "${conta}_volta" || true  # o que `restaurar` montou ao lado
     reabrir
-    morrer "as tarefas do dia de $empresa estão rodando. Nada mudou. Espere terminarem."
+    morrer "as tarefas do dia de $empresa estão rodando. Espere terminarem.${postos:- Nada mudou.}"
   fi
-  systemctl stop "reeflua@$empresa"
+  systemctl stop "reeflua@$empresa" || nao_parou
+}
+
+nao_parou() {
+  morrer "o servidor não conseguiu parar $empresa, e ela está FECHADA para as pessoas. Veja: systemctl status reeflua@$empresa. Para abrir: reeflua abrir $empresa.${postos:- Os dados não mudaram.}"
 }
 
 reabrir() {  # só se estava aberta: quem fechou de propósito é quem abre
@@ -502,7 +524,7 @@ guardar_banco() {  # põe em $copia o arquivo, que `voltar` usa
     ligar "$antiga" || respondeu=$?
     reabrir
     [ "$respondeu" = 0 ] || morrer "a cópia do banco não saiu, e $empresa NÃO respondeu ao religar. Veja: journalctl -u reeflua@$empresa"
-    morrer "a cópia do banco não saiu. Nada mudou, e $empresa continua como estava."
+    morrer "a cópia do banco não saiu, e $empresa continua como estava.${postos:- Nada mudou.}"
   fi
   dizer "Banco guardado em $copia"
   sync  # se o servidor cair durante a mudança, a cópia e esta linha do registro já estão no disco
@@ -519,7 +541,7 @@ voltar() {
   ligar "$antiga" || respondeu=$?
   [ "$respondeu" = 0 ] || morrer "o banco voltou, mas $empresa não respondeu e está fechada. Veja: journalctl -u reeflua@$empresa. Depois: reeflua abrir $empresa"
   reabrir
-  morrer "$empresa voltou à versão e aos dados de antes. O motivo está acima."
+  morrer "$empresa voltou à versão e aos dados de antes. O motivo está acima.${postos:-}"
 }
 
 apontar() { ln -sfn "$1" "$casa/atual.novo" && mv -T "$casa/atual.novo" "$casa/atual"; }
@@ -557,6 +579,7 @@ fechar() {
   instalada "$1"
   local estava_fechada=
   [ ! -e "$casa/fechada" ] || estava_fechada=sim
+  rm -rf "$casa/so-para"  # senão, quem estava liberado entraria quando o servidor reiniciasse
   tirar_do_ar
   dizer "$empresa está fechada, mesmo se o servidor reiniciar. Para abrir: reeflua abrir $empresa"
 }

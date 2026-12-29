@@ -78,7 +78,26 @@ nginx -tq
 systemctl restart nginx
 da_200 acme
 da_200 beta-sul
+comprido="$(parte a).$(parte b).$(parte c).example.test"
+cp /etc/reeflua/acme.env /tmp/antes.env
+cp /etc/nginx/sites-available/reeflua-acme /tmp/antes.site
+rm /srv/reeflua/empresas/acme/instalada
+sed -i "s/^DJANGO_ALLOWED_HOSTS=.*/DJANGO_ALLOWED_HOSTS=$comprido/" /etc/reeflua/acme.env
+recusa_por "a anterior voltou" reeflua nova acme "$comprido" dono@example.test --certificado-de-teste
+cmp /tmp/antes.site /etc/nginx/sites-available/reeflua-acme
+test -e /etc/nginx/sites-enabled/reeflua-acme
+cp /tmp/antes.env /etc/reeflua/acme.env
+touch /srv/reeflua/empresas/acme/instalada
+systemctl restart reeflua@acme nginx
+da_200 acme
+da_200 beta-sul
 certo "endereço repetido ou que o nginx recusa não atrapalha as outras empresas"
+
+longo="$(printf 'l%.0s' $(seq 50))"  # com .example.test, 63 letras: o nginx de fábrica não liga com ele
+reeflua nova longa "$longo.example.test" dono@example.test --certificado-de-teste
+da_200 "$longo"
+da_200 acme
+certo "endereço comprido abre"
 
 recusa runuser -u rf-beta-sul -- psql -XAt -d rf-acme -c 'SELECT 1' 2>/dev/null
 recusa runuser -u rf-beta-sul -- ls /srv/reeflua/empresas/acme/arquivos 2>/dev/null
@@ -117,7 +136,11 @@ echo outro >"$(comprovante)"  # o lugar já tem um arquivo diferente com o nome 
 recusa_por "Nada mudou em acme" reeflua restaurar acme "$copia" --confirmar
 test "$(no_banco acme "SELECT first_name FROM auth_user")" = "depois da copia"
 test "$(nascimento acme)" = "$antes"
-certo "cópia que não serve não tira a empresa do ar"
+truncate -s 5T /tmp/grande.dump  # ocupa nada, e diz ter 5 TB
+recusa_por "falta espaço em disco" reeflua restaurar acme /tmp/grande.dump --confirmar
+rm /tmp/grande.dump
+test "$(nascimento acme)" = "$antes"
+certo "cópia que não serve ou não cabe não tira a empresa do ar"
 
 rm "$(comprovante)"
 reeflua restaurar acme "$copia" --confirmar
@@ -132,10 +155,27 @@ reeflua abrir acme --so-para 192.0.2.7
 test "$(pagina acme /login/)" = 503
 reeflua abrir acme --so-para 127.0.0.1
 test "$(pagina acme /login/)" = 200
+reeflua fechar acme
+systemctl start reeflua@acme  # como num reinício do servidor
+test "$(pagina acme /login/)" = 503
 reeflua abrir acme
 test "$(pagina acme /login/)" = 200
 systemctl is-active reeflua-tarefas@acme.timer
 certo "a cópia de segurança volta, fechada até alguém abrir"
+
+cat >/usr/local/bin/systemctl <<'FIM'
+#!/bin/sh
+[ "$*" != "stop reeflua@acme" ] || { echo "queda de teste" >&2; exit 1; }
+exec /usr/bin/systemctl "$@"
+FIM
+chmod 755 /usr/local/bin/systemctl
+recusa_por "não conseguiu parar acme, e ela está FECHADA" reeflua fechar acme
+rm /usr/local/bin/systemctl
+hash -r
+test "$(pagina acme /login/)" = 503
+reeflua abrir acme
+test "$(pagina acme /login/)" = 200
+certo "se o servidor não para a empresa, a mensagem diz que ela ficou fechada"
 
 no_banco acme "UPDATE auth_user SET first_name = 'estragado'"
 reeflua restaurar acme "$(find /srv/reeflua/empresas/acme/antes -name '*.dump' | sort | tail -n 1)" --confirmar
@@ -166,6 +206,8 @@ guardadas="$(ls /srv/reeflua/empresas/acme/antes)"
 for acao in "atualizar acme" "restaurar acme $copia --usar-arquivos-que-ja-estao --confirmar"; do
   # shellcheck disable=SC2086
   recusa_por "a cópia do banco não saiu" reeflua $acao
+  case "$acao" in restaurar*) diz="os comprovantes da cópia já estão na pasta" ;; *) diz="Nada mudou" ;; esac
+  grep -qF "$diz" /tmp/saida
   test "$(versao_de acme)" = "$inicial"
   test "$(/usr/bin/runuser -u postgres -- /usr/bin/psql -XAt -d rf-acme -c 'SELECT first_name FROM auth_user')" = fica
   test "$(pagina acme /login/)" = 200
@@ -181,12 +223,14 @@ systemctl daemon-reload
 systemctl start --no-block reeflua-tarefas@acme.service
 sleep 2
 recusa_por "tarefas do dia de acme estão rodando" reeflua atualizar acme
+recusa_por "estão rodando. Nada mudou" reeflua restaurar acme "$copia" --usar-arquivos-que-ja-estao --confirmar
+recusa grep -qF "Montando os dados" /tmp/saida
 test "$(versao_de acme)" = "$inicial"
 systemctl is-active reeflua-tarefas@acme.timer
 systemctl stop reeflua-tarefas@acme.service
 rm -r /etc/systemd/system/reeflua-tarefas@acme.service.d
 systemctl daemon-reload
-certo "não atualiza por cima das tarefas do dia"
+certo "não atualiza nem restaura por cima das tarefas do dia"
 
 # Dois endereços, e a conexão de quem mandou atualizar cai no meio.
 sed -i 's/^DJANGO_ALLOWED_HOSTS=.*/&,rh.acme.example.test/' /etc/reeflua/acme.env

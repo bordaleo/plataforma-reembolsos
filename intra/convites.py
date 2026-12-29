@@ -97,8 +97,8 @@ def esquecer(user):
 def pedir(contas):
     """Põe na fila. Devolve quantos. Quem chama manda `enviar` para o segundo plano depois de gravar."""
     pedidos = P.objects.filter(user__in=pode_convidar().filter(pk__in=[conta.pk for conta in contas]))
-    # Na fila, a hora é a da tentativa que não deu certo. A do convite que saiu não conta como uma.
-    pedidos.filter(convite=P.CONVITE_ENVIADO).update(convite_em=None)
+    # Na fila, a hora é a da tentativa que não deu certo. A do convite que saiu, ou está saindo, não é.
+    pedidos.filter(convite__in=(P.CONVITE_ENVIADO, P.CONVITE_SAINDO)).update(convite_em=None)
     return pedidos.update(convite=P.CONVITE_NA_FILA)
 
 

@@ -177,6 +177,13 @@ class ConviteTest(BaseReembolso):
         for tela in telas():
             self.assertNotRegex(tela, f"{hoje}|não saiu|última tentativa")
 
+    def test_pedir_de_novo_enquanto_sai_nao_e_falha(self):
+        convites.pedir([self.ana])
+        with mock.patch.object(convites, "send_mail", side_effect=lambda *a: convites.pedir([self.ana])):
+            convites.enviar_a(SemTela(), self.ana.pk)
+        self.assertEqual(self.estado(self.ana), P.CONVITE_NA_FILA)
+        self.assertNotContains(self.client.get(f"/gestao-cadastros/{self.ana.pk}/editar/"), "última tentativa")
+
     def test_cada_lote_tenta_uma_vez_cada_pessoa(self):
         convites.pedir([self.ana, self.cadastrar("beto")])
         enviar, tentados = convites.send_mail, []

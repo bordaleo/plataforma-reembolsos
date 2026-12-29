@@ -57,8 +57,10 @@ class ValoresTest(SimpleTestCase):
     def test_teto_de_verdade_deixa_passar_o_relatorio_e_para_o_abuso(self):
         objetos = [CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO)]
         self.assertTrue(comprovantes._paginas_do_pdf(montar(objetos, [b"[" + lista(90_000) * 4 + b"]"]), no_envio=True))
-        with self.assertRaisesMessage(comprovantes.Recusado, comprovantes.PDF_PESADO):
-            comprovantes._paginas_do_pdf(montar(objetos, [b"[" + lista(90_000) * 20 + b"]"]), no_envio=True)
+        # Sem o relógio, quem para o abuso é a contagem.
+        with patch.object(leitura_pdf, "SEGUNDOS_NO_ENVIO", 600):
+            with self.assertRaisesMessage(comprovantes.Recusado, comprovantes.PDF_PESADO):
+                comprovantes._paginas_do_pdf(montar(objetos, [b"[" + lista(90_000) * 20 + b"]"]), no_envio=True)
 
 
 class TetoTest(SimpleTestCase):
@@ -156,10 +158,9 @@ class TetoTest(SimpleTestCase):
     def test_grupo_que_pede_a_si_mesmo(self):
         objetos = [CATALOGO, paginas(), PAGINA % b"/Resources<</X 5 0 R>>", fluxo(b"", DESENHO)]
         volta = montar(objetos, [b"<</Length 6 0 R>>\nstream\nabc\nendstream", b"3"])
-        try:
+        with self.assertRaisesMessage(comprovantes.Recusado, comprovantes.PDF_COM_DEFEITO) as erro:
             comprovantes._paginas_do_pdf(volta)
-        except comprovantes.Recusado as erro:
-            self.assertEqual(str(erro), comprovantes.PDF_COM_DEFEITO)
+        self.assertNotIsInstance(erro.exception.__cause__, RecursionError)
 
     def test_defeito_no_pdf_nao_enche_o_log(self):
         self.assertEqual(settings.LOGGING["loggers"]["pypdf"]["level"], "ERROR")  # o pypdf avisa a cada defeito

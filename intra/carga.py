@@ -38,9 +38,10 @@ MAIOR_ARQUIVO_MB = 2
 MAIOR_ABERTO = 10_000_000
 MAIS_MARCAS = 300_000  # o modelo cheio tem perto de 40 mil
 MAIS_ABAS = 20  # o openpyxl lê a folha de cada uma já ao abrir, e várias abas podem apontar para a mesma
-ABA = re.compile(rb"<(?:[\w.-]+:)?sheet[\s/>]")
-FORMULA = re.compile(rb"<(?:[\w.-]+:)?f[\s/>]")
-CODIFICACAO = re.compile(rb"\s*<\?xml[^>]*?encoding\s*=\s*[\"']([^\"']*)")
+MAIS_LEITURAS = 1_200_000  # as marcas da maior folha vezes as abas, que podem ser todas ela
+ABA = re.compile(rb"<(?:[^\s<>/:]+:)?sheet[\s/>]")  # o prefixo aceita qualquer letra
+FORMULA = re.compile(rb"<(?:[^\s<>/:]+:)?f[\s/>]")
+CODIFICACAO = re.compile(rb"encoding\s*=\s*[\"']([^\"']*)")
 # Nestas, os sinais do XML são os mesmos bytes que as contagens procuram.
 CODIFICACOES = {b"utf-8", b"utf8", b"us-ascii", b"ascii", b"iso-8859-1", b"windows-1252"}
 OUTROS_INICIOS = (b"\xff\xfe", b"\xfe\xff", b"<\0", b"\0<", b"\0\0\0<", b"\x4c\x6f\xa7\x94")  # UTF-16, UTF-32 e EBCDIC
@@ -170,18 +171,21 @@ def _conferir_por_dentro(arquivo):
     with ZipFile(arquivo) as pacote:
         partes = pacote.infolist()
         grande, marcas = sum(parte.file_size for parte in partes) > MAIOR_ABERTO, 0
-        abas, tem_formula = 0, False
+        abas, maior, tem_formula = 0, 0, False
         for parte in [] if grande else partes:
             conteudo = pacote.read(parte)
             # O Excel grava em UTF-8 e sem entidades. Outra codificação as esconderia desta busca.
-            declarada = CODIFICACAO.match(conteudo.removeprefix(b"\xef\xbb\xbf")[:500])
-            if (b"<!DOCTYPE" in conteudo or b"<!ENTITY" in conteudo or conteudo.startswith(OUTROS_INICIOS)
+            comeco = conteudo[:500].removeprefix(b"\xef\xbb\xbf").lstrip()
+            declaracao, fechada, _ = comeco.partition(b"?>")
+            declarada = CODIFICACAO.search(declaracao) if comeco.startswith(b"<?xml") else None
+            if (comeco.startswith(b"<?xml") and not fechada) or (b"<!DOCTYPE" in conteudo or b"<!ENTITY" in conteudo or conteudo.startswith(OUTROS_INICIOS)
                     or (declarada and declarada[1].lower() not in CODIFICACOES)):
                 raise NaoDa(NAO_ABRE)
-            marcas += conteudo.count(b"<")
+            marcas_daqui = conteudo.count(b"<")
+            marcas, maior = marcas + marcas_daqui, max(maior, marcas_daqui)
             abas += len(ABA.findall(conteudo))
             tem_formula = tem_formula or bool(FORMULA.search(conteudo))
-    if grande or marcas > MAIS_MARCAS or abas > MAIS_ABAS:
+    if grande or marcas > MAIS_MARCAS or abas > MAIS_ABAS or maior * abas > MAIS_LEITURAS:
         raise NaoDa(GRANDE)
     return tem_formula
 
@@ -317,7 +321,7 @@ def _conferir_pessoas(linhas, plano):
             erro(f"{email} é o nome de usuário de uma conta sem este e-mail. Peça ao administrador para completar a conta.")
             continue
         elif email[:150] in curtos:  # o nome de usuário, que não se repete, tem só estas letras
-            erro(f"{email} começa igual ao e-mail da linha {curtos[email[:150]]}. Cadastre um deles pelo Primeiro acesso.")
+            erro(f"{email} começa igual ao e-mail da linha {curtos[email[:150]]}. Os dois não cabem no sistema: use outro e-mail para um deles.")
             continue
         else:
             curtos[email[:150]] = numero

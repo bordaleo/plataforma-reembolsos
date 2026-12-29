@@ -307,7 +307,9 @@ class CargaTest(BaseReembolso):
             ("marcas", "grande demais por dentro", trocar("</row>", "<c/>" * carga.MAIS_MARCAS + "</row>")),
             ("codificação", "não abre", trocar("<worksheet", '<?xml version="1.0" encoding="UTF-7"?><worksheet')),
             ("codificação que não começa igual", "não abre", trocar("<worksheet", '<?xml version="1.0"?><worksheet', "cp037")),
+            ("codificação longe do começo", "não abre", trocar("<worksheet", f'<?xml version="1.0"{" " * 600}encoding="UTF-7"?><worksheet')),
             ("folha com prefixo", "grande demais por dentro", trocar("</row>", "</row>" + "<x:sheet />" * carga.MAIS_ABAS)),
+            ("folha com acento no prefixo", "grande demais por dentro", trocar("</row>", "</row>" + "<é:sheet />" * carga.MAIS_ABAS)),
             ("row", "não abre", trocar('<row r="2"', '<row r="100000000000"')),
         ):
             # Só o último chega: os outros nem passam pelo openpyxl, que montaria tudo na memória.
@@ -324,6 +326,19 @@ class CargaTest(BaseReembolso):
         livro.create_sheet("Mais uma")
         with mock.patch.object(carga, "load_workbook", side_effect=AssertionError):
             self.assertIn("grande demais por dentro", self.recusada(arquivo(livro)))
+
+    def test_folha_grande_lida_por_muitas_abas(self):
+        livro = load_workbook(planilha(programas=[(f"P{n}",) for n in range(200)]))
+        for n in range(10):
+            livro.create_sheet(f"Outra {n}")
+        for limite, passa in ((22_000, True), (20_000, False)):  # a folha tem 1.624 marcas, e as abas são 13
+            with mock.patch.object(carga, "MAIS_LEITURAS", limite):
+                resposta = self.client.post(URL, {"planilha": arquivo(livro)}, follow=True)
+                self.assertEqual("plano" in resposta.context, passa)
+
+    def test_modelo_cheio_cabe(self):
+        cheia = planilha(*([(f"N{n}", f"n{n}@empresa.com", "")[:tamanho] for n in range(carga.MAIS_LINHAS)] for tamanho in (3, 1)))
+        self.assertFalse(carga._conferir_por_dentro(cheia))
 
     def test_duas_abas_com_o_mesmo_nome_sem_contar_o_acento(self):
         livro = load_workbook(planilha(programas=[("Novo",)]))
@@ -366,7 +381,7 @@ class CargaTest(BaseReembolso):
         base = "b" * 64 + "@" + ".".join(["c" * 60] * 2)
         achados = self.erros([("A", base + ".um.com", ""), ("B", base + ".dois.com", "")])
         self.assertEqual([linha for _, linha, _ in achados], [3])
-        self.assertIn("começa igual ao e-mail da linha 2", achados[0][2])
+        self.assertIn("começa igual ao e-mail da linha 2. Os dois não cabem", achados[0][2])
 
     def test_avisos_aos_gestores_nao_seguram_a_tela(self):
         self.solicitacao(nome_gestor=self.colega.email, gestor=None)

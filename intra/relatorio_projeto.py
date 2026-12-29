@@ -34,7 +34,7 @@ from .textos import imprimivel, moeda
 
 logger = logging.getLogger(__name__)
 
-# O servidor desiste aos 60 segundos, e abrir os comprovantes de uma parte pode levar 45, o prazo de `comprovantes.conta_do_documento`.
+# O servidor desiste aos 60 segundos. O resumo e os comprovantes de uma parte dividem 45, o prazo de `comprovantes.conta_do_documento`.
 SEGUNDOS_POR_PARTE = 12
 BYTES_POR_PARTE = 25_000_000
 PAGINAS_POR_PARTE = 1_000
@@ -121,7 +121,7 @@ def gerar(filtros, quem, de=0, numero=1, retrato=""):
     # O resumo vem antes, para o tempo dele contar: num projeto enorme, só ele leva vários segundos.
     abertura = _resumo(filtros, quem, pedidos) if numero == 1 else _continuacao(filtros, numero, passos[de][0].sol.pk)
     abertura = _folhas(abertura, filtros, numero)
-    conta = comprovantes.conta_do_documento()
+    conta = comprovantes.conta_do_documento(comeco)  # um tempo só para o resumo e os comprovantes
     corpo, tamanho, folhas, sem_abrir, feitos = PdfWriter(), 0, 0, 0, de
     while feitos < len(passos):
         pedido = passos[feitos][0]

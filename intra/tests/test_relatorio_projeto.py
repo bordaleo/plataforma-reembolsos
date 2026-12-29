@@ -1,5 +1,6 @@
 """Relatório de um projeto: a soma é a do dashboard e nenhum comprovante fica de fora."""
 import json
+import time
 from io import BytesIO
 from unittest import mock
 
@@ -190,6 +191,20 @@ class RelatorioDoProjetoTest(Relatorios):
 
         with mock.patch.object(comprovantes, "em_pdf", side_effect=lento):
             self.assertEqual([self.notas(parte) for parte in self.todas()], [1, 2, 3])
+
+    def test_o_tempo_do_resumo_sai_do_tempo_dos_comprovantes(self):
+        self.com_notas(1, 1)
+        antes, resumir, momentos = time.monotonic(), relatorio_projeto._resumo, []
+
+        def resumindo(*args):
+            momentos.append(time.monotonic())
+            return resumir(*args)
+
+        with mock.patch.object(relatorio_projeto, "_resumo", side_effect=resumindo), \
+                mock.patch.object(comprovantes, "conta_do_documento", wraps=comprovantes.conta_do_documento) as conta:
+            self.assertEqual(self.notas(self.todas()[0]), 2)
+        (comeco,), _ = conta.call_args
+        self.assertTrue(antes <= comeco <= momentos[0], (antes, comeco, momentos))
 
     def test_sem_projeto_ou_sem_pedido_explica(self):
         self.assertIn("Escolha um projeto", self.pedir(409, filtros={}).json()["erro"])

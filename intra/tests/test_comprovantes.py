@@ -293,13 +293,16 @@ class ArquivoTest(SimpleTestCase):
         casos = {
             "um só": ([(40000, 7, 90)], ""),
             "o mesmo pedaço em muitos": ([(40000 + n, 7, 90) for n in range(8)], comprovantes.ROTULOS_DEMAIS),
-            "números um por um": ([(40000, 3, 45)], comprovantes.ROTULOS_DEMAIS),
+            "cada um é copiado ao abrir": ([(40000 + n, 7, 90) for n in range(5)], comprovantes.ROTULOS_DEMAIS),
+            "números um por um": ([(40000, 3, 8)], comprovantes.ROTULOS_DEMAIS),
+            "frações": ([(40000, 5, 6)], comprovantes.ROTULOS_DEMAIS),
+            "menos números": ([(40000, 3, 6)], ""),
             "maior que o arquivo": ([(40000, 7, 10**9)], ""),
             "tipo que não existe": ([(40000, 99, 10**9)], ""),
         }
         lados = [("<", False), (">", False), ("<", True)]  # o Pillow não abre o arquivo grande com os bytes ao contrário
         for (ordem, grande), (nome, (rotulos, erro)) in itertools.product(lados, casos.items()):
-            with self.subTest(nome, ordem=ordem, grande=grande), patch.object(comprovantes, "MAIOR_ROTULOS", 2_000), \
+            with self.subTest(nome, ordem=ordem, grande=grande), patch.object(comprovantes, "MAIOR_ROTULOS", 2_700), \
                     warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 self.assertEqual(self.erro(tiff(rotulos, bytes(100), ordem, grande)), erro)
@@ -309,6 +312,19 @@ class ArquivoTest(SimpleTestCase):
             self.assertEqual(self.erro(foto), "")
             with self.subTest(formato), patch.object(comprovantes, "MAIOR_ROTULOS", 2_000):
                 self.assertEqual(self.erro(foto), comprovantes.ROTULOS_DEMAIS)
+
+    def test_lista_com_rotulos_demais(self):
+        """No formato grande, a contagem pode passar dos números que existem. Percorrer todos levaria muitos segundos."""
+        lista = struct.pack("<HHQQ", 40000, 99, 1, 0)
+        for quantos in (65_535, 65_536):
+            dados = b"II" + struct.pack("<HHHQQ", 43, 8, 0, 16, quantos) + lista * quantos + bytes(8)
+            erro = comprovantes.NAO_MOSTRA if quantos == 65_535 else comprovantes.ROTULOS_DEMAIS
+            self.assertEqual(self.erro(dados), erro)  # a primeira nem tem imagem, mas foi lida
+
+    def test_rotulo_do_tamanho_do_maior_arquivo_cabe(self):
+        """O Photoshop guarda as camadas num rótulo só."""
+        maior = comprovantes.MAIOR_ARQUIVO_MB * 1024 * 1024
+        self.assertLessEqual(3 * maior, comprovantes.MAIOR_ROTULOS)
 
     def test_rotulos_da_segunda_pagina_tambem_contam(self):
         um, outro = Image.new("L", (4, 4)), Image.new("L", (4, 600))

@@ -38,9 +38,11 @@ MAIS_PASSADAS = 100  # de um JPEG, que tem por volta de 10; cada uma percorre a 
 MAIS_PARTES = 5_000  # de um JPEG, com as passadas; o de verdade tem poucas centenas
 MARCA_DO_JPEG = re.compile(rb"\xff([^\x00\xd0-\xd7\xff])")  # as outras são da própria foto
 # Em bytes, os rótulos de uma imagem: tamanho, data, posição de cada faixa. A folha de 600 pontos por polegada com uma
-# linha em cada faixa pede 2 milhões; um rótulo só, de 15 MB, pede 45.
-MAIOR_ROTULOS = 50_000_000
+# linha em cada faixa pede 2 milhões. Um rótulo só, num arquivo do maior tamanho aceito, pede 63 milhões e passa.
+MAIOR_ROTULOS = 65_000_000
+MAIS_ROTULOS = 65_535  # os números possíveis de um rótulo
 SEGUIDOS = {TiffTags.BYTE, TiffTags.ASCII, TiffTags.UNDEFINED}  # ficam como vieram; os outros viram um número por um
+FRACOES = {TiffTags.RATIONAL, TiffTags.SIGNED_RATIONAL}
 MAIOR_TIFF = 800_000_000  # a soma das páginas: 20 folhas coloridas a 300 pontos por polegada, ou em cinza a 600
 MAIS_PAGINAS_DE_PDF = 500
 COM_DEFEITO = "a imagem está com defeito e não abre. Tire a foto de novo."
@@ -183,9 +185,11 @@ def _ocupam(rotulos, arquivo):
     formato, cada = ("HHQ8s", 20) if grande else ("HHL4s", 12)
     fim = arquivo.seek(0, 2)
     arquivo.seek(comeco)
-    contagem = arquivo.read(8 if grande else 2)
+    contagem = int.from_bytes(arquivo.read(8 if grande else 2), "little" if rotulos._endian == "<" else "big")
+    if contagem > MAIS_ROTULOS:
+        raise Recusado(ROTULOS_DEMAIS)
     soma = 0
-    for _ in range(int.from_bytes(contagem, "little" if rotulos._endian == "<" else "big")):
+    for _ in range(contagem):
         entrada = arquivo.read(cada)
         if len(entrada) < cada:
             break
@@ -195,7 +199,7 @@ def _ocupam(rotulos, arquivo):
         tamanho = quantos * rotulos._load_dispatch[tipo][0]
         if tamanho > (8 if grande else 4) and rotulos._unpack("Q" if grande else "L", lugar)[0] + tamanho > fim:
             break  # o Pillow para no primeiro que não cabe no arquivo
-        soma += 3 * tamanho if tipo in SEGUIDOS else 160 * quantos
+        soma += 3 * tamanho if tipo in SEGUIDOS else (290 if tipo in FRACOES else 160) * quantos
     arquivo.seek(comeco)
     return soma
 

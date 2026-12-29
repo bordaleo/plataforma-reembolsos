@@ -43,7 +43,8 @@ class Conta:
             self.conferir()
 
     def ler(self, quantos):
-        self.bytes -= quantos
+        if quantos > 256:  # os miúdos já pesam na contagem
+            self.bytes -= quantos
         # O texto em hexadecimal vem em pedaços de 256 e custa pelo tamanho, também ao ser escrito.
         self.gastar(1 + (quantos // 2 if quantos == 256 else 0))
         if self.bytes < 0:

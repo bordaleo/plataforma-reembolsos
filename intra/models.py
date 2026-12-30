@@ -597,6 +597,9 @@ class ItemReembolso(models.Model):
     # Do comprovante, para reconhecê-lo em outro pedido (repetidos.py). Vazios nos enviados antes disso.
     digital = models.CharField("SHA-256 do comprovante", max_length=64, blank=True, default="", db_default="", db_index=True)
     chave_nota = models.CharField("Chave da nota", max_length=50, blank=True, default="", db_default="", db_index=True)
+    # Só a conclusão (empresa.em_nome_de): o CPF que está na nota não é guardado aqui.
+    nota_de = models.CharField("Em nome de quem está a nota", max_length=10, blank=True, default="", db_default="")
+    nota_regra = models.CharField("Regra usada na conferência da nota", max_length=20, blank=True, default="", db_default="")
 
     class Meta:
         verbose_name = "Item de reembolso"
@@ -713,6 +716,16 @@ class Configuracao(models.Model):
         "Valor do km", max_digits=4, decimal_places=2, default=VALOR_KM_PADRAO, db_default=VALOR_KM_PADRAO
     )
     cidade = models.CharField("Cidade", max_length=60, default="São Paulo", db_default="São Paulo")
+    NOTAS = [
+        ("", "Não conferir"),
+        ("EMPRESA", "Só no CNPJ da empresa"),
+        ("PESSOA", "Só no CPF de quem pede"),
+        ("AMBOS", "No CNPJ da empresa ou no CPF de quem pede"),
+    ]
+    nota_aceita = models.CharField(
+        "Nota em nome de", max_length=10, choices=NOTAS, blank=True, default="", db_default=""
+    )
+    cnpj = models.CharField("CNPJ da empresa", max_length=18, blank=True, default="", db_default="")
     atualizado_em = models.DateTimeField(auto_now=True)
 
     class Meta:

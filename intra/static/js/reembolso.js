@@ -245,6 +245,32 @@
         }
     }
 
+    function ehXml(arquivo) {
+        return /\.xml$/i.test(arquivo.name) && arquivo.size <= 1000000;
+    }
+
+    async function perguntar(inputAnexo, arquivo) {
+        var dados = new FormData();
+        // De foto e PDF vai só a marca, sem gastar a internet da pessoa.
+        if (ehXml(arquivo)) dados.append('anexo', arquivo);
+        else dados.append('digital', await digitalDe(arquivo));
+        dados.append('pedido', TELA.solicitacao ? TELA.solicitacao.pk : '');
+        inputAnexo.form.querySelectorAll('[name="pix_cpf"], [name="transf_cpf"]').forEach(function(campo) {
+            if (campo.offsetParent) dados.append('cpf', campo.value); // só o da forma de pagamento escolhida
+        });
+        dados.append('csrfmiddlewaretoken', inputAnexo.form.csrfmiddlewaretoken.value);
+        var resposta = await fetch(inputAnexo.form.dataset.lerNota, { method: 'POST', body: dados });
+        return resposta.json();
+    }
+
+    function avisar(inputAnexo, classe, texto) {
+        var aviso = document.createElement('div');
+        aviso.className = 'nota-lida ' + classe;
+        aviso.setAttribute('role', 'status');
+        aviso.textContent = texto;
+        inputAnexo.closest('.campo-anexo-inner').appendChild(aviso);
+    }
+
     // Preenche só o que está vazio com o que a nota diz. Se não der para ler, a pessoa preenche como sempre.
     async function lerNota(inputAnexo) {
         var linha = inputAnexo.closest('.linha-despesa');
@@ -257,21 +283,14 @@
             if (campo.value === daNota && !campo.readOnly) escrever(campo, '');
         });
         if (!arquivo || arquivo.size > 20 * 1024 * 1024) return;
-        var dados = new FormData();
-        // De foto e PDF vai só a marca, sem gastar a internet da pessoa.
-        var ehNota = /\.xml$/i.test(arquivo.name) && arquivo.size <= 1000000;
-        if (ehNota) dados.append('anexo', arquivo);
-        else dados.append('digital', await digitalDe(arquivo));
-        dados.append('pedido', TELA.solicitacao ? TELA.solicitacao.pk : '');
-        dados.append('csrfmiddlewaretoken', inputAnexo.form.csrfmiddlewaretoken.value);
+        var ehNota = ehXml(arquivo), vez = vezDoCpf;
         var lendo = document.createElement('div');
         lendo.className = 'form-help nota-lida';
         lendo.setAttribute('role', 'status');
         lendo.textContent = 'Lendo a nota...';
         if (ehNota) inputAnexo.closest('.campo-anexo-inner').appendChild(lendo);
         try {
-            var resposta = await fetch(inputAnexo.form.dataset.lerNota, { method: 'POST', body: dados });
-            var nota = await resposta.json();
+            var nota = await perguntar(inputAnexo, arquivo);
         } catch (erro) {
             return;
         } finally {
@@ -288,17 +307,38 @@
         preencher(linha.querySelector('input[name^="data_despesa_"]'), nota.data);
         preencher(linha.querySelector('input[name^="valor_"]'), nota.valor);
         preencher(linha.querySelector('input[name^="descricao_"]'), nota.emitente && nota.emitente.slice(0, 300));
-        function avisar(classe, texto) {
-            var aviso = document.createElement('div');
-            aviso.className = 'nota-lida ' + classe;
-            aviso.setAttribute('role', 'status');
-            aviso.textContent = texto;
-            inputAnexo.closest('.campo-anexo-inner').appendChild(aviso);
-        }
-        if (nota.repetido) avisar('aviso aviso-ambar', nota.repetido + ' É só um aviso: você pode continuar.');
-        if (nota.valor || nota.data) avisar('form-help', 'Na nota: ' + [nota.valor && 'R$ ' + nota.valor, nota.data && nota.data.split('-').reverse().join('/')]
+        if (nota.repetido) avisar(inputAnexo, 'aviso aviso-ambar', nota.repetido + ' É só um aviso: você pode continuar.');
+        if (vez === vezDoCpf) avisarDeQuem(inputAnexo, nota);
+        if (nota.valor || nota.data) avisar(inputAnexo, 'form-help', 'Na nota: ' + [nota.valor && 'R$ ' + nota.valor, nota.data && nota.data.split('-').reverse().join('/')]
             .filter(Boolean).join(', ') + '. Confira os campos.');
     }
+
+    function avisarDeQuem(inputAnexo, nota) {
+        inputAnexo.closest('.linha-despesa').querySelectorAll('.nota-de').forEach(function(aviso) { aviso.remove(); });
+        if (nota.nota_de) avisar(inputAnexo, 'nota-de aviso aviso-ambar', nota.nota_de + ' É só um aviso: você pode continuar.');
+    }
+
+    // Os avisos de em nome de quem está a nota foram feitos com o CPF anterior: saem, e pergunta de novo.
+    var vezDoCpf = 0;
+    async function cpfMudou() {
+        var vez = ++vezDoCpf;
+        document.querySelectorAll('.nota-de').forEach(function(aviso) { aviso.remove(); });
+        if (!document.querySelector('.pedir-nota')) return; // a empresa não confere
+        for (var inputAnexo of container.querySelectorAll('.input-anexo')) {
+            var arquivo = inputAnexo.files[0];
+            if (!arquivo || !ehXml(arquivo)) continue;
+            try {
+                var nota = await perguntar(inputAnexo, arquivo);
+            } catch (erro) {
+                continue;
+            }
+            if (vez !== vezDoCpf) return;
+            if (inputAnexo.files[0] === arquivo && inputAnexo.isConnected) avisarDeQuem(inputAnexo, nota);
+        }
+    }
+    document.addEventListener('change', function(e) {
+        if (['pix_cpf', 'transf_cpf', 'forma_pagamento'].includes(e.target.name)) cpfMudou();
+    });
 
     // Função para gerenciar exibição do anexo
     function setupAnexo(inputAnexo) {
@@ -909,6 +949,8 @@
                 if (transfContaNumero && perfilData.conta_numero) transfContaNumero.value = perfilData.conta_numero;
                 if (transfCpf && perfilData.cpf_transferencia) transfCpf.value = perfilData.cpf_transferencia;
             }
+
+            cpfMudou(); // trocar por aqui não dispara "change"
 
             // Feedback visual
             btnUsarDadosPerfil.textContent = '✓ Dados preenchidos!';

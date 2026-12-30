@@ -44,6 +44,14 @@
             <label for="id_valor_km">Valor do km (R$) <span class="required">*</span></label>{{ form.valor_km }}{{ form.valor_km.errors }}
             <p class="form-help">Vale para pedidos novos e rascunhos. Pedido já enviado continua com o valor que tinha.</p>
         </div>
+        <div class="form-group">
+            <label for="id_nota_aceita">Nota fiscal em nome de</label>{{ form.nota_aceita }}{{ form.nota_aceita.errors }}
+            <p class="form-help">Quem pede e quem aprova são avisados quando a nota não segue a regra. Nada é bloqueado. Só dá para conferir nota em XML, enviada depois de escolher a regra.</p>
+        </div>
+        <div class="form-group">
+            <label for="id_cnpj">CNPJ da empresa</label>{{ form.cnpj }}{{ form.cnpj.errors }}
+            <p class="form-help">Aparece para quem pede, se a regra aceitar o CNPJ. Nota no CNPJ de uma filial também vale. Ao trocar a regra, ou o CNPJ pelo de outra empresa, os avisos das notas já enviadas saem: a escolha nova vale para as próximas.</p>
+        </div>
     </section>
     <button type="submit" class="btn btn-primary">Salvar</button>
 </form>

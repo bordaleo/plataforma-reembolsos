@@ -11,8 +11,9 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from .. import nota, repetidos
+from .. import empresa, nota, repetidos
 from ..comum import _is_gestor
+from ..formulario import _cpfs_de
 from ..models import ItemReembolso, SolicitacaoReembolso
 from ..permissao import pode_ler_documento
 from ..textos import moeda, numero
@@ -44,12 +45,16 @@ def ler_nota(request):
     de_outro = pedido and pedido.user_id != request.user.pk
     if de_outro and not _is_gestor(request.user):
         pedido = de_outro = None  # responde igual ao número que não existe
+    config = empresa.atual()
     if de_outro:
-        repetido = repetidos.para_o_financeiro(digital, lida.chave, pedido)
+        # Não é o dono da nota: em nome de quem ela está, só se confere quando ele salvar.
+        repetido, nota_de = repetidos.para_o_financeiro(digital, lida.chave, pedido), ""
     else:
         repetido = repetidos.para_quem_pede(request.user, digital, lida.chave, pedido)
+        nota_de = empresa.em_nome_de(lida, _cpfs_de(request.user, request.POST.getlist("cpf")[:2]), config)
     return JsonResponse({
         "repetido": repetido,
+        "nota_de": empresa.aviso_da_nota(nota_de, empresa.regra_da_nota(config), config),
         "valor": moeda(lida.valor).removeprefix("R$ ") if lida.valor else "",
         "data": lida.data.isoformat() if lida.data else "",
         "emitente": lida.emitente,

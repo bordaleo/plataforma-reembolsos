@@ -411,9 +411,25 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
     return erros
 
 
-def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
-    """Troca os itens do pedido, mantendo o comprovante de quem não mandou outro."""
-    guardadas = {anexo: marcas for anexo, *marcas in sol.itens.values_list("anexo", "digital", "chave_nota") if anexo}
+MARCAS = ("digital", "chave_nota", "nota_de", "nota_regra")  # o que ficou da leitura do comprovante
+
+
+def _cpfs_de(user, informados):
+    """Os CPFs que contam como o de quem pede: os `informados` no pedido e, sem eles, os do cadastro."""
+    cpfs = {documentos.comparavel(cpf) for cpf in informados if cpf and documentos.cpf_valido(cpf)}
+    if not cpfs:
+        do_cadastro = PerfilSolicitante.objects.filter(user=user).values_list("cpf_pix", "cpf_transferencia").first() or ()
+        cpfs = {documentos.comparavel(cpf) for cpf in do_cadastro if cpf and documentos.cpf_valido(cpf)}
+    return cpfs
+
+
+def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None, outro_cpf=False):
+    """Troca os itens do pedido, mantendo o comprovante de quem não mandou outro.
+
+    `outro_cpf`: o CPF do pedido mudou, e o que se concluiu com o antigo não vale mais.
+    """
+    config = empresa.atual()
+    guardadas = {anexo: marcas for anexo, *marcas in sol.itens.values_list("anexo", *MARCAS) if anexo}
     sol.itens.all().delete()
     novos = []
     for item in itens_dados:
@@ -430,10 +446,14 @@ def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
             anexo=anexo,
         )
         if anexo:
-            gravado.digital, gravado.chave_nota = guardadas.get(anexo.name, ("", ""))
+            for campo, marca in zip(MARCAS, guardadas.get(anexo.name, ())):
+                setattr(gravado, campo, marca)
+            if outro_cpf and empresa.depende_do_cpf(gravado.nota_regra, gravado.nota_de):
+                gravado.nota_de = ""
         if novo:
             gravado.digital, lida = item["lida"]
-            gravado.chave_nota = lida.chave
+            gravado.chave_nota, gravado.nota_regra = lida.chave, empresa.regra_da_nota(config)
+            gravado.nota_de = empresa.em_nome_de(lida, _cpfs_de(sol.user, (sol.pix_cpf, sol.transf_cpf)), config)
             try:
                 gravado.anexo.save(novo.name, novo, save=False)
             except Exception as erro:
@@ -621,6 +641,7 @@ def _build_contexto_formulario_reembolso(
         "programas": programas,
         "codigos": codigos_visiveis,
         "valor_km": valor_km,
+        "pedir_nota_em": "" if eh_edicao_admin else empresa.pedir_nota_em(),
         **tipos,
         "perfil": perfil,
         "solicitacao_editar": solicitacao_editar,

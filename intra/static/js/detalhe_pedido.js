@@ -41,7 +41,7 @@
                 ['Distância', i.km ? `${String(i.km).replace('.', ',')} km` : ''],
             ])}
             ${anexo}
-            ${i.repetido ? `<div class="aviso aviso-ambar">${escapeHtml(i.repetido)}</div>` : ''}</div>`;
+            ${[i.repetido, i.nota_de].filter(Boolean).map(t => `<div class="aviso aviso-ambar">${escapeHtml(t)}</div>`).join('')}</div>`;
     }
 
     function mudanca(h) {

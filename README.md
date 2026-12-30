@@ -74,6 +74,7 @@ reeflua/
 │   ├── exportacao.py           # Planilha e arquivos abertos, para a saída do cliente
 │   ├── filtros.py              # Filtros do dashboard, das listas e da exportação
 │   ├── painel.py               # Números do dashboard, usados na tela e nas exportações
+│   ├── contador.py             # O que foi pago no período, em planilha para o contador
 │   ├── relatorio_projeto.py    # Relatório de um projeto em PDF, com os comprovantes
 │   ├── formulario.py           # Leitura e gravação do formulário de reembolso
 │   ├── catalogo.py             # Programas, tipos de despesa e códigos
@@ -113,6 +114,10 @@ Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tel
 Em Catálogo de despesas, o financeiro pode dar a cada tipo um limite, que vale para cada despesa e não para a soma. A tela avisa e o servidor recusa o envio. Tipo que não está no catálogo também é recusado no envio; o pedido já enviado pode manter o que tinha. Em Modificar, o financeiro também não passa do limite, mas uma despesa que já estava acima pode ficar como está ou diminuir. A troca do limite fica registrada com quem trocou, no painel (`/admin/`) e em Configurações.
 
 Para voltar à versão anterior ao limite, tire o sistema do ar e rode antes `python manage.py migrate intra 0054`, que apaga os limites. A versão anterior funciona com o banco como está, mas, sem o comando, as cópias de segurança feitas por ela não se restauram.
+
+### Planilha para o contador
+
+No dashboard, o financeiro exporta o que foi pago num período, pela data do pagamento: a soma por código do orçamento e uma linha por despesa. Entram os pedidos concluídos e os pagos que ainda esperam assinatura. Quando a soma das despesas de um pedido antigo não dá o total dele, sai uma linha com a diferença. Pedido antigo sem a data do pagamento só entra na exportação sem datas, e a planilha diz quantos ficaram de fora.
 
 ### Assinatura eletrônica
 

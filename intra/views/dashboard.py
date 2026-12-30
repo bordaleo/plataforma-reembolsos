@@ -1,4 +1,6 @@
 """Dashboard do financeiro."""
+from datetime import timedelta
+
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
@@ -6,7 +8,7 @@ from django.db.models import F, Sum
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
-from django.utils.timezone import localtime
+from django.utils.timezone import localdate, localtime
 
 from .. import painel
 from ..catalogo import _tipos_despesa_choices
@@ -38,6 +40,7 @@ def dashboard_gestor(request):
     dados = painel.calcular(filtros)
     areas = dados["areas"]
     etiquetas = filtros.etiquetas()
+    fim_do_mes_passado = localdate().replace(day=1) - timedelta(days=1)
     return render(request, "intra/dashboard_gestor.html", {
         **dados,
         **dados["numeros"],
@@ -48,6 +51,7 @@ def dashboard_gestor(request):
         "filtros": filtros.como_dict(),
         "periodo": ", ".join(e["texto"].lower() for e in etiquetas if e["campo"] in ("data_inicio", "data_fim")),
         "active_filter_badges": etiquetas,
+        "mes_passado": (fim_do_mes_passado.replace(day=1), fim_do_mes_passado),
         "centros_custo": centros_de_custo(),
         "tipos_despesa": _tipos_despesa_choices(ativos_apenas=False),
         "status_choices": STATUS_DASHBOARD,
@@ -57,6 +61,7 @@ def dashboard_gestor(request):
             "descricao": " | ".join(e["texto"] for e in etiquetas) or "Todos os pedidos",
             "urlExportPptx": reverse("intra:dashboard_export_pptx"),
             "urlExportExcel": reverse("intra:dashboard_export_excel"),
+            "urlContador": reverse("intra:dashboard_contador"),
             "urlRelatorio": reverse("intra:dashboard_relatorio"),
             "urlSolicitacoesJson": reverse("intra:dashboard_solicitacoes_json"),
         },

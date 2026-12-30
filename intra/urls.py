@@ -48,6 +48,7 @@ urlpatterns = [
     path("sessao/", erros.sessao, name="sessao"),
     path("dashboard/export-pptx/", dashboard_exportar.dashboard_export_pptx, name="dashboard_export_pptx"),
     path("dashboard/export-excel/", dashboard_exportar.dashboard_export_excel, name="dashboard_export_excel"),
+    path("dashboard/contador/", dashboard_exportar.dashboard_contador, name="dashboard_contador"),
     path("dashboard/relatorio/", dashboard_exportar.dashboard_relatorio, name="dashboard_relatorio"),
     path("dashboard/solicitacoes/", dashboard.dashboard_solicitacoes_json, name="dashboard_solicitacoes_json"),
     path("reembolso/decidir-lote/", aprovacao.reembolso_decidir_lote, name="reembolso_decidir_lote"),

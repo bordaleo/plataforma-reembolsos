@@ -13,7 +13,7 @@ from PIL.Image import DecompressionBombError
 from pptx import Presentation
 from pptx.util import Inches, Pt
 
-from .. import painel, relatorio_projeto
+from .. import contador, painel, relatorio_projeto
 from ..catalogo import _tipos_despesa_labels
 from ..comum import _is_gestor
 from ..excel_dashboard import gerar_excel_dashboard
@@ -42,8 +42,8 @@ def _so_do_financeiro(view):
     return conferida
 
 
-def _baixar(conteudo, tipo, extensao):
-    nome = f"dashboard_reembolsos_{localtime():%Y%m%d_%H%M%S}.{extensao}"
+def _baixar(conteudo, tipo, extensao, comeco="dashboard_reembolsos"):
+    nome = f"{comeco}_{localtime():%Y%m%d_%H%M%S}.{extensao}"
     return HttpResponse(conteudo, content_type=tipo, headers={"Content-Disposition": f'attachment; filename="{nome}"'})
 
 
@@ -110,6 +110,16 @@ def dashboard_export_excel(request, dados):
     filtros = Filtros.de(dados["filtros"])
     pedidos, itens = _linhas(filtros)
     return _baixar(gerar_excel_dashboard(painel.calcular(filtros), filtros, pedidos, itens), XLSX, "xlsx")
+
+
+@_so_do_financeiro
+def dashboard_contador(request, dados):
+    """O que foi pago no período escolhido na janela. Os filtros do dashboard não entram."""
+    try:
+        conteudo = contador.gerar(str(dados.get("inicio") or ""), str(dados.get("fim") or ""))
+    except contador.NaoDa as erro:
+        return JsonResponse({"erro": str(erro)}, status=409)
+    return _baixar(conteudo, XLSX, "xlsx", "contador")
 
 
 @_so_do_financeiro

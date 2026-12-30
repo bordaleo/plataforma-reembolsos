@@ -1,6 +1,7 @@
 """Limpeza de textos e números que chegam das telas."""
 import re
 import unicodedata
+from functools import lru_cache
 
 import reportlab.pdfbase.pdfmetrics  # noqa: F401  registra a codificação das fontes de `_tem_no_pdf`
 
@@ -40,6 +41,7 @@ def chave_de_pagamento(texto):
     return " ".join(_com_hifen_comum(texto).split())
 
 
+@lru_cache(maxsize=4096)  # o documento pergunta letra por letra, e são sempre as mesmas
 def _tem_no_pdf(c):
     """Nas fontes do PDF: a comum e as duas que o reportlab usa sozinho para grego, setas e sinais."""
     return any(c.encode(codigo, "ignore") for codigo in ("cp1252", "SymbolEncoding", "ZapfDingbatsEncoding"))

@@ -18,7 +18,7 @@
 <p class="page-intro">Coloque cada despesa com o comprovante. Ao enviar, seu gestor recebe o pedido por e-mail.</p>
 {% endif %}
 
-<form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso" class="form-pedido" data-sessao="{% url 'intra:sessao' %}">
+<form method="post" action="{% if eh_edicao_admin %}{% url 'intra:reembolso_admin_editar' solicitacao_editar.pk %}{% endif %}" enctype="multipart/form-data" id="form-reembolso" class="form-pedido" data-sessao="{% url 'intra:sessao' %}" data-ler-nota="{% url 'intra:ler_nota' %}">
     {% csrf_token %}
     <input type="hidden" name="inicio" value="1">{# com o "fim", diz se o envio chegou inteiro #}
     <input type="hidden" name="acao" id="acao-reembolso" value="">
@@ -125,7 +125,7 @@
                         <div class="campo-anexo-inner">
                             <label>Comprovante <span class="anexo-required required">*</span></label>
                             <div class="anexo-wrapper">
-                                <input type="file" name="anexo_0" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo" id="anexo-input-0">
+                                <input type="file" name="anexo_0" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff,.xml" required class="input-anexo" id="anexo-input-0">
                                 <label for="anexo-input-0" class="custom-file-label" id="anexo-label-0">Escolher comprovante</label>
                                 <div class="anexo-info hidden" id="anexo-info-0">
                                     <span class="nome-arquivo"></span>

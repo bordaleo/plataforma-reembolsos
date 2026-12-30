@@ -230,6 +230,59 @@
         if (typeof atualizarTotal === 'function') atualizarTotal();
     });
 
+    function escrever(campo, texto) {
+        campo.value = texto;
+        campo.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    // Preenche só o que está vazio com o que a nota diz. Se não der para ler, a pessoa preenche como sempre.
+    async function lerNota(inputAnexo) {
+        var linha = inputAnexo.closest('.linha-despesa');
+        var arquivo = inputAnexo.files[0];
+        var aviso = linha.querySelector('.nota-lida');
+        if (aviso) aviso.remove();
+        // O que veio de outra nota, e ninguém mudou, sai junto com ela.
+        linha.querySelectorAll('[data-da-nota]').forEach(function(campo) {
+            var daNota = campo.dataset.daNota;
+            delete campo.dataset.daNota;
+            if (campo.value === daNota && !campo.readOnly) escrever(campo, '');
+        });
+        if (!arquivo || !/\.xml$/i.test(arquivo.name) || arquivo.size > 1000000) return;
+        var dados = new FormData();
+        dados.append('anexo', arquivo);
+        dados.append('csrfmiddlewaretoken', inputAnexo.form.csrfmiddlewaretoken.value);
+        var lendo = document.createElement('div');
+        lendo.className = 'form-help nota-lida';
+        lendo.setAttribute('role', 'status');
+        lendo.textContent = 'Lendo a nota...';
+        inputAnexo.closest('.campo-anexo-inner').appendChild(lendo);
+        try {
+            var resposta = await fetch(inputAnexo.form.dataset.lerNota, { method: 'POST', body: dados });
+            var nota = await resposta.json();
+        } catch (erro) {
+            return;
+        } finally {
+            lendo.remove();
+        }
+        // Enquanto lia, a pessoa pode ter trocado o arquivo ou tirado a despesa.
+        if (inputAnexo.files[0] !== arquivo || !linha.isConnected || !(nota.valor || nota.data)) return;
+        function preencher(campo, texto) {
+            // Nem no campo em que a pessoa está, nem na data pela metade, que o navegador diz que está vazia.
+            if (!texto || campo.readOnly || campo.value || campo === document.activeElement || campo.validity.badInput) return;
+            escrever(campo, texto);
+            campo.dataset.daNota = campo.value;
+        }
+        preencher(linha.querySelector('input[name^="data_despesa_"]'), nota.data);
+        preencher(linha.querySelector('input[name^="valor_"]'), nota.valor);
+        preencher(linha.querySelector('input[name^="descricao_"]'), nota.emitente && nota.emitente.slice(0, 300));
+        aviso = document.createElement('div');
+        aviso.className = 'nota-lida form-help';
+        aviso.setAttribute('role', 'status');
+        aviso.textContent = 'Na nota: ' + [nota.valor && 'R$ ' + nota.valor, nota.data && nota.data.split('-').reverse().join('/')]
+            .filter(Boolean).join(', ') + '. Confira os campos.';
+        inputAnexo.closest('.campo-anexo-inner').appendChild(aviso);
+    }
+
     // Função para gerenciar exibição do anexo
     function setupAnexo(inputAnexo) {
         var anexoWrapper = inputAnexo.closest('.anexo-wrapper');
@@ -258,6 +311,7 @@
                         e.stopPropagation();
                         inputAnexo.value = '';
                         atualizarExibicaoAnexo();
+                        lerNota(inputAnexo);
                     });
                     customLabel.appendChild(spanTexto);
                     customLabel.appendChild(btnInline);
@@ -275,10 +329,12 @@
         }
 
         inputAnexo.addEventListener('change', atualizarExibicaoAnexo);
+        inputAnexo.addEventListener('change', function() { lerNota(inputAnexo); });
 
         if (btnRemover) {
             btnRemover.addEventListener('click', function() {
                 inputAnexo.value = '';
+                lerNota(inputAnexo);
                 if (anexoInfo) anexoInfo.classList.add('hidden');
                 if (customLabel) {
                     customLabel.textContent = 'Escolher comprovante';
@@ -384,7 +440,7 @@
             '<div class="form-group"><label>Data da despesa <span class="required">*</span></label><input type="date" name="data_despesa_' + count + '" required class="form-control" max="' + dataMaxima + '"></div>' +
             '<div class="form-group"><label>Tipo de despesa <span class="required">*</span></label><select name="tipo_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsTipo + '</select></div>' +
             '<div class="form-group"><label>Código no orçamento <span class="required">*</span></label><select name="cod_despesa_' + count + '" required class="form-control"><option value="">Selecione...</option>' + optsCod + '<option value="Outro">Outro</option></select><input type="text" name="cod_despesa_outro_' + count + '" class="form-control" aria-label="Outro código no orçamento" placeholder="Digite o código no orçamento" maxlength="50" style="display: none;"></div>' +
-            '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Comprovante <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Escolher comprovante</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
+            '<div class="form-group-desc-valor-linha"><div class="desc-valor-campos"><div class="campo-desc-inner"><label>Descrição <span class="required">*</span></label><input type="text" name="descricao_' + count + '" placeholder="Descrição do item" required class="form-control desc-input" maxlength="300"></div><div class="campo-valor-inner"><label>Valor (R$) <span class="required">*</span></label><input type="text" name="valor_' + count + '" step="0.01" min="0" placeholder="0,00" required class="form-control"><input type="hidden" name="km_' + count + '" value=""></div><div class="campo-anexo-inner"><label>Comprovante <span class="anexo-required required">*</span></label><div class="anexo-wrapper"><input type="file" name="anexo_' + count + '" accept=".pdf,.jpg,.jpeg,.jfif,.png,.gif,.bmp,.webp,.tif,.tiff,.xml" required class="input-anexo form-control" id="anexo-input-' + count + '"><label for="anexo-input-' + count + '" class="custom-file-label" id="anexo-label-' + count + '">Escolher comprovante</label><div class="anexo-info hidden" id="anexo-info-' + count + '"><span class="nome-arquivo"></span><button type="button" class="btn btn-small btn-danger btn-remover-arquivo">Remover</button></div></div></div></div><div class="char-counter char-counter-desc"><span class="char-count">0</span>/300 caracteres</div></div>' +
             '<div class="acoes-linha-container"><button type="button" class="btn btn-small btn-danger btn-remover">Remover despesa</button></div>';
         // Adicionar listener para tornar anexo opcional quando for Passagens de Ônibus
         var selectTipo = div.querySelector('select[name^="tipo_despesa_"]');

@@ -14,7 +14,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from .. import assinaturas, decisoes, situacao
+from .. import assinaturas, decisoes, repetidos, situacao
 from ..comum import _is_gestor, _is_gestor_simples, _versoes_da_tela
 from ..models import ItemReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _consulta_docusign_sem_cache, _get_status_assinatura_docusign_parallel
@@ -108,6 +108,7 @@ def aprovar_reembolsos(request):
             sol.status_docusign = sol.status_docusign_info.get("status", sol.status_docusign)
         _preparar(sol)
         _marcar_acoes(sol, como_gestor)
+    repetidos.marcar(solicitacoes)
 
     return render(request, "intra/aprovar_reembolsos.html", {
         "solicitacoes": solicitacoes,

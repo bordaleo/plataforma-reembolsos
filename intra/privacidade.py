@@ -133,9 +133,9 @@ def _planilha(user, pedidos):
 
     _aba(
         livro, "Despesas",
-        ["Pedido", "Data", "Tipo", "Código", "Descrição", "Valor", "KM", "Comprovante"],
+        ["Pedido", "Data", "Tipo", "Código", "Descrição", "Valor", "KM", "Comprovante", "Marca do arquivo (SHA-256)", "Chave da nota"],
         [
-            [p.pk, i.data_despesa, i.tipo_despesa, i.cod_despesa, i.descricao, i.valor, i.km, _nome_no_zip(p, i)]
+            [p.pk, i.data_despesa, i.tipo_despesa, i.cod_despesa, i.descricao, i.valor, i.km, _nome_no_zip(p, i), i.digital, i.chave_nota]
             for p in pedidos for i in p.itens.all()
         ],
     )

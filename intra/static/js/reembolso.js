@@ -235,27 +235,40 @@
         campo.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
+    // A mesma marca que o servidor guarda de cada comprovante. Vazia se o navegador não souber fazer a conta.
+    async function digitalDe(arquivo) {
+        try {
+            var conta = await crypto.subtle.digest('SHA-256', await arquivo.arrayBuffer());
+            return Array.from(new Uint8Array(conta), function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+        } catch (erro) {
+            return '';
+        }
+    }
+
     // Preenche só o que está vazio com o que a nota diz. Se não der para ler, a pessoa preenche como sempre.
     async function lerNota(inputAnexo) {
         var linha = inputAnexo.closest('.linha-despesa');
         var arquivo = inputAnexo.files[0];
-        var aviso = linha.querySelector('.nota-lida');
-        if (aviso) aviso.remove();
+        linha.querySelectorAll('.nota-lida').forEach(function(aviso) { aviso.remove(); });
         // O que veio de outra nota, e ninguém mudou, sai junto com ela.
         linha.querySelectorAll('[data-da-nota]').forEach(function(campo) {
             var daNota = campo.dataset.daNota;
             delete campo.dataset.daNota;
             if (campo.value === daNota && !campo.readOnly) escrever(campo, '');
         });
-        if (!arquivo || !/\.xml$/i.test(arquivo.name) || arquivo.size > 1000000) return;
+        if (!arquivo || arquivo.size > 20 * 1024 * 1024) return;
         var dados = new FormData();
-        dados.append('anexo', arquivo);
+        // De foto e PDF vai só a marca, sem gastar a internet da pessoa.
+        var ehNota = /\.xml$/i.test(arquivo.name) && arquivo.size <= 1000000;
+        if (ehNota) dados.append('anexo', arquivo);
+        else dados.append('digital', await digitalDe(arquivo));
+        dados.append('pedido', TELA.solicitacao ? TELA.solicitacao.pk : '');
         dados.append('csrfmiddlewaretoken', inputAnexo.form.csrfmiddlewaretoken.value);
         var lendo = document.createElement('div');
         lendo.className = 'form-help nota-lida';
         lendo.setAttribute('role', 'status');
         lendo.textContent = 'Lendo a nota...';
-        inputAnexo.closest('.campo-anexo-inner').appendChild(lendo);
+        if (ehNota) inputAnexo.closest('.campo-anexo-inner').appendChild(lendo);
         try {
             var resposta = await fetch(inputAnexo.form.dataset.lerNota, { method: 'POST', body: dados });
             var nota = await resposta.json();
@@ -265,7 +278,7 @@
             lendo.remove();
         }
         // Enquanto lia, a pessoa pode ter trocado o arquivo ou tirado a despesa.
-        if (inputAnexo.files[0] !== arquivo || !linha.isConnected || !(nota.valor || nota.data)) return;
+        if (inputAnexo.files[0] !== arquivo || !linha.isConnected) return;
         function preencher(campo, texto) {
             // Nem no campo em que a pessoa está, nem na data pela metade, que o navegador diz que está vazia.
             if (!texto || campo.readOnly || campo.value || campo === document.activeElement || campo.validity.badInput) return;
@@ -275,12 +288,16 @@
         preencher(linha.querySelector('input[name^="data_despesa_"]'), nota.data);
         preencher(linha.querySelector('input[name^="valor_"]'), nota.valor);
         preencher(linha.querySelector('input[name^="descricao_"]'), nota.emitente && nota.emitente.slice(0, 300));
-        aviso = document.createElement('div');
-        aviso.className = 'nota-lida form-help';
-        aviso.setAttribute('role', 'status');
-        aviso.textContent = 'Na nota: ' + [nota.valor && 'R$ ' + nota.valor, nota.data && nota.data.split('-').reverse().join('/')]
-            .filter(Boolean).join(', ') + '. Confira os campos.';
-        inputAnexo.closest('.campo-anexo-inner').appendChild(aviso);
+        function avisar(classe, texto) {
+            var aviso = document.createElement('div');
+            aviso.className = 'nota-lida ' + classe;
+            aviso.setAttribute('role', 'status');
+            aviso.textContent = texto;
+            inputAnexo.closest('.campo-anexo-inner').appendChild(aviso);
+        }
+        if (nota.repetido) avisar('aviso aviso-ambar', nota.repetido + ' É só um aviso: você pode continuar.');
+        if (nota.valor || nota.data) avisar('form-help', 'Na nota: ' + [nota.valor && 'R$ ' + nota.valor, nota.data && nota.data.split('-').reverse().join('/')]
+            .filter(Boolean).join(', ') + '. Confira os campos.');
     }
 
     // Função para gerenciar exibição do anexo

@@ -43,6 +43,7 @@ def _tipos_despesa_flags():
             flags[t.codigo] = {
                 "exige_km": bool(t.exige_km),
                 "anexo_opcional": bool(t.anexo_opcional),
+                "limite": int(t.limite * 100) if t.limite is not None else None,  # em centavos, para a tela
             }
     except Exception:
         pass

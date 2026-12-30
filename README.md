@@ -108,6 +108,12 @@ Com `SITE_WHATSAPP` (55, DDD e número), as páginas do site ganham o botão que
 
 Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer a cidade que sai no PDF e trocar as regras: se pode aprovar o próprio pedido, se as duas aprovações precisam ser de pessoas diferentes, o limite por pedido e o valor do km. Cada troca de regra fica registrada com quem trocou. Pedido já enviado continua com o valor do km que tinha. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada. A mesma tela mostra quantas pessoas enviaram pedido em cada mês.
 
+### Limite por tipo de despesa
+
+Em Catálogo de despesas, o financeiro pode dar a cada tipo um limite, que vale para cada despesa e não para a soma. A tela avisa e o servidor recusa o envio. Em Modificar, o financeiro também não passa do limite, mas uma despesa que já estava acima pode ficar como está ou diminuir. A troca do limite fica registrada com quem trocou, no painel (`/admin/`) e em Configurações.
+
+Para voltar à versão anterior ao limite, tire o sistema do ar e rode antes `python manage.py migrate intra 0054`, que apaga os limites. A versão anterior funciona com o banco como está, mas, sem o comando, as cópias de segurança feitas por ela não se restauram.
+
 ### Assinatura eletrônica
 
 Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo. Isso vale também no DocuSign: o envelope antigo é cancelado e vai outro.

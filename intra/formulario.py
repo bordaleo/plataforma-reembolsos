@@ -18,7 +18,7 @@ from .catalogo import (
     _tipo_exige_km,
     BANCOS_CHOICES_REEMBOLSO,
 )
-from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, VALOR_KM_PADRAO
+from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, TipoDespesa, VALOR_KM_PADRAO
 from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
 from .textos import chave_de_pagamento, moeda
 
@@ -134,6 +134,24 @@ def _parse_itens_reembolso_post(request, rascunho=False, sol=None):
     ]
     itens_dados = [item for item in linhas if item]
     return itens_dados, sum((item["valor"] for item in itens_dados), ZERO)
+
+
+def _erros_dos_limites(itens, guardados=()):
+    """Despesa acima do limite do tipo dela. `guardados`: na edição do financeiro, a que já estava acima pode ficar."""
+    tipos = {t.codigo.upper(): t for t in TipoDespesa.objects.exclude(limite=None)}
+    antigos = sorted(((i.tipo_despesa.strip().upper(), i.valor) for i in guardados), key=lambda antigo: antigo[1])
+    erros = []
+    for item in sorted(itens, key=lambda item: item["valor"], reverse=True):
+        tipo = tipos.get(item["tipo_despesa"].upper())
+        if not tipo or item["valor"] <= tipo.limite:
+            continue
+        # Cada uma das antigas vale para uma só, para o mesmo valor ou um menor.
+        igual = next((antigo for antigo in antigos if antigo[0] == tipo.codigo.upper() and antigo[1] >= item["valor"]), None)
+        if igual:
+            antigos.remove(igual)
+        else:
+            erros.append((item["numero"], f"Item {item['numero']}: {tipo.nome} aceita até {moeda(tipo.limite)} por despesa."))
+    return [erro for _, erro in sorted(erros)]
 
 
 def _manter_valor_sem_mudanca(request, itens, sol):

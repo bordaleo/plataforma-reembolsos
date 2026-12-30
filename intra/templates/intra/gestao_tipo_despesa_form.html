@@ -31,6 +31,12 @@
                 <label for="ordem">Ordem na lista</label>
                 <input type="number" id="ordem" name="ordem" min="0" max="32767" value="{{ tipo.ordem|default:0 }}">
             </div>
+            <div class="form-group">
+                <input type="hidden" name="limite_visto" value="{{ limite_visto }}">
+                <label for="limite">Limite por despesa (R$)</label>
+                <input type="text" id="limite" name="limite" inputmode="decimal" maxlength="13" value="{{ limite }}" placeholder="Sem limite">
+                <p class="form-help">Quem pede não consegue enviar uma despesa deste tipo acima deste valor. Vazio: sem limite. Pedido já enviado continua valendo, mas, se ele voltar para correção, o reenvio segue o limite novo.</p>
+            </div>
                 <label class="opcao-box">
                     <input type="checkbox" name="ativo" {% if tipo.ativo %}checked{% endif %}>
                     <span>

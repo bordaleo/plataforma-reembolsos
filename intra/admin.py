@@ -500,7 +500,8 @@ class SolicitacaoReembolsoAdmin(ExcluiEmLote, RegistraConsulta, admin.ModelAdmin
 
 @admin.register(TipoDespesa)
 class TipoDespesaAdmin(admin.ModelAdmin):
-    list_display = ("nome", "codigo", "rotulo_pdf", "ordem", "ativo", "exige_km", "anexo_opcional")
+    list_display = ("nome", "codigo", "rotulo_pdf", "ordem", "ativo", "exige_km", "anexo_opcional", "limite")
+    readonly_fields = ("limite",)  # muda no Catálogo de despesas, que registra quem trocou
     list_filter = ("ativo", "exige_km", "anexo_opcional")
     search_fields = ("nome", "codigo", "rotulo_pdf")
     ordering = ("ordem", "nome")

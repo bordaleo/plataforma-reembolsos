@@ -32,6 +32,7 @@ from ..formulario import (
     _comprovantes_recusados,
     _dados_recusados,
     _erros_do_pedido,
+    _erros_dos_limites,
     _erros_dos_valores,
     _km_mudou,
     _manter_centavo_do_km,
@@ -285,6 +286,7 @@ def _salvar_edicao(request, pk, next_url):
             gestor_ja_aceito=gestor_da_tela == (sol.nome_gestor or "") and not aumenta
             and (alvo == atual or alvo != "aguardando_gestor"),
         )
+        erros += _erros_dos_limites(itens, sol.itens.all())
         if alvo == "aguardando_gestor" and not nome_gestor and not aumenta:
             erros.append("Indique o gestor que vai aprovar.")
         if aumenta:
@@ -588,7 +590,7 @@ def _enviar_pedido(request, editado):
         erros = _erros_do_pedido(
             request, centro_custo, itens, dados_pagamento, request.user, anexos, sol=editado,
             gestor_ja_aceito=volta_ao_financeiro,
-        ) + _erro_do_limite(valor_total) + _km_mudou(request, itens, valor_km)
+        ) + _erro_do_limite(valor_total) + _erros_dos_limites(itens) + _km_mudou(request, itens, valor_km)
         if reenvio and not volta_ao_financeiro and not dados_pagamento["nome_gestor"]:
             erros.append("Informe o e-mail do gestor que vai aprovar.")
         if itens and not valor_total and not _erros_dos_valores(itens):

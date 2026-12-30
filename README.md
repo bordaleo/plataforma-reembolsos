@@ -110,7 +110,7 @@ Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tel
 
 ### Limite por tipo de despesa
 
-Em Catálogo de despesas, o financeiro pode dar a cada tipo um limite, que vale para cada despesa e não para a soma. A tela avisa e o servidor recusa o envio. Em Modificar, o financeiro também não passa do limite, mas uma despesa que já estava acima pode ficar como está ou diminuir. A troca do limite fica registrada com quem trocou, no painel (`/admin/`) e em Configurações.
+Em Catálogo de despesas, o financeiro pode dar a cada tipo um limite, que vale para cada despesa e não para a soma. A tela avisa e o servidor recusa o envio. Tipo que não está no catálogo também é recusado no envio; o pedido já enviado pode manter o que tinha. Em Modificar, o financeiro também não passa do limite, mas uma despesa que já estava acima pode ficar como está ou diminuir. A troca do limite fica registrada com quem trocou, no painel (`/admin/`) e em Configurações.
 
 Para voltar à versão anterior ao limite, tire o sistema do ar e rode antes `python manage.py migrate intra 0054`, que apaga os limites. A versão anterior funciona com o banco como está, mas, sem o comando, as cópias de segurança feitas por ela não se restauram.
 

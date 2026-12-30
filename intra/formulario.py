@@ -17,6 +17,7 @@ from .catalogo import (
     _tipo_anexo_opcional,
     _tipo_exige_km,
     BANCOS_CHOICES_REEMBOLSO,
+    _tipos_despesa_labels,
 )
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, TipoDespesa, VALOR_KM_PADRAO
 from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
@@ -134,6 +135,20 @@ def _parse_itens_reembolso_post(request, rascunho=False, sol=None):
     ]
     itens_dados = [item for item in linhas if item]
     return itens_dados, sum((item["valor"] for item in itens_dados), ZERO)
+
+
+def _erros_dos_tipos(itens, sol=None):
+    """Tipo que não está no catálogo, onde nenhum limite valeria. O pedido já enviado pode manter o que tinha.
+
+    O rascunho não: ele aceita qualquer tipo, e por isso o dele é conferido no envio.
+    """
+    conhecidos = {codigo.upper() for codigo in _tipos_despesa_labels()}
+    if sol and sol.status != SolicitacaoReembolso.STATUS_RASCUNHO:
+        conhecidos |= {item.tipo_despesa.strip().upper() for item in sol.itens.all()}
+    return [
+        f"Item {item['numero']}: este tipo de despesa não está no catálogo. Escolha outro." for item in itens
+        if item["tipo_despesa"] and item["tipo_despesa"].upper() not in conhecidos
+    ]
 
 
 def _erros_dos_limites(itens, guardados=()):
@@ -369,6 +384,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
     if not itens:
         erros.append("Informe ao menos um item de despesa.")
     erros += _erros_dos_valores(itens)
+    erros += _erros_dos_tipos(itens, sol)
     erros += _erros_das_datas(itens, sol)
     erros += _dados_recusados(dados_pagamento).values()
 

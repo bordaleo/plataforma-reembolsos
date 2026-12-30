@@ -64,6 +64,27 @@ class NoEnvioTest(ComLimite):
                 self.assertEqual(len(self.recusados(self.enviar(self.item(0, tipo_despesa=codigo, valor="81,00")))), 1)
         self.assertFalse(S.objects.exists())
 
+    def test_so_tipo_do_catalogo(self):
+        for codigo in ("Refeição", "INVENTADO", "9" * 30):
+            with self.subTest(codigo):
+                self.assertRecusa(
+                    "Item 2: este tipo de despesa não está no catálogo. Escolha outro.", self.item(0), self.item(1, tipo_despesa=codigo)
+                )
+        self.enviar(self.item(0, tipo_despesa="INVENTADO"), acao="rascunho")
+        sol = S.objects.get()
+        resposta = self.enviar(self.item(0, tipo_despesa="INVENTADO"), editar_id=sol.pk)
+        self.assertContains(resposta, "não está no catálogo")
+        sol.refresh_from_db()
+        self.assertEqual(sol.status, S.STATUS_RASCUNHO)
+
+    def test_pedido_ja_enviado_mantem_o_tipo_que_saiu_do_catalogo(self):
+        sol = self.solicitacao(status=S.STATUS_REJEITADO, status_gestor=S.STATUS_REJEITADO, valor_total=10)
+        sol.itens.update(tipo_despesa="ANTIGO")
+        self.assertContains(self.enviar(self.item(0, tipo_despesa="OUTRO"), editar_id=sol.pk), "não está no catálogo")
+        self.assertEqual(self.enviar(self.item(0, tipo_despesa="ANTIGO"), editar_id=sol.pk).status_code, 302)
+        sol.refresh_from_db()
+        self.assertEqual(sol.status, S.STATUS_PENDENTE)
+
     def test_rascunho_guarda_e_o_envio_dele_confere(self):
         self.enviar(self.item(0, valor="120,00"), acao="rascunho")
         sol = S.objects.get()
@@ -109,6 +130,13 @@ class NaEdicaoTest(ComLimite):
             with self.subTest(valor):
                 self.assertEqual(self.editar(self.item(0, valor=valor)), [])
                 self.assertEqual(self.valores(), [Decimal(valor.replace(",", "."))])
+
+    def test_modificar_mantem_o_tipo_que_saiu_do_catalogo(self):
+        self.sol.itens.update(tipo_despesa="ANTIGO")
+        self.assertEqual(self.editar(self.item(0, tipo_despesa="ANTIGO", valor="110,00")), [])
+        self.assertEqual(self.valores(), [110])
+        self.editar(self.item(0, tipo_despesa="INVENTADO", valor="100,00"))
+        self.assertEqual(self.valores(), [110])
 
     def test_nao_aumenta_nem_ganha_outra_acima(self):
         self.assertEqual(len(self.editar(self.item(0, valor="121,00"))), 1)

@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from intra import decisoes, gestores, privacidade, situacao
 from intra.formulario import _duas_casas, _km_guardado
-from intra.models import GestorAutorizado, RegraUsuario, VALOR_KM_PADRAO
+from intra.models import GestorAutorizado, RegraUsuario, VALOR_KM_PADRAO, TipoDespesa
 
 from .base import BaseReembolso, PDF, S, User
 from .test_edicao_do_financeiro import APROVADO, PENDENTE, REJEITADO, ComFinanceiro, Edicao
@@ -146,6 +146,7 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
     def test_campos_que_juntos_dao_o_mesmo_texto_contam_como_mudanca(self):
         sol = self.rejeitada()
         sol.itens.update(anexo="recibo.pdf")
+        TipoDespesa.objects.create(codigo="PASSAGENS, CÓDIGO 1", nome="Outra passagem", anexo_opcional=True)
         self.reenviar(sol, tipo_despesa_0="PASSAGENS, código 1", cod_despesa_0="", forma_pagamento="")
         self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
 

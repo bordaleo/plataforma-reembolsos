@@ -547,7 +547,7 @@ class PrazosTest(BaseReembolso):
                 sol = self.antigo(500, status=RASCUNHO, aviso_apagar_em=ha(31))
                 self.entrar(self.dono).post(reverse("intra:reembolso"), {
                     "acao": acao, "editar_id": sol.pk, "versao": situacao.versao(sol.pk), "centro_custo": "Área",
-                    "nome_gestor": self.chefe.email, "tipo_despesa_0": "PASSAGENS_ONIBUS", "cod_despesa_0": "1",
+                    "nome_gestor": self.chefe.email, "tipo_despesa_0": "PASSAGENS", "cod_despesa_0": "1",
                     "data_despesa_0": "2026-01-10", "descricao_0": "ida", "valor_0": "5,00",
                     "anexo_0": SimpleUploadedFile("a.pdf", PDF, "application/pdf"),
                     "forma_pagamento": "PIX", "pix_chave": "x", "pix_banco": "B", "pix_cpf": "52998224725",

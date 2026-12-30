@@ -49,7 +49,8 @@
             var limite = Object.prototype.hasOwnProperty.call(tiposDespesaFlags, tipo.value) ? tiposDespesaFlags[tipo.value].limite : null;
             var km = linha.querySelector('input[name^="km_"]');
             // O km tirado do valor de um item antigo pode dar um centavo a mais, que o servidor desfaz.
-            var centavos = km && km.value && km.value === valor.dataset.kmDoValor ? +valor.dataset.gravado : centesimos(valor.value);
+            var centavos = tipoExigeKm(tipo.value) && km && km.value && km.value === valor.dataset.kmDoValor
+                ? +valor.dataset.gravado : centesimos(valor.value);
             var texto = limite && centavos > limite
                 ? tipo.selectedOptions[0].textContent + ' aceita até R$ ' + formatarCentavos(limite) + ' por despesa.' : '';
             var aviso = linha.querySelector('.limite-aviso');

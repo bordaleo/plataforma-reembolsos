@@ -594,6 +594,9 @@ class ItemReembolso(models.Model):
         blank=True,
         null=True,
     )
+    # Do comprovante, para reconhecê-lo em outro pedido (repetidos.py). Vazios nos enviados antes disso.
+    digital = models.CharField("SHA-256 do comprovante", max_length=64, blank=True, default="", db_default="", db_index=True)
+    chave_nota = models.CharField("Chave da nota", max_length=50, blank=True, default="", db_default="", db_index=True)
 
     class Meta:
         verbose_name = "Item de reembolso"

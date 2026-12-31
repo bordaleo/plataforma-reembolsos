@@ -40,7 +40,8 @@
                 ['Descrição', i.descricao],
                 ['Distância', i.km ? `${String(i.km).replace('.', ',')} km` : ''],
             ])}
-            ${anexo}</div>`;
+            ${anexo}
+            ${i.repetido ? `<div class="aviso aviso-ambar">${escapeHtml(i.repetido)}</div>` : ''}</div>`;
     }
 
     function mudanca(h) {

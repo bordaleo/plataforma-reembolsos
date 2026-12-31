@@ -46,7 +46,7 @@
                     <td class="col-check">{% if s.pode_decidir %}<input type="checkbox" class="check-item" value="{{ s.pk }}" data-label="#{{ s.pk }}, {{ s.nome_solicitante|default:s.user.get_full_name|default:s.email_solicitante }}" aria-label="Marcar o pedido #{{ s.pk }}">{% endif %}</td>
                     <td>{% include "intra/_pedido.html" with data=s.criado_em_brasilia %}</td>
                     <td data-label="Valor" class="valor">R$ {{ s.valor_total|currency_br }}</td>
-                    <td data-label="Situação"><div>{% include "intra/_situacao.html" %}</div></td>
+                    <td data-label="Situação"><div>{% include "intra/_situacao.html" %}{% if s.repetido %}<div><span class="etiqueta etiqueta-ambar">Comprovante repetido</span></div>{% endif %}</div></td>
                     <td class="col-acoes"><div class="acoes">
                         <button type="button" class="btn btn-small js-ver" data-pk="{{ s.pk }}">Ver</button>
                         {% if s|pode_assinar:request.user.email %}{% include "intra/_botao_assinar.html" %}{% endif %}

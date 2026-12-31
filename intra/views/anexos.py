@@ -11,10 +11,11 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from .. import nota
-from ..models import ItemReembolso
+from .. import nota, repetidos
+from ..comum import _is_gestor
+from ..models import ItemReembolso, SolicitacaoReembolso
 from ..permissao import pode_ler_documento
-from ..textos import moeda
+from ..textos import moeda, numero
 
 logger = logging.getLogger(__name__)
 
@@ -31,11 +32,24 @@ def url_do_anexo(item):
 @never_cache
 def ler_nota(request):
     """O que a nota escolhida diz, para preencher a tela. Não guarda nada: o arquivo vem de novo no envio."""
-    arquivo = request.FILES.get("anexo")
-    if not arquivo or arquivo.size > nota.MAIOR_XML:
+    arquivo, digital = request.FILES.get("anexo"), request.POST.get("digital", "")
+    if arquivo and arquivo.size <= nota.MAIOR_XML:
+        conteudo = arquivo.read()
+        digital, lida = repetidos.digital(conteudo), nota.ler(conteudo)
+    elif repetidos.DIGITAL.fullmatch(digital):  # de foto e PDF a tela manda só a marca
+        lida = nota.Nota()
+    else:
         return JsonResponse({})
-    lida = nota.ler(arquivo.read())
+    pedido = SolicitacaoReembolso.objects.filter(pk=numero(request.POST.get("pedido"))).first()
+    de_outro = pedido and pedido.user_id != request.user.pk
+    if de_outro and not _is_gestor(request.user):
+        pedido = de_outro = None  # responde igual ao número que não existe
+    if de_outro:
+        repetido = repetidos.para_o_financeiro(digital, lida.chave, pedido)
+    else:
+        repetido = repetidos.para_quem_pede(request.user, digital, lida.chave, pedido)
     return JsonResponse({
+        "repetido": repetido,
         "valor": moeda(lida.valor).removeprefix("R$ ") if lida.valor else "",
         "data": lida.data.isoformat() if lida.data else "",
         "emitente": lida.emitente,

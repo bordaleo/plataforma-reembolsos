@@ -48,6 +48,7 @@
         <p>Para cada despesa, informe data, tipo, código no orçamento, descrição e valor, e anexe o comprovante em PDF, foto (JPG, PNG, WEBP, GIF, BMP ou TIFF) ou XML da nota fiscal, sem senha, com até 20 MB (o XML, até 1 MB) e, no PDF, até 500 páginas. Para incluir outra, clique em <strong>Adicionar outra despesa</strong>.</p>
         <figure><img src="{% static 'manual/itens.webp' %}" width="620" alt="Despesa preenchida, com o comprovante anexado" loading="lazy"></figure>
         <p>Se o comprovante for o XML da nota fiscal, a plataforma preenche o valor e a data que conseguir ler, só nos campos vazios. Foto e PDF não são lidos. Confira antes de enviar.</p>
+        <p>Se o mesmo comprovante já estiver em outro pedido, aparece um aviso. Ele não impede o envio.</p>
         <p>Alguns tipos de despesa têm um limite. Se o valor passar dele, aparece um aviso e o pedido não é enviado.</p>
         <h3>3. Escolha como receber e envie</h3>
         <p><strong>Usar dados do perfil</strong> preenche os campos com o que está no seu cadastro. Confira e clique em <strong>Enviar pedido</strong>. Se ainda faltar algo, use <strong>Salvar rascunho</strong>.</p>
@@ -82,7 +83,7 @@
         <p>Em <strong>Aprovar reembolsos</strong> aparecem só os pedidos que indicaram você.</p>
         <figure><img src="{% static 'manual/aprovar.webp' %}" width="860" alt="Lista de pedidos do gestor com os botões Aprovar e Rejeitar" loading="lazy"></figure>
         <ol>
-            <li>Clique em <strong>Ver</strong> e confira os valores e os comprovantes.</li>
+            <li>Clique em <strong>Ver</strong> e confira os valores e os comprovantes. A marca <strong>Comprovante repetido</strong> diz que o mesmo arquivo, ou a mesma nota, também está em outra despesa: a janela mostra em qual.</li>
             <li>Clique em <strong>Aprovar</strong>, ou em <strong>Rejeitar</strong> e escreva o motivo. Quem pediu recebe um e-mail e pode corrigir.</li>
             <li>Para decidir vários de uma vez, marque os pedidos na lista.</li>
         </ol>

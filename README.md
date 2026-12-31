@@ -88,6 +88,7 @@ reeflua/
 │   ├── docusign_integration.py # Integração com DocuSign
 │   ├── comprovantes.py         # Quais arquivos são aceitos e como entram no documento
 │   ├── nota.py                 # Leitura do XML da nota fiscal, para preencher a despesa
+│   ├── repetidos.py            # O mesmo comprovante em mais de uma despesa
 │   ├── pdf_reembolso.py        # Geração de documentos
 │   └── templates/              # Interface
 ├── api_docu.py                 # Utilitário de autenticação DocuSign
@@ -125,6 +126,12 @@ No dashboard, o financeiro exporta o que foi pago num período, pela data do pag
 Ao escolher um comprovante em XML, a tela preenche o valor, a data e o emitente que estiverem escritos na nota, sempre só nos campos vazios. Não usa inteligência artificial nem consulta outro serviço. Foto e PDF são aceitos como comprovante, mas não são lidos. O XML aceito é o de NF-e, NFC-e e NFS-e (padrão nacional e ABRASF), uma nota por arquivo. No documento do pedido, ele aparece numa página montada com os dados da nota.
 
 A versão anterior não mostra no documento o comprovante em XML: no lugar dele, sai uma página que diz isso, e o arquivo continua guardado.
+
+### Comprovante repetido
+
+O sistema guarda de cada comprovante enviado o SHA-256 do arquivo e, quando ele é o XML de uma nota, a chave dela. Com isso avisa quem decide quando o mesmo arquivo está em mais de uma despesa. Se só a nota é a mesma, em outro XML, o aviso diz isso. Quem pede é avisado ao escolher um arquivo que já está em outro pedido enviado. Rascunhos e pedidos rejeitados não contam. É só um aviso: nada é bloqueado. Outra foto ou outro PDF da mesma nota não é reconhecido, e os comprovantes enviados antes desta versão não entram na comparação.
+
+Para voltar à versão anterior, tire o sistema do ar e rode antes `python manage.py migrate intra 0055`, que apaga essas marcas. A versão anterior funciona com o banco como está, mas, sem o comando, as cópias de segurança feitas por ela não se restauram.
 
 ### Assinatura eletrônica
 

@@ -239,7 +239,7 @@ class NaTelaTest(test_valores.ValoresTest):
 
     def test_devolve_o_que_leu_e_nao_guarda_nada(self):
         self.entrar(self.dono)
-        esperado = {"valor": "1.234,56", "data": str(ONTEM), "emitente": "Restaurante Sol"}
+        esperado = {"repetido": "", "valor": "1.234,56", "data": str(ONTEM), "emitente": "Restaurante Sol"}
         resposta = self.ler(nfe())
         self.assertEqual(resposta.json(), esperado)
         self.assertIn("no-store", resposta["Cache-Control"])
@@ -247,7 +247,7 @@ class NaTelaTest(test_valores.ValoresTest):
 
     def test_o_que_nao_se_le(self):
         self.entrar(self.dono)
-        vazio = {"valor": "", "data": "", "emitente": ""}
+        vazio = {"repetido": "", "valor": "", "data": "", "emitente": ""}
         for conteudo in (b"\x89PNG", b"<a/>", b"%PDF-1.4", b"<!-- %PDF- -->" + nfe().split(b"?>")[1], b"x"):
             self.assertEqual(self.ler(conteudo).json(), vazio)
         self.assertEqual(self.ler().json(), {})

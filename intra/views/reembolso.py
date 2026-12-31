@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, situacao, uso
+from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, repetidos, situacao, uso
 from ..catalogo import _tipos_despesa_labels
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url
 from ..emails import (
@@ -59,6 +59,7 @@ SEM_LUGAR_PARA_ARQUIVOS = "Não foi possível guardar os comprovantes agora. Ten
 def _ler_formulario(request, rascunho=False, sol=None):
     """Centro de custo, itens, valor total e dados de pagamento enviados. `sol` é o pedido que a tela editava."""
     itens, valor_total = _parse_itens_reembolso_post(request, rascunho=rascunho, sol=sol)
+    repetidos.ler(request, itens)
     return (
         request.POST.get("centro_custo", "").strip(),
         itens,

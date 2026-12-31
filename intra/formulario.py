@@ -413,10 +413,12 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
 
 def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
     """Troca os itens do pedido, mantendo o comprovante de quem não mandou outro."""
+    guardadas = {anexo: marcas for anexo, *marcas in sol.itens.values_list("anexo", "digital", "chave_nota") if anexo}
     sol.itens.all().delete()
     novos = []
     for item in itens_dados:
         novo = request.FILES.get(f"anexo_{item['idx']}")
+        anexo = None if novo else (anexos_existentes or {}).get(int(item["idx"]))
         gravado = ItemReembolso(
             solicitacao=sol,
             tipo_despesa=item["tipo_despesa"],
@@ -425,9 +427,13 @@ def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None):
             descricao=item["descricao"],
             valor=item["valor"],
             km=item["km"],
-            anexo=None if novo else (anexos_existentes or {}).get(int(item["idx"])),
+            anexo=anexo,
         )
+        if anexo:
+            gravado.digital, gravado.chave_nota = guardadas.get(anexo.name, ("", ""))
         if novo:
+            gravado.digital, lida = item["lida"]
+            gravado.chave_nota = lida.chave
             try:
                 gravado.anexo.save(novo.name, novo, save=False)
             except Exception as erro:

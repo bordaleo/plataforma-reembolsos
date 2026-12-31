@@ -1,7 +1,7 @@
 """Dados de um pedido para as janelas de detalhe. Cada tela recebe só o que pode ver."""
 from django.utils.timezone import localtime
 
-from . import empresa
+from . import empresa, repetidos
 from .catalogo import _tipos_despesa_labels
 from .models import CentroCusto, SolicitacaoReembolso as S
 from .pedido_assinatura import _get_status_assinatura_docusign
@@ -196,6 +196,11 @@ def para_quem_decide(sol, user, eh_financeiro):
         sol.aprovado_em_gestor_admin,
         sol.motivo_rejeicao_gestor_admin,
     )
+    itens = list(sol.itens.all())
+    # O gestor também abre aqui um pedido dele mesmo, e nesse não pode ver o número do pedido de outra pessoa.
+    avisos = repetidos.do_pedido(sol, itens, com_nomes=eh_financeiro) if eh_financeiro or sol.user_id != user.pk else {}
+    for item, linha in zip(itens, dados["itens"]):
+        linha["repetido"] = avisos.get(item.pk, "")
     programada = sol.data_pagamento_programada if eh_financeiro else None
     if not eh_financeiro:
         for etapa in dados["caminho"][3:]:

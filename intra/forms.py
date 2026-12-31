@@ -914,7 +914,7 @@ class ConfiguracaoForm(forms.ModelForm):
         model = Configuracao
         fields = [
             "nome", "cor", "cidade", "financeiro_aprova_proprio", "pessoas_diferentes",
-            "exigir_segundo_fator", "limite_por_pedido", "valor_km",
+            "exigir_segundo_fator", "limite_por_pedido", "valor_km", "nota_aceita", "cnpj",
         ]
         widgets = {
             "cor": forms.TextInput(attrs={"type": "color"}),
@@ -952,6 +952,18 @@ class ConfiguracaoForm(forms.ModelForm):
         if limite is not None and limite <= 0:
             raise forms.ValidationError("O limite precisa ser maior que zero. Deixe vazio para não ter limite.")
         return limite
+
+    def clean_cnpj(self):
+        cnpj = documentos.comparavel(self.cleaned_data["cnpj"])
+        if cnpj and not documentos.cnpj_valido(cnpj):
+            raise forms.ValidationError("CNPJ inválido. Confira os números.")
+        return f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}" if cnpj else ""
+
+    def clean(self):
+        dados = super().clean()
+        if dados.get("nota_aceita") in ("EMPRESA", "AMBOS") and dados.get("cnpj") == "":
+            self.add_error("cnpj", "Informe o CNPJ que deve estar na nota.")
+        return dados
 
     def clean_novo_logo(self):
         arquivo = self.cleaned_data["novo_logo"]

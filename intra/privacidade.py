@@ -33,7 +33,7 @@ from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.styles import Font
 
-from . import assinaturas, gestores, tentativas
+from . import assinaturas, empresa, gestores, tentativas
 from .formulario import CAMPOS_DE_PAGAMENTO
 from .models import (
     AssinaturaReembolso,
@@ -133,9 +133,9 @@ def _planilha(user, pedidos):
 
     _aba(
         livro, "Despesas",
-        ["Pedido", "Data", "Tipo", "Código", "Descrição", "Valor", "KM", "Comprovante", "Marca do arquivo (SHA-256)", "Chave da nota"],
+        ["Pedido", "Data", "Tipo", "Código", "Descrição", "Valor", "KM", "Comprovante", "Marca do arquivo (SHA-256)", "Chave da nota", "Nota em nome de"],
         [
-            [p.pk, i.data_despesa, i.tipo_despesa, i.cod_despesa, i.descricao, i.valor, i.km, _nome_no_zip(p, i), i.digital, i.chave_nota]
+            [p.pk, i.data_despesa, i.tipo_despesa, i.cod_despesa, i.descricao, i.valor, i.km, _nome_no_zip(p, i), i.digital, i.chave_nota, empresa.conclusao(i.nota_de, i.nota_regra)]
             for p in pedidos for i in p.itens.all()
         ],
     )

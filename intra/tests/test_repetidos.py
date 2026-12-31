@@ -114,6 +114,11 @@ class MarcasTest(ComRepetidos):
 
 
 class ParaQuemDecideTest(ComRepetidos):
+    def test_dois_pdfs_diferentes_no_mesmo_pedido_nao_sao_a_mesma_nota(self):
+        outro = SimpleUploadedFile("o.pdf", PDF + b"\n")
+        self.enviar(self.item(0), self.item(1, anexo=outro))
+        self.assertEqual(self.avisos_de(S.objects.get(), self.chefe), ["", ""])
+
     def test_gestor_ve_o_numero_e_o_financeiro_tambem_a_pessoa(self):
         primeiro, segundo = self.pedir(self.dono), self.pedir(self.colega)
         for sol, outro, nome in ((primeiro, segundo, "Colega"), (segundo, primeiro, "Dono")):

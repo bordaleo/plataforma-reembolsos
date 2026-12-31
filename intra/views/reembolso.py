@@ -27,6 +27,7 @@ from ..emails import (
 from ..formulario import (
     _anexos_atuais,
     _aplicar_dados_pagamento_solicitacao,
+    _cpfs_de,
     _build_contexto_formulario_reembolso,
     _capturar_dados_pagamento_post,
     _comprovantes_recusados,
@@ -112,9 +113,12 @@ def _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, ane
     sol.centro_custo = centro_custo
     sol.cod_despesa = ""  # o código fica em cada item
     sol.valor_total = valor_total
+    cpfs = _cpfs_de(sol.user, (sol.pix_cpf, sol.transf_cpf))
     _aplicar_dados_pagamento_solicitacao(sol, dados_pagamento)
     sol.save()
-    _salvar_itens_reembolso(sol, itens, request, anexos_existentes=anexos)
+    _salvar_itens_reembolso(
+        sol, itens, request, anexos_existentes=anexos, outro_cpf=cpfs != _cpfs_de(sol.user, (sol.pix_cpf, sol.transf_cpf)),
+    )
 
 
 def _erro_do_limite(valor_total):

@@ -109,7 +109,7 @@ Com `SITE_WHATSAPP` (55, DDD e número), as páginas do site ganham o botão que
 
 ### Personalização por empresa
 
-Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer a cidade que sai no PDF e trocar as regras: se pode aprovar o próprio pedido, se as duas aprovações precisam ser de pessoas diferentes, o limite por pedido e o valor do km. Cada troca de regra fica registrada com quem trocou. Pedido já enviado continua com o valor do km que tinha. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada. A mesma tela mostra quantas pessoas enviaram pedido em cada mês.
+Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer a cidade que sai no PDF e trocar as regras: se pode aprovar o próprio pedido, se as duas aprovações precisam ser de pessoas diferentes, o limite por pedido, o valor do km e em nome de quem a nota deve estar. Cada troca de regra fica registrada com quem trocou. Pedido já enviado continua com o valor do km que tinha. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada. A mesma tela mostra quantas pessoas enviaram pedido em cada mês.
 
 ### Limite por tipo de despesa
 
@@ -132,6 +132,12 @@ A versão anterior não mostra no documento o comprovante em XML: no lugar dele,
 O sistema guarda de cada comprovante enviado o SHA-256 do arquivo e, quando ele é o XML de uma nota, a chave dela. Com isso avisa quem decide quando o mesmo arquivo está em mais de uma despesa. Se só a nota é a mesma, em outro XML, o aviso diz isso. Quem pede é avisado ao escolher um arquivo que já está em outro pedido enviado. Rascunhos e pedidos rejeitados não contam. É só um aviso: nada é bloqueado. Outra foto ou outro PDF da mesma nota não é reconhecido, e os comprovantes enviados antes desta versão não entram na comparação.
 
 Para voltar à versão anterior, tire o sistema do ar e rode antes `python manage.py migrate intra 0055`, que apaga essas marcas. A versão anterior funciona com o banco como está, mas, sem o comando, as cópias de segurança feitas por ela não se restauram.
+
+### Nota no CNPJ da empresa ou no CPF da pessoa
+
+Com a personalização ligada, a empresa escolhe em Configurações em nome de quem aceita a nota. O formulário diz isso a quem pede, e quem pede e quem decide são avisados quando a nota está em nome de outro ou sem nome. É só um aviso. Só a nota em XML é conferida; foto e PDF, não. De cada despesa fica guardada só a conclusão, e não o CPF que está na nota. Junto fica a regra com que ela foi feita: quando a regra muda, ou o CNPJ passa a ser o de outra empresa, o aviso deixa de aparecer. A conclusão é apagada quando o CPF do pedido muda e a regra depende dele.
+
+Para voltar à versão anterior, tire o sistema do ar e rode antes `python manage.py migrate intra 0056`, que apaga a regra, o CNPJ e as conclusões. A versão anterior funciona com o banco como está, mas, sem o comando, as cópias de segurança feitas por ela não se restauram.
 
 ### Assinatura eletrônica
 

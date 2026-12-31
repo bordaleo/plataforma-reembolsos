@@ -14,7 +14,7 @@ from django.utils import timezone
 from PIL import Image
 from pypdf import PdfReader
 
-from . import comprovantes
+from . import comprovantes, documentos
 from .models import Configuracao, MudancaRegra, PoliticaReembolso, SolicitacaoReembolso
 from .pessoas import CONTA_PARADA, nome_de, segurar
 from .textos import moeda, nome_visivel
@@ -58,6 +58,8 @@ def _regras(config):
         "Código do celular obrigatório no financeiro": sim(config.exigir_segundo_fator),
         "Limite por pedido": "sem limite" if config.limite_por_pedido is None else moeda(config.limite_por_pedido),
         "Valor do km": moeda(config.valor_km),
+        "Nota em nome de": config.get_nota_aceita_display(),
+        "CNPJ da empresa": config.cnpj or "nenhum",
     }
 
 
@@ -98,6 +100,88 @@ def registrar(quem, descricao):
     MudancaRegra.objects.create(
         quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200], descricao=descricao,
     )
+
+
+# --- Em nome de quem está a nota ---
+
+NOTA_DA_EMPRESA, NOTA_DA_PESSOA, NOTA_DOS_DOIS, NOTA_DE_OUTRO, NOTA_SEM_NOME = "EMPRESA", "PESSOA", "AMBOS", "OUTRO", "SEM"
+
+
+def pedir_nota_em():
+    """O que a tela diz antes de a pessoa gastar, ou vazio se a empresa não confere."""
+    config = atual()
+    return {
+        NOTA_DA_EMPRESA: f"Peça a nota no CNPJ da empresa: {config.cnpj}.",
+        NOTA_DA_PESSOA: "Peça a nota no seu CPF.",
+        NOTA_DOS_DOIS: f"Peça a nota no CNPJ da empresa ({config.cnpj}) ou no seu CPF.",
+    }.get(config.nota_aceita, "")
+
+
+def _raiz(cnpj):
+    return documentos.comparavel(cnpj)[:8]
+
+
+def regra_da_nota(config):
+    """O que se guarda junto da conclusão. Ela só vale enquanto a regra for a mesma, e o CNPJ, da mesma empresa."""
+    return f"{config.nota_aceita}:{_raiz(config.cnpj)}" if config.nota_aceita else ""
+
+
+def depende_do_cpf(regra, nota_de):
+    """`regra`: a que foi guardada com a conclusão. Onde os dois valem, a nota da empresa não olha o CPF."""
+    aceita = regra.partition(":")[0]
+    return aceita == NOTA_DA_PESSOA or aceita == NOTA_DOS_DOIS and nota_de != NOTA_DA_EMPRESA
+
+
+def em_nome_de(lida, pessoais, config):
+    """De quem é a nota, ou vazio quando não dá para saber. `pessoais`: os documentos de quem pediu.
+
+    Filial também é a empresa: o CNPJ dela começa igual.
+    """
+    if not config.nota_aceita or lida.valor is None:  # sem valor, nada foi lido
+        return ""
+    destinatario, raiz = documentos.comparavel(lida.documento_do_destinatario), _raiz(config.cnpj)
+    cpfs = {documentos.comparavel(doc) for doc in pessoais if documentos.cpf_valido(doc)}
+    if raiz and documentos.cnpj_valido(destinatario) and destinatario.startswith(raiz):
+        return NOTA_DA_EMPRESA
+    if destinatario in cpfs:
+        return NOTA_DA_PESSOA
+    if not cpfs and len(destinatario) != 14 and config.nota_aceita != NOTA_DA_EMPRESA:
+        return ""  # sem o CPF de quem pediu, não dá para dizer que a nota não é dele
+    return NOTA_DE_OUTRO if destinatario else NOTA_SEM_NOME
+
+
+def conclusao(nota_de, regra):
+    """O que ficou guardado, em palavras. Só fala do que a regra conferiu: o resto pode ter mudado depois."""
+    aceita = regra.partition(":")[0]
+    if not nota_de or not aceita:
+        return ""
+    if nota_de == NOTA_SEM_NOME:
+        return "Não achado na nota"
+    if nota_de == NOTA_DA_EMPRESA and aceita != NOTA_DA_PESSOA:
+        return "CNPJ da empresa"
+    if nota_de == NOTA_DA_PESSOA and aceita != NOTA_DA_EMPRESA:
+        return "CPF do pedido ou do cadastro"
+    return {
+        NOTA_DA_EMPRESA: "Não está no CNPJ da empresa", NOTA_DA_PESSOA: "Não está no CPF do pedido ou do cadastro",
+    }.get(aceita, "Não está no CNPJ da empresa nem no CPF do pedido ou do cadastro")
+
+
+def aviso_da_nota(nota_de, regra, config):
+    """Por que a nota não segue a regra de agora, ou vazio. Não diz de quem ela é: o sistema só conhece o CPF informado."""
+    if not nota_de or regra != regra_da_nota(config):
+        return ""
+    if config.nota_aceita in ("", nota_de):
+        return ""
+    if config.nota_aceita == NOTA_DOS_DOIS and nota_de in (NOTA_DA_EMPRESA, NOTA_DA_PESSOA):
+        return ""
+    achou, esta = {
+        NOTA_DA_EMPRESA: ("o CNPJ da empresa", "no CNPJ da empresa"),
+        NOTA_DA_PESSOA: ("o CPF informado por quem pede", "no CPF informado por quem pede"),
+        NOTA_DOS_DOIS: (
+            "o CNPJ da empresa nem o CPF informado por quem pede", "no CNPJ da empresa nem no CPF informado por quem pede",
+        ),
+    }[config.nota_aceita]
+    return f"O sistema não achou na nota {achou}." if nota_de == NOTA_SEM_NOME else f"A nota não está {esta}."
 
 
 # --- Política de reembolso ---

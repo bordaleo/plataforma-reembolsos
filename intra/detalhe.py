@@ -199,8 +199,10 @@ def para_quem_decide(sol, user, eh_financeiro):
     itens = list(sol.itens.all())
     # O gestor também abre aqui um pedido dele mesmo, e nesse não pode ver o número do pedido de outra pessoa.
     avisos = repetidos.do_pedido(sol, itens, com_nomes=eh_financeiro) if eh_financeiro or sol.user_id != user.pk else {}
+    config = empresa.atual()
     for item, linha in zip(itens, dados["itens"]):
         linha["repetido"] = avisos.get(item.pk, "")
+        linha["nota_de"] = empresa.aviso_da_nota(item.nota_de, item.nota_regra, config)
     programada = sol.data_pagamento_programada if eh_financeiro else None
     if not eh_financeiro:
         for etapa in dados["caminho"][3:]:

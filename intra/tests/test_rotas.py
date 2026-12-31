@@ -67,6 +67,7 @@ ROTAS = {
 # Só recebem envio de formulário, ou têm teste próprio.
 FORA = {
     "logout",
+    "ler_nota",
     "meus_dados_baixar",
     "pedir_exclusao",
     "cancelar_exclusao",

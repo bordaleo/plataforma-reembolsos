@@ -87,6 +87,7 @@ reeflua/
 │   ├── assinaturas.py          # Assinatura no próprio sistema
 │   ├── docusign_integration.py # Integração com DocuSign
 │   ├── comprovantes.py         # Quais arquivos são aceitos e como entram no documento
+│   ├── nota.py                 # Leitura do XML da nota fiscal, para preencher a despesa
 │   ├── pdf_reembolso.py        # Geração de documentos
 │   └── templates/              # Interface
 ├── api_docu.py                 # Utilitário de autenticação DocuSign
@@ -118,6 +119,12 @@ Para voltar à versão anterior ao limite, tire o sistema do ar e rode antes `py
 ### Planilha para o contador
 
 No dashboard, o financeiro exporta o que foi pago num período, pela data do pagamento: a soma por código do orçamento e uma linha por despesa. Entram os pedidos concluídos e os pagos que ainda esperam assinatura. Quando a soma das despesas de um pedido antigo não dá o total dele, sai uma linha com a diferença. Pedido antigo sem a data do pagamento só entra na exportação sem datas, e a planilha diz quantos ficaram de fora.
+
+### Leitura da nota
+
+Ao escolher um comprovante em XML, a tela preenche o valor, a data e o emitente que estiverem escritos na nota, sempre só nos campos vazios. Não usa inteligência artificial nem consulta outro serviço. Foto e PDF são aceitos como comprovante, mas não são lidos. O XML aceito é o de NF-e, NFC-e e NFS-e (padrão nacional e ABRASF), uma nota por arquivo. No documento do pedido, ele aparece numa página montada com os dados da nota.
+
+A versão anterior não mostra no documento o comprovante em XML: no lugar dele, sai uma página que diz isso, e o arquivo continua guardado.
 
 ### Assinatura eletrônica
 

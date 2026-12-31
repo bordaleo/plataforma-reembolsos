@@ -39,6 +39,7 @@ urlpatterns = [
     path("politica-de-reembolso/", configuracao.politica, name="politica"),
     path("marca/logo.png", configuracao.marca_logo, name="marca_logo"),
     path("reembolso/", reembolso.reembolso, name="reembolso"),
+    path("reembolso/ler-nota/", anexos.ler_nota, name="ler_nota"),
     path("reembolso/<int:pk>/enviado/", reembolso.reembolso_enviado, name="reembolso_enviado"),
     path("meus-reembolsos/", listas.meus_reembolsos, name="meus_reembolsos"),
     path("aprovar-reembolsos/", aprovacao.aprovar_reembolsos, name="aprovar_reembolsos"),

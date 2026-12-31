@@ -20,11 +20,11 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from . import leitura_pdf, protecao
+from . import leitura_pdf, nota, protecao
 from .textos import imprimivel
 
 FORMATOS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF")
-ACEITOS = "PDF, JPG, PNG, WEBP, GIF, BMP ou TIFF"
+ACEITOS = "PDF, JPG, PNG, WEBP, GIF, BMP, TIFF ou XML de nota fiscal"
 MAIOR_ARQUIVO_MB = 20
 # Em pontos. A foto JPEG abre já reduzida; os outros formatos abrem inteiros e ocupam a memória do servidor.
 MAIOR_FOTO = 100_000_000
@@ -387,7 +387,18 @@ def em_pdf(conteudo, nome, conta=None):
     """
     if eh_pdf(conteudo):
         return _paginas_do_pdf(conteudo, conta=conta)
+    if nota.eh_xml(conteudo):
+        if conta:
+            _no_prazo(conta)
+        return nota.em_pdf(_nota_do_xml(conteudo), nome)
     return _paginas_das_imagens(conteudo, nome, conta)
+
+
+def _nota_do_xml(conteudo):
+    try:
+        return nota.do_xml(conteudo)
+    except nota.NaoLeu as erro:
+        raise Recusado(str(erro)) from erro
 
 
 def erro_do_arquivo(arquivo, conta=None):
@@ -415,6 +426,9 @@ def conferir(conteudo, conta):
         raise Recusado(NAO_MOSTRA)
     if eh_pdf(conteudo):
         _paginas_do_pdf(conteudo, no_envio=True, conta=conta)
+    elif nota.eh_xml(conteudo):
+        _no_prazo(conta)
+        _nota_do_xml(conteudo)
     else:
         for _ in _imagens(conteudo, conta, no_envio=True):
             pass

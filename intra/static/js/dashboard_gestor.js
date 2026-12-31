@@ -125,6 +125,16 @@
         baixar(TELA.urlExportExcel, { filtros: TELA.filtros }, 'dashboard_reembolsos.xlsx')
     )));
 
+    campo('btn-abrir-contador').addEventListener('click', () => abrirJanela('janela-contador'));
+
+    campo('form-contador').addEventListener('submit', e => {
+        e.preventDefault();
+        exportar(e.submitter, async () => {
+            await baixar(TELA.urlContador, { inicio: campo('contador_inicio').value, fim: campo('contador_fim').value }, 'contador.xlsx');
+            fecharJanela(campo('janela-contador'));
+        });
+    });
+
     campo('btn-abrir-relatorio').addEventListener('click', () => abrirJanela('janela-relatorio'));
 
     campo('form-relatorio').addEventListener('submit', e => {

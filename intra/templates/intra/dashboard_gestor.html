@@ -6,6 +6,7 @@
 <div class="card-header">
     <h1 class="page-title">Dashboard</h1>
     <div class="acoes">
+        <button type="button" class="btn" id="btn-abrir-contador">Exportar para o contador</button>
         <button type="button" class="btn" id="btn-abrir-relatorio">Relatório do projeto</button>
         <button type="button" class="btn" id="btn-abrir-pptx">Exportar PowerPoint</button>
         <button type="button" class="btn" id="btn-exportar-excel">Exportar Excel</button>
@@ -167,6 +168,19 @@
             </div>
             <p class="texto-suave">Período: {{ periodo|default:'qualquer data' }}. Para mudar, escolha as datas na tela e clique em Filtrar antes. Os outros filtros da tela também valem. Projeto com muitos comprovantes sai em mais de um arquivo: se o navegador perguntar, permita os downloads.</p>
             <div class="modal-acoes"><button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" class="btn btn-primary">Gerar PDF</button></div>
+        </form>
+    </div>
+</div>
+
+<div id="janela-contador" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="contador-titulo">
+    <div class="modal-box">
+        <div class="modal-header"><h2 id="contador-titulo">Exportar para o contador</h2><button type="button" class="modal-fechar" data-fechar aria-label="Fechar">&times;</button></div>
+        <form id="form-contador" class="modal-body" data-no-loading>
+            <p>Uma planilha com tudo o que foi pago no período: a soma por código do orçamento e cada despesa. Não leva chave PIX, conta nem CPF do cadastro.</p>
+            <div class="form-group"><label for="contador_inicio">Pago desde</label><input type="date" id="contador_inicio" value="{{ mes_passado.0|date:'Y-m-d' }}"></div>
+            <div class="form-group"><label for="contador_fim">Pago até</label><input type="date" id="contador_fim" value="{{ mes_passado.1|date:'Y-m-d' }}"></div>
+            <p class="texto-suave">Vale a data do pagamento, e não a do pedido. Os filtros da tela não entram. Sem datas, saem todos os pagos, e o total é a soma de Concluídos e de Aguarda assinatura no dashboard sem filtros.</p>
+            <div class="modal-acoes"><button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" class="btn btn-primary">Gerar planilha</button></div>
         </form>
     </div>
 </div>

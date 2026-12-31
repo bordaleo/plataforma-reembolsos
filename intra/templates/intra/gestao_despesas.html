@@ -46,13 +46,14 @@
     {% if tipos %}
     <div class="tabela-wrapper">
         <table class="tabela tabela-cartoes">
-            <thead><tr><th>Nome</th><th>No PDF</th><th>Ordem</th><th>Opções</th><th>Situação</th><th></th></tr></thead>
+            <thead><tr><th>Nome</th><th>No PDF</th><th>Ordem</th><th>Limite</th><th>Opções</th><th>Situação</th><th></th></tr></thead>
             <tbody>
                 {% for item in tipos %}
                 <tr>
                     <td><strong>{{ item.nome }}</strong><small>{{ item.codigo }}</small></td>
                     <td data-label="No PDF">{{ item.rotulo_pdf|default:item.nome }}</td>
                     <td data-label="Ordem">{{ item.ordem }}</td>
+                    <td data-label="Limite">{% if item.limite is None %}—{% else %}R$&nbsp;{{ item.limite|currency_br }}{% endif %}</td>
                     <td data-label="Opções">{% if item.exige_km %}Por km{% endif %}{% if item.exige_km and item.anexo_opcional %}, {% endif %}{% if item.anexo_opcional %}Anexo opcional{% endif %}{% if not item.exige_km and not item.anexo_opcional %}—{% endif %}</td>
                     <td data-label="Situação">{% include "intra/_ativo.html" %}</td>
                     <td class="col-acoes">{% url 'intra:gestao_tipo_despesa_editar' item.pk as editar %}{% include "intra/_catalogo_acoes.html" with tipo="tipo" nome=item.nome %}</td>

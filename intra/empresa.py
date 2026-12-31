@@ -90,11 +90,11 @@ def salvar(form, quem, versao_da_tela):
             return TELA_VELHA  # outra pessoa gravou a primeira configuração neste instante
         for nome, valor in depois.items():
             if valor != antes[nome]:
-                _registrar(quem, f"{nome}: {antes[nome]} → {valor}")
+                registrar(quem, f"{nome}: {antes[nome]} → {valor}")
     return ""
 
 
-def _registrar(quem, descricao):
+def registrar(quem, descricao):
     MudancaRegra.objects.create(
         quem=quem, quem_nome=(nome_de(quem) or quem.get_username())[:200], descricao=descricao,
     )
@@ -155,7 +155,7 @@ def trocar_politica(arquivo, versao_da_tela, quem):
                 nova.save(force_insert=not atual, force_update=bool(atual))
         except IntegrityError:
             return POLITICA_MUDOU  # outra pessoa enviou a primeira neste instante
-        _registrar(quem, f"Política de reembolso: enviado o arquivo {nome}")
+        registrar(quem, f"Política de reembolso: enviado o arquivo {nome}")
     return ""
 
 
@@ -168,7 +168,7 @@ def tirar_politica(versao_da_tela, quem):
         if not atual or atual.versao != versao_da_tela:
             return POLITICA_MUDOU
         atual.delete()
-        _registrar(quem, f"Política de reembolso: tirado o arquivo {atual.nome_arquivo}")
+        registrar(quem, f"Política de reembolso: tirado o arquivo {atual.nome_arquivo}")
     return ""
 
 

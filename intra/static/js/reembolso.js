@@ -40,6 +40,31 @@
         }
         return codigo === 'PASSAGENS';
     }
+    // Avisa em cada despesa que passa do limite do tipo. Devolve o primeiro aviso; quem recusa é o servidor.
+    function conferirLimites() {
+        var primeiro = '';
+        container.querySelectorAll('.linha-despesa').forEach(function(linha) {
+            var tipo = linha.querySelector('select[name^="tipo_despesa_"]');
+            var valor = linha.querySelector('input[name^="valor_"]');
+            var limite = Object.prototype.hasOwnProperty.call(tiposDespesaFlags, tipo.value) ? tiposDespesaFlags[tipo.value].limite : null;
+            var km = linha.querySelector('input[name^="km_"]');
+            // O km tirado do valor de um item antigo pode dar um centavo a mais, que o servidor desfaz.
+            var centavos = tipoExigeKm(tipo.value) && km && km.value && km.value === valor.dataset.kmDoValor
+                ? +valor.dataset.gravado : centesimos(valor.value);
+            var texto = limite && centavos > limite
+                ? tipo.selectedOptions[0].textContent + ' aceita até R$ ' + formatarCentavos(limite) + ' por despesa.' : '';
+            var aviso = linha.querySelector('.limite-aviso');
+            if (!aviso && texto) {
+                aviso = document.createElement('div');
+                aviso.className = 'limite-aviso';
+                aviso.setAttribute('role', 'status');
+                valor.parentElement.appendChild(aviso);
+            }
+            if (aviso && aviso.textContent !== texto) aviso.textContent = texto;
+            primeiro = primeiro || texto;
+        });
+        return primeiro;
+    }
     function aplicarAnexoOpcional(linha, codigo) {
         var inputAnexo = linha.querySelector('input[name^="anexo_"]');
         var asteriscoAnexo = linha.querySelector('.anexo-required');
@@ -184,6 +209,7 @@
             if (valorInputRef) valorInputRef.readOnly = false;
         }
         tipoDespesaRef = null;
+        conferirLimites();
     });
 
     btnModalConfirmar.addEventListener('click', function() {
@@ -278,6 +304,7 @@
                 }
                 aplicarAnexoOpcional(linha, sel.value);
             }
+            conferirLimites();
         }
         // Mostrar campo "Outro" para código no orçamento por linha
         if (sel.tagName === 'SELECT' && sel.name && /^cod_despesa_\d+$/.test(sel.name)) {
@@ -523,6 +550,7 @@
         });
         var el = document.getElementById('valor-total');
         if (el) el.textContent = 'R$ ' + formatarCentavos(total);
+        conferirLimites();
     }
 
     var form = document.getElementById('form-reembolso');
@@ -1255,6 +1283,10 @@
                         : Math.round(valorCentavos * 100 / CENTAVOS_POR_KM);
                     if (kmEl && (km > 0 || item.km !== null)) kmEl.value = (km / 100).toFixed(2);
                     if (valorEl) valorEl.readOnly = true;
+                    if (item.km === null && kmEl && valorEl) {
+                        valorEl.dataset.kmDoValor = kmEl.value;
+                        valorEl.dataset.gravado = valorCentavos;
+                    }
                     if (!TELA.mantemValor) valorCentavos = centavosDoKm(km);
                 }
                 if (valorEl && (valorCentavos > 0 || item.km !== null)) {
@@ -1576,6 +1608,15 @@
                     e.stopPropagation();
                 }
                 if (typeof hideLoading === 'function') hideLoading();
+                return false;
+            }
+
+            // O financeiro pode salvar um pedido antigo que já estava acima: nele, só o servidor sabe dizer.
+            var acimaDoLimite = TELA.mantemValor ? '' : conferirLimites();
+            if (acimaDoLimite) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                showError(acimaDoLimite);
                 return false;
             }
 

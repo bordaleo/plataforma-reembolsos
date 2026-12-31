@@ -20,7 +20,7 @@
 .custom-file-label.anexo-erro { border-color: var(--perigo); color: var(--perigo); }
 .custom-file-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .anexo-info.hidden { display: none; }
-.anexo-erro-msg, .cpf-cnpj-erro { margin-top: 0.35rem; color: var(--perigo); font-size: 0.88rem; }
+.anexo-erro-msg, .cpf-cnpj-erro, .limite-aviso { margin-top: 0.35rem; color: var(--perigo); font-size: 0.88rem; }
 .form-group .cpf-cnpj-invalido { border-color: var(--perigo) !important; }
 
 .forma-e-perfil { display: flex; gap: 0.75rem; }

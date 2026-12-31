@@ -1,21 +1,26 @@
 """Telas do catálogo: tipos, códigos e programas."""
+from decimal import Decimal
 from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import EmptyPage, InvalidPage, Paginator
+from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
+from .. import empresa
 from ..catalogo import _programas_centro_custo, _renomear_programa, _slug_codigo_tipo_despesa
 from ..comum import _is_gestor
-from ..formulario import MAIOR_CENTRO_DE_CUSTO, MAIOR_TEXTO
+from ..formulario import _ler_decimal, MAIOR_CENTRO_DE_CUSTO, MAIOR_TEXTO
 from ..models import CentroCusto, ItemReembolso, Programa, SolicitacaoReembolso, TipoDespesa
-from ..textos import numero
+from ..pessoas import CONTA_PARADA, segurar
+from ..textos import moeda, numero
 
 MAIOR_CODIGO = MAIOR_TEXTO["cod_despesa"]
 MAIOR_ORDEM = 32767  # o que cabe na coluna
+MAIOR_LIMITE = Decimal("99999999.99")  # também
 
 
 def _redirect_gestao_despesas(request, **extra):
@@ -47,6 +52,50 @@ def _redirect_gestao_despesas(request, **extra):
 
 def _ordem(request):
     return min(numero(request.POST.get("ordem")) or 0, MAIOR_ORDEM)
+
+
+def _limite(texto):
+    if not texto.strip():
+        return None
+    limite = _ler_decimal(texto.strip(), "limite", MAIOR_LIMITE)
+    if not limite:
+        raise ValueError("O limite precisa ser maior que zero. Deixe vazio para não ter limite.")
+    return limite
+
+
+def _como_na_tela(limite):
+    return "" if limite is None else moeda(limite).removeprefix("R$ ")
+
+
+def _gravar_tipo(tipo, dados, quem, limite_visto):
+    """Grava e registra a troca do limite. Devolve por que não gravou, ou vazio.
+
+    `limite_visto`: o que a tela mostrava. Só troca o limite quem mexeu nele, e em cima do que está gravado.
+    """
+    with transaction.atomic():
+        if not segurar(quem):
+            return CONTA_PARADA
+        if tipo.pk:
+            tipo = get_object_or_404(TipoDespesa.objects.select_for_update(), pk=tipo.pk)
+        else:
+            tipo.codigo = _slug_codigo_tipo_despesa(dados["nome"])
+        antes = tipo.limite
+        if "limite" in dados and limite_visto is not None:
+            if _como_na_tela(dados["limite"]) == limite_visto:
+                del dados["limite"]
+            elif _como_na_tela(antes) != limite_visto:
+                agora = "sem limite" if antes is None else moeda(antes)
+                return (
+                    f"O limite deste tipo mudou enquanto a tela estava aberta. Agora é: {agora}. "
+                    "Nada foi gravado: confira e salve de novo."
+                )
+        for campo, valor in dados.items():
+            setattr(tipo, campo, valor)
+        tipo.save()
+        if tipo.limite != antes:
+            de, para = ("sem limite" if limite is None else moeda(limite) for limite in (antes, tipo.limite))
+            empresa.registrar(quem, f"Limite de {tipo.nome}: {de} → {para}")
+    return ""
 
 
 def _dados_tipo_despesa_post(request):
@@ -231,32 +280,38 @@ def gestao_tipo_despesa_form(request, tipo_id=None):
     tipo = get_object_or_404(TipoDespesa, pk=tipo_id) if tipo_id else None
     eh_novo = tipo is None
 
+    limite_da_tela = limite_visto = None
     if request.method == "POST":
-        dados = _dados_tipo_despesa_post(request)
+        dados, erro = _dados_tipo_despesa_post(request), ""
+        limite_da_tela, limite_visto = request.POST.get("limite"), request.POST.get("limite_visto")
+        try:
+            if limite_da_tela is not None:  # a tela aberta antes de ele existir não o manda, e o gravado continua
+                dados["limite"] = _limite(limite_da_tela)
+        except ValueError as problema:
+            erro = str(problema)
         if not dados["nome"]:
-            messages.error(request, "Informe o nome do tipo de despesa.")
-            if tipo is None:
-                tipo = TipoDespesa(ordem=_proxima_ordem_tipo(), ativo=True)
-            for campo, valor in dados.items():
-                setattr(tipo, campo, valor)
-        elif eh_novo:
-            TipoDespesa.objects.create(
-                codigo=_slug_codigo_tipo_despesa(dados["nome"]),
-                **dados,
-            )
-            messages.success(request, f'Tipo de despesa "{dados["nome"]}" adicionado.')
+            erro = "Informe o nome do tipo de despesa."
+        if not erro:
+            erro = _gravar_tipo(tipo or TipoDespesa(), dados, request.user, limite_visto)
+            limite_visto = None  # se não gravou, a tela volta com o que está gravado agora
+        if not erro:
+            messages.success(request, f'Tipo de despesa "{dados["nome"]}" {"adicionado" if eh_novo else "atualizado"}.')
             return redirect("intra:gestao_despesas")
-        else:
-            for campo, valor in dados.items():
-                setattr(tipo, campo, valor)
-            tipo.save()
-            messages.success(request, f'Tipo de despesa "{tipo.nome}" atualizado.')
-            return redirect("intra:gestao_despesas")
+        messages.error(request, erro[0].upper() + erro[1:])
+        tipo = TipoDespesa.objects.filter(pk=tipo_id).first() or TipoDespesa()
+        if limite_visto is None:
+            limite_visto = _como_na_tela(tipo.limite)
+        for campo, valor in dados.items():
+            setattr(tipo, campo, valor)
     elif tipo is None:
         tipo = TipoDespesa(ordem=_proxima_ordem_tipo(), ativo=True)
 
+    if limite_da_tela is None:
+        limite_da_tela = _como_na_tela(tipo.limite)
     return render(request, "intra/gestao_tipo_despesa_form.html", {
         "tipo": tipo,
+        "limite": limite_da_tela,
+        "limite_visto": limite_da_tela if limite_visto is None else limite_visto,
         "eh_novo": eh_novo,
     })
 

@@ -177,7 +177,7 @@ class PoliticaTest(BaseReembolso):
 
     def test_so_tira_se_ficar_registrado(self):
         self.enviar(pdf())
-        with mock.patch.object(empresa, "_registrar", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+        with mock.patch.object(empresa, "registrar", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.client.post(TROCAR, {"tirar": self.versao()})
         self.assertTrue(PoliticaReembolso.objects.exists())
 
@@ -209,7 +209,7 @@ class PoliticaTest(BaseReembolso):
 
     def test_so_troca_se_ficar_registrada(self):
         self.entrar(self.financeiro)
-        with mock.patch.object(empresa, "_registrar", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+        with mock.patch.object(empresa, "registrar", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.client.post(TROCAR, {"politica": SimpleUploadedFile("x.pdf", pdf())})
         self.assertFalse(PoliticaReembolso.objects.exists())
 

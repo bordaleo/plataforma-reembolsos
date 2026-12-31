@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.db import models
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.core.files.storage import FileSystemStorage
 from django.utils import timezone
 from django.utils.deconstruct import deconstructible
@@ -646,6 +647,10 @@ class TipoDespesa(models.Model):
         "Anexo opcional",
         default=False,
         help_text="Não exige comprovante anexado (como Passagens de Ônibus).",
+    )
+    limite = models.DecimalField(
+        "Limite por despesa", max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0.01"))],
     )
 
     class Meta:

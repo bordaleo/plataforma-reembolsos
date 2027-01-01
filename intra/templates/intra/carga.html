@@ -8,7 +8,7 @@
 <section class="card">
     <div class="card-header"><h2>{% if plano.erros %}Corrija a planilha{% elif conferida %}Confira antes de gravar{% else %}Nada para cadastrar{% endif %}</h2><p>{{ arquivo }}</p></div>
     {% if plano.erros %}
-    <div class="aviso aviso-vermelho">{{ plano.erros|length }} linha{{ plano.erros|length|pluralize }} com erro. Nada foi gravado. Corrija e envie de novo.</div>
+    <div class="aviso aviso-vermelho">{{ plano.erros|length }} erro{{ plano.erros|length|pluralize }}. Nada foi gravado. Corrija e envie de novo.</div>
     <div class="tabela-wrapper"><table class="tabela tabela-cartoes">
         <thead><tr><th>Onde</th><th>O que corrigir</th></tr></thead>
         <tbody>{% for aba, linha, motivo in erros %}<tr><td data-label="Onde">{{ aba }}, linha {{ linha }}</td><td data-label="O que corrigir">{{ motivo }}</td></tr>{% endfor %}</tbody>

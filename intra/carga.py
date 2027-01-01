@@ -287,10 +287,20 @@ def _conferir_pessoas(linhas, plano):
             plano.avisos.append(f"{email} estava como não autorizado e passa a ser gestor.")
 
 
+def _inativos():
+    return set(Programa.objects.filter(ativo=False).values_list("nome", flat=True))
+
+
+def _avisar_inativo(programa, inativos, plano):
+    aviso = f"O programa {programa} está inativo e continua assim: não aparece em Pedir reembolso."
+    if programa in inativos and aviso not in plano.avisos:
+        plano.avisos.append(aviso)
+
+
 def _conferir_programas(linhas, plano):
     """Devolve {nome para comparar: nome como está ou vai ficar gravado}."""
     programas = {_chave(nome): nome for nome in reversed(_programas_centro_custo())}
-    vistos = {}
+    inativos, vistos = _inativos(), {}
     for numero, nome in linhas:
         if nome is None:
             continue
@@ -302,6 +312,7 @@ def _conferir_programas(linhas, plano):
             vistos[_chave(nome)] = numero
             if _chave(nome) in programas:
                 plano.ja_existem += 1
+                _avisar_inativo(programas[_chave(nome)], inativos, plano)
             else:
                 programas[_chave(nome)] = nome
                 plano.programas.append(nome)
@@ -311,10 +322,12 @@ def _conferir_programas(linhas, plano):
 def _conferir_codigos(linhas, programas, plano):
     if not linhas:
         return
-    gravados = {}
-    for programa, codigo, descricao in CentroCusto.objects.exclude(CODIGO=None).values_list("PROGRAMA", "CODIGO", "DESCRICAO"):
+    gravados, ativos = {}, set()
+    for programa, codigo, descricao, ativo in CentroCusto.objects.exclude(CODIGO=None).values_list("PROGRAMA", "CODIGO", "DESCRICAO", "ativo"):
         gravados.setdefault((programa, codigo.strip()), descricao or "")
-    vistos = {}
+        if ativo:
+            ativos.add((programa, codigo.strip()))
+    inativos, vistos = _inativos(), {}
     for numero, programa, codigo, descricao in linhas:
         if None in (programa, codigo, descricao):
             continue
@@ -337,10 +350,13 @@ def _conferir_codigos(linhas, programas, plano):
             plano.erros.append((CODIGOS, numero, motivo))
             continue
         vistos[oficial, codigo] = numero
+        _avisar_inativo(oficial, inativos, plano)
         if (oficial, codigo) not in gravados:
             plano.codigos.append((oficial, codigo, descricao))
             continue
         plano.ja_existem += 1
+        if (oficial, codigo) not in ativos:
+            plano.avisos.append(f"O código {codigo} de {oficial} está inativo e continua assim: não aparece em Pedir reembolso.")
         if gravados[oficial, codigo].strip() != descricao:
             plano.avisos.append(f"O código {codigo} de {oficial} já existe com outra descrição, que continua a mesma.")
 

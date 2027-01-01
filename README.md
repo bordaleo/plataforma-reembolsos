@@ -111,6 +111,10 @@ Com `SITE_WHATSAPP` (55, DDD e número), as páginas do site ganham o botão que
 
 Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tela Configurações para definir nome, logo e cor (telas, e-mails e PDF), dizer a cidade que sai no PDF e trocar as regras: se pode aprovar o próprio pedido, se as duas aprovações precisam ser de pessoas diferentes, o limite por pedido, o valor do km e em nome de quem a nota deve estar. Cada troca de regra fica registrada com quem trocou. Pedido já enviado continua com o valor do km que tinha. Sem a variável, a tela não existe e tudo segue o padrão, mesmo com uma configuração já gravada. A mesma tela mostra quantas pessoas enviaram pedido em cada mês.
 
+### Despesas por pedido
+
+Cada pedido aceita até 100 despesas. A tela não deixa pôr outra e diz para abrir um novo pedido, e o servidor recusa com a mesma frase, no envio, no rascunho, no reenvio e em Modificar. Pedido antigo que já tem mais continua editável, mas não cresce. O número é `MAIS_DESPESAS`, em `intra/formulario.py`; quem mudar confere também `DATA_UPLOAD_MAX_NUMBER_FILES` e `DATA_UPLOAD_MAX_NUMBER_FIELDS`, em `base/settings.py`.
+
 ### Limite por tipo de despesa
 
 Em Catálogo de despesas, o financeiro pode dar a cada tipo um limite, que vale para cada despesa e não para a soma. A tela avisa e o servidor recusa o envio. Tipo que não está no catálogo também é recusado no envio; o pedido já enviado pode manter o que tinha. Em Modificar, o financeiro também não passa do limite, mas uma despesa que já estava acima pode ficar como está ou diminuir. A troca do limite fica registrada com quem trocou, no painel (`/admin/`) e em Configurações.

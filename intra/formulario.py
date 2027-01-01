@@ -27,6 +27,7 @@ from .textos import chave_de_pagamento, moeda
 logger = logging.getLogger(__name__)
 DEMORADO = 5  # segundos para abrir os comprovantes de um envio
 ZERO = Decimal("0.00")
+MAIS_DESPESAS = 100  # num pedido. Quem mudar confere os dois DATA_UPLOAD_MAX_NUMBER do settings
 PRIMEIRA_DATA = date(2000, 1, 1)
 # O que cabe nas colunas do banco.
 MAIOR_VALOR = Decimal("9999999999.99")
@@ -48,7 +49,7 @@ def _coletar_indices_itens_post(request):
         for prefix in ("valor_", "tipo_despesa_", "descricao_", "data_despesa_", "cod_despesa_", "anexo_", "km_"):
             if key.startswith(prefix):
                 suffix = key[len(prefix):]
-                if suffix.isdecimal():
+                if re.fullmatch("[0-9]{1,6}", suffix):  # a tela usa números pequenos
                     indices.add(suffix)
     return sorted(indices, key=lambda x: int(x))
 
@@ -136,6 +137,19 @@ def _parse_itens_reembolso_post(request, rascunho=False, sol=None):
     ]
     itens_dados = [item for item in linhas if item]
     return itens_dados, sum((item["valor"] for item in itens_dados), ZERO)
+
+
+def _mais_despesas(sol):
+    """Quantas despesas cabem. O pedido antigo que já passa do limite continua editável, mas não cresce."""
+    return max(MAIS_DESPESAS, sol.itens.count() if sol else 0)
+
+
+def _aviso_de_despesas(sol):
+    return f"Este pedido aceita até {_mais_despesas(sol)} despesas. Coloque as outras em um novo pedido."
+
+
+def _erros_da_quantidade(itens, sol=None):
+    return [_aviso_de_despesas(sol)] if len(itens) > _mais_despesas(sol) else []
 
 
 def _erros_dos_tipos(itens, sol=None):
@@ -384,6 +398,8 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         erros.append(f"O nome do centro de custo passa de {MAIOR_CENTRO_DE_CUSTO} letras. Peça ao financeiro para encurtar.")
     if not itens:
         erros.append("Informe ao menos um item de despesa.")
+    demais = _erros_da_quantidade(itens, sol)
+    erros += demais
     erros += _erros_dos_valores(itens)
     erros += _erros_dos_tipos(itens, sol)
     erros += _erros_das_datas(itens, sol)
@@ -397,10 +413,17 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         if erro:
             erros.append(erro)
 
-    campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(dados_pagamento["forma_pagamento"])
+    # O financeiro pode corrigir um pedido antigo sem trocar a forma de pagamento nem o documento que já estavam nele.
+    de_outro = sol and sol.user_id != request.user.pk
+    forma = dados_pagamento["forma_pagamento"]
+    if forma not in dict(SolicitacaoReembolso.FORMA_PAGAMENTO_CHOICES) and not (
+        de_outro and forma == (sol.forma_pagamento or "")
+    ):
+        erros.append("Escolha a forma de pagamento.")
+
+    campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(forma)
     cpf = dados_pagamento[campo_cpf] if campo_cpf else ""
-    # O financeiro pode corrigir um pedido antigo sem trocar o documento que já estava nele.
-    do_pedido = campo_cpf and sol and sol.user_id != request.user.pk and cpf == getattr(sol, campo_cpf)
+    do_pedido = campo_cpf and de_outro and cpf == getattr(sol, campo_cpf)
     if cpf and not do_pedido and not documentos.valido(cpf):
         erros.append(documentos.ERRO)
 
@@ -408,7 +431,8 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         erros.append("O campo 'Descrição' é obrigatório para todas as despesas.")
     if any(not _item_tem_anexo_obrigatorio(item, request, anexos) for item in itens):
         erros.append("Cada despesa precisa de um comprovante (menos os tipos em que ele é opcional).")
-    erros += _comprovantes_recusados(request, itens, anexos).values()
+    if not demais:  # abrir todos levaria segundos à toa
+        erros += _comprovantes_recusados(request, itens, anexos).values()
     return erros
 
 
@@ -636,6 +660,8 @@ def _build_contexto_formulario_reembolso(
             "email": perfil_user.email,
             "mantemValor": eh_edicao_admin,
             "centavosPorKm": int(valor_km * 100),
+            "maisDespesas": _mais_despesas(solicitacao_editar),
+            "avisoDeDespesas": _aviso_de_despesas(solicitacao_editar),
             "perfil": _dados_do_perfil(perfil),
             "solicitacao": pedido,
         },

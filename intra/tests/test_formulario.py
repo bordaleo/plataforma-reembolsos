@@ -1,17 +1,21 @@
+from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
+from urllib.parse import urlencode
 
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from intra import situacao
-from intra.models import HistoricoReembolso, TipoDespesa
+from intra.formulario import MAIS_DESPESAS
+from intra.models import HistoricoReembolso, ItemReembolso, TipoDespesa
 
 from .base import BaseReembolso, PDF, S
 
 URL = "/reembolso/"
 
 
-class FormularioTest(BaseReembolso):
+class PedidoPelaTela(BaseReembolso):
     def dados(self, **campos):
         dados = {
             "centro_custo": "Comercial",
@@ -22,6 +26,7 @@ class FormularioTest(BaseReembolso):
             "descricao_0": "almoço",
             "valor_0": "1.234,56",
             "anexo_0": SimpleUploadedFile("nota.pdf", PDF),
+            "forma_pagamento": "PIX",
         }
         dados.update(campos)
         if "editar_id" in campos:
@@ -31,6 +36,8 @@ class FormularioTest(BaseReembolso):
     def enviar(self, **campos):
         return self.entrar(self.dono).post(URL, self.dados(**campos))
 
+
+class FormularioTest(PedidoPelaTela):
     def rejeitada(self, **campos):
         return self.solicitacao(
             status=S.STATUS_REJEITADO,
@@ -73,6 +80,9 @@ class FormularioTest(BaseReembolso):
             "cpf incompleto": {"forma_pagamento": "PIX", "pix_cpf": "123"},
             "gestor inválido": {"nome_gestor": "abc"},
             "gestor é quem pediu": {"nome_gestor": self.dono.email},
+            "sem gestor": {"nome_gestor": ""},
+            "sem forma de pagamento": {"forma_pagamento": ""},
+            "forma de pagamento fora da lista": {"forma_pagamento": "CHEQUE"},
         }
         for nome, campos in casos.items():
             with self.subTest(nome):
@@ -120,3 +130,113 @@ class FormularioTest(BaseReembolso):
         sol.refresh_from_db()
         self.assertEqual(sol.status, S.STATUS_REJEITADO)
         self.assertEqual(S.objects.count(), 1)
+
+    def test_rascunho_sem_gestor_nem_forma_de_pagamento_so_e_enviado_com_os_dois(self):
+        self.enviar(acao="rascunho", nome_gestor="", forma_pagamento="")
+        sol = S.objects.get()
+        resposta = self.enviar(editar_id=sol.pk, nome_gestor="", forma_pagamento="")
+        self.assertContains(resposta, "Informe o e-mail do gestor que vai aprovar.")
+        self.assertContains(resposta, "Escolha a forma de pagamento.")
+        self.enviar(editar_id=sol.pk)
+        sol.refresh_from_db()
+        self.assertEqual((sol.status, sol.gestor), (S.STATUS_PENDENTE, self.chefe))
+
+    def test_financeiro_modifica_pedido_antigo_sem_forma_de_pagamento(self):
+        for antiga in (None, "CHEQUE"):
+            with self.subTest(antiga):
+                sol = self.solicitacao(centro_custo="Comercial", forma_pagamento=antiga)
+                campos = {"valor_0": "10,00", "versao": situacao.versao(sol.pk), "forma_pagamento": "OUTRA"}
+                url = f"/reembolso/{sol.pk}/editar-admin/"
+                resposta = self.entrar(self.financeiro).post(url, self.dados(**campos))
+                self.assertContains(resposta, "Escolha a forma de pagamento.")
+                self.assertRedirects(
+                    self.client.post(url, self.dados(**campos | {"forma_pagamento": antiga or ""})),
+                    "/ultimos-reembolsos/", fetch_redirect_response=False,
+                )
+                self.assertEqual(sol.itens.get().descricao, "almoço")
+
+    def test_so_numero_curto_diz_a_linha(self):
+        for sufixo in ("9" * 7, "9" * 5000, "\u0663"):
+            with self.subTest(sufixo[:8]):
+                corpo = urlencode({**self.dados(anexo_0=None, acao="rascunho"), f"valor_{sufixo}": "5,00"})
+                self.entrar(self.dono).post(URL, corpo, content_type="application/x-www-form-urlencoded")
+                self.assertEqual(S.objects.latest("pk").itens.get().valor, Decimal("1234.56"))
+        self.enviar(acao="rascunho", valor_999999="5,00")
+        self.assertEqual(S.objects.latest("pk").itens.count(), 2)
+
+
+class MuitasDespesasTest(PedidoPelaTela):
+    """O pedido vai até um número de despesas. O pedido antigo que já passa dele não cresce."""
+
+    def linhas(self, quantas, comprovante=True):
+        """Como a tela manda: todos os campos de cada linha, e o de arquivo mesmo vazio."""
+        campos = {}
+        for i in range(quantas):
+            campos |= {
+                f"tipo_despesa_{i}": "PASSAGENS", f"cod_despesa_{i}": "1", f"cod_despesa_outro_{i}": "",
+                f"data_despesa_{i}": "2026-12-01", f"descricao_{i}": f"gasto {i + 1}", f"valor_{i}": "1,00", f"km_{i}": "",
+                f"remover_anexo_{i}": "1", f"anexo_{i}": SimpleUploadedFile(f"{i}.pdf", PDF) if comprovante else "",
+            }
+        return campos
+
+    def antigo(self, quantas, **campos):
+        sol = self.solicitacao(valor_total=quantas, centro_custo="Comercial", **campos)
+        sol.itens.all().delete()
+        ItemReembolso.objects.bulk_create(
+            ItemReembolso(
+                solicitacao=sol, tipo_despesa="PASSAGENS", cod_despesa="1", descricao=f"gasto {i + 1}", valor=1,
+                data_despesa=date(2026, 12, 1),
+            ) for i in range(quantas)
+        )
+        return sol
+
+    def recusou(self, resposta, maximo, quantas):
+        frase = f"Este pedido aceita até {maximo} despesas. Coloque as outras em um novo pedido."
+        self.assertContains(resposta, frase)
+        tela = resposta.context["tela"]
+        self.assertEqual((tela["maisDespesas"], tela["avisoDeDespesas"]), (maximo, frase))
+        digitadas = tela["solicitacao"]["itens"]
+        self.assertEqual([i["descricao"] for i in digitadas], [f"gasto {n + 1}" for n in range(quantas)])
+        self.assertEqual({i["valor"] for i in digitadas}, {1.0})
+
+    def test_cabem_todas_com_comprovante(self):
+        for acao in ("rascunho", "enviar"):
+            with self.subTest(acao):
+                self.enviar(acao=acao, **self.linhas(MAIS_DESPESAS))
+                sol = S.objects.latest("pk")
+                self.assertEqual(sol.itens.exclude(anexo="").count(), MAIS_DESPESAS)
+        self.assertEqual((S.objects.count(), sol.status), (2, S.STATUS_PENDENTE))
+
+    def test_uma_a_mais_volta_com_o_que_foi_digitado(self):
+        for acao in ("rascunho", "enviar"):
+            for comprovante in (True, False):
+                with self.subTest(acao, comprovante=comprovante):
+                    quantas = MAIS_DESPESAS + 1
+                    with patch("intra.comprovantes.erro_do_arquivo") as abrir:
+                        self.recusou(self.enviar(acao=acao, **self.linhas(quantas, comprovante)), MAIS_DESPESAS, quantas)
+                    abrir.assert_not_called()
+        self.assertFalse(S.objects.exists())
+
+    def test_pedido_antigo_com_mais_continua_editavel_sem_crescer(self):
+        antes = MAIS_DESPESAS + 39  # o maior que dava para gravar sem o limite
+        rejeitado = {"status": S.STATUS_REJEITADO, "status_gestor": S.STATUS_REJEITADO}
+        for quem, acao, situacao_antes in (
+            (self.dono, "enviar", rejeitado), (self.dono, "rascunho", rejeitado), (self.financeiro, "enviar", {}),
+        ):
+            with self.subTest(acao, quem=quem.username):
+                sol = self.antigo(antes, **situacao_antes)
+                url = URL if quem == self.dono else f"/reembolso/{sol.pk}/editar-admin/"
+                self.entrar(quem)
+                for quantas in (antes + 1, antes):
+                    campos = self.linhas(quantas, comprovante=False) | {"descricao_0": "gasto 1" if quantas > antes else "trocado"}
+                    resposta = self.client.post(url, self.dados(editar_id=sol.pk, acao=acao, anexo_0=None, **{
+                        campo: valor for campo, valor in campos.items() if campo != "anexo_0"
+                    }))
+                    if quantas > antes:
+                        self.recusou(resposta, antes, quantas)
+                        self.assertEqual(sol.itens.first().descricao, "gasto 1")
+                self.assertEqual(resposta.status_code, 302)
+                self.assertEqual((sol.itens.count(), sol.itens.first().descricao), (antes, "trocado"))
+
+    def test_a_tela_nova_sabe_o_limite(self):
+        self.assertEqual(self.entrar(self.dono).get(URL).context["tela"]["maisDespesas"], 100)

@@ -535,7 +535,15 @@
         count++;
     }
 
+    // O envio com despesas demais voltaria do servidor sem os comprovantes escolhidos.
+    function cabeMais(quantas) {
+        var cabe = container.querySelectorAll('.linha-despesa').length + quantas <= TELA.maisDespesas;
+        if (!cabe) showError(TELA.avisoDeDespesas);
+        return cabe;
+    }
+
     btnAdd.addEventListener('click', function() {
+        if (!cabeMais(1)) return;
         novaLinha();
         atualizarContadorItens();
     });
@@ -1638,7 +1646,7 @@
             if (!liberado) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                if (conferindo || enviado) return;
+                if (conferindo || enviado || !cabeMais(0)) return;
                 conferindo = true;
                 showLoading('Enviando...');
                 var botao = e.submitter;

@@ -358,23 +358,31 @@ def _reduzir(imagem):
     return pronta
 
 
+def _escrever_nome(c, nome):
+    """No alto da página, em quantas linhas precisar. Devolve a altura da última."""
+    c.setFont("Helvetica-Bold", 10)
+    altura = A4[1] - 20 * mm
+    for n, linha in enumerate(nota.em_linhas(imprimivel(f"Anexo: {nome}"), "Helvetica-Bold", 10)):
+        altura -= 13 if n else 0
+        c.drawString(20 * mm, altura, linha)
+    return altura
+
+
 def _paginas_das_imagens(conteudo, nome, conta=None):
     """Uma página A4 por imagem, com o nome do arquivo, sem aumentar nem deformar."""
-    largura, altura = A4
-    margem = 20 * mm
+    largura, margem = A4[0], 20 * mm
     saida = BytesIO()
     c = canvas.Canvas(saida, pagesize=A4)
     for imagem in _imagens(conteudo, conta or conta_do_documento()):
         gc.collect()  # solta a página anterior: esperar o Python juntaria todas na memória
-        escala = min((largura - 2 * margem) / imagem.width, (altura - 60 * mm) / imagem.height, 1.0)
+        altura = _escrever_nome(c, nome)
+        escala = min((largura - 2 * margem) / imagem.width, (altura - 40 * mm) / imagem.height, 1.0)
         w, h = imagem.width * escala, imagem.height * escala
         # Em JPEG, a foto entra como está no arquivo. Sem isto, cada ponto seria gravado sem compressão de foto.
         foto = BytesIO()
         imagem.save(foto, "JPEG", quality=QUALIDADE)
         foto.seek(0)
-        c.setFont("Helvetica-Bold", 10)
-        c.drawString(margem, altura - 20 * mm, imprimivel(f"Anexo: {nome}"))
-        c.drawImage(ImageReader(foto), (largura - w) / 2, altura - 30 * mm - h, width=w, height=h)
+        c.drawImage(ImageReader(foto), (largura - w) / 2, altura - 10 * mm - h, width=w, height=h)
         c.showPage()
     c.save()
     return saida.getvalue()
@@ -436,15 +444,13 @@ def conferir(conteudo, conta):
 
 def aviso_em_pdf(nome, motivo):
     """Página no lugar de um comprovante antigo que não dá para mostrar."""
-    largura, altura = A4
     saida = BytesIO()
     c = canvas.Canvas(saida, pagesize=A4)
-    c.setFont("Helvetica-Bold", 10)
-    c.drawString(20 * mm, altura - 20 * mm, imprimivel(f"Anexo: {nome}"))
+    altura = _escrever_nome(c, nome)
     c.setFont("Helvetica", 10)
-    c.drawString(20 * mm, altura - 30 * mm, "Este comprovante não aparece aqui. O arquivo continua guardado na plataforma.")
+    c.drawString(20 * mm, altura - 10 * mm, "Este comprovante não aparece aqui. O arquivo continua guardado na plataforma.")
     c.setFont("Helvetica", 8)
-    c.drawString(20 * mm, altura - 36 * mm, f"Motivo: {motivo}")
+    c.drawString(20 * mm, altura - 16 * mm, f"Motivo: {motivo}")
     c.showPage()
     c.save()
     return saida.getvalue()

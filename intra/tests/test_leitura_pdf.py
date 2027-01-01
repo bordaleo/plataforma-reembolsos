@@ -6,6 +6,7 @@ from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from pypdf import PdfReader, PdfWriter, filters
+from pypdf.generic import NameObject
 
 from base import settings
 from intra import comprovantes, leitura_pdf
@@ -161,6 +162,21 @@ class TetoTest(SimpleTestCase):
         with self.assertRaisesMessage(comprovantes.Recusado, comprovantes.PDF_COM_DEFEITO) as erro:
             comprovantes._paginas_do_pdf(volta)
         self.assertNotIsInstance(erro.exception.__cause__, RecursionError)
+
+    def test_o_pypdf_devolve_cada_nome_com_os_mesmos_bytes(self):
+        """Se cair ao atualizar o pypdf, ele mudou por dentro: veja `_nome_como_veio`, ou há imagem que some do documento."""
+        cru = bytes(set(range(0x80, 0x100)))
+        for nome in (b"#%02X" % byte * 2 for byte in range(1, 0x100)):
+            self.assertEqual(self.ida_e_volta(nome), NameObject.unnumber(nome))
+        for nome in (cru, "Imç".encode(), b"Im#E7\xe7", b"F1", b"A#20B#23#2F"):
+            self.assertEqual(self.ida_e_volta(nome), NameObject.unnumber(nome))
+
+    def ida_e_volta(self, nome):
+        saida = BytesIO()
+        NameObject.read_from_stream(BytesIO(b"/" + nome + b" "), None).write_to_stream(saida)
+        self.assertTrue(saida.getvalue().isascii())
+        self.assertEqual(saida.getvalue()[:1], b"/")
+        return NameObject.unnumber(saida.getvalue()[1:])
 
     def test_defeito_no_pdf_nao_enche_o_log(self):
         self.assertEqual(settings.LOGGING["loggers"]["pypdf"]["level"], "ERROR")  # o pypdf avisa a cada defeito

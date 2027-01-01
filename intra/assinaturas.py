@@ -190,7 +190,12 @@ def preparar(sol, user=None, comeco=None):
         doc = DocumentoAssinatura(
             solicitacao=sol, sha256=hashlib.sha256(conteudo).hexdigest()
         )
-        doc.arquivo.save(f"{sol.pk}-{secrets.token_hex(16)}.pdf", ContentFile(conteudo))
+        try:
+            doc.arquivo.save(f"{sol.pk}-{secrets.token_hex(16)}.pdf", ContentFile(conteudo), save=False)
+        except Exception as erro:
+            logger.exception("Documento da solicitação #%s não pôde ser guardado", sol.pk)
+            raise ErroAssinatura("Não foi possível guardar o documento agora. Tente de novo em alguns minutos.") from erro
+        doc.save()
         doc.falta = registrar_o_que_falta(sol, sol.sem_mostrar, user)
         return doc
 

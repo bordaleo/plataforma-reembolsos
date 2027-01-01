@@ -8,15 +8,17 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
+from django.db import transaction
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from .. import assinaturas, privacidade
+from .. import assinaturas, privacidade, situacao
 from ..models import GestorAutorizado, ItemReembolso, PedidoExclusao, PerfilSolicitante, RegraUsuario
-from .base import SENHA, BaseReembolso, S
+from .base import SENHA, BaseReembolso, S, pdf
 
 User = get_user_model()
 
@@ -124,6 +126,99 @@ class PedirExclusaoTest(ComPedidos):
         self.assertEqual(PedidoExclusao.objects.get().situacao, PedidoExclusao.RECUSADO)
         self.assertEqual(mail.outbox[-1].to, [self.dono.email])
         self.assertContains(self.entrar(self.dono).get("/privacidade/meus-dados/"), "Falta assinar o pedido 9")
+
+
+    def test_tela_aberta_antes_do_cancelamento_nao_apaga(self):
+        tela = reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
+        privacidade.pedir_exclusao(self.dono)
+        pedido = PedidoExclusao.objects.get()
+        self.entrar(self.financeiro)
+        self.assertContains(self.client.get(tela), f'name="pedido" value="{pedido.pk}"')
+        self.entrar(self.dono)
+        url = reverse("intra:cancelar_exclusao")
+        self.assertContains(self.client.post(url, follow=True), "Sua conta continua igual")
+        self.assertContains(self.client.post(url, follow=True), "Não há pedido de exclusão em aberto")
+        for de_novo in (False, True):  # pedir outra vez não faz a tela antiga valer
+            if de_novo:
+                privacidade.pedir_exclusao(self.dono)
+            self.entrar(self.financeiro)
+            resposta = self.acao(self.dono, "excluir", senha=SENHA, pedido=pedido.pk)
+            self.assertContains(resposta, "foi cancelado ou já foi respondido. Nada foi apagado")
+            self.assertTrue(User.objects.get(pk=self.dono.pk).is_active)
+        atual = PedidoExclusao.objects.get(situacao=PedidoExclusao.ABERTO)
+        self.assertContains(self.acao(self.dono, "excluir", senha=SENHA, pedido=atual.pk), "Dados pessoais exclu")
+
+    def test_sem_pedido_o_financeiro_continua_podendo_excluir(self):
+        self.entrar(self.financeiro)
+        self.assertNotContains(self.client.get(reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])), 'name="pedido"')
+        self.assertContains(self.acao(self.dono, "excluir", senha=SENHA), "Dados pessoais exclu")
+
+
+class ComprovanteTrocadoTest(ComPedidos):
+    def salvar(self, nome=None, **mais):
+        dados = {
+            "acao": "rascunho", "valor_0": "10,00", "tipo_despesa_0": "HOSPEDAGEM", "descricao_0": "hotel",
+            "data_despesa_0": "2026-12-01", "cod_despesa_0": "1", "forma_pagamento": "PIX", "pix_chave": "x",
+            "nome_gestor": self.chefe.email, "fim_do_formulario": "1", "formulario_completo": "1", **mais,
+        }
+        rascunho = S.objects.filter(status=S.STATUS_RASCUNHO).first()
+        if rascunho:
+            dados |= {"editar_id": rascunho.pk, "versao": situacao.versao(rascunho.pk)}
+        if nome:
+            dados["anexo_0"] = SimpleUploadedFile(nome, pdf(1), "application/pdf")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("intra:reembolso"), dados)
+        return {nome for _, nome in privacidade.arquivos_guardados()} - self.antes
+
+    def setUp(self):
+        super().setUp()
+        self.antes = {nome for _, nome in privacidade.arquivos_guardados()}
+        self.entrar(self.dono)
+
+    def test_o_trocado_sai_e_o_que_continua_fica(self):
+        primeiro = self.salvar("errado.pdf")
+        segundo = self.salvar("certo.pdf")
+        self.assertEqual((len(primeiro), len(segundo), primeiro & segundo), (1, 1, set()))
+        self.assertEqual(self.salvar(), segundo)
+        self.excluir(self.dono)
+        self.assertEqual({nome for _, nome in privacidade.arquivos_guardados()} - self.antes, set())
+
+    def test_o_antigo_so_sai_depois_de_gravado(self):
+        primeiro = self.salvar("errado.pdf")
+        with patch.object(transaction, "on_commit") as depois:
+            juntos = self.salvar("certo.pdf")
+        self.assertEqual((len(juntos), primeiro <= juntos), (2, True))
+        for chamada in depois.call_args_list:
+            chamada.args[0]()
+        self.assertEqual({nome for _, nome in privacidade.arquivos_guardados()} - self.antes, juntos - primeiro)
+
+    def test_o_tirado_sai(self):
+        self.assertEqual(len(self.salvar("errado.pdf")), 1)
+        self.assertEqual(self.salvar(remover_anexo_0="1"), set())
+
+
+class SobrasDoGestorTest(ComPedidos):
+    def test_email_sai_do_painel_e_do_cadastro_dos_colegas(self):
+        raiz = User.objects.create_superuser("raiz", "raiz@example.test", SENHA)
+        linha = GestorAutorizado.objects.create(email=self.chefe.email, situacao=GestorAutorizado.AUTORIZADO)
+        self.entrar(raiz)
+        self.client.post(reverse("admin:intra_gestorautorizado_delete", args=[linha.pk]), {"post": "yes"})
+        do_dono = PerfilSolicitante.objects.filter(user=self.dono)
+        do_dono.update(nome_gestor="Chefe", email_gestor=self.chefe.email.upper())
+        do_financeiro = PerfilSolicitante.objects.filter(user=self.financeiro)
+        do_financeiro.update(nome_gestor="Outro", email_gestor=self.outro_gestor.email)
+        self.assertContains(self.client.get("/admin/"), self.chefe.email)
+        self.excluir(self.chefe)
+        self.assertNotContains(self.client.get("/admin/"), self.chefe.email)
+        self.assertEqual(do_dono.values_list("nome_gestor", "email_gestor").get(), ("", ""))
+        self.assertEqual(do_financeiro.values_list("nome_gestor", "email_gestor").get(), ("Outro", self.outro_gestor.email))
+
+    def test_cnpj_so_fica_para_quem_pediu(self):
+        PerfilSolicitante.objects.update(tipo_pessoa="PJ", cnpj="11.222.333/0001-81")
+        for pessoa, cnpj in ((self.chefe, ""), (self.dono, "11.222.333/0001-81")):
+            with self.subTest(pessoa.username):
+                self.excluir(pessoa)
+                self.assertEqual(PerfilSolicitante.objects.get(user_id=pessoa.pk).cnpj, cnpj)
 
 
 class ExcluirTest(ComPedidos):
@@ -306,3 +401,14 @@ class PrazoTest(ComPedidos):
         self.assertFalse(anexo.storage.exists(velho))
         self.assertTrue(anexo.storage.exists(novo))
         self.assertTrue(anexo.storage.exists(anexo.name))
+
+    def test_arquivo_que_some_durante_a_lista_nao_para_a_limpeza(self):
+        guarda = self.pago.itens.get().anexo.storage
+        soltos = [guarda.save(f"reembolsos/anexos/{nome}.pdf", ContentFile(b"x")) for nome in ("sumiu", "velho")]
+        ontem = (timezone.now() - timedelta(days=2)).timestamp()
+        for nome in soltos:
+            os.utime(guarda.path(nome), (ontem, ontem))
+        lista = list(privacidade.arquivos_guardados())
+        guarda.delete(soltos[0])
+        with patch.object(privacidade, "arquivos_guardados", return_value=lista):
+            self.assertEqual([nome for _, nome in privacidade.arquivos_sem_dono()], [soltos[1]])

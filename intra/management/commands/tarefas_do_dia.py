@@ -227,9 +227,12 @@ class Command(BaseCommand):
     def guarda(self):
         vencidos = privacidade.pedidos_vencidos().count()
         if not settings.LIMPEZA_AUTOMATICA:
-            if not vencidos:
-                return "nenhum pedido passou do prazo."
-            return f"{vencidos} pedido(s) passaram do prazo. Veja quais com limpar_dados; nada foi apagado."
+            texto = "nenhum pedido passou do prazo."
+            if vencidos:
+                texto = f"{vencidos} pedido(s) passaram do prazo. Veja quais com limpar_dados; nada foi apagado."
+            if soltos := len(privacidade.arquivos_sem_dono()):
+                texto += f" {soltos} arquivo(s) que nenhum pedido usa: confira com limpar_dados."
+            return texto
         # Só vale a cópia feita agora, por este comando: outra do mesmo destino pode ser de outro banco.
         if not self.copia_boa:
             raise Falhou("nada foi apagado, porque esta execução não fez uma cópia de segurança completa.")

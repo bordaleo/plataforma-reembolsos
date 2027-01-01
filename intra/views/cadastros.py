@@ -104,10 +104,11 @@ def _aviso_enviado(enviado):
 
 
 def _opcoes_do_acesso(quem, pessoa):
+    muda_email = pode_mudar_entrada(quem, pessoa)
     return {
         "usuario": pessoa,
-        "muda_email": pode_mudar_entrada(quem, pessoa),
-        "pede_senha": pessoa.pk == quem.pk,
+        "muda_email": muda_email,
+        "pede_senha": muda_email and pessoa.pk == quem.pk,
     }
 
 

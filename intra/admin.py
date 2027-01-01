@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import consultas, convites, gestores, privacidade, saude, segundo_fator, tentativas
+from .cadastro import PAGAMENTO
 from .emails import avisar_codigo_do_celular, avisar_os_que_esperam
 from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ErroDoSistema, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SegundoFator, SinalDoSistema, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
@@ -99,7 +100,18 @@ class NovaContaForm(ComEmail, AdminUserCreationForm):
 
 
 class ContaForm(ComEmail, UserChangeForm):
-    pass
+    """O nome de usuário que era o e-mail acompanha a troca, como em Gestão de cadastros: preso, impediria outra conta."""
+
+    novo_usuario = ""
+
+    def clean_email(self):
+        email = super().clean_email()
+        antes, novo = gestores.normalizar(self.initial.get("email")), gestores.normalizar(email)
+        if antes and novo and novo != antes and gestores.normalizar(self.cleaned_data.get("username")) == antes[:150]:
+            self.novo_usuario = novo[:150]
+            if User.objects.filter(username__iexact=self.novo_usuario).exclude(pk=self.instance.pk).exists():
+                raise ValidationError("Já existe uma conta com este e-mail como nome de usuário.")
+        return email
 
 
 class RegraUsuarioInline(admin.TabularInline):
@@ -179,6 +191,8 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
 
     def save_model(self, request, obj, form, change):
         antes = User.objects.values_list("email", flat=True).get(pk=obj.pk) if change else ""
+        if change and form.novo_usuario:
+            obj.username = form.novo_usuario
         super().save_model(request, obj, form, change)
         if change and gestores.normalizar(antes) != gestores.normalizar(obj.email):
             transaction.on_commit(partial(avisar_os_que_esperam, gestores.trocar_email(obj, antes), request, obj.email))
@@ -219,7 +233,8 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
 
     def _apagar(self, request, obj):
         """Os pedidos saem um a um, para ficar registrado quem os excluiu. A autorização de gestor sai junto."""
-        for sol in obj.solicitacoes_reembolso.order_by("pk"):
+        # Trava de novo: um pedido pode ter entrado antes de a conta ser segurada.
+        for sol in obj.solicitacoes_reembolso.select_for_update().order_by("pk"):
             privacidade.apagar_pedido(sol, por=request.user, anotado=True)
         if esperam := gestores.tirar_da_lista(obj):
             email = gestores.normalizar(obj.email)
@@ -447,6 +462,11 @@ class PerfilSolicitanteAdmin(RegistraConsulta, admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         obj.save(update_fields=form.changed_data if change else None)
 
+    # O pagamento muda em Gestão de cadastros, que confere, registra e avisa.
+    def get_readonly_fields(self, request, obj=None):
+        fixos = (*self.readonly_fields, *PAGAMENTO)
+        return (*fixos, "user") if obj else fixos
+
 
 @admin.register(SolicitacaoReembolso)
 class SolicitacaoReembolsoAdmin(ExcluiEmLote, RegistraConsulta, admin.ModelAdmin):
@@ -501,13 +521,25 @@ class SolicitacaoReembolsoAdmin(ExcluiEmLote, RegistraConsulta, admin.ModelAdmin
         return obj
 
 
+class TipoDespesaForm(forms.ModelForm):
+    def clean_codigo(self):
+        codigo = self.cleaned_data["codigo"].upper()
+        if TipoDespesa.objects.filter(codigo__iexact=codigo).exists():
+            raise ValidationError("Já existe um tipo de despesa com este código.")
+        return codigo
+
+
 @admin.register(TipoDespesa)
 class TipoDespesaAdmin(admin.ModelAdmin):
+    form = TipoDespesaForm
     list_display = ("nome", "codigo", "rotulo_pdf", "ordem", "ativo", "exige_km", "anexo_opcional", "limite")
-    readonly_fields = ("limite",)  # muda no Catálogo de despesas, que registra quem trocou
     list_filter = ("ativo", "exige_km", "anexo_opcional")
     search_fields = ("nome", "codigo", "rotulo_pdf")
     ordering = ("ordem", "nome")
+
+    # O limite muda no Catálogo de despesas, que registra quem trocou. O código já está nas despesas enviadas.
+    def get_readonly_fields(self, request, obj=None):
+        return ("limite", "codigo") if obj else ("limite",)
 
 
 @admin.register(CentroCusto)
@@ -524,3 +556,10 @@ class ProgramaAdmin(admin.ModelAdmin):
     list_filter = ("ativo",)
     search_fields = ("nome",)
     ordering = ("ordem", "nome")
+
+    # Renomear e excluir é no Catálogo de despesas, que cuida dos códigos e dos pedidos.
+    def get_readonly_fields(self, request, obj=None):
+        return ("nome",) if obj else ()
+
+    def has_delete_permission(self, request, obj=None):
+        return False

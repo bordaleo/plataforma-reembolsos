@@ -114,6 +114,15 @@ class ListaTest(BaseGestores):
             ["b@example.test", "c@example.test", NOVO],
         )
 
+    def test_o_que_nao_aparece_na_tela_sai_do_email_colado(self):
+        for invisivel in ("\u200b", "\ufeff", "\u2060", "\u200e", "\u00ad"):
+            with self.subTest(ascii(invisivel)):
+                GestorAutorizado.objects.all().delete()
+                self.adicionar(f"{NOVO}{invisivel}, <b@example.test>{invisivel}\n{invisivel}")
+                self.assertEqual(
+                    list(GestorAutorizado.objects.values_list("email", flat=True).order_by("email")), ["b@example.test", NOVO],
+                )
+
     def test_autorizar_quem_ja_tem_conta_vale_na_hora(self):
         self.adicionar(self.colega.email)
         self.assertTrue(self.eh_gestor(self.colega.email))
@@ -147,6 +156,10 @@ class IndicacaoTest(BaseGestores):
         self.assertEqual(sol.nome_gestor, self.chefe.email)
         self.assertEqual(self.destinos(), [self.chefe.email])
         self.assertFalse(GestorAutorizado.objects.exclude(situacao=GestorAutorizado.AUTORIZADO).exists())
+
+    def test_gestor_colado_com_o_que_nao_aparece_e_o_mesmo(self):
+        _, sol = self.pedir(f" {self.chefe.email}\u200b")
+        self.assertEqual((sol.nome_gestor, sol.gestor), (self.chefe.email, self.chefe))
 
     def test_indicado_novo_espera_o_financeiro(self):
         resposta, sol = self.pedir(NOVO)

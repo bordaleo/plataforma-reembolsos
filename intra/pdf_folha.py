@@ -127,7 +127,7 @@ def _nomes_do_catalogo():
     for tipo in TipoDespesa.objects.all():
         tipos[tipo.codigo] = (tipo.rotulo_pdf or tipo.nome or tipo.codigo).strip().upper()
         if tipo.exige_km:
-            exige_km.add(tipo.codigo)
+            exige_km.add(tipo.codigo.upper())
     return codigos, tipos, exige_km
 
 

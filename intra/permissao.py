@@ -2,6 +2,7 @@
 
 Fonte única: PDF, comprovantes, detalhe e cadastros perguntam aqui.
 """
+from django.conf import settings
 from django.contrib.auth import get_user_model
 
 from .models import AssinaturaReembolso, RegraUsuario, SolicitacaoReembolso
@@ -21,6 +22,8 @@ def financeiro_ativo():
 
 def pode_mudar_entrada(user, pessoa):
     """Trocar senha ou e-mail de outra pessoa. As contas de administrador e do financeiro mudam só no painel."""
+    if settings.DEMO:  # as contas são de todos: um visitante trancaria os outros
+        return False
     return pessoa.pk == user.pk or pode_ser_mudada_pelo_financeiro(pessoa)
 
 

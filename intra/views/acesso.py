@@ -264,6 +264,9 @@ def _primeiro_erro(form):
 def meu_perfil(request):
     """Dados de acesso, de pagamento e senha da própria pessoa."""
     senha_form, acesso_form, form, gravou = TrocarSenhaForm(user=request.user), None, None, False
+    if "trocar_senha" in request.POST and settings.DEMO:
+        messages.info(request, "Na demonstração, a senha não muda: as contas são de todos.")
+        return redirect("intra:meu_perfil")
     if "trocar_senha" in request.POST:
         senha_form = TrocarSenhaForm(user=request.user, data=request.POST)
         if senha_form.is_valid():

@@ -11,14 +11,14 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.db import IntegrityError, connection, connections, transaction
+from django.db import IntegrityError, OperationalError, connection, connections, transaction
 from django.test import Client, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from intra import admin, privacidade
-from intra.models import MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario
+from intra.models import MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SolicitacaoReembolso
 
 from .base import SENHA, BaseReembolso
 
@@ -296,9 +296,41 @@ class ContasDoPainelTest(BaseReembolso):
     def test_demonstracao_nao_diz_que_avisou(self):
         resposta = self.client.post(
             reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]),
-            {"alterar_senha": "1", "nova_senha": NOVA, "confirmar_senha": NOVA}, follow=True,
+            {"editar_pagamento": "1", "forma_pagamento": "PIX", "chave_pix": "nova@example.test",
+             "banco_pix_select": "Nubank", "banco_pix": "Nubank", "cpf_pix": "529.982.247-25"}, follow=True,
         )
         self.assertContains(resposta, "o aviso por e-mail não é enviado")
+        self.assertEqual(MudancaAcesso.objects.get().o_que, MudancaAcesso.PAGAMENTO)
+
+    @override_settings(DEMO=True)
+    def test_na_demonstracao_senha_e_email_nao_mudam(self):
+        for pessoa in (self.dono, self.chefe, self.financeiro):
+            with self.subTest(pessoa.username):
+                antes, url = self.entrada(pessoa), reverse("intra:gestao_cadastro_editar", args=[pessoa.pk])
+                self.trocar_senha(pessoa)
+                self.dados_de_acesso(pessoa, email="novo@example.test", senha_atual=SENHA)
+                self.assertEqual(self.entrada(pessoa), antes)
+                self.assertEqual(self.dados_de_acesso(pessoa).status_code, 302)  # o nome continua mudando
+                pessoa.perfil_solicitante.refresh_from_db()
+                self.assertEqual(pessoa.perfil_solicitante.nome_solicitante, "Nome Novo")
+                tela = self.client.get(url)
+                self.assertContains(tela, "Na demonstração, o e-mail não muda")
+                self.assertContains(tela, "Na demonstração, a senha não muda")
+                for campo in ("alterar_senha", "senha_atual"):
+                    self.assertNotContains(tela, f'name="{campo}"')
+        self.assertFalse(MudancaAcesso.objects.exists())
+
+    def test_senha_em_meu_perfil_so_nao_muda_na_demonstracao(self):
+        url = reverse("intra:meu_perfil")
+        dados = {"trocar_senha": "1", "senha_atual": SENHA, "nova_senha": NOVA, "confirmar_senha": NOVA}
+        self.entrar(self.dono)
+        with override_settings(DEMO=True):
+            self.assertNotContains(self.client.get(url), 'name="trocar_senha"')
+            self.assertContains(self.client.post(url, dados, follow=True), "Na demonstração, a senha não muda")
+            self.assertTrue(self.entrada(self.dono)[2])
+        self.assertContains(self.client.get(url), 'name="trocar_senha"')
+        self.client.post(url, dados)
+        self.assertFalse(self.entrada(self.dono)[2])
 
     def test_lista_de_trocas_diz_quando_ha_mais(self):
         MudancaAcesso.objects.bulk_create(
@@ -577,6 +609,53 @@ class PainelAoMesmoTempoTest(TransactionTestCase):
         self.durante_a_troca(reverse("admin:auth_user_delete", args=[self.dono.pk]), {"post": "yes"})
         self.assertFalse(User.objects.filter(pk=self.dono.pk).exists())
         self.assertFalse(MudancaAcesso.objects.exists())
+
+    def test_pedido_que_chega_antes_da_trava_da_conta_tambem_fica_preso(self):
+        """Ninguém registra nada no pedido enquanto ele é apagado."""
+        def em_outra_conexao(fazer):
+            def rodar():
+                try:
+                    fazer()
+                finally:
+                    connections.close_all()
+
+            linha = threading.Thread(target=rodar)
+            linha.start()
+            linha.join(20)
+
+        travar, apagar = admin.travar_contas, privacidade.apagar_pedido
+        for lote in (False, True):
+            with self.subTest(lote=lote):
+                pessoa, presos = self.pessoa(f"sai{lote}"), []
+
+                def chega_um_pedido(*pks, **opcoes):
+                    em_outra_conexao(lambda: SolicitacaoReembolso.objects.create(
+                        user_id=pessoa.pk, cod_despesa="1", valor_total=10  # noqa: B023
+                    ))
+                    return travar(*pks, **opcoes)
+
+                def conferir(sol, **opcoes):
+                    def mexer():
+                        try:
+                            with transaction.atomic():
+                                SolicitacaoReembolso.objects.select_for_update(nowait=True).get(pk=sol.pk)
+                            presos.append(False)  # noqa: B023
+                        except OperationalError:
+                            presos.append(True)  # noqa: B023
+
+                    em_outra_conexao(mexer)
+                    return apagar(sol, **opcoes)
+
+                painel = Client()
+                painel.force_login(self.raiz)
+                url, dados = reverse("admin:auth_user_delete", args=[pessoa.pk]), {"post": "yes"}
+                if lote:
+                    url = reverse("admin:auth_user_changelist")
+                    dados.update(action="delete_selected", _selected_action=[pessoa.pk])
+                with patch.object(admin, "travar_contas", chega_um_pedido), patch.object(privacidade, "apagar_pedido", conferir):
+                    self.assertEqual(painel.post(url, dados).status_code, 302)
+                self.assertEqual(presos, [True])
+                self.assertFalse(User.objects.filter(pk=pessoa.pk).exists())
 
     def test_apagar_em_lote_no_painel_tambem(self):
         self.durante_a_troca(reverse("admin:auth_user_changelist"), {

@@ -795,7 +795,7 @@ class AdminEditarAcessoForm(EditarDadosAcessoForm):
     def clean_email(self):
         if not self.muda_email:
             if self.data.get("email", self.usuario.email).strip().lower() != self.usuario.email.lower():
-                raise forms.ValidationError("O e-mail desta conta só muda no painel de administração.")
+                raise forms.ValidationError("O e-mail desta conta não pode ser trocado por aqui.")
             return self.usuario.email
         email = self.cleaned_data.get("email", "").strip().lower()
         if not email:

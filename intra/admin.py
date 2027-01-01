@@ -443,6 +443,10 @@ class PerfilSolicitanteAdmin(RegistraConsulta, admin.ModelAdmin):
     list_display = ("user", "nome_solicitante", "tipo_pessoa", "cnpj", "banco", "conta_tipo")
     list_filter = ("tipo_pessoa",)
     search_fields = ("nome_solicitante", "cnpj", "user__email")
+    readonly_fields = ("convite", "convite_em")  # quem muda é o envio, que pode terminar com esta tela aberta
+
+    def save_model(self, request, obj, form, change):
+        obj.save(update_fields=form.changed_data if change else None)
 
 
 @admin.register(SolicitacaoReembolso)

@@ -380,7 +380,7 @@ class CompletarCadastroForm(forms.ModelForm):
             instance.cpf_pix = ""
 
         if commit:
-            instance.save()
+            instance.save(update_fields=self.Meta.fields)  # o convite pode estar saindo neste instante
         return instance
 
 
@@ -643,7 +643,7 @@ class EditarPagamentoForm(forms.ModelForm):
             instance.cpf_pix = ""
 
         if commit:
-            instance.save()
+            instance.save(update_fields=self.Meta.fields)  # o convite pode estar saindo neste instante
         return instance
 
 

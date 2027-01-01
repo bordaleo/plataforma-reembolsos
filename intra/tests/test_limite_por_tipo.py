@@ -162,6 +162,20 @@ class NoCatalogoTest(ComLimite):
     def limite(self):
         return TipoDespesa.objects.get(codigo="REFEICAO").limite
 
+    def test_dois_tipos_nao_ficam_com_o_mesmo_nome(self):
+        self.assertRedirects(self.salvar(tipo=0, nome="Pedágio novo"), reverse("intra:gestao_despesas"))
+        antes = list(TipoDespesa.objects.order_by("pk").values())
+        for nome in ("Pedágio novo", " PEDÁGIO NOVO "):
+            for tipo in (0, self.tipo.pk):
+                with self.subTest(nome, tipo=tipo):
+                    self.assertContains(self.salvar(tipo=tipo, nome=nome), "Já existe um tipo de despesa com o nome")
+        self.assertEqual(list(TipoDespesa.objects.order_by("pk").values()), antes)
+
+    def test_dois_iguais_de_antes_continuam_editaveis(self):
+        igual = TipoDespesa.objects.create(nome="Refeição", codigo="REFEICAO_2")
+        self.assertRedirects(self.salvar(tipo=igual.pk, nome="refeição", limite="70"), reverse("intra:gestao_despesas"))
+        self.assertRedirects(self.salvar(tipo=igual.pk, nome="Jantar"), reverse("intra:gestao_despesas"))
+
     def test_grava_tira_e_registra_quem_trocou(self):
         for texto, valor in (("1.234,56", Decimal("1234.56")), ("90", 90), (" ", None), ("0,01", Decimal("0.01"))):
             with self.subTest(texto):

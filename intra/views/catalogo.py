@@ -79,6 +79,11 @@ def _gravar_tipo(tipo, dados, quem, limite_visto):
             tipo = get_object_or_404(TipoDespesa.objects.select_for_update(), pk=tipo.pk)
         else:
             tipo.codigo = _slug_codigo_tipo_despesa(dados["nome"])
+        # Só quem muda o nome: dois iguais de antes continuam podendo ser editados e inativados.
+        nome = dados["nome"].casefold()
+        outros = TipoDespesa.objects.exclude(pk=tipo.pk).values_list("nome", flat=True)
+        if nome != (tipo.nome or "").casefold() and nome in {outro.casefold() for outro in outros}:
+            return f'já existe um tipo de despesa com o nome "{dados["nome"]}".'
         antes = tipo.limite
         if "limite" in dados and limite_visto is not None:
             if _como_na_tela(dados["limite"]) == limite_visto:

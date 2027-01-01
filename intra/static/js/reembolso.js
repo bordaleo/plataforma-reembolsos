@@ -373,6 +373,8 @@
                     customLabel.appendChild(spanTexto);
                     customLabel.appendChild(btnInline);
                     customLabel.classList.add('has-file');
+                    customLabel.classList.remove('anexo-erro');
+                    inputAnexo.closest('.campo-anexo-inner').querySelector('.anexo-erro-msg')?.remove();
                 }
             } else if (inputAnexo.mostrarGuardado) {
                 inputAnexo.mostrarGuardado(); // a troca foi desfeita: volta o comprovante que está no pedido
@@ -901,8 +903,8 @@
                         if (pixBancoOutro) {
                             pixBancoOutro.value = perfilData.banco_pix;
                         }
-                        atualizarCampoOutroPix();
                     }
+                    atualizarCampoOutroPix();
                 }
                 if (pixCpf && perfilData.cpf_pix) pixCpf.value = perfilData.cpf_pix;
             }
@@ -935,13 +937,9 @@
                         if (transfBancoOutro) {
                             transfBancoOutro.value = perfilData.banco_transf;
                         }
-                        atualizarCampoOutroTransf();
                     }
-
-                    // Verificar se é Carteira Digital
-                    if (perfilData.banco_transf === 'Carteira Digital') {
-                        atualizarCamposCarteiraDigital(true);
-                    }
+                    atualizarCampoOutroTransf();
+                    atualizarCamposCarteiraDigital(transfBanco.value === 'Carteira Digital');
                 }
 
                 if (transfAgencia && perfilData.agencia) transfAgencia.value = perfilData.agencia;
@@ -1438,15 +1436,13 @@
                         if (!customLabel) return;
                         var nomeArquivoTexto = item.anexo_nome ? item.anexo_nome.split('/').pop() : 'Comprovante guardado';
                         customLabel.textContent = '';
-                        var spanTexto = document.createElement('span');
-                        spanTexto.className = 'custom-file-text';
-                        spanTexto.textContent = nomeArquivoTexto;
-                        // Permitir abrir em nova aba ao clicar no texto
-                        spanTexto.style.cursor = 'pointer';
-                        spanTexto.title = 'Clique para visualizar';
-                        spanTexto.addEventListener('click', function() {
-                            window.open(item.anexo_url, '_blank', 'noopener');
-                        });
+                        var linkArquivo = document.createElement('a');
+                        linkArquivo.className = 'custom-file-text';
+                        linkArquivo.textContent = nomeArquivoTexto;
+                        linkArquivo.title = 'Abrir o comprovante';
+                        linkArquivo.href = item.anexo_url;
+                        linkArquivo.target = '_blank';
+                        linkArquivo.rel = 'noopener';
                         var btnInline = document.createElement('button');
                         btnInline.type = 'button';
                         btnInline.className = 'btn btn-small btn-danger btn-remover-inline';
@@ -1463,7 +1459,7 @@
                             aplicarAnexoOpcional(linha, tipoDespesa ? tipoDespesa.value : '');
                             retirarComprovante(linha, index);
                         });
-                        customLabel.appendChild(spanTexto);
+                        customLabel.appendChild(linkArquivo);
                         customLabel.appendChild(btnInline);
                         customLabel.classList.add('has-file');
                     };

@@ -65,7 +65,9 @@
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.body.dataset.csrf },
             body: JSON.stringify(dados),
         });
-        if (resposta.redirected) throw new Error('Sua sessão terminou. Entre de novo para exportar.');
+        if (resposta.redirected) throw new Error('Sua sessão terminou. Entre de novo e atualize esta página para exportar.');
+        // Quem entrou de novo em outra aba tem um código de segurança novo, e esta tela ainda manda o antigo.
+        if (resposta.status === 403) throw new Error('Esta tela ficou aberta enquanto você saiu ou entrou de novo. Atualize a página e exporte outra vez.');
         if (!resposta.ok) {
             const motivo = resposta.status === 409 ? (await resposta.json()).erro : '';
             throw new Error(motivo || 'Não foi possível gerar o arquivo. Tente de novo.');

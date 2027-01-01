@@ -29,7 +29,7 @@ from .pedido_assinatura import _pedir_assinaturas, dizer
 from .permissao import financeiro_ativo, pode_decidir_como_gestor
 from .pessoas import CONTA_PARADA, contas_excluidas, segurar
 from .situacao import aprovador_saiu, versao as versao_atual
-from .textos import quais, tempo_acabou
+from .textos import ate, quais, tempo_acabou
 
 logger = logging.getLogger(__name__)
 DATA_PASSADA = "A data do pagamento já passou. Se o dinheiro já saiu, marque como pago."
@@ -136,7 +136,7 @@ def _no_lote(em_lote):
 
 def decidir_como_gestor(pk, user, aprovar, request, motivo="", em_lote=False, versao=None):
     """Primeira aprovação: só o gestor indicado, e nunca no próprio pedido."""
-    motivo = motivo.strip()[:500]
+    motivo = ate(500, motivo)
     if not aprovar and not motivo:
         raise NaoPermitido(FALTA_MOTIVO)
     with transaction.atomic():
@@ -205,7 +205,7 @@ def aprovar_no_financeiro(pk, user, versao=None):
 
 
 def rejeitar_no_financeiro(pk, user, motivo, em_lote=False):
-    motivo = motivo.strip()[:500]
+    motivo = ate(500, motivo)
     if not motivo:
         raise NaoPermitido(FALTA_MOTIVO)
     with transaction.atomic():

@@ -14,6 +14,7 @@ from ..comum import _is_gestor
 from ..emails import avisar_exclusao_pedida, avisar_exclusao_respondida
 from ..models import ConsultaDados, PedidoExclusao, SolicitacaoReembolso
 from ..tentativas import erro_na_senha
+from ..textos import ate
 
 User = get_user_model()
 
@@ -88,7 +89,7 @@ def cadastro_dados(request, user_id):
         consultas.registrar(request.user, pessoa, ConsultaDados.COPIA)
         return resposta
     if acao == "recusar":
-        motivo = request.POST.get("motivo", "").strip()[:500]
+        motivo = ate(500, request.POST.get("motivo"))
         if not motivo:
             messages.error(request, "Escreva o motivo, para a pessoa entender a resposta.")
         elif privacidade.recusar_exclusao(pessoa, request.user, motivo):

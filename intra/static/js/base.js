@@ -1,11 +1,21 @@
 // Comportamento comum a todas as telas: espera, avisos, janelas e menu.
 
+// A espera cobre o mouse, mas não o teclado: um segundo Enter mandaria o formulário de novo.
+// Passados dez segundos vale enviar outra vez: a pessoa pode ter parado uma página que não abria.
+let envioLivreEm = 0;
+function travarEnvio() {
+    if (Date.now() < envioLivreEm) return false;
+    envioLivreEm = Date.now() + 10000;
+    return true;
+}
+
 function showLoading(mensagem = 'Carregando...') {
     document.getElementById('loading-text').textContent = mensagem;
     document.getElementById('loading-overlay').classList.add('active');
 }
 
 function hideLoading() {
+    envioLivreEm = 0;
     document.getElementById('loading-overlay').classList.remove('active');
 }
 
@@ -87,11 +97,18 @@ document.addEventListener('keydown', e => {
 document.addEventListener('submit', e => {
     const form = e.target;
     if (e.defaultPrevented) return;
+    const comEspera = !('noLoading' in form.dataset);
+    if (comEspera && Date.now() < envioLivreEm) {
+        e.preventDefault();
+        return;
+    }
     if (form.dataset.confirmar && !confirm(form.dataset.confirmar)) {
         e.preventDefault();
         return;
     }
-    if (!('noLoading' in form.dataset)) showLoading(form.dataset.carregando || 'Processando...');
+    if (!comEspera) return;
+    travarEnvio();
+    showLoading(form.dataset.carregando || 'Processando...');
 });
 
 // O navegador pode voltar a uma tela que ficou parada na espera.

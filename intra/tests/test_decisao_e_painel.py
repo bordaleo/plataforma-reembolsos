@@ -47,16 +47,43 @@ class RejeicaoTest(Itens, ComFinanceiro):
                 self.assertEqual(self.situacao_de(sol), esperado)
 
     def test_aprovar_pela_edicao_avisa_como_o_botao(self):
-        casos = [("aguardando_gestor_admin", "Aprovada pelo Financeiro"), ("aguardando_pagamento", "Reembolso Aprovada -")]
-        for alvo, assunto in casos:
+        casos = [("aguardando_gestor_admin", "Aprovada pelo Financeiro", 1), ("aguardando_pagamento", "Reembolso Aprovada -", 2)]
+        for alvo, assunto, quantos in casos:
             with self.subTest(alvo):
                 sol = self.solicitacao()
                 mail.outbox.clear()
                 self.salvar(sol, status_admin=alvo)
-                self.assertEqual(len(mail.outbox), 1)
+                self.assertEqual(len(mail.outbox), quantos)
                 self.assertIn(assunto, mail.outbox[0].subject)
                 self.salvar(sol, status_admin=alvo, descricao_0="outra")
-                self.assertEqual(len(mail.outbox), 1)
+                self.assertEqual(len(mail.outbox), quantos)
+
+    def test_decisao_final_chega_ao_dono_e_ao_gestor_com_o_texto_de_cada_um(self):
+        for aprovar, frase in ((True, "aprovado"), (False, "rejeitado pelo financeiro")):
+            with self.subTest(frase):
+                sol = self.solicitacao(status_gestor=APROVADO)
+                mail.outbox.clear()
+                if aprovar:
+                    decisoes.aprovar_no_financeiro(sol.pk, self.financeiro)
+                else:
+                    decisoes.rejeitar_no_financeiro(sol.pk, self.financeiro, "falta nota")
+                do_dono, do_gestor = mail.outbox
+                self.assertEqual((do_dono.to, do_gestor.to), ([self.dono.email], [self.chefe.email]))
+                for carta, nome, titulo in (
+                    (do_dono, "Dono", f"Seu pedido foi {frase}"), (do_gestor, "Chefe", f"O pedido de Dono foi {frase}"),
+                ):
+                    self.assertIn(f"Olá {nome},", carta.body)
+                    self.assertIn(f"\n{titulo}\n", carta.body)
+                    self.assertIn(f"Olá, {nome}.", carta.alternatives[0][0])
+                    self.assertIn(titulo, carta.alternatives[0][0])
+                    self.assertEqual("falta nota" in carta.body, not aprovar)
+
+    def test_dono_e_gestor_com_o_mesmo_email_recebem_um_so(self):
+        sol = self.solicitacao(status_gestor=APROVADO)
+        type(self.chefe).objects.filter(pk=self.chefe.pk).update(email=self.dono.email.upper())
+        mail.outbox.clear()
+        decisoes.aprovar_no_financeiro(sol.pk, self.financeiro)
+        self.assertEqual([m.to for m in mail.outbox], [[self.dono.email]])
 
     def test_o_email_diz_quem_decidiu(self):
         rejeitado, aprovado = self.solicitacao(), self.solicitacao()
@@ -341,6 +368,22 @@ class CorreioForaTest(Itens, BaseReembolso):
         self.assertEqual(S.objects.filter(status_gestor=APROVADO).count(), 3)
         self.assertIn("3 solicitações aprovadas", aviso)
         self.assertIn("6 avisos por e-mail não saíram", aviso)
+
+    def test_gestor_com_muitos_pedidos_tenta_uma_vez_e_diz_quantos_faltaram(self):
+        for _ in range(correio.NA_TELA + 2):
+            self.solicitacao()
+        with patch("intra.segundo_plano.depois") as depois:
+            aviso = self.avisos(self.entrar(self.financeiro).post(
+                reverse("intra:gestores_decidir"), {"email": self.chefe.email, "acao": "recusar"}, follow=True
+            ))
+        self.assertEqual(self.smtp.call_count, 1)
+        self.assertIn(f"{correio.NA_TELA + 2} avisos por e-mail não saíram", aviso)
+        self.assertNotIn("ainda estão saindo", aviso)
+        self.assertEqual([c for c in depois.call_args_list if c.args[0] == correio._um_por_um], [])
+
+    def test_servidor_que_cai_depois_da_resposta_e_tentado_uma_vez(self):
+        correio._um_por_um([correio.Correio(fail_silently=True).open] * 3)
+        self.assertEqual(self.smtp.call_count, 1)
 
     def test_servidor_que_se_cala_no_meio_do_envio_tambem_conta(self):
         self.smtp.side_effect = None

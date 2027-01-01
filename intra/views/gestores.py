@@ -9,7 +9,7 @@ from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
 from .. import gestores
-from ..emails import _enviar_email_nova_solicitacao_gestor
+from ..emails import avisar_os_que_esperam
 from ..models import GestorAutorizado, RegraUsuario
 from ..permissao import tem_papel
 
@@ -45,8 +45,7 @@ def _autorizar_e_avisar(request, email):
         esperavam = gestores.autorizar(email, request.user)
     except gestores.NaoPodeAutorizar as erro:
         return str(erro)
-    for sol in esperavam:
-        _enviar_email_nova_solicitacao_gestor(sol, request, email)
+    avisar_os_que_esperam(esperavam, request, email)
     return ""
 
 

@@ -8,6 +8,7 @@ Todo cadastro começa como solicitante. Há dois caminhos para virar gestor:
    um segundo e-mail.
 """
 import logging
+from functools import partial
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -408,16 +409,19 @@ def pedir_confirmacao(request, solicitacao):
 
 
 def avisar_devolucao(request, devolvidos):
-    for sol in devolvidos:
-        _enviar(
-            f"{empresa.atual().nome} - Solicitação #{sol.pk} devolvida",
-            (
-                f"Olá,\n\nSua solicitação #{sol.pk} foi devolvida.\n\n"
-                f"{MOTIVO_DEVOLUCAO}\n\nAcesse:\n"
-                f"{url_publica(request, reverse('intra:meus_reembolsos'))}"
-            ),
-            [sol.user.email],
-        )
+    correio.mandar([partial(_avisar_devolucao, request, sol) for sol in devolvidos])
+
+
+def _avisar_devolucao(request, sol):
+    _enviar(
+        f"{empresa.atual().nome} - Solicitação #{sol.pk} devolvida",
+        (
+            f"Olá,\n\nSua solicitação #{sol.pk} foi devolvida.\n\n"
+            f"{MOTIVO_DEVOLUCAO}\n\nAcesse:\n"
+            f"{url_publica(request, reverse('intra:meus_reembolsos'))}"
+        ),
+        [sol.user.email],
+    )
 
 
 def listar():

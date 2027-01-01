@@ -11,7 +11,7 @@ from django.utils.timezone import localtime
 
 from .. import cadastro, consultas, convites, gestores, privacidade, segundo_fator, tentativas
 from ..comum import _is_gestor
-from ..emails import _enviar_email_nova_solicitacao_gestor, avisar_troca
+from ..emails import avisar_os_que_esperam, avisar_troca
 from ..forms import AdminAlterarSenhaForm, AdminEditarAcessoForm, EditarPagamentoForm
 from ..models import (
     ConsultaDados,
@@ -162,8 +162,7 @@ def _editar_acesso(request, user_id):
             MudancaAcesso.objects.create(pessoa=pessoa, quem=request.user, o_que=MudancaAcesso.EMAIL)
             esperavam = gestores.trocar_email(pessoa, antes)
         convite_morto = mudou and convites.esquecer(pessoa)
-    for sol in esperavam:
-        _enviar_email_nova_solicitacao_gestor(sol, request, pessoa.email)
+    avisar_os_que_esperam(esperavam, request, pessoa.email)
     aviso = _aviso_enviado(avisar_troca(request.user, antes, MudancaAcesso.EMAIL, pessoa.email)) if mudou else ""
     if mudou and (falta := gestores.aviso_dos_proprios(pessoa)):
         aviso += f" {falta}"

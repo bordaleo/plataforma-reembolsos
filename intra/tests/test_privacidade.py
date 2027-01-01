@@ -80,6 +80,8 @@ class CopiaTest(ComPedidos):
         comprovantes = [n for n in pacote.namelist() if n.startswith("comprovantes/")]
         self.assertEqual(len(comprovantes), 1)
         self.assertEqual(pacote.read(comprovantes[0]), b"%PDF-comprovante")
+        # O que já vem comprimido não é comprimido de novo: com muitas fotos, a página passaria do tempo do servidor.
+        self.assertEqual({info.compress_type for info in pacote.infolist()}, {zipfile.ZIP_STORED})
         celula = livro["Despesas"]["E2"]
         self.assertEqual((celula.value, celula.data_type), ("=1+1", "s"))
 

@@ -177,7 +177,8 @@ def copia(user):
     faltam = []
     # Acima de 10 MB vai para o disco, para não ocupar a memória do servidor.
     saida = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024)
-    with zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as pacote:
+    # Sem comprimir: foto, PDF e planilha já vêm comprimidos, e tentar de novo ocuparia o servidor inteiro à toa.
+    with zipfile.ZipFile(saida, "w", zipfile.ZIP_STORED) as pacote:
         pacote.writestr("meus-dados.xlsx", _planilha(user, pedidos))
         for pedido in pedidos:
             for item in pedido.itens.all():

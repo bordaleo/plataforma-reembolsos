@@ -119,7 +119,7 @@ Para voltar à versão anterior ao limite, tire o sistema do ar e rode antes `py
 
 ### Planilha para o contador
 
-No dashboard, o financeiro exporta o que foi pago num período, pela data do pagamento: a soma por código do orçamento e uma linha por despesa. Entram os pedidos concluídos e os pagos que ainda esperam assinatura. Quando a soma das despesas de um pedido antigo não dá o total dele, sai uma linha com a diferença. Pedido antigo sem a data do pagamento só entra na exportação sem datas, e a planilha diz quantos ficaram de fora.
+No dashboard, o financeiro exporta o que foi pago num período, pela data do pagamento: a soma por código do orçamento e uma linha por despesa. Entram os pedidos concluídos e os pagos que ainda esperam assinatura. Quando a soma das despesas de um pedido antigo não dá o total dele, sai uma linha com a diferença. Pedido antigo sem a data do pagamento só entra na exportação sem datas, e a planilha diz quantos ficaram de fora. Diz também se há pagamento agendado para o período que o sistema ainda não registrou: confira em Últimos reembolsos e exporte de novo.
 
 ### Leitura da nota
 
@@ -211,7 +211,7 @@ Os comprovantes utilizam armazenamento local durante o desenvolvimento e Amazon 
 
 `python manage.py tarefas_do_dia` faz o que não pode depender de alguém abrir uma tela. Agende-o no servidor, uma vez por dia, com as mesmas variáveis do sistema:
 
-1. marca como pagos os pedidos cuja data programada chegou e pede as assinaturas;
+1. marca como pagos os pedidos cuja data programada chegou e pede as assinaturas. Se rodar com atraso, a data do pagamento é a programada;
 2. pede de novo, por 7 dias, as assinaturas que não foram pedidas no pagamento. Com o DocuSign, só aponta quais são, por 60 dias: o envelope pode ter sido criado sem a resposta chegar. Confira lá e peça na tela;
 3. manda os lembretes de assinatura e os avisos de rascunho parado;
 4. manda os convites que estão na fila;

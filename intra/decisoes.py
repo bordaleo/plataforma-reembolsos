@@ -101,22 +101,39 @@ def fila_do_financeiro(user):
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
 
 
+def _em_nenhuma_fila(parados, fila):
+    """Quantos destes pedidos não estão na fila de ninguém do financeiro."""
+    parados = set(parados.values_list("pk", flat=True))
+    for user in financeiro_ativo():
+        parados -= set(fila(user).values_list("pk", flat=True))
+    return len(parados)
+
+
 def sem_quem_decida():
     """Quantos pedidos esperam a segunda aprovação e, pelas regras da empresa, ninguém do financeiro pode dar."""
     regras = empresa.atual()
     if regras.financeiro_aprova_proprio and not regras.pessoas_diferentes:
         return 0
-    parados = set(_esperam_o_financeiro().values_list("pk", flat=True))
-    for user in financeiro_ativo():
-        parados -= set(fila_do_financeiro(user).values_list("pk", flat=True))
-    return len(parados)
+    return _em_nenhuma_fila(_esperam_o_financeiro(), fila_do_financeiro)
+
+
+def _esperam_o_pagamento():
+    """Já aprovados e ainda nem pagos nem agendados. O agendado o sistema paga sozinho na data."""
+    return _abertos(
+        status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_APROVADO
+    ).exclude(status__in=(S.STATUS_RASCUNHO, S.STATUS_PAGAMENTO_AGENDADO))
+
+
+def sem_quem_pague():
+    """Quantos pedidos esperam o pagamento e, pelas regras da empresa, ninguém do financeiro pode pagar."""
+    if empresa.atual().financeiro_aprova_proprio:
+        return 0
+    return _em_nenhuma_fila(_esperam_o_pagamento(), fila_de_pagamento)
 
 
 def fila_de_pagamento(user):
     """Pedidos que o financeiro já aprovou e ainda não pagou nem agendou."""
-    fila = _abertos(
-        status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_APROVADO
-    ).exclude(status__in=(S.STATUS_RASCUNHO, S.STATUS_PAGAMENTO_AGENDADO))
+    fila = _esperam_o_pagamento()
     return fila if empresa.atual().financeiro_aprova_proprio else fila.exclude(user=user)
 
 

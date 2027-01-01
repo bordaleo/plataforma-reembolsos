@@ -122,6 +122,7 @@ def aprovar_reembolsos(request):
         "ids_aprovaveis": ids_aprovaveis,
         "total_aprovaveis": len(ids_aprovaveis),
         "sem_quem_decida": decisoes.sem_quem_decida() if eh_financeiro else 0,
+        "sem_quem_pague": decisoes.sem_quem_pague() if eh_financeiro else 0,
         "tela": {
             "financeiro": not como_gestor,
             "totalAprovaveis": len(ids_aprovaveis),

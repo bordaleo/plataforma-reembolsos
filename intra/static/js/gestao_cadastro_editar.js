@@ -158,5 +158,6 @@ function podeRecarregar(outroBloco) {
             outro.addEventListener('input', syncTransf);
         }
         syncTransf();
+        trocarOutroPorCarteira(bancoTransfSelect, outro);
     }
 })();

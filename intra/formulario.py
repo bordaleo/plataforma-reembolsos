@@ -24,7 +24,7 @@ from .catalogo import (
 from .forms import EmailQueRecebe
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, TipoDespesa, VALOR_KM_PADRAO
 from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
-from .textos import chave_de_pagamento, moeda
+from .textos import CARTEIRA, chave_de_pagamento, erro_da_chave_da_carteira, moeda, nome_do_banco
 
 logger = logging.getLogger(__name__)
 DEMORADO = 5  # segundos para abrir os comprovantes de um envio
@@ -321,12 +321,12 @@ def _capturar_dados_pagamento_post(request):
     if transf_banco == "Outro":
         transf_banco_outro = request.POST.get("transf_banco_outro", "").strip()
         if transf_banco_outro:
-            transf_banco = transf_banco_outro
+            transf_banco = nome_do_banco(transf_banco_outro)
     transf_agencia = request.POST.get("transf_agencia", "").strip()
     transf_conta_tipo = request.POST.get("transf_conta_tipo", "").strip()
     transf_conta_numero = request.POST.get("transf_conta_numero", "").strip()
-    if transf_banco == "Carteira Digital":
-        transf_conta_numero = chave_de_pagamento(request.POST.get("transf_carteira_digital")) or transf_conta_numero
+    if transf_banco == CARTEIRA:
+        transf_conta_numero = chave_de_pagamento(request.POST.get("transf_carteira_digital"))
     transf_cpf = request.POST.get("transf_cpf", "").strip()
     nome_gestor = EmailQueRecebe().to_python(request.POST.get("nome_gestor", ""))
     return {
@@ -429,6 +429,13 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         de_outro and forma == (sol.forma_pagamento or "")
     ):
         erros.append("Escolha a forma de pagamento.")
+
+    if forma == "TRANSFERENCIA" and dados_pagamento["transf_banco"] == CARTEIRA:
+        chave = dados_pagamento["transf_conta_numero"]
+        ja_era = de_outro and sol.transf_banco == CARTEIRA and chave == (sol.transf_conta_numero or "")
+        erro = "" if ja_era else erro_da_chave_da_carteira(chave)
+        if erro:
+            erros.append(erro)
 
     campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(forma)
     cpf = dados_pagamento[campo_cpf] if campo_cpf else ""

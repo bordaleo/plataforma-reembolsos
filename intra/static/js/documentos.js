@@ -58,3 +58,15 @@ const DOCUMENTO_INVALIDO = 'CPF ou CNPJ inválido. Confira os números.';
 function digitosDoBanco(valor, maximo) {
     return valor.toUpperCase().replace(/[^0-9X]/g, '').replace(/X(?=.)/g, '').substring(0, maximo);
 }
+
+// Quem escolhe "Outro" e digita carteira digital passa para a opção da lista, que pede a chave.
+function trocarOutroPorCarteira(select, outro) {
+    if (!select || !outro) return;
+    const conferir = () => {
+        if (select.value !== 'Outro' || outro.value.trim().replace(/\s+/g, ' ').toLowerCase() !== 'carteira digital') return;
+        select.value = 'Carteira Digital';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    outro.addEventListener('change', conferir);
+    conferir();
+}

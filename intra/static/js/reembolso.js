@@ -860,6 +860,7 @@
         });
         // Verificar estado inicial
         atualizarCampoOutroTransf();
+        trocarOutroPorCarteira(transfBanco, document.getElementById('transf_banco_outro'));
     }
 
     // Garantir que os campos estejam ocultos inicialmente
@@ -871,6 +872,12 @@
         formaPagamento.addEventListener('change', atualizarCamposPagamento);
         formaPagamento.addEventListener('change', validarCpfCnpjEmTempoReal);
     }
+    // O botão Voltar devolve a forma e o banco escolhidos, mas não mostra os campos deles.
+    window.addEventListener('pageshow', function() {
+        atualizarCamposPagamento();
+        atualizarCampoOutroPix();
+        atualizarCampoOutroTransf();
+    });
 
     // Botão para usar dados do perfil
     var btnUsarDadosPerfil = document.getElementById('btn-usar-dados-perfil');
@@ -952,7 +959,10 @@
 
                 if (transfAgencia && perfilData.agencia) transfAgencia.value = perfilData.agencia;
                 if (transfContaTipo && perfilData.conta_tipo) transfContaTipo.value = perfilData.conta_tipo;
-                if (transfContaNumero && perfilData.conta_numero) transfContaNumero.value = perfilData.conta_numero;
+                // Na carteira digital, o cadastro guarda a chave no lugar do número da conta.
+                var ondeVai = perfilData.banco_transf === 'Carteira Digital'
+                    ? document.getElementById('transf_carteira_digital') : transfContaNumero;
+                if (ondeVai && perfilData.conta_numero) ondeVai.value = perfilData.conta_numero;
                 if (transfCpf && perfilData.cpf_transferencia) transfCpf.value = perfilData.cpf_transferencia;
             }
 
@@ -1259,8 +1269,8 @@
                         if (pixBancoOutro) {
                             pixBancoOutro.value = sol.pix_banco;
                         }
-                        atualizarCampoOutroPix();
                     }
+                    atualizarCampoOutroPix();
                 }
                 if (pixCpf && sol.pix_cpf) pixCpf.value = sol.pix_cpf;
             }

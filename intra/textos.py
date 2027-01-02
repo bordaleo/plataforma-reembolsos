@@ -46,6 +46,24 @@ def chave_de_pagamento(texto):
     return " ".join(_com_hifen_comum(texto).split())
 
 
+CARTEIRA = "Carteira Digital"
+
+
+def nome_do_banco(texto):
+    """Quem escolhe "Outro" e digita carteira digital está falando da opção que já existe na lista."""
+    return CARTEIRA if " ".join((texto or "").split()).casefold() == CARTEIRA.casefold() else texto
+
+
+def erro_da_chave_da_carteira(chave):
+    """Por que o texto não serve como chave de carteira digital, ou vazio."""
+    if not chave:
+        return "Informe a chave da carteira digital."
+    so_numeros = re.sub(r"[\s.()/+-]", "", chave)
+    if len(so_numeros) < 10 and re.fullmatch(r"\d*[xX]?", so_numeros):  # o telefone com DDD tem 10
+        return "Isto parece o número de uma conta. Informe a chave: e-mail, CPF ou telefone com DDD."
+    return ""
+
+
 @lru_cache(maxsize=4096)  # o documento pergunta letra por letra, e são sempre as mesmas
 def _tem_no_pdf(c):
     """Nas fontes do PDF: a comum e as duas que o reportlab usa sozinho para grego, setas e sinais."""

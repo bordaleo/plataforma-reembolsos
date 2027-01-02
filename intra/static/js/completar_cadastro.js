@@ -231,6 +231,7 @@
 
         atualizarCampoOutroTransf();
         atualizarCamposCarteiraDigital(bancoTransfSelect.value === 'Carteira Digital');
+        trocarOutroPorCarteira(bancoTransfSelect, bancoTransfOutro);
     }
 })();
 

@@ -27,7 +27,7 @@
     <form method="post" action="{% url 'intra:gestao_cadastro_editar' usuario.id %}" id="edit-mode" class="edit-mode" data-no-loading>
         {% csrf_token %}
         <input type="hidden" name="editar_pagamento" value="1">
-        {% if perfil.banco == 'Carteira Digital' %}{% include "intra/_campos_pagamento.html" with chave_carteira=perfil.conta_numero %}{% else %}{% include "intra/_campos_pagamento.html" %}{% endif %}
+        {% include "intra/_campos_pagamento.html" %}
         <div class="acoes acoes-fim"><button type="button" id="btn-cancelar" class="btn">Cancelar</button><button type="submit" class="btn btn-primary">Salvar</button></div>
     </form>
 </section>

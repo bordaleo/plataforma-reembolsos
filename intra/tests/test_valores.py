@@ -29,7 +29,7 @@ class ValoresTest(BaseReembolso):
         return self.item(n, **{"tipo_despesa": "DESLOCAMENTO", **campos})
 
     def enviar(self, *itens, user=None, url=URL, **campos):
-        dados = {"centro_custo": "Comercial", "nome_gestor": self.chefe.email, **campos}
+        dados = {"centro_custo": "Comercial", "nome_gestor": self.chefe.email, "forma_pagamento": "PIX", **campos}
         if "editar_id" in campos:
             dados["versao"] = situacao.versao(campos["editar_id"])
         for item in itens:

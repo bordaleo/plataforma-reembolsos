@@ -32,6 +32,7 @@ from ..formulario import (
     _capturar_dados_pagamento_post,
     _comprovantes_recusados,
     _dados_recusados,
+    _erros_da_quantidade,
     _erros_do_pedido,
     _erros_dos_limites,
     _erros_dos_valores,
@@ -506,6 +507,13 @@ def _tela_velha(request, sol, *lidos):
 
 def _salvar_rascunho(request, sol):
     centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, rascunho=True, sol=sol)
+    demais = _erros_da_quantidade(itens, sol)
+    if demais:
+        return _mostrar_erros(
+            request, demais, centro_custo, itens, dados_pagamento, solicitacao_editar=sol,
+            eh_rascunho=bool(sol) and sol.status == SolicitacaoReembolso.STATUS_RASCUNHO,
+            versao=request.POST.get("versao", ""),
+        )
     # Cortado, o nome passaria no envio sem ser o de nenhum centro de custo.
     centro_longo = len(centro_custo) > MAIOR_CENTRO_DE_CUSTO
     centro_custo = "" if centro_longo else centro_custo
@@ -599,7 +607,7 @@ def _enviar_pedido(request, editado):
             request, centro_custo, itens, dados_pagamento, request.user, anexos, sol=editado,
             gestor_ja_aceito=volta_ao_financeiro,
         ) + _erro_do_limite(valor_total) + _erros_dos_limites(itens) + _km_mudou(request, itens, valor_km)
-        if reenvio and not volta_ao_financeiro and not dados_pagamento["nome_gestor"]:
+        if not volta_ao_financeiro and not dados_pagamento["nome_gestor"]:
             erros.append("Informe o e-mail do gestor que vai aprovar.")
         if itens and not valor_total and not _erros_dos_valores(itens):
             erros.append(VALOR_ZERO)

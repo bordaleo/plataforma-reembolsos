@@ -290,6 +290,11 @@ AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
 AWS_STORAGE_BUCKET_NAME = os.environ.get("AWS_STORAGE_BUCKET_NAME", "")
 AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "us-east-2")
 
+# O pedido vai até 100 despesas (MAIS_DESPESAS, em intra/formulario.py), com até 9 campos e um comprovante cada. A folga
+# deixa o aviso chegar com o que foi digitado, no lugar de um erro 400, e cabe o pedido antigo que tem mais despesas.
+DATA_UPLOAD_MAX_NUMBER_FILES = 120
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 1400
+
 # Django 4.2+/5.x: STORAGES substitui DEFAULT_FILE_STORAGE / STATICFILES_STORAGE
 STORAGES = {
     "default": {

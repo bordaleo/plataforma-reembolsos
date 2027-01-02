@@ -48,6 +48,7 @@ def configuracao(request):
         # Depois de um erro, a tela continua com a versão que leu.
         "form": form, "versao": request.POST.get("versao", versao), "trocas": MudancaRegra.objects.all()[:10],
         "uso": uso.por_mes(), "sem_quem_decida": decisoes.sem_quem_decida(),
+        "sem_quem_pague": decisoes.sem_quem_pague(),
         "politica": PoliticaReembolso.objects.defer("arquivo").first(), "politica_mb": empresa.POLITICA_MB,
     })
 

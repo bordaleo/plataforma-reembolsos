@@ -147,7 +147,7 @@ class ReenvioAposRejeicaoTest(Itens, BaseReembolso):
         sol = self.rejeitada()
         sol.itens.update(anexo="recibo.pdf")
         TipoDespesa.objects.create(codigo="PASSAGENS, CÓDIGO 1", nome="Outra passagem", anexo_opcional=True)
-        self.reenviar(sol, tipo_despesa_0="PASSAGENS, código 1", cod_despesa_0="", forma_pagamento="")
+        self.reenviar(sol, tipo_despesa_0="PASSAGENS, código 1", cod_despesa_0="")
         self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
 
     def test_valor_maior_no_reenvio_tambem_e_so_do_gestor(self):
@@ -413,7 +413,7 @@ class AumentoPeloFinanceiroTest(Itens, ComFinanceiro):
         self.salvar(sol, valor_0="50,00", motivo_rejeicao="x")
         self.assertEqual(self.situacao_de(sol), "rejeitado_gestor_admin")
         self.entrar(self.dono).post(reverse("intra:reembolso"), self.tela(
-            sol, editar_id=sol.pk, acao="enviar", valor_0="50,00", forma_pagamento="",
+            sol, editar_id=sol.pk, acao="enviar", valor_0="50,00", pix_chave="outra",
         ))
         self.assertEqual(self.situacao_de(sol), "aguardando_gestor")
 

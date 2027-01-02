@@ -344,6 +344,26 @@ class DuasPessoasTest(ComRegras):
         self.assertNotContains(self.client.get(reverse("intra:aprovar_reembolsos")), "ninguém do financeiro")
         self.assertTrue(do_dois.pk)
 
+    def test_conta_os_pedidos_que_ninguem_pode_pagar(self):
+        Configuracao.objects.update(pessoas_diferentes=False, financeiro_aprova_proprio=False)
+        sol = self.aprovada(user=self.financeiro)
+        agendado = self.aprovada(user=self.financeiro, status=S.STATUS_PAGAMENTO_AGENDADO)  # o sistema paga sozinho
+        self.assertEqual(decisoes.sem_quem_pague(), 0)  # a outra pessoa do financeiro paga
+        User.objects.filter(pk=self.dois.pk).update(is_active=False)
+        self.assertEqual((decisoes.sem_quem_pague(), decisoes.sem_quem_decida()), (1, 0))
+        frase = "1 pedido espera o pagamento, e ninguém do financeiro pode pagar pelas regras da empresa."
+        self.entrar(self.financeiro)
+        for url, como in (("intra:aprovar_reembolsos", {"como": "financeiro"}), ("intra:configuracao", {})):
+            resposta = self.client.get(reverse(url), como)
+            self.assertContains(resposta, frase)
+            self.assertNotContains(resposta, "a segunda aprovação, e ninguém")
+        self.assertNotContains(self.entrar(self.chefe).get(reverse("intra:aprovar_reembolsos")), "ninguém do financeiro")
+        S.objects.filter(pk=agendado.pk).update(status=S.STATUS_AGUARDANDO_PAGAMENTO)
+        self.assertEqual(decisoes.sem_quem_pague(), 2)
+        Configuracao.objects.update(financeiro_aprova_proprio=True)
+        self.assertEqual(decisoes.sem_quem_pague(), 0)
+        self.assertIn(sol, decisoes.fila_de_pagamento(self.financeiro))
+
     def test_pedido_que_ja_tinha_as_duas_da_mesma_pessoa_segue(self):
         """A regra foi ligada depois: não há aprovação nova, só o andamento."""
         S.objects.filter(pk=self.sol.pk).update(

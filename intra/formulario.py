@@ -459,6 +459,7 @@ FALTA_NO_PAGAMENTO = {
     "transf_conta_numero": "Informe o número da conta.",
     "transf_cpf": "Informe o CPF/CNPJ.",
 }
+AO_LADO |= FALTA_NO_PAGAMENTO
 
 
 def _podem_faltar(sol, quem):

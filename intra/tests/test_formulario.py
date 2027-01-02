@@ -270,6 +270,52 @@ class FormularioTest(PedidoPelaTela):
                     self.assertEqual(sol.status, S.STATUS_PENDENTE)
                     S.objects.all().delete()
 
+    def test_cada_campo_vazio_em_cada_caminho_do_pedido(self):
+        """Envio, rascunho, rascunho enviado, reenvio e Modificar; o completo passa em todos."""
+        pix, conta = {**self.PELO_PIX, "pix_banco": "Nubank"}, {**self.CONTA, "transf_banco": "Nubank"}
+        carteira = {**self.CARTEIRA, "transf_carteira_digital": "eu@carteira.example"}
+        avisos = {
+            **self.AVISOS, "pix_banco": "Selecione o banco.", "transf_banco": "Selecione o banco.",
+            "transf_carteira_digital": "Informe a chave da carteira digital.",
+        }
+        casos = [(completo, campo) for completo in (pix, conta) for campo in completo if campo in avisos]
+        casos += [(carteira, "transf_carteira_digital"), (carteira, "transf_cpf"), (pix, None), (conta, None), (carteira, None)]
+        for completo, campo in casos:
+            mandado = {**completo, campo: ""} if campo else completo
+            antigo = {k: v for k, v in completo.items() if k != "transf_carteira_digital"}
+            if completo is carteira:
+                antigo["transf_conta_numero"] = carteira["transf_carteira_digital"]
+            for caminho in ("envio", "rascunho", "reenvio", "modificar"):
+                with self.subTest(caminho, campo=campo, forma=completo.get("transf_banco", "PIX")):
+                    sol, url, mais = None, URL, {}
+                    if caminho == "rascunho":
+                        self.assertEqual(self.enviar(**mandado, acao="rascunho").status_code, 302)
+                        sol = S.objects.latest("pk")
+                        self.assertEqual(sol.status, S.STATUS_RASCUNHO)
+                    elif caminho != "envio":
+                        novo = self.rejeitada if caminho == "reenvio" else self.solicitacao
+                        sol = novo(centro_custo="Comercial", **{"pix_chave": None, **antigo})
+                    if sol:
+                        anexo = sol.itens.get().anexo.name
+                        mais = {"editar_id": sol.pk, **({"anexo_0": ""} if anexo else {})}
+                    self.entrar(self.financeiro if caminho == "modificar" else self.dono)
+                    if caminho == "modificar":
+                        url = f"/reembolso/{sol.pk}/editar-admin/"
+                    antes = S.objects.count()
+                    resposta = self.client.post(url, self.dados(**mandado, **{"valor_0": "10,00", **mais}))
+                    if not campo:
+                        self.assertEqual(resposta.status_code, 302)
+                        continue
+                    self.conferir_ao_lado(resposta, campo, avisos[campo])
+                    self.assertEqual(S.objects.count(), antes)
+                    digitado = resposta.context["tela"]["solicitacao"]
+                    for outro in set(completo) - {campo, "transf_carteira_digital"}:
+                        self.assertEqual(digitado[outro], completo[outro])
+                    if sol:
+                        status = sol.status
+                        sol.refresh_from_db()
+                        self.assertEqual((sol.status, sol.itens.get().anexo.name), (status, anexo))
+
     def test_forma_sem_nenhum_dado_da_um_aviso_por_campo(self):
         nada = dict.fromkeys((*self.PELO_PIX, *self.CONTA, "pix_banco", "transf_banco"), "")
         for forma, banco, avisos in (

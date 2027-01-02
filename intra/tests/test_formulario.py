@@ -369,6 +369,14 @@ class FormularioTest(PedidoPelaTela):
                     erros = self.modificar(sol, **{**nova, "forma_pagamento": forma})
                     self.assertEqual(erros, [] if antiga == forma else avisos)
 
+    def test_financeiro_mantem_a_chave_antiga_da_carteira_escrita_de_outro_jeito(self):
+        """O que foi guardado antes pode ter espaço ou hífen diferente, que o envio arruma."""
+        for antiga, mandada in ((" ", ""), ("\u200b", ""), ("12\u2011345", "12\u2011345"), ("12  345", "12 345")):
+            with self.subTest(antiga=antiga):
+                sol = self.solicitacao(centro_custo="Comercial", **self.CARTEIRA, transf_conta_numero=antiga)
+                self.assertEqual(self.podem_faltar(sol), [] if mandada else ["transf_carteira_digital"])
+                self.assertEqual(self.modificar(sol, **{**self.CARTEIRA, "transf_carteira_digital": mandada}), [])
+
     def test_dono_e_financeiro_no_proprio_pedido_preenchem_o_que_faltava(self):
         antigo = {"centro_custo": "Comercial", "pix_chave": "eu@pix.example", "pix_banco": "Banco"}
         sol = self.rejeitada(**antigo)

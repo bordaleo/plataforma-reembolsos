@@ -521,7 +521,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
 
     if forma == "TRANSFERENCIA" and dados_pagamento["transf_banco"] == CARTEIRA:
         chave = dados_pagamento["transf_conta_numero"]
-        ja_era = mesma_forma and sol.transf_banco == CARTEIRA and chave == (sol.transf_conta_numero or "")
+        ja_era = mesma_forma and sol.transf_banco == CARTEIRA and chave == chave_de_pagamento(sol.transf_conta_numero)
         erro = "" if ja_era else erro_da_chave_da_carteira(chave)
         if erro:
             erros.append(erro)

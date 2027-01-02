@@ -127,7 +127,7 @@ class ComVarios(PedidoPelaTela):
             status_gestor_admin=S.STATUS_APROVADO, aprovado_por_gestor=self.chefe, **campos,
         )
 
-    def falhar(self, erros, metodo="gravado"):
+    def falhar(self, erros, metodo="aberto"):
         """`erros`: {ordem da chamada: erro}, ou um erro para todas. Devolve a lista das chamadas."""
         chamadas, antes = [], getattr(arquivos.NoDisco, metodo)
 

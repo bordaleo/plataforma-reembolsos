@@ -15,7 +15,7 @@ from pypdf.generic import NameObject, StreamObject
 
 from .. import arquivos, assinaturas, comprovantes, formulario
 from ..models import ItemReembolso
-from .base import S
+from .base import S, fechar
 from .test_formulario import PedidoPelaTela, URL
 
 MB = 1024 ** 2
@@ -211,7 +211,7 @@ class DocumentoGrandeTest(ComTamanho):
         gc.collect()
         tracemalloc.start()
         try:
-            fazer().close()
+            fechar(fazer())
             return tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()

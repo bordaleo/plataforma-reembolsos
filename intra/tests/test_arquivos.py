@@ -23,7 +23,7 @@ from pypdf import PdfReader, PdfWriter
 from .. import arquivos, assinaturas, copia, privacidade, protecao
 from ..models import DocumentoAssinatura, ItemReembolso, get_media_storage
 from ..pdf_reembolso import gerar_pdf
-from .base import PDF, BaseReembolso, S
+from .base import PDF, BaseReembolso, S, fechar
 
 NOVA = "outra chave dos testes de arquivo, sem valor"
 ANTIGA = settings.DADOS_CHAVES_SECRETAS[0]
@@ -258,7 +258,7 @@ class GuardadoTest(BaseReembolso):
         resposta = self.entrar(self.dono).get(reverse("intra:reembolso_pdf", args=[self.sol.pk]))
         next(iter(resposta.streaming_content))
         self.assertFalse(criados[0].closed)
-        resposta.close()
+        fechar(resposta)
         self.assertTrue(criados[0].closed)
 
     def test_duas_pessoas_abrem_o_mesmo_documento_ao_mesmo_tempo(self):

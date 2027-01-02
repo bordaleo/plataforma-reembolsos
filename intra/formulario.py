@@ -449,8 +449,8 @@ def _erro_do_gestor(email, dono):
     return ""
 
 
-CAMPO_DO_BANCO = {"PIX": "pix_banco", "TRANSFERENCIA": "transf_banco"}
 AO_LADO = {"banco": "Selecione o banco.", "banco_outro": FALTA_O_BANCO, "transf_carteira_digital": FALTA_A_CHAVE}
+CAMPO_DO_BANCO = {"PIX": "pix_banco", "TRANSFERENCIA": "transf_banco"}
 FALTA_NO_PAGAMENTO = {
     "pix_chave": "Informe a chave PIX.",
     "pix_cpf": "Informe o CPF/CNPJ.",

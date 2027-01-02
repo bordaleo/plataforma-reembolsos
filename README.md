@@ -334,6 +334,8 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
+Essa primeira conta ainda não é do financeiro. Para autorizar gestores, aprovar e pagar, entre em `/admin/`, abra **Usuários** e a conta, acrescente **Gestor Administrativo** em "Regras de usuários" e salve.
+
 A aplicação estará disponível em:
 
 ```text
@@ -366,24 +368,37 @@ Para uma demonstração grátis com dados fictícios, crie um Blueprint no Rende
    git clone https://github.com/bordaleo/reeflua && sudo bash reeflua/instalar/reeflua.sh preparar
    ```
 3. Para cada empresa: `sudo reeflua nova acme reembolsos.acme.com.br pessoa@acme.com.br`. O certificado HTTPS é do Let's Encrypt; ao rodar, você aceita os termos dele. Se parar no meio, corrija e repita o mesmo comando: ele continua de onde parou, sem trocar as chaves.
-4. Siga a lista que aparece no fim: guardar as chaves fora do servidor, criar a senha do administrador, preencher o e-mail, mandar as cópias para outro lugar e apontar o vigia.
+4. Siga a lista que aparece no fim: guardar as chaves fora do servidor, criar a senha do administrador, dar a ele o papel do financeiro no painel (`/admin/`), preencher o e-mail, mandar as cópias para outro lugar e apontar o vigia.
 
 No dia a dia:
 
 - `sudo reeflua atualizar acme` atualiza só essa empresa, para a versão da `main` ou a que você disser. Ela sai do ar por alguns segundos, com uma cópia do banco antes, e só reabre depois que a versão nova responde. Se a versão nova não funcionar, volta sozinha a de antes, com os mesmos dados. As cópias antes de atualizar ficam em `/srv/reeflua/empresas/acme/antes`: são as três últimas, com os dados cifrados como no banco.
   Quem trabalha é o servidor: se a sua conexão cair, a atualização termina do mesmo jeito. O que aconteceu fica em `/var/log/reeflua/acme.log`.
 - `sudo reeflua comando acme <comando>` roda um comando do `manage.py` com as variáveis dela. Para os que pedem o sistema fora do ar: `sudo reeflua fechar acme` antes e `sudo reeflua abrir acme` no fim. Fechada, a empresa continua assim mesmo se o servidor reiniciar, e as tarefas do dia não rodam. Como nas tarefas do dia, o comando só grava em `arquivos`, `copias` e `saida`, dentro de `/srv/reeflua/empresas/acme`.
-- `sudo reeflua listar` mostra as empresas, a versão de cada uma e se a página de saúde acusa algum problema. As mensagens ficam em `journalctl -u reeflua@acme` e `journalctl -u reeflua-tarefas@acme`.
+- `sudo reeflua listar` mostra as empresas, a versão de cada uma, se a página de saúde acusa algum problema e até quando vale o certificado que o nginx está mostrando. As mensagens ficam em `journalctl -u reeflua@acme` e `journalctl -u reeflua-tarefas@acme`.
 
 Sobre as cópias e o próprio roteiro:
 
-- As cópias de segurança saem do servidor de dois jeitos: `COPIA_DESTINO=s3://bucket/pasta`, ou outro disco montado em `/srv/reeflua/empresas/acme/copias`, com dono `rf-acme`. Outra pasta não funciona. Depois de mudar, prove com `sudo systemctl start reeflua-tarefas@acme`.
+- As cópias de segurança saem do servidor de dois jeitos: `COPIA_DESTINO=s3://bucket/pasta`, ou outro disco montado em `/srv/reeflua/empresas/acme/copias`, com dono `rf-acme`. Outra pasta não funciona. Para o S3, preencha também `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` e `AWS_S3_REGION_NAME`, a região desse bucket, e guarde as chaves fora do servidor. Não defina `AWS_STORAGE_BUCKET_NAME`: ela muda o lugar dos comprovantes, e os que já estão no servidor não abririam. Depois de mudar, prove com `sudo systemctl start reeflua-tarefas@acme`.
 - Para restaurar uma cópia, `sudo reeflua restaurar acme <cópia>` confere se ela abre. Com `--confirmar`, faz os passos 1 a 4 de "Para restaurar": monta tudo num banco ao lado, com a empresa no ar, e só então fecha a empresa, guarda o banco que estava lá e troca. Se a cópia não servir, nada muda. Se os arquivos da empresa ainda estão no servidor, use também `--usar-arquivos-que-ja-estao`. Para uma cópia feita por uma versão anterior do sistema, comece por `sudo VERSAO=<versão> reeflua restaurar ...`: os dados entram com ela e são atualizados.
-- Depois de restaurar, a empresa fica fechada para as pessoas. Para fazer o passo 5 pelas telas, `sudo reeflua abrir acme --so-para <IP>` abre só para o seu endereço na internet. No fim, `sudo reeflua abrir acme` abre a todos e religa as tarefas do dia.
+- Depois de restaurar, a empresa fica fechada para as pessoas. Para fazer o passo 5 pelas telas, `sudo reeflua abrir acme --so-para <IP>` abre só para o seu endereço na internet; repetir com outro IP troca o liberado. No fim, `sudo reeflua abrir acme` abre a todos e religa as tarefas do dia.
 - Se o servidor caiu no meio de uma atualização, a empresa fica fechada. Veja o fim de `/var/log/reeflua/acme.log`. Se a última atualização chegou a "Banco guardado em", use essa cópia, conferindo a data no nome: `sudo reeflua restaurar acme /srv/reeflua/empresas/acme/antes/<arquivo>.dump --confirmar`, e depois `abrir`. Se não chegou, o banco não mudou: basta `abrir`. Uma cópia mais antiga perderia o que foi feito depois dela.
 - Se o roteiro disse que o banco não voltou, use a cópia que a mensagem mostra.
-- Se o servidor se perdeu, prepare outro e instale a empresa com `reeflua nova`. Em `/etc/reeflua/acme.env`, troque `DADOS_CHAVE` e `COPIA_CHAVE` pelas que você guardou, e `COPIA_DESTINO` pelo lugar das cópias (ou ponha a cópia em `copias`, com dono `rf-acme`). Depois, restaure.
+- Se o servidor se perdeu, prepare outro e instale a empresa com `reeflua nova`. Em `/etc/reeflua/acme.env`, troque `DADOS_CHAVE` e `COPIA_CHAVE` pelas que você guardou, e `COPIA_DESTINO` pelo lugar das cópias, com as chaves e a região da AWS se for no S3 (ou ponha a cópia em `copias`, com dono `rf-acme`). Depois, restaure.
 - Quando `atualizar` avisar que o roteiro mudou, rode o comando que ele mostra: atualizar uma empresa não troca o `reeflua` do servidor.
+
+O certificado se renova sozinho, e o servidor confere se o nginx passou a mostrar o novo. Se não passou, ele reinicia o nginx, menos quando outro programa usa a porta 80 ou 443, porque aí nenhuma empresa voltaria. O que houve fica em `journalctl -t reeflua-certificado`; ninguém recebe e-mail disso, então olhe a data em `sudo reeflua listar`. Use um certificado por empresa: dois no mesmo endereço (RSA e ECDSA) fazem essa conferência falhar.
+
+Servidor montado por uma versão anterior do roteiro precisa de três passos, uma vez:
+
+1. Repita `preparar`, com o comando que `atualizar` mostra. É o que instala a conferência do certificado e as mudanças do próprio `reeflua`.
+2. Se a cópia vai para o S3, acrescente em `/etc/reeflua/acme.env` as três linhas `AWS_` citadas acima.
+3. Em `/etc/nginx/sites-available/reeflua-acme`, ponha as linhas abaixo nos dois blocos `server`, depois de `server_name`, e rode `sudo nginx -t && sudo systemctl reload nginx`. Elas deixam os links de nova senha e de convite fora do registro de acessos.
+   ```nginx
+   set $registrar 1;
+   if ($uri ~* /(redefinir-senha|convite)/) { set $registrar 0; }
+   access_log /var/log/nginx/access.log combined if=$registrar;
+   ```
 
 O roteiro não apaga empresas. Para voltar a uma versão anterior depois que a nova já foi usada:
 

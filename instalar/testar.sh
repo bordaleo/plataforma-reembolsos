@@ -74,6 +74,20 @@ recusa no_servico touch /srv/reeflua/empresas/acme/copias/prova 2>/dev/null
 recusa sh -c "journalctl -u 'reeflua@*' --no-pager | grep -F '[ERROR]'"
 certo "duas empresas no ar, do zero, sem erro no registro"
 
+grep -q '^AWS_S3_REGION_NAME=.' /etc/reeflua/acme.env
+for caminho in /convite/x/prova-de-link/ /redefinir-senha/x/prova-de-link/ /%63onvite/x/prova-de-link/ "/login/?prova-de-entrada"; do
+  pagina acme "$caminho" >/dev/null
+  curl -sS --max-time 20 --resolve acme.example.test:80:127.0.0.1 -o /dev/null "http://acme.example.test$caminho"
+done
+sleep 1  # o nginx anota depois de responder
+test "$(grep -cF "prova-de-entrada" /var/log/nginx/access.log)" = 2
+recusa grep -F "prova-de-link" /var/log/nginx/access.log
+certo "links de nova senha e de convite ficam fora do registro do nginx"
+
+vence() { date -d "$(openssl x509 -noout -enddate <"/etc/reeflua/certificados/$1/fullchain.pem" | cut -d= -f2)" +%d/%m/%Y; }
+reeflua listar | grep -F "acme: " | grep -F "certificado até $(vence acme)"
+certo "listar diz até quando vale o certificado"
+
 recusa reeflua nova acme acme.example.test dono@acme.example.test --certificado-de-teste
 cp /etc/reeflua/acme.env /tmp/antes.env
 rm /srv/reeflua/empresas/acme/instalada  # como se tivesse parado no fim
@@ -95,7 +109,10 @@ comprido="$(parte a).$(parte b).$(parte d).example.test"  # o de cima ficou com 
 cp /etc/reeflua/acme.env /tmp/antes.env
 cp /etc/nginx/sites-available/reeflua-acme /tmp/antes.site
 rm /srv/reeflua/empresas/acme/instalada
+recusa_por "DJANGO_ALLOWED_HOSTS e DJANGO_CSRF_TRUSTED_ORIGINS" reeflua nova acme "$comprido" dono@example.test --certificado-de-teste
 sed -i "s/^DJANGO_ALLOWED_HOSTS=.*/DJANGO_ALLOWED_HOSTS=$comprido/" /etc/reeflua/acme.env
+recusa_por "falta https://$comprido em DJANGO_CSRF_TRUSTED_ORIGINS" reeflua nova acme "$comprido" dono@example.test --certificado-de-teste
+sed -i "s|^DJANGO_CSRF_TRUSTED_ORIGINS=.*|DJANGO_CSRF_TRUSTED_ORIGINS=https://$comprido|" /etc/reeflua/acme.env
 recusa_por "a anterior voltou" reeflua nova acme "$comprido" dono@example.test --certificado-de-teste
 cmp /tmp/antes.site /etc/nginx/sites-available/reeflua-acme
 test -e /etc/nginx/sites-enabled/reeflua-acme
@@ -126,10 +143,110 @@ reeflua nova longa "$longo.example.test" dono@example.test --certificado-de-test
 rm /usr/local/bin/systemctl
 hash -r
 grep -qF "Reiniciando o nginx" /tmp/saida
+grep -qF "acrescentar Gestor Administrativo" /tmp/saida
 da_200 "$longo"
 da_200 acme
 certo "nginx que não adota a configuração reinicia, ou a instalação para e diz"
 certo "endereço comprido abre"
+
+# O certificado renovado: o certbot chama este arquivo com a pasta em RENEWED_LINEAGE.
+gancho=/etc/letsencrypt/renewal-hooks/deploy/reeflua
+renovar() {
+  local pasta=/etc/reeflua/certificados/acme
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=renovado" -addext "subjectAltName=DNS:acme.example.test" \
+    -keyout "$pasta/privkey.pem" -out "$pasta/fullchain.pem" 2>/dev/null
+  RENEWED_LINEAGE="$pasta" "$gancho"
+}
+marca() { openssl x509 -noout -fingerprint -sha256; }
+mostrado() { { openssl s_client -connect 127.0.0.1:443 -servername "$1.example.test" </dev/null 2>/dev/null || true; } | marca; }
+em_uso() {  # um processo antigo do nginx ainda pode responder por um instante
+  for _ in $(seq 6); do
+    [ "$(mostrado acme)" != "$(marca </etc/reeflua/certificados/acme/fullchain.pem)" ] || return 0
+    sleep 0.5
+  done
+  return 1
+}
+nginx_desde() { systemctl show -P InvocationID nginx; }  # muda quando ele para ou reinicia
+da_beta="$(mostrado beta-sul)"
+
+# Um arquivo com dois blocos, cada um com o seu certificado: só o que renovou é conferido.
+bloco() {
+  echo "server { listen 443 ssl; listen [::]:443 ssl;"
+  printf '    server_name %s.example.test;\n    ssl_certificate %s/fullchain.pem;\n    ssl_certificate_key %s/privkey.pem;\n}\n' \
+    "$1" "/etc/reeflua/certificados/$2" "/etc/reeflua/certificados/$2"
+}
+{ bloco um acme; bloco dois beta-sul; } >/etc/nginx/sites-enabled/reeflua-dupla
+antes="$(nginx_desde)"
+renovar
+em_uso
+test "$(nginx_desde)" = "$antes"
+rm /etc/nginx/sites-enabled/reeflua-dupla
+systemctl reload nginx
+sleep 1  # relida antes de o próximo certificado ser gravado
+certo "certificado renovado entra em uso sem reiniciar o nginx"
+
+antes="$(nginx_desde)"
+nginx_surdo '"reload nginx") ! mkdir /tmp/ja-foi-surdo 2>/dev/null || exit 0 ;; nada'  # só na primeira vez
+renovar
+em_uso
+test "$(nginx_desde)" = "$antes"
+nginx_surdo '"reload nginx"'
+renovar >/tmp/saida 2>&1
+grep -qF "Reiniciando o nginx" /tmp/saida
+em_uso
+nginx_surdo '"reload nginx" | "restart nginx"'
+recusa_por "nem reiniciado" renovar
+recusa em_uso
+rm /usr/local/bin/systemctl
+hash -r
+echo 'recusado;' >/etc/nginx/conf.d/ruim.conf
+antes="$(nginx_desde)"
+recusa_por "Nada foi reiniciado" renovar
+rm /etc/nginx/conf.d/ruim.conf
+test "$(nginx_desde)" = "$antes"
+da_200 beta-sul
+renovar
+em_uso
+certo "se o nginx não adota o certificado, o gancho o reinicia, ou para e diz"
+
+# Outro programa pega a 443 do IPv6 antes do nginx: ele segue atendendo no IPv4, e não ligaria de novo.
+sed -i 's/^    listen \[::\]:443 ssl;$/    #&/' /etc/nginx/sites-available/reeflua-*
+systemctl restart nginx
+python3 -c '
+import socket, time
+porta = socket.socket(socket.AF_INET6)
+porta.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+porta.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+porta.bind(("::", 443))
+porta.listen()
+time.sleep(900)
+' >/dev/null 2>&1 &
+outro=$!
+for _ in $(seq 20); do ! ss -Hltnp '( sport = :443 )' | grep -q python3 || break; sleep 0.5; done
+ss -Hltnp '( sport = :443 )' | grep python3
+sed -i 's/^    #\(    listen \[::\]:443 ssl;\)$/\1/' /etc/nginx/sites-available/reeflua-*
+antes="$(nginx_desde)"
+recusa_por "O nginx não foi reiniciado" renovar
+test "$(nginx_desde)" = "$antes"
+recusa em_uso
+da_200 acme
+da_200 beta-sul
+da_200 "$longo"
+kill "$outro"
+wait "$outro" || true
+renovar
+em_uso
+test "$(nginx_desde)" = "$antes"
+certo "com a porta presa por outro programa, o nginx não reinicia e as empresas continuam no ar"
+
+systemctl stop nginx
+renovar 2>&1 | grep -F "está parado"
+recusa systemctl is-active -q nginx
+systemctl start nginx
+da_200 acme
+em_uso
+test "$(mostrado beta-sul)" = "$da_beta"
+certo "nginx parado de propósito continua parado, e a outra empresa segue com o certificado dela"
 
 recusa runuser -u rf-beta-sul -- psql -XAt -d rf-acme -c 'SELECT 1' 2>/dev/null
 recusa runuser -u rf-beta-sul -- ls /srv/reeflua/empresas/acme/arquivos 2>/dev/null
@@ -186,6 +303,7 @@ test "$(systemctl show -P ConditionResult reeflua-tarefas@acme.service)" = no
 reeflua abrir acme --so-para 192.0.2.7
 test "$(pagina acme /login/)" = 503
 reeflua abrir acme --so-para 127.0.0.1
+test "$(ls /srv/reeflua/empresas/acme/so-para)" = 127.0.0.1  # o de antes saiu
 test "$(pagina acme /login/)" = 200
 reeflua fechar acme
 systemctl start reeflua@acme  # como num reinício do servidor

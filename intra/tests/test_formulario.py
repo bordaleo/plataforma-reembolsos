@@ -4,7 +4,10 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from django.core import mail
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from intra import situacao
 from intra.formulario import MAIS_DESPESAS
@@ -237,6 +240,28 @@ class MuitasDespesasTest(PedidoPelaTela):
                         self.assertEqual(sol.itens.first().descricao, "gasto 1")
                 self.assertEqual(resposta.status_code, 302)
                 self.assertEqual((sol.itens.count(), sol.itens.first().descricao), (antes, "trocado"))
+
+    def test_salvar_so_confere_o_comprovante_que_saiu(self):
+        sol = self.antigo(4)
+        for item in sol.itens.all():
+            item.anexo.save("recibo.pdf", ContentFile(PDF))
+        nomes = list(sol.itens.values_list("anexo", flat=True))
+        onde = sol.itens.first().anexo.storage
+        outro = self.solicitacao()
+        outro.itens.update(anexo=nomes[1])
+        sem_troca = {campo: valor for campo, valor in self.linhas(4, comprovante=False).items() if "anexo" not in campo}
+        self.entrar(self.financeiro)
+        for tirados in ((), (0, 1)):
+            with self.subTest(tirados), CaptureQueriesContext(connection) as consultas, \
+                    self.captureOnCommitCallbacks(execute=True):
+                resposta = self.client.post(f"/reembolso/{sol.pk}/editar-admin/", self.dados(
+                    editar_id=sol.pk, anexo_0=None, **sem_troca, **{f"remover_anexo_{i}": "1" for i in tirados},
+                ))
+            self.assertEqual(resposta.status_code, 302)
+            conferidos = [c for c in consultas.captured_queries if 'WHERE "intra_itemreembolso"."anexo" = ' in c["sql"]]
+            self.assertEqual(len(conferidos), len(tirados))
+        self.assertEqual([onde.exists(nome) for nome in nomes], [False, True, True, True])
+        self.assertEqual(list(sol.itens.values_list("anexo", flat=True)), ["", "", *nomes[2:]])
 
     def test_a_tela_nova_sabe_o_limite(self):
         self.assertEqual(self.entrar(self.dono).get(URL).context["tela"]["maisDespesas"], 100)

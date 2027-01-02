@@ -121,7 +121,9 @@ def _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, ane
     _salvar_itens_reembolso(
         sol, itens, request, anexos_existentes=anexos, outro_cpf=cpfs != _cpfs_de(sol.user, (sol.pix_cpf, sol.transf_cpf)),
     )
-    if antes:  # o comprovante trocado ou tirado sai; o que continua em uso fica
+    ficaram = set(sol.itens.values_list("anexo", flat=True))
+    antes = [(onde, nome) for onde, nome in antes if nome not in ficaram]
+    if antes:  # o comprovante trocado ou tirado sai; o que outro pedido usa fica
         transaction.on_commit(lambda: privacidade.apagar_arquivos(antes))
 
 

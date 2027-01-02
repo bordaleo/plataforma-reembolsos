@@ -147,7 +147,7 @@ Para voltar à versão anterior, tire o sistema do ar e rode antes `python manag
 
 Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo. Isso vale também no DocuSign: o envelope antigo é cancelado e vai outro.
 
-Quem ainda não assinou vê o aviso na tela de início e recebe um lembrete por e-mail a cada 7 dias, até 60 dias depois do pagamento. O sistema confere isso nas [tarefas de todo dia](#tarefas-de-todo-dia) e quando alguém abre a tela de início, no máximo uma vez por hora: sem o agendamento, se ninguém entrar, os lembretes esperam. Com o DocuSign, a plataforma não manda lembrete: ligue os dele na conta de lá.
+Quem ainda não assinou vê o aviso na tela de início e recebe um lembrete por e-mail a cada 7 dias, até 60 dias depois do registro do pagamento. O sistema confere isso nas [tarefas de todo dia](#tarefas-de-todo-dia) e quando alguém abre a tela de início, no máximo uma vez por hora: sem o agendamento, se ninguém entrar, os lembretes esperam. Com o DocuSign, a plataforma não manda lembrete: ligue os dele na conta de lá.
 
 Pedido pago não muda de valor: é preciso desfazer o pagamento e salvar antes.
 

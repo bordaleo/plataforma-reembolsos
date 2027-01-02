@@ -705,6 +705,15 @@ class AvisoDoComprovanteTest(ComRecibo):
         self.assertContains(self.client.get(url), "senha")
         self.assertEqual(sol.documentos_assinatura.count(), 1)
 
+    def test_falha_ao_guardar_entra_no_meio_da_frase(self):
+        sol = self.com_recibo()
+        with patch("intra.arquivos.Cifrados._save", side_effect=OSError), self.assertLogs("intra.assinaturas", "ERROR"):
+            aviso = self.pagar_e_ver(sol)
+        frase = "não foi possível guardar o documento agora. Tente de novo em alguns minutos"
+        self.assertIn(f"o pedido de assinatura falhou: {frase}.", aviso)
+        descricao = sol.historico.get(acao="Pedido de assinatura falhou").descricao
+        self.assertEqual(descricao, f"As assinaturas não foram pedidas: {frase}")
+
     def test_email_que_falha_nao_se_mistura_com_o_comprovante_que_falta(self):
         sol = self.com_docx()
         with patch("intra.assinaturas.send_mail", side_effect=OSError):

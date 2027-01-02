@@ -168,15 +168,20 @@ def _erros_dos_tipos(itens, sol=None):
 
 def _erros_dos_limites(itens, guardados=()):
     """Despesa acima do limite do tipo dela. `guardados`: na edição do financeiro, a que já estava acima pode ficar."""
-    tipos = {t.codigo.upper(): t for t in TipoDespesa.objects.exclude(limite=None)}
-    antigos = sorted(((i.tipo_despesa.strip().upper(), i.valor) for i in guardados), key=lambda antigo: antigo[1])
+    tipos = {t.codigo: t for t in TipoDespesa.objects.all()}
+    outra_caixa = {codigo.upper(): t for codigo, t in tipos.items()}
+
+    def tipo_de(codigo):  # vale o código como está; sem ele, o mesmo com outras maiúsculas
+        return tipos.get(codigo) or outra_caixa.get(codigo.upper())
+
+    antigos = sorted(((tipo_de(i.tipo_despesa.strip()), i.valor) for i in guardados), key=lambda antigo: antigo[1])
     erros = []
     for item in sorted(itens, key=lambda item: item["valor"], reverse=True):
-        tipo = tipos.get(item["tipo_despesa"].upper())
-        if not tipo or item["valor"] <= tipo.limite:
+        tipo = tipo_de(item["tipo_despesa"])
+        if not tipo or tipo.limite is None or item["valor"] <= tipo.limite:
             continue
         # Cada uma das antigas vale para uma só, para o mesmo valor ou um menor.
-        igual = next((antigo for antigo in antigos if antigo[0] == tipo.codigo.upper() and antigo[1] >= item["valor"]), None)
+        igual = next((antigo for antigo in antigos if antigo[0] == tipo and antigo[1] >= item["valor"]), None)
         if igual:
             antigos.remove(igual)
         else:

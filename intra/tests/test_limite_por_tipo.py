@@ -151,6 +151,35 @@ class NaEdicaoTest(ComLimite):
         self.assertEqual(len(self.editar(self.item(0, valor="120,00"))), 1)
 
 
+class TiposQueSoDiferemNasMaiusculasTest(ComLimite):
+    """Cada despesa segue o limite do tipo com o código exato dela."""
+
+    def limites(self, maiusculo, minusculo):
+        self.limitar("REFEICAO", maiusculo)
+        TipoDespesa.objects.update_or_create(codigo="refeicao", defaults={"nome": "Lanche", "limite": minusculo})
+
+    def test_no_envio(self):
+        for acima, abaixo in ((100, None), (100, 500)):
+            for codigo, outro, nome in (("REFEICAO", "refeicao", "Refeição"), ("refeicao", "REFEICAO", "Lanche")):
+                with self.subTest(codigo, abaixo=abaixo):
+                    self.limites(*((acima, abaixo) if codigo == "REFEICAO" else (abaixo, acima)))
+                    self.assertRecusa(
+                        f"Item 2: {nome} aceita até R$ 100,00 por despesa.",
+                        self.item(0, tipo_despesa=outro, valor="300,00"), self.item(1, tipo_despesa=codigo, valor="300,00"),
+                    )
+
+    def test_na_edicao_a_antiga_de_um_nao_abre_vaga_no_outro(self):
+        for maiusculo, minusculo, antigo, novo in ((100, None, "refeicao", "REFEICAO"), (500, 100, "REFEICAO", "refeicao")):
+            with self.subTest(maiusculo):
+                self.limites(maiusculo, minusculo)
+                sol = self.aprovada(valor_total=300)
+                sol.itens.update(tipo_despesa=antigo, descricao="item 0", valor=300)
+                url = reverse("intra:reembolso_admin_editar", args=[sol.pk])
+                resposta = self.enviar(self.item(0, tipo_despesa=novo, valor="300,00"), user=self.financeiro, url=url, editar_id=sol.pk)
+                self.assertEqual(len(self.recusados(resposta)), 1)
+                self.assertEqual(sol.itens.get().tipo_despesa, antigo)
+
+
 class NoCatalogoTest(ComLimite):
     def salvar(self, user=None, tipo=None, **campos):
         self.entrar(user or self.financeiro)

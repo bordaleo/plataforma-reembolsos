@@ -141,6 +141,47 @@ class LimiteDoTamanhoTest(ComTamanho):
         sol.refresh_from_db()
         self.assertEqual(sol.status, S.STATUS_PENDENTE)
 
+    def test_repor_o_comprovante_que_nao_da_para_medir_nao_conta_no_limite(self):
+        cada = MB * 3 // 10  # quatro passam do limite, e três não
+        rascunho, rejeitado = {"status": S.STATUS_RASCUNHO}, {"status": S.STATUS_REJEITADO, "status_gestor": S.STATUS_REJEITADO}
+        pergunta = arquivos.NoDisco.size
+        for quem, acao, antes in (
+            (self.dono, "rascunho", rascunho), (self.dono, "enviar", rascunho), (self.dono, "enviar", rejeitado),
+            (self.financeiro, "enviar", {}),
+        ):
+            for erro in (FileNotFoundError("perdido"), OSError("fora do ar")):
+                with self.subTest(acao, quem=quem.username, erro=erro, **antes):
+                    sol = self.com_guardados(*[cada] * 4, **antes)
+                    perdido = sol.itens.all()[1].anexo.name
+
+                    def medir(guarda, nome):
+                        if nome == perdido:
+                            raise erro
+                        return pergunta(guarda, nome)
+
+                    def salvar(*tamanhos):
+                        url = URL if quem == self.dono else reverse("intra:reembolso_admin_editar", args=[sol.pk])
+                        with patch.object(arquivos.NoDisco, "size", medir), patch.object(formulario.logger, "exception"):
+                            return self.entrar(quem).post(
+                                url, self.dados(editar_id=sol.pk, acao=acao, **self.linhas(*tamanhos)),
+                            )
+
+                    # Uma despesa a mais, ou outro arquivo no lugar de um que foi medido, conta inteira.
+                    self.assertContains(salvar(None, cada, None, None, MB + 1), frase(1))
+                    self.assertContains(salvar(MB + 1, None, None, None), frase(1))
+                    self.assertEqual(sol.itens.filter(anexo=perdido).count(), 1)
+                    self.assertEqual(salvar(None, cada, None, None).status_code, 302)
+                    self.assertEqual(sol.itens.exclude(anexo="").count(), 4)
+                    self.assertFalse(sol.itens.filter(anexo=perdido).exists())
+
+    def test_despesa_sem_comprovante_guardado_conta_no_limite(self):
+        sol = self.com_guardados(MB // 2, status=S.STATUS_RASCUNHO)
+        ItemReembolso.objects.create(
+            solicitacao=sol, tipo_despesa="PASSAGENS", cod_despesa="1", descricao="sem arquivo", valor=1, data_despesa=date(2026, 12, 1),
+        )
+        resposta = self.enviar(editar_id=sol.pk, acao="rascunho", **self.linhas(None, MB // 2 + 1))
+        self.assertContains(resposta, frase(1))
+
     def test_pedido_ja_acima_do_limite_e_pago_com_documento(self):
         sol = self.com_guardados(
             MB, MB, status_gestor=S.STATUS_APROVADO, status_gestor_admin=S.STATUS_APROVADO,

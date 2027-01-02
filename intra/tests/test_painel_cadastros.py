@@ -2,13 +2,14 @@
 from decimal import Decimal
 from io import BytesIO
 
+from django.contrib.admin.models import LogEntry
 from django.core import mail
 from django.urls import reverse
 from pypdf import PdfReader
 
-from intra import gestores
+from intra import gestores, privacidade
 from intra.catalogo import _contexto_tipos_despesa, _slug_codigo_tipo_despesa
-from intra.models import CentroCusto, PerfilSolicitante, Programa, TipoDespesa
+from intra.models import CentroCusto, PerfilSolicitante, Programa, RegraUsuario, TipoDespesa
 from intra.pdf_folha import gerar_folha
 
 from .base import SENHA, BaseReembolso, S, User
@@ -38,6 +39,14 @@ class PainelTest(Painel, BaseReembolso):
         self.client_class().post(reverse("intra:esqueceu_acesso"), {"email": "joao@emp.test"})
         self.assertTrue(User.objects.filter(email="joao@emp.test").exists())
         self.assertEqual(mail.outbox[-1].to, ["joao@emp.test"])
+
+    def test_exclusao_dos_dados_tira_tambem_o_nome_de_usuario_antigo(self):
+        joao = User.objects.create_user("joao@emp.test", "joao@emp.test", SENHA)
+        self.mandar("regrausuario", {"user": joao.pk, "role": RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO})
+        self.assertTrue(LogEntry.objects.filter(object_repr__startswith="joao@emp.test").exists())
+        self.salvar_conta(joao, "jose@emp.test")
+        privacidade.excluir(User.objects.get(pk=joao.pk), self.raiz)
+        self.assertEqual(set(LogEntry.objects.values_list("object_repr", flat=True)), {"Pessoa excluída"})
 
     def test_nome_de_usuario_proprio_nao_muda(self):
         self.salvar_conta(self.colega, "outro-endereco@emp.test")
@@ -142,8 +151,22 @@ class TipoMinusculoTest(BaseReembolso):
 
     def test_documento_mostra_o_km_do_pedido_antigo(self):
         sol = self.solicitacao()
-        sol.itens.update(tipo_despesa="carro", km=None, valor=Decimal("37.5") * sol.valor_km)
-        self.assertIn("37,50", PdfReader(BytesIO(gerar_folha(sol))).pages[0].extract_text())
+        for codigo in ("carro", "CARRO"):
+            with self.subTest(codigo):
+                sol.itens.update(tipo_despesa=codigo, km=None, valor=Decimal("37.5") * sol.valor_km)
+                self.assertIn("37,50", PdfReader(BytesIO(gerar_folha(sol))).pages[0].extract_text())
+
+    def test_documento_segue_a_regra_do_codigo_do_item_quando_ha_dois(self):
+        sol = self.solicitacao()
+        TipoDespesa.objects.create(codigo="CARRO", nome="Carro alugado")
+        for com_km, sem_km in (("carro", "CARRO"), ("CARRO", "carro")):
+            TipoDespesa.objects.filter(codigo__in=("carro", "CARRO")).update(exige_km=False)
+            TipoDespesa.objects.filter(codigo=com_km).update(exige_km=True)
+            for codigo, aparece in ((com_km, True), (sem_km, False)):
+                with self.subTest(com_km=com_km, codigo=codigo):
+                    sol.itens.update(tipo_despesa=codigo, km=None, valor=Decimal("37.5") * sol.valor_km)
+                    texto = PdfReader(BytesIO(gerar_folha(sol))).pages[0].extract_text()
+                    self.assertEqual("37,50" in texto, aparece)
 
 
 del Valores

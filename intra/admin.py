@@ -192,6 +192,8 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
     def save_model(self, request, obj, form, change):
         antes = User.objects.values_list("email", flat=True).get(pk=obj.pk) if change else ""
         if change and form.novo_usuario:
+            # Com o nome antigo no registro da conta, a exclusão dos dados acha o que foi anotado com ele.
+            self.log_change(request, obj, "O nome de usuário acompanhou o e-mail.")
             obj.username = form.novo_usuario
         super().save_model(request, obj, form, change)
         if change and gestores.normalizar(antes) != gestores.normalizar(obj.email):

@@ -633,7 +633,11 @@ class NaoAchadoTest(BaseDocusign):
 
     def test_sem_a_conta_confirmada_nada_muda(self):
         sol = self.sumida()
-        for resposta in (Resposta(401, {}), Resposta(403, {}), Resposta(404, {}), Resposta(503, {}), requests.ReadTimeout("x")):
+        sem_a_conta = (b"<html>Entrar</html>", {}, [], {"errorCode": "X", "accountName": "Empresa"})
+        for resposta in (
+            *(Resposta(codigo, {}) for codigo in (401, 403, 404, 503)), requests.ReadTimeout("x"),
+            *(Resposta(200, corpo) for corpo in sem_a_conta),
+        ):
             for dados in ({}, {"envelope": "env-1"}):
                 with self.subTest(resposta, **dados):
                     self.conta_fechada(resposta)
@@ -645,6 +649,12 @@ class NaoAchadoTest(BaseDocusign):
         with override_settings(DOCUSIGN_ACCOUNT_ID=""):
             self.assertIn("nem confirmou a conta", self.pedir(sol, envelope="env-1").avisos)
             self.assertEqual(sol.envelope_id_docusign, "env-1")
+
+    def test_a_conta_vale_pelo_nome_ou_pelo_numero(self):
+        for campo in ("accountName", "accountIdGuid"):
+            with self.subTest(campo):
+                self.conta_fechada(Resposta(200, {campo: "x"}))
+                self.assertTrue(docusign_integration.conta_confere())
 
     def test_outro_erro_na_consulta_nao_pergunta_nem_troca(self):
         sol = self.enviada()

@@ -292,13 +292,16 @@ def conta_confere(prazo=None):
     if not _docusign_account_id():
         return False
     try:
-        codigo = _chamar(requests.get, _url_conta(), prazo or Prazo()).status_code
+        resposta = _chamar(requests.get, _url_conta(), prazo or Prazo())
+        # Outro endereço também pode responder 200: só vale a resposta que traz a conta.
+        conta = resposta.json() if resposta.status_code == 200 else {}
+        abriu = bool(conta.get("accountName") or conta.get("accountIdGuid")) and not conta.get("errorCode")
     except Exception:
         logger.exception("A conta do DocuSign não respondeu")
         return False
-    if codigo != 200:
-        logger.error("A conta configurada do DocuSign não abriu (código %s)", codigo)
-    return codigo == 200
+    if not abriu:
+        logger.error("A conta configurada do DocuSign não abriu (código %s)", resposta.status_code)
+    return abriu
 
 
 def criar_url_assinatura(envelope_id, email, return_url, conferir=None, numero=""):

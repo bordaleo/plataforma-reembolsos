@@ -256,7 +256,7 @@ class DataELoteTest(ComFinanceiro):
     def test_o_tempo_do_lote_e_um_so_para_todos_os_documentos(self):
         comecos = []
 
-        def guardar(sol, para_assinar, comeco):
+        def guardar(sol, para_assinar, comeco, em_arquivo):
             comecos.append(comeco)
             raise OSError
 

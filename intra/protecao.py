@@ -7,10 +7,12 @@ import base64
 import os
 import re
 from functools import lru_cache
+from io import BytesIO
 
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers import algorithms, Cipher, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
@@ -27,6 +29,7 @@ LOTE = 500
 MARCA_ARQUIVO = b"REEFLUA-ARQUIVO-1\n"  # todo arquivo cifrado começa assim
 CONTEXTO_ARQUIVO = b"reembolsos:arquivos:1"  # não mude, pelo mesmo motivo
 SORTEIO = 12
+A_MAIS = len(MARCA_ARQUIVO) + SORTEIO + 16  # bytes que a cifra acrescenta a cada arquivo; os 16 conferem o conteúdo
 # Os campos cifrados de cada modelo.
 CAMPOS = {
     "PerfilSolicitante": ("chave_pix", "cpf_pix", "agencia", "conta_numero", "cpf_transferencia"),
@@ -78,21 +81,36 @@ def decifrar(texto):
 
 
 @lru_cache(maxsize=8)
-def _cofre_de_arquivos(chave):
-    return AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=CONTEXTO_ARQUIVO).derive(chave.encode()))
+def _chave_de_arquivos(chave):
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=CONTEXTO_ARQUIVO).derive(chave.encode())
+
+
+def cifrar_em(pedacos, destino):
+    """Cifra um pedaço de cada vez, para o arquivo grande não ocupar a memória. O resultado é o que `_abrir_arquivo` lê."""
+    sorteio = os.urandom(SORTEIO)
+    chave = _chave_de_arquivos(settings.DADOS_CHAVES_SECRETAS[0])
+    cifra = Cipher(algorithms.AES(chave), modes.GCM(sorteio)).encryptor()
+    cifra.authenticate_additional_data(MARCA_ARQUIVO)
+    destino.write(MARCA_ARQUIVO + sorteio)
+    for pedaco in pedacos:
+        destino.write(cifra.update(pedaco))
+    destino.write(cifra.finalize() + cifra.tag)
 
 
 def cifrar_arquivo(dados):
-    sorteio = os.urandom(SORTEIO)
-    cofre = _cofre_de_arquivos(settings.DADOS_CHAVES_SECRETAS[0])
-    return MARCA_ARQUIVO + sorteio + cofre.encrypt(sorteio, dados, MARCA_ARQUIVO)
+    cifrado = BytesIO()
+    cifrar_em([dados], cifrado)
+    return cifrado.getvalue()
 
 
 def _abrir_arquivo(dados, chave):
     """O conteúdo aberto, ou None se não é desta chave ou foi danificado."""
     inicio = len(MARCA_ARQUIVO) + SORTEIO
     try:
-        return _cofre_de_arquivos(chave).decrypt(dados[len(MARCA_ARQUIVO):inicio], dados[inicio:], MARCA_ARQUIVO)
+        # memoryview: sem ela, o corte copiaria o arquivo inteiro.
+        return AESGCM(_chave_de_arquivos(chave)).decrypt(
+            dados[len(MARCA_ARQUIVO):inicio], memoryview(dados)[inicio:], MARCA_ARQUIVO
+        )
     except (InvalidTag, ValueError):  # ValueError: cortado no sorteio
         return None
 

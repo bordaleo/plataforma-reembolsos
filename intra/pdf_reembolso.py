@@ -1,4 +1,5 @@
 """PDF do pedido: a folha de rosto e, depois dela, os comprovantes na ordem dos itens."""
+import gc
 import logging
 import os
 import time
@@ -16,15 +17,33 @@ class ComprovanteIndisponivel(Exception):
     """O arquivo existe no pedido, mas não abriu agora. A mensagem serve para mostrar à pessoa."""
 
 
-def gerar_pdf(solicitacao, para_assinar=False, comeco=None):
+def gerar_pdf(solicitacao, para_assinar=False, comeco=None, em_arquivo=False):
     """Um comprovante que não abre vira uma página que diz isso, e o item dele vai para `solicitacao.sem_mostrar`.
 
     `para_assinar`: se o arquivo não abriu agora, não gera nada, porque o documento assinado não muda depois.
     `comeco`: quando a requisição começou, se ela faz outras coisas demoradas antes, como outro documento.
+    `em_arquivo`: devolve um arquivo temporário aberto, no lugar dos bytes. Quem chama fecha.
     """
     ja_gastou = comeco is not None and time.monotonic() - comeco > 1  # a demora pode não ser destes comprovantes
     conta = comprovantes.conta_do_documento(comeco)  # uma só: o servidor derruba o pedido que passa do tempo
-    partes, solicitacao.sem_mostrar = [gerar_folha(solicitacao)], []
+    solicitacao.sem_mostrar = []
+    try:
+        return _juntar(_partes(solicitacao, conta, para_assinar, ja_gastou), conta, em_arquivo)
+    except ComprovanteIndisponivel:
+        raise
+    except Exception as erro:
+        if not conta.demorou:
+            raise
+        if ja_gastou:
+            raise ComprovanteIndisponivel(FALTOU_TEMPO) from erro
+        raise ComprovanteIndisponivel(
+            "os comprovantes deste pedido demoraram demais para juntar. Tente de novo mais tarde"
+        ) from erro
+
+
+def _partes(solicitacao, conta, para_assinar, ja_gastou):
+    """A folha e cada comprovante, um de cada vez: só o que já entrou no documento fica na memória."""
+    yield gerar_folha(solicitacao)
     for numero, item in enumerate(solicitacao.itens.all(), 1):
         if not item.anexo:
             continue
@@ -38,10 +57,11 @@ def gerar_pdf(solicitacao, para_assinar=False, comeco=None):
                 raise ComprovanteIndisponivel(
                     f"o comprovante do item {numero} não abriu. Tente de novo mais tarde ou troque o arquivo"
                 ) from erro
-            partes.append(_aviso(solicitacao, numero, nome, "o arquivo não abriu agora."))
+            yield _aviso(solicitacao, numero, nome, "o arquivo não abriu agora.")
             continue
+        conta.dar_mais(leitura_pdf.SEGUNDOS_NO_DOCUMENTO)
         try:
-            partes.append(comprovantes.em_pdf(conteudo, nome, conta))
+            parte = comprovantes.em_pdf(conteudo, nome, conta)
         except comprovantes.Demorou as erro:
             if para_assinar:  # senão o que se assina dependeria de quão ocupado o servidor estava
                 if ja_gastou:
@@ -50,20 +70,12 @@ def gerar_pdf(solicitacao, para_assinar=False, comeco=None):
                     f"os comprovantes demoraram demais para abrir, e o tempo acabou no do item {numero}. Tente de novo mais "
                     "tarde ou troque o arquivo por um mais simples"
                 ) from erro
-            partes.append(_aviso(solicitacao, numero, nome, "os comprovantes demoraram demais para abrir. Tente de novo mais tarde."))
+            parte = _aviso(solicitacao, numero, nome, "os comprovantes demoraram demais para abrir. Tente de novo mais tarde.")
         except comprovantes.Recusado as erro:
-            partes.append(_aviso(solicitacao, numero, nome, str(erro)))
-    conta.dar_mais(leitura_pdf.SEGUNDOS_PARA_JUNTAR)
-    try:
-        return _juntar(partes, conta)
-    except Exception as erro:
-        if not conta.demorou:
-            raise
-        if ja_gastou:
-            raise ComprovanteIndisponivel(FALTOU_TEMPO) from erro
-        raise ComprovanteIndisponivel(
-            "os comprovantes deste pedido demoraram demais para juntar. Tente de novo mais tarde"
-        ) from erro
+            parte = _aviso(solicitacao, numero, nome, str(erro))
+        del conteudo
+        yield parte
+        del parte
 
 
 def _aviso(solicitacao, numero, nome, motivo):
@@ -71,15 +83,29 @@ def _aviso(solicitacao, numero, nome, motivo):
     return comprovantes.aviso_em_pdf(nome, motivo)
 
 
-def _juntar(partes, conta):
-    saida = PdfWriter()
-    partes.reverse()
-    while partes:
-        conteudo = partes.pop()
+def _juntar(partes, conta, em_arquivo=False):
+    saida, solto = PdfWriter(), 0
+    for conteudo in partes:
+        conta.dar_mais(leitura_pdf.SEGUNDOS_PARA_JUNTAR)
         conta.comecar(len(conteudo), so_o_tempo=True)
         with leitura_pdf.Leitor(conteudo, conta) as leitor:  # fechado, solta o arquivo antes de vir o próximo
             for pagina in leitor.pages:
                 saida.add_page(pagina)
-    final = leitura_pdf.Saida(conta)
-    saida.write(final)
-    return final.getvalue()
+        solto += len(conteudo)
+        del conteudo
+        if solto > leitura_pdf.NA_MEMORIA:  # o pypdf deixa sobras que só saem na limpeza do Python, e ela demora a vir
+            gc.collect()
+            solto = 0
+    final = (leitura_pdf.SaidaEmArquivo if em_arquivo else leitura_pdf.Saida)(conta)
+    try:
+        saida.write(final)
+    except BaseException:
+        final.close()
+        raise
+    del saida
+    if final.tell() > leitura_pdf.NA_MEMORIA:  # o mesmo antes do próximo documento, no pagamento de vários
+        gc.collect()
+    if not em_arquivo:
+        return final.getvalue()
+    final.seek(0)
+    return final

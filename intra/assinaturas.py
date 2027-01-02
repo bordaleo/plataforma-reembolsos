@@ -17,7 +17,7 @@ from io import BytesIO
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.files.base import ContentFile
+from django.core.files.base import File
 from django.core.mail import send_mail
 from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
@@ -185,17 +185,22 @@ def preparar(sol, user=None, comeco=None):
         if doc:
             return doc
         try:
-            conteudo = gerar_pdf(sol, para_assinar=True, comeco=comeco)
+            conteudo = gerar_pdf(sol, para_assinar=True, comeco=comeco, em_arquivo=True)
         except ComprovanteIndisponivel as erro:
             raise ErroAssinatura(f"O documento não foi gerado: {erro}.") from erro
-        doc = DocumentoAssinatura(
-            solicitacao=sol, sha256=hashlib.sha256(conteudo).hexdigest()
-        )
-        try:
-            doc.arquivo.save(f"{sol.pk}-{secrets.token_hex(16)}.pdf", ContentFile(conteudo), save=False)
-        except Exception as erro:
-            logger.exception("Documento da solicitação #%s não pôde ser guardado", sol.pk)
-            raise ErroAssinatura("Não foi possível guardar o documento agora. Tente de novo em alguns minutos.") from erro
+        except Exception as erro:  # também a falta de memória
+            logger.exception("Documento da solicitação #%s não pôde ser gerado", sol.pk)
+            raise ErroAssinatura(
+                "Não foi possível gerar o documento agora. Tente de novo em alguns minutos. Se continuar, o financeiro "
+                "pode trocar os comprovantes em Modificar."
+            ) from erro
+        with conteudo:
+            doc = DocumentoAssinatura(solicitacao=sol, sha256=hashlib.file_digest(conteudo, "sha256").hexdigest())
+            try:
+                doc.arquivo.save(f"{sol.pk}-{secrets.token_hex(16)}.pdf", File(conteudo), save=False)
+            except Exception as erro:
+                logger.exception("Documento da solicitação #%s não pôde ser guardado", sol.pk)
+                raise ErroAssinatura("Não foi possível guardar o documento agora. Tente de novo em alguns minutos.") from erro
         doc.save()
         doc.falta = registrar_o_que_falta(sol, sol.sem_mostrar, user)
         return doc

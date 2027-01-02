@@ -5,10 +5,13 @@ import tracemalloc
 from io import BytesIO, FileIO, StringIO
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.apps import apps
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.files.base import ContentFile
+from django.core.files.base import ContentFile, File
 from django.core.files.uploadedfile import TemporaryUploadedFile
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, override_settings
@@ -69,6 +72,22 @@ class CifraTest(SimpleTestCase):
             self.assertEqual(protecao.decifrar_arquivo(novo), PDF)
             self.assertEqual(protecao.decifrar_arquivo(protecao.recifrar_arquivo(PDF)), PDF)
 
+
+    def test_cifrado_em_pedacos_e_o_mesmo_formato_de_antes(self):
+        dados = os.urandom(200_000)
+        chave = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"reembolsos:arquivos:1").derive(ANTIGA.encode())
+        marca = b"REEFLUA-ARQUIVO-1\n"
+        for tamanho in (1_000, 65_536, len(dados)):
+            with self.subTest(tamanho):
+                cifrado = BytesIO()
+                protecao.cifrar_em((dados[i:i + tamanho] for i in range(0, len(dados), tamanho)), cifrado)
+                gravado = cifrado.getvalue()
+                self.assertEqual(len(gravado), len(dados) + protecao.A_MAIS)
+                # Como a versão anterior abria.
+                self.assertEqual(AESGCM(chave).decrypt(gravado[18:30], gravado[30:], marca), dados)
+                self.assertEqual(protecao.decifrar_arquivo(gravado), dados)
+        sorteio = os.urandom(12)  # e como ela gravava
+        self.assertEqual(protecao.decifrar_arquivo(marca + sorteio + AESGCM(chave).encrypt(sorteio, dados, marca)), dados)
 
     def test_formato_gravado_continua_abrindo(self):
         """Se isto cair, os arquivos já gravados não abrem mais: mude o código, e não o teste."""
@@ -364,7 +383,7 @@ class NoS3Test(SimpleTestCase):
     def setUp(self):
         from storages.backends.s3boto3 import S3Boto3Storage
 
-        self.balde = {}
+        self.balde, self.gravar_de_verdade = {}, S3Boto3Storage._save
 
         def gravar(guarda, nome, conteudo):
             self.balde[nome] = conteudo.read()
@@ -388,6 +407,25 @@ class NoS3Test(SimpleTestCase):
         self.assertEqual(list(self.balde), [nome])
         with chaves(NOVA):
             self.assertEqual(self.guarda.open(nome).read(), PDF)
+
+    def test_documento_em_arquivo_sobe_cifrado_e_inteiro(self):
+        from storages.backends.s3boto3 import S3Boto3Storage
+
+        grande, subiu = os.urandom(arquivos.NA_MEMORIA + 1), []
+
+        class Objeto:
+            def upload_fileobj(self, conteudo, **_):
+                while pedaco := conteudo.read(1024 * 1024):
+                    subiu.append(pedaco)
+                conteudo.close()  # a biblioteca da Amazon fecha o que recebe
+
+        balde = type("Balde", (), {"Object": lambda self, nome: Objeto()})()
+        with patch.object(S3Boto3Storage, "_save", self.gravar_de_verdade), patch.object(S3Boto3Storage, "bucket", balde):
+            with tempfile.TemporaryFile() as arquivo:
+                arquivo.write(grande)
+                self.assertEqual(self.guarda.save("a.pdf", File(arquivo)), "a.pdf")
+                self.assertFalse(arquivo.closed)
+        self.assertEqual(protecao.decifrar_arquivo(b"".join(subiu)), grande)
 
     def test_dois_envios_com_o_mesmo_nome_nao_se_apagam(self):
         um, dois = (self.guarda.save("a.pdf", ContentFile(dados)) for dados in (b"um", b"dois"))

@@ -741,6 +741,26 @@ class AvisoDoComprovanteTest(ComRecibo):
             with patch.object(leitura_pdf.Conta, "acabou", lambda c: vezes.append(1) or len(vezes) > acaba):
                 self.assertRaises(leitura_pdf.LimitReachedError, _juntar, partes, conta)
 
+    def test_tempo_que_acaba_ao_escrever_para_tambem_em_arquivo(self):
+        escrever, folhas = PdfWriter.write, pdf(60)
+        for em_arquivo in (False, True):
+            conta, comecou = comprovantes.conta_do_documento(), []
+
+            def no_fim_do_tempo(saida, final):
+                comecou.append(1)
+                conta.ate = 0
+                return escrever(saida, final)
+
+            with self.subTest(em_arquivo=em_arquivo), patch.object(PdfWriter, "write", no_fim_do_tempo):
+                self.assertRaises(leitura_pdf.LimitReachedError, _juntar, [folhas], conta, em_arquivo)
+                self.assertEqual((comecou, conta.demorou), ([1], True))
+
+    def test_em_arquivo_sai_o_mesmo_documento(self):
+        for maior in (leitura_pdf.NA_MEMORIA, 10):  # na memória e no disco
+            with patch.object(leitura_pdf, "NA_MEMORIA", maior):
+                with _juntar([PDF, PDF], comprovantes.conta_do_documento(), em_arquivo=True) as arquivo:
+                    self.assertEqual(arquivo.read(), _juntar([PDF, PDF], comprovantes.conta_do_documento()))
+
 
 class DocumentoCompletoTest(ComRecibo):
     def test_armazenamento_fora_nao_gera_documento_incompleto(self):

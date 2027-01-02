@@ -4,13 +4,16 @@ Vale para tudo o que passa pelos campos de arquivo. O que foi gravado antes, abe
 """
 import os
 import secrets
+import tempfile
 from functools import lru_cache
 from io import BytesIO
 
-from django.core.files.base import ContentFile
+from django.core.files.base import ContentFile, File
 from django.core.files.storage import FileSystemStorage
 
 from . import protecao
+
+NA_MEMORIA = 2_500_000  # bytes; o que passa disso espera no disco, já cifrado
 
 
 class Aberto(ContentFile):
@@ -33,14 +36,17 @@ class Cifrados:
     """Vem antes da classe que grava: ela só vê o conteúdo cifrado."""
 
     def _save(self, name, content):
-        return self.gravar_como_esta(name, protecao.cifrar_arquivo(b"".join(content.chunks())))
+        with tempfile.SpooledTemporaryFile(max_size=NA_MEMORIA) as cifrado:
+            protecao.cifrar_em(content.chunks(), cifrado)
+            cifrado.seek(0)
+            return self.gravar_como_esta(name, File(cifrado))
 
     def _open(self, name, mode="rb"):
         return Aberto(self, name)
 
     def gravar_como_esta(self, nome, dados):
-        """Sem cifrar. Devolve o nome usado, que é outro se este já existia."""
-        return super()._save(nome, ContentFile(dados))
+        """Sem cifrar. `dados`: bytes ou um File. Devolve o nome usado, que é outro se este já existia."""
+        return super()._save(nome, dados if isinstance(dados, File) else ContentFile(dados))
 
     def gravado(self, nome):
         """O conteúdo como está guardado, sem abrir a cifra."""
@@ -57,7 +63,8 @@ class NoDisco(Cifrados, FileSystemStorage):
         nome = super().gravar_como_esta(nome, b"")  # reserva um nome livre: daqui em diante, o arquivo é só desta gravação
         try:
             with open(self.path(nome), "wb") as arquivo:
-                arquivo.write(dados)
+                for pedaco in dados.chunks() if isinstance(dados, File) else [dados]:
+                    arquivo.write(pedaco)
         except BaseException:
             self.delete(nome)
             raise

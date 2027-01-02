@@ -16,11 +16,11 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
 from django.db import connections, transaction
-from django.test import TransactionTestCase, override_settings, skipUnlessDBFeature
+from django.test import Client, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
-from intra import docusign_integration, emails, exportacao, pedido_assinatura, saude
+from intra import assinaturas, docusign_integration, emails, exportacao, pedido_assinatura, saude
 from intra.enderecos import SemTela
 from intra.models import HistoricoReembolso
 from intra.views import consulta
@@ -47,7 +47,7 @@ class DocusignFalso:
         self.validade, self.valido = None, None
 
     def chamar(self, verbo, url, headers=None, json=None, data=None, timeout=None):
-        caminho = url.split("/envelopes", 1)[-1].split("?")[0] if "/envelopes" in url else "token"
+        caminho = url.split("/envelopes", 1)[-1].split("?")[0] if "/envelopes" in url else "conta" if "/accounts/" in url else "token"
         self.chamadas.append(f"{verbo} {caminho}")
         self.esperas.append(timeout)
         trocada = self.regra and self.regra(verbo, caminho)
@@ -66,7 +66,11 @@ class DocusignFalso:
                 for s in json["recipients"]["signers"]
             ]}
             return Resposta(201, {"envelopeId": envelope, "status": "sent"})
-        envelope = self.envelopes[re.match(r"/([\w-]+)", caminho)[1]]
+        if caminho == "conta":
+            return Resposta(200, {"accountName": "Empresa"})
+        envelope = self.envelopes.get(re.match(r"/([\w-]+)", caminho)[1])
+        if not envelope:
+            return Resposta(404, {"errorCode": "ENVELOPE_DOES_NOT_EXIST"})
         if "/documents/" in caminho:
             return Resposta(200, b"%PDF-1.4 do docusign")
         if "/views/" in caminho:
@@ -105,7 +109,8 @@ class ComDocusign:
     def ligar_docusign(self):
         self.docusign = falso = DocusignFalso()
         ajustes = override_settings(
-            ASSINATURA_PROVEDOR="docusign", DOCUSIGN_INTEGRATION_KEY="chave", CSRF_TRUSTED_ORIGINS=["https://x.example.test"],
+            ASSINATURA_PROVEDOR="docusign", DOCUSIGN_INTEGRATION_KEY="chave", DOCUSIGN_ACCOUNT_ID="conta",
+            CSRF_TRUSTED_ORIGINS=["https://x.example.test"],
         )
         ajustes.enable()
         self.addCleanup(ajustes.disable)
@@ -140,11 +145,12 @@ class BaseDocusign(ComDocusign, BaseReembolso):
         self.ligar_docusign()
 
     def ir(self, quem, rota, sol, **opcoes):
-        """Abre, ou envia com `post`, uma rota do pedido. Devolve a resposta com os avisos em `avisos`."""
+        """Abre, ou envia com `post`, uma rota do pedido. `dados`: o que vai no formulário. Os avisos ficam em `avisos`."""
         self.entrar(quem)
+        self.client.cookies.pop("messages", None)  # só os avisos desta vez
         verbo = self.client.post if opcoes.pop("post", False) else self.client.get
         with self.captureOnCommitCallbacks(execute=True):
-            resposta = verbo(reverse(f"intra:{rota}", args=[sol.pk]))
+            resposta = verbo(reverse(f"intra:{rota}", args=[sol.pk]), opcoes.get("dados"))
         resposta.avisos = " ".join(str(m) for m in resposta.wsgi_request._messages)
         sol.refresh_from_db()
         return resposta
@@ -152,8 +158,8 @@ class BaseDocusign(ComDocusign, BaseReembolso):
     def assinar(self, quem, sol):
         return self.ir(quem, "reembolso_assinar", sol)
 
-    def pedir(self, sol):
-        return self.ir(self.financeiro, "reembolso_enviar_docusign", sol, post=True)
+    def pedir(self, sol, **dados):
+        return self.ir(self.financeiro, "reembolso_enviar_docusign", sol, post=True, dados=dados)
 
     def lista(self, quem, endereco="/ultimos-reembolsos/", guardado=False):
         if not guardado:
@@ -516,6 +522,7 @@ class InterrompidoTest(BaseDocusign):
                     self.assertNotIn("Falta: ", tela)
                     self.assertNotIn(f"/reembolso/{sol.pk}/assinar/", tela)
                 self.assertEqual(mail.outbox, [])  # abrir a lista não espera o servidor de e-mail
+                self.assertIn("quem já tinha assinado o antigo precisará assinar de novo", self.lista(self.financeiro))
                 registro = sol.historico.get(acao="Assinatura interrompida no DocuSign")
                 self.assertIn(f"{sol.envelope_id_docusign} {o_que_houve}", registro.descricao)
 
@@ -562,6 +569,211 @@ class InterrompidoTest(BaseDocusign):
         pedido_assinatura._guardar_status_docusign(velho, "delivered")
         sol.refresh_from_db()
         self.assertEqual(sol.status_docusign, "declined")
+
+
+class NaoAchadoTest(BaseDocusign):
+    """O DocuSign responde que o envelope do pedido não existe."""
+
+    rodar, relogio = InterrompidoTest.rodar, TempoTest.relogio
+    PERGUNTA = (
+        "O DocuSign não encontrou o documento deste pedido. Confira se a conta é a mesma de quando ele foi enviado. "
+        "Pedir de novo cria outro documento."
+    )
+
+    def sumida(self, **campos):
+        sol = self.enviada(**campos)
+        del self.docusign.envelopes[sol.envelope_id_docusign]
+        self.docusign.chamadas.clear()
+        return sol
+
+    def conta_fechada(self, resposta):
+        def regra(verbo, caminho):
+            if caminho != "conta":
+                return None
+            if isinstance(resposta, Exception):
+                raise resposta
+            return resposta
+
+        self.docusign.regra = regra
+
+    def test_com_a_conta_certa_pergunta_antes_e_manda_outro_so_com_a_confirmacao(self):
+        pago_em = timezone.now() - timedelta(days=3)
+        sol = self.sumida(pago_em=pago_em)
+        for _ in range(2):  # perguntar de novo não muda nada
+            tela = self.pedir(sol)
+            self.assertContains(tela, self.PERGUNTA)
+            self.assertContains(tela, '<input type="hidden" name="envelope" value="env-1">')
+            self.assertContains(tela, "Quem já tinha assinado o antigo precisará assinar de novo.")
+            self.assertEqual((sol.envelope_id_docusign, self.docusign.envelopes), ("env-1", {}))
+            self.assertFalse(sol.historico.exists())
+        self.docusign.chamadas.clear()
+        self.assertIn("foi avisado", self.pedir(sol, envelope="env-1").avisos)
+        self.assertEqual((sol.envelope_id_docusign, sol.status_docusign), ("env-2", "sent"))
+        self.assertEqual((sol.pago, sol.pago_em, sol.status), (True, pago_em, S.STATUS_PAGO_AGUARDANDO_ASSINATURAS))
+        registro = sol.historico.get()  # nada sobre cancelar: lá não há o que cancelar
+        self.assertEqual((registro.acao, registro.usuario), ("Documento substituído", self.financeiro))
+        self.assertIn("o financeiro confirmou o pedido de outro documento", registro.descricao)
+        self.assertIn("Envelope do DocuSign: env-1.", registro.descricao)
+        self.assertFalse([c for c in self.docusign.chamadas if c.startswith("put")])
+
+    def test_repetir_a_confirmacao_nao_troca_o_documento_novo(self):
+        sol = self.sumida()
+        self.pedir(sol, envelope="env-1")
+        self.assertIn("mudou depois da sua confirmação", self.pedir(sol, envelope="env-1").avisos)
+        self.assertEqual((sol.envelope_id_docusign, list(self.docusign.envelopes)), ("env-2", ["env-2"]))
+        del self.docusign.envelopes["env-2"]  # o segundo também sumiu: é outra pergunta
+        self.assertIn("mudou depois da sua confirmação", self.pedir(sol, envelope="env-1").avisos)
+        self.assertEqual(sol.envelope_id_docusign, "env-2")
+
+    def test_confirmacao_sem_envelope_no_pedido_nao_envia(self):
+        sol = self.sumida()
+        S.objects.filter(pk=sol.pk).update(envelope_id_docusign="")
+        self.assertIn("mudou depois da sua confirmação", self.pedir(sol, envelope="env-1").avisos)
+        self.assertEqual(self.docusign.envelopes, {})
+
+    def test_sem_a_conta_confirmada_nada_muda(self):
+        sol = self.sumida()
+        for resposta in (Resposta(401, {}), Resposta(403, {}), Resposta(404, {}), Resposta(503, {}), requests.ReadTimeout("x")):
+            for dados in ({}, {"envelope": "env-1"}):
+                with self.subTest(resposta, **dados):
+                    self.conta_fechada(resposta)
+                    aviso = self.pedir(sol, **dados).avisos
+                    self.assertIn("nem confirmou a conta configurada aqui. Nada mudou.", aviso)
+                    self.assertEqual((sol.envelope_id_docusign, self.docusign.envelopes), ("env-1", {}))
+                    self.assertFalse(sol.historico.exists())
+        self.docusign.regra = None
+        with override_settings(DOCUSIGN_ACCOUNT_ID=""):
+            self.assertIn("nem confirmou a conta", self.pedir(sol, envelope="env-1").avisos)
+            self.assertEqual(sol.envelope_id_docusign, "env-1")
+
+    def test_outro_erro_na_consulta_nao_pergunta_nem_troca(self):
+        sol = self.enviada()
+        for codigo in (400, 500):
+            with self.subTest(codigo):
+                self.docusign.regra = lambda verbo, caminho: Resposta(codigo, {}) if caminho == "/env-1" else None
+                self.assertIn("não respondeu sobre ele", self.pedir(sol, envelope="env-1").avisos)
+                self.assertEqual(sol.envelope_id_docusign, "env-1")
+
+    def test_envelope_que_voltou_a_ser_achado_fica(self):
+        sol = self.enviada()
+        self.assertIn("já possui", self.pedir(sol, envelope="env-1").avisos)
+        self.assertEqual((sol.envelope_id_docusign, self.envelope(sol)["status"]), ("env-1", "sent"))
+
+    def test_o_que_mudou_durante_a_consulta_fica_como_esta(self):
+        trocado = ({"pago": False}, {"envelope_id_docusign": "outro"}, {"envelope_id_docusign": ""})
+        for campos in (*trocado, {"status_docusign": "completed"}, {"concluido": True}):
+            with self.subTest(**campos):
+                sol = self.sumida()
+                velho, antes = sol.envelope_id_docusign, dict(self.docusign.envelopes)
+
+                def mudar(verbo, caminho):
+                    if caminho == "conta":
+                        S.objects.filter(pk=sol.pk).update(**campos)
+
+                self.docusign.regra = mudar
+                self.assertEqual("mudou depois da sua confirmação" in self.pedir(sol, envelope=velho).avisos, campos in trocado)
+                self.assertEqual(sol.envelope_id_docusign, campos.get("envelope_id_docusign", velho))
+                self.assertEqual(self.docusign.envelopes, antes)
+                self.assertFalse(sol.historico.filter(acao="Documento substituído").exists())
+
+    def test_assinado_por_todos_nunca_sai(self):
+        sol = self.sumida()
+        S.objects.filter(pk=sol.pk).update(status_docusign="completed")
+        for dados in ({}, {"envelope": "env-1"}):
+            self.assertIn("não respondeu sobre ele", self.pedir(sol, **dados).avisos)
+        self.assertEqual((sol.envelope_id_docusign, self.docusign.envelopes), ("env-1", {}))
+
+    def test_so_o_financeiro_confirma(self):
+        sol = self.sumida()
+        for quem in (self.dono, self.chefe, self.outro_gestor, self.colega):
+            resposta = self.ir(quem, "reembolso_enviar_docusign", sol, post=True, dados={"envelope": "env-1"})
+            self.assertEqual(resposta.status_code, 403)
+        self.client.logout()
+        endereco = reverse("intra:reembolso_enviar_docusign", args=[sol.pk])
+        self.assertEqual(self.client.post(endereco, {"envelope": "env-1"}).status_code, 302)
+        self.entrar(self.financeiro).get(endereco, {"envelope": "env-1"})
+        sol.refresh_from_db()
+        self.assertEqual((sol.envelope_id_docusign, self.docusign.chamadas), ("env-1", []))
+
+    def test_a_lista_oferece_pedir_de_novo_e_a_pergunta_vem_depois(self):
+        sol = self.sumida()
+        pedir = reverse("intra:reembolso_enviar_docusign", args=[sol.pk])
+        tela = self.lista(self.financeiro)
+        self.assertIn("O DocuSign não encontrou o documento deste pedido. O financeiro precisa conferir.", tela)
+        self.assertIn(f'<form method="post" action="{pedir}">', tela)
+        self.assertNotIn(reverse("intra:reembolso_reenviar_docusign", args=[sol.pk]), tela)
+        self.assertNotIn("conta", self.docusign.chamadas)  # a lista não gasta outra consulta
+        detalhe = self.ir(self.financeiro, "reembolso_detalhe_gestor_json", sol).json()
+        self.assertIn("não encontrou", detalhe["status_docusign"]["aviso"])
+
+    def test_envelope_antigo_sem_situacao_guardada_tambem_aparece(self):
+        sol = self.sumida()
+        S.objects.filter(pk=sol.pk).update(status_docusign=None)
+        self.assertIn("O DocuSign não encontrou", self.lista(self.financeiro))
+        self.assertContains(self.pedir(sol), self.PERGUNTA)
+
+    def test_depois_de_confirmar_volta_para_a_lista_de_onde_veio(self):
+        sol = self.sumida()
+        endereco, origem = reverse("intra:reembolso_enviar_docusign", args=[sol.pk]), "/ultimos-reembolsos/?page=1&status=x"
+        tela = self.entrar(self.financeiro).post(endereco, headers={"referer": f"http://testserver{origem}"}).content.decode()
+        destino = re.search(r'<form method="post" action="(\?next=[^"]+)"', tela)[1]
+        resposta = self.client.post(endereco + destino, {"envelope": "env-1"})
+        self.assertEqual(resposta["Location"], f"http://testserver{origem}")
+
+    def test_a_consulta_e_a_conta_dividem_o_prazo(self):
+        sol = self.sumida()
+        self.relogio(4)
+        self.docusign.esperas.clear()
+        self.pedir(sol)
+        self.assertEqual(
+            list(zip(self.docusign.chamadas, self.docusign.esperas)),
+            [("post token", (5, 20)), ("get /env-1", (5, 20)), ("post token", (5, 17)), ("get conta", (5, 13))],
+        )
+
+    def test_a_tarefa_do_dia_conta_ao_financeiro_uma_vez_e_termina_bem(self):
+        pedidos = [self.sumida() for _ in range(5)]
+        cartas, saida = self.rodar()
+        self.assertEqual([c.to for c in cartas], [[self.financeiro.email]] * 5)
+        self.assertIn("não foi encontrado no DocuSign", cartas[0].body)
+        self.assertIn("Confira se a conta é a mesma de quando ele foi enviado.", cartas[0].body)
+        self.assertIn(f"não encontrado, peça a assinatura de novo na tela: #{pedidos[0].pk}", saida)
+        self.assertEqual(self.docusign.chamadas.count("get conta"), 1)
+        for _ in range(2):
+            self.assertNotIn("Com problema", saida)
+            cartas, saida = self.rodar()
+            self.assertEqual(cartas, [])
+        self.assertEqual(self.docusign.envelopes, {})  # nunca manda outro sozinha
+        for sol in pedidos:
+            self.assertEqual(sol.historico.get().descricao, f"O envelope {sol.envelope_id_docusign} não foi encontrado.")
+
+    def test_recusado_depois_de_voltar_a_ser_achado_e_outra_noticia(self):
+        sol = self.enviada()
+        guardado = self.docusign.envelopes.pop("env-1")
+        self.assertEqual(len(self.rodar()[0]), 1)
+        self.docusign.envelopes["env-1"] = {**guardado, "status": "declined"}
+        cartas, _ = self.rodar()
+        self.assertEqual(len(cartas), 1)
+        self.assertIn(f"solicitação #{sol.pk}", cartas[0].body)
+        self.assertIn("foi recusado", cartas[0].body)
+        self.assertNotIn("Confira se a conta", cartas[0].body)
+        self.assertEqual(self.rodar()[0], [])
+
+    def test_email_que_falha_tenta_no_dia_seguinte(self):
+        sol = self.sumida()
+        with patch("intra.emails.send_mail", side_effect=OSError), self.assertLogs("intra", "ERROR"):
+            saida = self.rodar()[1]
+        self.assertIn(f"o aviso ao financeiro não saiu: #{sol.pk}", saida)
+        self.assertIn("Com problema: DocuSign.", saida)
+        self.assertFalse(sol.historico.exists())
+        self.assertEqual([len(self.rodar()[0]) for _ in range(2)], [1, 0])
+
+    def test_sem_a_conta_confirmada_a_tarefa_nao_manda_email(self):
+        sol = self.sumida()
+        self.conta_fechada(Resposta(404, {}))
+        cartas, saida = self.rodar()
+        self.assertEqual(cartas, [])
+        self.assertIn(f"Não consegui consultar #{sol.pk}.", saida)
+        self.assertFalse(sol.historico.exists())
 
 
 class ConclusaoTest(BaseDocusign):
@@ -650,7 +862,7 @@ class ConclusaoTest(BaseDocusign):
         for dia in range(3):
             self.docusign.chamadas.clear()
             with patch.object(pedido_assinatura.timezone, "localdate", return_value=date(2026, 12, 1) + timedelta(days=dia)):
-                self.assertEqual(pedido_assinatura.consultar_envelopes(2, 3), (2, [], False))
+                self.assertEqual(pedido_assinatura.consultar_envelopes(2, 3), (2, [], False, []))
             vistos |= {c for c in self.docusign.chamadas if c.startswith("get")}
         self.assertEqual(vistos, {f"get /{p.envelope_id_docusign}" for p in pedidos})
 
@@ -716,6 +928,23 @@ class AoMesmoTempoTest(ComDocusign, TransactionTestCase):
         )
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(sol.historico.filter(acao=pedido_assinatura.AVISADO).count(), 1)
+
+    def test_duas_confirmacoes_juntas_mandam_um_documento_so(self):
+        sol = self.enviada()
+        del self.docusign.envelopes["env-1"]
+        endereco, avisos = reverse("intra:reembolso_enviar_docusign", args=[sol.pk]), []
+
+        def confirmar():
+            pessoa = Client()
+            pessoa.force_login(self.financeiro)
+            resposta = pessoa.post(endereco, {"envelope": "env-1"})
+            avisos.extend(str(m) for m in resposta.wsgi_request._messages)
+
+        self.juntos(confirmar, assinaturas, "descartar")
+        sol.refresh_from_db()
+        self.assertEqual((sol.envelope_id_docusign, list(self.docusign.envelopes)), ("env-2", ["env-2"]))
+        self.assertEqual(sol.historico.count(), 1)
+        self.assertEqual(sum("mudou depois da sua confirmação" in aviso for aviso in avisos), 1)
 
     def test_lista_e_tarefa_do_dia_concluem_uma_vez(self):
         sol = self.enviada()

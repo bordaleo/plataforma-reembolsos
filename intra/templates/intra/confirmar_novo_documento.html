@@ -1,0 +1,13 @@
+{% extends "intra/base.html" %}
+{% block title %}Pedir outro documento{% endblock %}
+{% block content %}
+<h1 class="page-title">Pedir outro documento para o pedido #{{ sol.pk }}</h1>
+<section class="card">
+    <p class="aviso aviso-ambar" role="alert">{{ aviso }}</p>
+    <p>Quem já tinha assinado o antigo precisará assinar de novo. O pagamento não muda.</p>
+    <form method="post" action="?next={{ voltar|urlencode:'' }}">{% csrf_token %}
+        <input type="hidden" name="envelope" value="{{ sol.envelope_id_docusign }}">
+        <div class="acoes"><button class="btn btn-primary">Pedir outro documento</button><a class="btn" href="{{ voltar }}">Voltar sem pedir</a></div>
+    </form>
+</section>
+{% endblock %}

@@ -30,6 +30,10 @@ class EnvelopeRecusado(Exception):
     """O DocuSign respondeu, e o problema é deste envelope: os outros podem abrir."""
 
 
+class EnvelopeNaoAchado(EnvelopeRecusado):
+    """Não existe na conta configurada. Só `conta_confere` diz se ela é mesmo a certa para perguntar."""
+
+
 class Prazo:
     """O tempo que uma página tem para o DocuSign, dividido entre as chamadas."""
 
@@ -275,11 +279,26 @@ def _client_user_id(email):
     return "reembolso-" + (email or "").strip().lower()
 
 
+def _url_conta():
+    return f"{_docusign_base_uri()}/restapi/v2.1/accounts/{_docusign_account_id()}"
+
+
 def _url_envelope(envelope_id):
-    return (
-        f"{_docusign_base_uri()}/restapi/v2.1/accounts/"
-        f"{_docusign_account_id()}/envelopes/{envelope_id}"
-    )
+    return f"{_url_conta()}/envelopes/{envelope_id}"
+
+
+def conta_confere(prazo=None):
+    """A conta configurada abre com o token e o endereço de agora. Sem isso, não achar um envelope não prova nada."""
+    if not _docusign_account_id():
+        return False
+    try:
+        codigo = _chamar(requests.get, _url_conta(), prazo or Prazo()).status_code
+    except Exception:
+        logger.exception("A conta do DocuSign não respondeu")
+        return False
+    if codigo != 200:
+        logger.error("A conta configurada do DocuSign não abriu (código %s)", codigo)
+    return codigo == 200
 
 
 def criar_url_assinatura(envelope_id, email, return_url, conferir=None, numero=""):
@@ -373,7 +392,7 @@ def consultar_status_envelope(envelope_id, prazo=None):
         response = _chamar(requests.get, _url_envelope(envelope_id) + "?include=recipients", prazo or Prazo())
         if response.status_code not in [200, 201]:
             logger.error(f"Erro ao consultar envelope DocuSign: {response.text}")
-            erro = EnvelopeRecusado if response.status_code in (400, 404) else Exception
+            erro = {400: EnvelopeRecusado, 404: EnvelopeNaoAchado}.get(response.status_code, Exception)
             raise erro(f"Erro ao consultar envelope: {response.text}")
 
         resposta = response.json()

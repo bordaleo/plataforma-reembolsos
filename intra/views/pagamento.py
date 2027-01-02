@@ -6,7 +6,7 @@ from datetime import datetime
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 
 from .. import assinaturas, consultas, decisoes
 from ..comum import _is_gestor, _safe_next_url, _versoes_da_tela, _voltar_para_origem
@@ -15,7 +15,7 @@ from ..enderecos import url_publica
 from ..models import ConsultaDados, SolicitacaoReembolso
 from ..pedido_assinatura import (
     _avisar_pagamento, _get_status_assinatura_docusign, _pedir_assinaturas, aviso_do_envelope, com_aviso,
-    liberar_novo_envelope, numero_no_envelope,
+    liberar_novo_envelope, numero_no_envelope, PrecisaConfirmar,
 )
 from .assinatura import assinar_no_sistema
 
@@ -52,11 +52,15 @@ def reembolso_enviar_docusign(request, pk):
             "Só é possível pedir assinatura depois que a solicitação estiver marcada como paga.",
         )
         return _voltar_para_origem(request)
-    ja_assinaram = []
-    if sol.envelope_id_docusign and not sol.concluido:
+    ja_assinaram, confirmado = [], request.POST.get("envelope", "")
+    if (sol.envelope_id_docusign or confirmado) and not sol.concluido:
         request.comeco_dos_pagamentos = time.monotonic()  # o documento novo conta também o tempo gasto aqui
         try:
-            ja_assinaram = liberar_novo_envelope(pk, request.user)
+            ja_assinaram = liberar_novo_envelope(pk, request.user, confirmado)
+        except PrecisaConfirmar as aviso:
+            return render(request, "intra/confirmar_novo_documento.html", {
+                "sol": sol, "aviso": aviso, "voltar": _voltar_para_origem(request).url,
+            })
         except ErroDocusign as erro:
             messages.error(request, f"{erro}.")
             return _voltar_para_origem(request)

@@ -256,13 +256,14 @@ def avisar_rascunho_parado(sol, apaga_em, link):
     )
 
 
-def avisar_envelope_interrompido(sol, request, o_que_houve):
+def avisar_envelope_interrompido(sol, request, o_que_houve, confira=""):
     """Conta ao financeiro que o DocuSign não vai mais receber as assinaturas. Devolve se o e-mail saiu."""
     link = url_publica(request, reverse("intra:ultimos_reembolsos"))
     return _enviar_texto(
         f"Falta assinar a solicitação #{sol.pk}",
-        f"Olá,\n\nO documento da solicitação #{sol.pk}, de {_moeda(sol.valor_total)}, {o_que_houve} no DocuSign antes de "
-        f"todos assinarem. O pagamento continua registrado.\n\nPara mandar outro, use Pedir assinatura em:\n{link}",
+        f"Olá,\n\nO documento da solicitação #{sol.pk}, de {_moeda(sol.valor_total)}, {o_que_houve} no DocuSign, e "
+        f"falta assinatura. {confira + ' ' if confira else ''}O pagamento continua registrado.\n\n"
+        f"Para mandar outro, use Pedir assinatura em:\n{link}",
         financeiro_ativo().values_list("email", flat=True),
     )
 

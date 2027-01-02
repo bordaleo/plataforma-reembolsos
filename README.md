@@ -147,7 +147,7 @@ Para voltar à versão anterior, tire o sistema do ar e rode antes `python manag
 
 ### Assinatura eletrônica
 
-Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo. Isso vale também no DocuSign: o envelope antigo é cancelado e vai outro. Lá, se quem falta assinar trocar de e-mail, as listas avisam, e o financeiro usa **Pedir assinatura** para cancelar o envelope e mandar outro. O pagamento não muda, e quem já tinha assinado assina de novo.
+Quando o pedido é pago, o PDF é guardado como está. Solicitante e gestor leem e confirmam com a senha. Cada assinatura registra nome, e-mail, data, IP, declaração aceita e a impressão digital (SHA-256) do arquivo. O PDF final ganha uma página de comprovante. Se o pedido mudar, as assinaturas deixam de valer e são pedidas de novo. Isso vale também no DocuSign: o envelope antigo é cancelado e vai outro. Lá, se quem falta assinar trocar de e-mail, as listas avisam, e o financeiro usa **Pedir assinatura** para cancelar o envelope e mandar outro. O pagamento não muda, e quem já tinha assinado assina de novo. Se o DocuSign disser que o envelope não existe, a plataforma confere se a conta configurada abre. Se abrir, **Pedir assinatura** pede uma confirmação antes de criar outro documento, e o histórico guarda quem confirmou. Se não abrir, nada muda: confira as variáveis `DOCUSIGN_*`.
 
 Quem ainda não assinou vê o aviso na tela de início e recebe um lembrete por e-mail a cada 7 dias, até 60 dias depois do registro do pagamento. O sistema confere isso nas [tarefas de todo dia](#tarefas-de-todo-dia) e quando alguém abre a tela de início, no máximo uma vez por hora: sem o agendamento, se ninguém entrar, os lembretes esperam. Com o DocuSign, a plataforma não manda lembrete: ligue os dele na conta de lá.
 
@@ -223,7 +223,7 @@ Os comprovantes ficam no S3, com `AWS_STORAGE_BUCKET_NAME` e as duas chaves da A
 
 1. marca como pagos os pedidos cuja data programada chegou e pede as assinaturas. Se rodar com atraso, a data do pagamento é a programada;
 2. pede de novo, por 7 dias, as assinaturas que não foram pedidas no pagamento. Com o DocuSign, só aponta quais são, por 60 dias: o envelope pode ter sido criado sem a resposta chegar. Confira lá e peça na tela;
-3. com as chaves do DocuSign definidas, pergunta a ele por até 100 envelopes em aberto e conclui os pedidos que todos assinaram, com a data da última assinatura. Se ele não responde três vezes seguidas, para e continua no dia seguinte. O envelope recusado, cancelado ou vencido é contado ao financeiro por e-mail, uma vez;
+3. com as chaves do DocuSign definidas, pergunta a ele por até 100 envelopes em aberto e conclui os pedidos que todos assinaram, com a data da última assinatura. Se ele não responde três vezes seguidas, para e continua no dia seguinte. O envelope recusado, cancelado, vencido ou que não existe mais na conta é contado ao financeiro por e-mail, uma vez;
 4. manda os lembretes de assinatura e os avisos de rascunho parado;
 5. manda os convites que estão na fila;
 6. faz a cópia de segurança, se `COPIA_CHAVE` e `COPIA_DESTINO` estiverem definidas;

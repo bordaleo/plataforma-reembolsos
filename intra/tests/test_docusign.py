@@ -15,17 +15,21 @@ import requests
 from django.core import mail
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
-from django.db import connections, transaction
+from django.db import connection, connections, transaction
 from django.test import Client, TransactionTestCase, override_settings, skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from intra import assinaturas, docusign_integration, emails, exportacao, pedido_assinatura, saude
 from intra.enderecos import SemTela
-from intra.models import HistoricoReembolso
+from intra.models import HistoricoReembolso, RegraUsuario
 from intra.views import consulta
 
 from .base import BaseReembolso, S
+from .test_edicao_do_financeiro import Edicao
+
+CHAVE_CONFIGURADA = docusign_integration._obter_private_key
 
 
 class Resposta:
@@ -139,7 +143,7 @@ class ComDocusign:
         pessoa.refresh_from_db()
 
 
-class BaseDocusign(ComDocusign, BaseReembolso):
+class BaseDocusign(Edicao, ComDocusign, BaseReembolso):
     def setUp(self):
         super().setUp()
         self.ligar_docusign()
@@ -161,6 +165,17 @@ class BaseDocusign(ComDocusign, BaseReembolso):
     def pedir(self, sol, **dados):
         return self.ir(self.financeiro, "reembolso_enviar_docusign", sol, post=True, dados=dados)
 
+    def desfazer_pagamento(self, sol):
+        """Outra pessoa do financeiro, pela tela de modificar."""
+        outra = Client()
+        outra.force_login(self.financeiro)
+        outra.post(self.url(sol), self.tela(sol, status_admin="aguardando_pagamento"))
+        sol.refresh_from_db()
+        self.assertEqual((sol.pago, sol.envelope_id_docusign), (False, ""))
+
+    def vivos(self):
+        return [e for e, dados in self.docusign.envelopes.items() if dados["status"] != "voided"]
+
     def lista(self, quem, endereco="/ultimos-reembolsos/", guardado=False):
         if not guardado:
             cache.clear()
@@ -181,6 +196,13 @@ class QuemAssinaTest(BaseDocusign):
         S.objects.filter(pk=sol.pk).update(gestor=None, aprovado_por_gestor=None)
         self.assertEqual(self.assinar(self.chefe, sol)["Location"], "https://docusign.invalid/2")
         self.assertEqual(self.assinar(self.outro_gestor, sol).status_code, 403)
+
+    def test_outra_conta_com_o_email_do_gestor_do_pedido_nao_assina_por_ele(self):
+        sol = self.enviada()
+        self.trocar_email(self.colega, self.chefe.email)
+        self.docusign.chamadas.clear()
+        self.assertEqual(self.assinar(self.colega, sol).status_code, 403)
+        self.assertEqual(self.docusign.chamadas, [])
 
     def test_quem_pediu_nao_ocupa_o_lugar_do_gestor(self):
         sol = self.enviada(gestor=None, aprovado_por_gestor=None, nome_gestor="chefia@example.test")
@@ -265,6 +287,31 @@ class TrocaDeEmailTest(BaseDocusign):
         self.trocar_email(self.dono, "novo@example.test")
         self.assertIn("O e-mail de Dono mudou", self.assinar(self.dono, sol).avisos)
 
+    def test_o_aviso_diz_o_nome_repetido_uma_vez(self):
+        for conta in (self.dono, self.chefe):
+            type(conta.perfil_solicitante).objects.filter(user=conta).update(nome_solicitante="Ana Lima")
+        sol = self.enviada()
+        self.trocar_email(self.dono, "novo@example.test")
+        self.trocar_email(self.chefe, "nova@example.test")
+        self.assertIn("O e-mail de Ana Lima mudou", self.assinar(self.dono, sol).avisos)
+
+    def test_troca_concluida_por_outra_pessoa_durante_a_consulta_fica_como_esta(self):
+        sol = self.enviada()
+        self.trocar_email(self.dono, "novo@example.test")
+        outra = self.pessoa("outra", RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
+
+        def trocar(verbo, caminho):
+            if (verbo, caminho) == ("get", "/env-1"):
+                self.docusign.regra = None
+                pessoa = Client()
+                pessoa.force_login(outra)
+                pessoa.post(reverse("intra:reembolso_enviar_docusign", args=[sol.pk]))
+
+        self.docusign.regra = trocar
+        self.assertIn("já possui", self.pedir(sol).avisos)
+        self.assertEqual((sol.envelope_id_docusign, self.vivos()), ("env-2", ["env-2"]))
+        self.assertEqual(sol.historico.get(acao="Documento substituído").usuario, outra)
+
     def test_sem_a_confirmacao_do_cancelamento_nao_vai_outro(self):
         sol = self.enviada()
         self.trocar_email(self.dono, "novo@example.test")
@@ -297,16 +344,39 @@ class TrocaDeEmailTest(BaseDocusign):
         self.assertIn("foi concluída", self.pedir(sol).avisos)
         self.assertEqual((sol.concluido, sol.envelope_id_docusign), (True, "env-1"))
 
-    def test_pagamento_desfeito_durante_a_consulta_deixa_o_envelope_como_esta(self):
+    def test_pagamento_desfeito_durante_a_consulta_avisa_e_nao_manda_outro(self):
+        for situacao, dados in (("sent", {}), ("declined", {}), ("sumiu", {}), ("sumiu", {"envelope": True})):
+            with self.subTest(situacao, **dados):
+                sol = self.enviada()
+                velho = sol.envelope_id_docusign
+                self.trocar_email(self.dono, f"novo{velho}@example.test")
+                if situacao == "sumiu":
+                    del self.docusign.envelopes[velho]
+                else:
+                    self.docusign.envelopes[velho]["status"] = situacao
+                numeros = set(self.docusign.envelopes)
+
+                def desfazer(verbo, caminho):
+                    if (verbo, caminho) == ("get", "conta" if situacao == "sumiu" else f"/{velho}"):
+                        self.docusign.regra = None
+                        self.desfazer_pagamento(sol)
+
+                self.docusign.regra = desfazer
+                resposta = self.pedir(sol, **({"envelope": velho} if dados else {}))
+                self.assertEqual(resposta.status_code, 302)
+                self.assertEqual(
+                    resposta.avisos, f"O pagamento da solicitação #{sol.pk} foi desfeito. Nenhum documento novo foi enviado.",
+                )
+                self.assertEqual((sol.pago, sol.envelope_id_docusign, set(self.docusign.envelopes)), (False, "", numeros))
+
+    def test_reenviar_depois_de_todos_assinarem_diz_que_ja_assinaram(self):
         sol = self.enviada()
-        self.trocar_email(self.dono, "novo@example.test")
-
-        def desfazer(verbo, caminho):
-            S.objects.filter(pk=sol.pk).update(pago=False)
-
-        self.docusign.regra = desfazer
-        self.pedir(sol)
-        self.assertEqual((sol.envelope_id_docusign, self.envelope(sol)["status"]), ("env-1", "sent"))
+        self.lista(self.financeiro)  # deixa guardada a resposta de antes
+        self.envelope(sol)["status"] = "completed"
+        avisos = self.ir(self.financeiro, "reembolso_reenviar_docusign", sol, post=True).avisos
+        self.assertEqual(avisos, f"Todos já assinaram a solicitação #{sol.pk}. Não há o que reenviar.")
+        self.assertTrue(sol.concluido)
+        self.assertFalse([c for c in self.docusign.chamadas if c.startswith("put")])
 
     def test_reenviar_diz_que_o_email_mudou_em_vez_de_mandar_ao_antigo(self):
         sol = self.enviada()
@@ -476,7 +546,48 @@ class DocumentoTest(BaseDocusign):
             with self.subTest("concluído", corpo=resposta.content):
                 feito = self.pdf(sol, resposta)
                 self.assertEqual(feito.status_code, 503)
-                self.assertIn("não abriu agora", feito.content.decode())
+                self.assertIn("não abriu agora. Tente de novo em alguns minutos.", feito.content.decode())
+
+    def test_concluido_que_nao_abre_por_aqui_diz_para_procurar_na_conta(self):
+        sol = self.enviada()
+        S.objects.filter(pk=sol.pk).update(status_docusign="completed", concluido=True, status=S.STATUS_CONCLUIDO)
+
+        def conferir(resposta=None):
+            feito = self.pdf(sol, resposta)
+            self.assertEqual(feito.status_code, 503)
+            self.assertIn("Procure na conta do DocuSign o envelope env-1.", feito.content.decode())
+            self.assertNotIn("Tente de novo", feito.content.decode())
+
+        for codigo in (400, 404):
+            with self.subTest(codigo):
+                conferir(Resposta(codigo, {}))
+        with self.subTest("sem o número da integração"), override_settings(DOCUSIGN_INTEGRATION_KEY=""):
+            conferir()
+        with self.subTest("sem a chave privada"), patch.dict("os.environ", {"DOCUSIGN_PRIVATE_KEY": ""}), \
+                patch.object(docusign_integration, "_obter_private_key", CHAVE_CONFIGURADA):
+            conferir()
+
+
+class ConsultasDaListaTest(BaseDocusign):
+    def test_mais_pedidos_nao_leem_de_novo_quem_assina(self):
+        """Só as consultas de contas e perfis: gravar a situação de cada envelope ainda é por pedido."""
+        for quem, endereco in (
+            (self.financeiro, "/ultimos-reembolsos/"), (self.chefe, "/ultimos-reembolsos-gestor/"), (self.dono, "/meus-reembolsos/"),
+        ):
+            S.objects.all().delete()  # a página mostra dez
+            vezes = []
+            for _ in range(2):
+                self.enviada()
+                self.enviada(aprovado_por_gestor=None) if quem != self.chefe else self.enviada()
+                self.lista(quem, endereco)  # a primeira vez do dia grava o que não se repete
+                with CaptureQueriesContext(connection) as feitas:
+                    self.assertIn("Falta:", self.lista(quem, endereco))
+                vezes.append(sum(
+                    c["sql"].startswith("SELECT") and ('FROM "auth_user"' in c["sql"] or 'FROM "intra_perfilsolicitante"' in c["sql"])
+                    for c in feitas
+                ))
+            with self.subTest(endereco):
+                self.assertEqual(vezes[0], vezes[1])
 
 
 class ExportacaoTest(ComDocusign, TransactionTestCase):
@@ -670,7 +781,7 @@ class NaoAchadoTest(BaseDocusign):
         self.assertEqual((sol.envelope_id_docusign, self.envelope(sol)["status"]), ("env-1", "sent"))
 
     def test_o_que_mudou_durante_a_consulta_fica_como_esta(self):
-        trocado = ({"pago": False}, {"envelope_id_docusign": "outro"}, {"envelope_id_docusign": ""})
+        trocado = ({"envelope_id_docusign": "outro"}, {"envelope_id_docusign": ""})
         for campos in (*trocado, {"status_docusign": "completed"}, {"concluido": True}):
             with self.subTest(**campos):
                 sol = self.sumida()

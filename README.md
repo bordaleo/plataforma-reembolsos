@@ -243,6 +243,8 @@ Sem o agendamento, o sistema continua como antes: confere os pagamentos quando a
 * `tarefas_do_dia` não terminar há mais de 30 horas. Se nunca rodou, `/saude/` não reclama, e o painel avisa;
 * o servidor de e-mail não responder, ou recusar o remetente ou a mensagem, no último envio. Se ele não responde ou recusa o remetente, o teste que `tarefas_do_dia` faz, sem mandar nada, também acusa. Acusa ainda a falta de remetente: `DEFAULT_FROM_EMAIL` vazia quando `EMAIL_HOST_USER` está preenchida e não é um endereço de e-mail. Com as duas vazias, não acusa: o envio conta como não configurado.
 
+Com o DocuSign, se ele responder que todos os envelopes consultados não existem, ou recusar todos, `/saude/` não acusa falha: confira se a conta configurada é a certa.
+
 Os detalhes ficam no painel administrativo, só para o superusuário: **Saúde do sistema**, com o último resultado de cada tarefa, e **Erros do sistema**, com o tipo e o lugar no código. O texto do erro não é guardado, porque pode ter dado de pessoas. As vezes são um mínimo: repetições no mesmo minuto podem não entrar. Apagar um erro da lista é dizer que foi resolvido.
 
 Com `AVISO_DE_ERRO_EMAIL`, cada erro novo manda um e-mail, uma vez só. O mesmo erro avisa de novo se voltar depois de 7 dias sem acontecer ou depois de apagado da lista. Em 24 horas saem no máximo 10 avisos, sem contar os de erros apagados da lista; o décimo diz que, até abrir vaga, os próximos só aparecem no painel. Se o banco não aceitar guardar o erro, sai no máximo um aviso por hora de cada processo do servidor. Se o servidor de e-mail estiver fora, nenhum aviso sai: por isso o vigia precisa ser um serviço de fora.

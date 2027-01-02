@@ -52,19 +52,24 @@ def reembolso_enviar_docusign(request, pk):
             "Só é possível pedir assinatura depois que a solicitação estiver marcada como paga.",
         )
         return _voltar_para_origem(request)
-    ja_assinaram, confirmado = [], request.POST.get("envelope", "")
+    ja_assinaram, confirmado, falha = [], request.POST.get("envelope", ""), None
     if (sol.envelope_id_docusign or confirmado) and not sol.concluido:
         request.comeco_dos_pagamentos = time.monotonic()  # o documento novo conta também o tempo gasto aqui
         try:
             ja_assinaram = liberar_novo_envelope(pk, request.user, confirmado)
-        except PrecisaConfirmar as aviso:
-            return render(request, "intra/confirmar_novo_documento.html", {
-                "sol": sol, "aviso": aviso, "voltar": _voltar_para_origem(request).url,
-            })
         except ErroDocusign as erro:
-            messages.error(request, f"{erro}.")
+            falha = erro
+        envelope, sol = sol.envelope_id_docusign, get_object_or_404(SolicitacaoReembolso, pk=pk)
+        if not sol.pago:
+            messages.warning(request, f"O pagamento da solicitação #{pk} foi desfeito. Nenhum documento novo foi enviado.")
             return _voltar_para_origem(request)
-        sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
+        if isinstance(falha, PrecisaConfirmar):
+            return render(request, "intra/confirmar_novo_documento.html", {
+                "sol": sol, "envelope": envelope, "aviso": falha, "voltar": _voltar_para_origem(request).url,
+            })
+        if falha:
+            messages.error(request, f"{falha}.")
+            return _voltar_para_origem(request)
         if sol.concluido:
             messages.info(request, f"Todos já assinaram a solicitação #{pk}, e ela foi concluída.")
             return _voltar_para_origem(request)
@@ -139,7 +144,10 @@ def reembolso_reenviar_docusign(request, pk):
         )
         return _voltar_para_origem(request)
     prazo = Prazo()
-    info = com_aviso(sol, _get_status_assinatura_docusign(sol, prazo=prazo))
+    info = com_aviso(sol, _get_status_assinatura_docusign(sol, use_cache=False, prazo=prazo))
+    if sol.concluido:
+        messages.info(request, f"Todos já assinaram a solicitação #{pk}. Não há o que reenviar.")
+        return _voltar_para_origem(request)
     if info and info["aviso"]:  # o lembrete iria para o e-mail antigo
         messages.warning(request, info["aviso"])
         return _voltar_para_origem(request)

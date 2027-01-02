@@ -109,7 +109,7 @@ def quem_mudou_de_email(sol, signers):
                 (pessoa.get("status") or "").lower() not in ASSINOU
                 and email != (pessoa.get("email") or "").strip().lower()
             )
-        if email and nome and mudou:
+        if email and nome and mudou and nome not in nomes:
             nomes.append(nome)
     return nomes
 

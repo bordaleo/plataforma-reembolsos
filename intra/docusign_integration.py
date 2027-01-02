@@ -34,6 +34,14 @@ class EnvelopeNaoAchado(EnvelopeRecusado):
     """Não existe na conta configurada. Só `conta_confere` diz se ela é mesmo a certa para perguntar."""
 
 
+class RespostaSemPdf(EnvelopeRecusado):
+    """Veio outra coisa no lugar do documento, como um aviso de manutenção: pode passar."""
+
+
+class SemChaves(RuntimeError):
+    """Falta configurar o DocuSign: nenhuma chamada sai daqui."""
+
+
 class Prazo:
     """O tempo que uma página tem para o DocuSign, dividido entre as chamadas."""
 
@@ -73,7 +81,7 @@ def _obter_private_key():
     if isinstance(cfg_key, str) and cfg_key.strip():
         return cfg_key.strip()
 
-    raise RuntimeError(
+    raise SemChaves(
         "Chave privada DocuSign não configurada. Defina DOCUSIGN_PRIVATE_KEY, "
         "ou settings.DOCUSIGN_PRIVATE_KEY."
     )
@@ -90,6 +98,8 @@ def gerar_token(prazo=None, novo=False):
     if not novo and dono == conta and time.monotonic() < vence:
         return valor
     try:
+        if not settings.DOCUSIGN_INTEGRATION_KEY:
+            raise SemChaves("DOCUSIGN_INTEGRATION_KEY não configurada.")
         private_key = _obter_private_key()
 
         auth_server = _docusign_auth_server()
@@ -463,10 +473,10 @@ def baixar_pdf_assinado(envelope_id):
             response = _chamar(requests.get, base, prazo, accept="application/pdf")
         if response.status_code not in [200, 201]:
             logger.error(f"Erro ao baixar PDF DocuSign: {response.text}")
-            erro = EnvelopeRecusado if response.status_code in (400, 404) else Exception
+            erro = {400: EnvelopeRecusado, 404: EnvelopeNaoAchado}.get(response.status_code, Exception)
             raise erro(f"Erro ao baixar PDF: {response.text}")
         if not response.content.startswith(b"%PDF"):
-            raise EnvelopeRecusado("A resposta do DocuSign não é um PDF")
+            raise RespostaSemPdf("A resposta do DocuSign não é um PDF")
         return response.content
 
     except Exception as e:

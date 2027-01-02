@@ -11,7 +11,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from .. import assinaturas, consultas, detalhe
 from ..comum import _is_gestor
-from ..docusign_integration import baixar_pdf_assinado
+from ..docusign_integration import baixar_pdf_assinado, EnvelopeRecusado, RespostaSemPdf, SemChaves
 from ..models import ConsultaDados, SolicitacaoReembolso
 from ..pdf_reembolso import ComprovanteIndisponivel, gerar_pdf
 from ..permissao import pode_ler_documento, pode_ver_solicitacao
@@ -66,9 +66,11 @@ def reembolso_pdf(request, pk):
         except Exception as e:
             logger.warning("Erro ao baixar PDF assinado do DocuSign: %s", e)
             if todos_assinaram or sol.concluido:
-                return HttpResponse(
-                    "O documento assinado, que está no DocuSign, não abriu agora. Tente de novo em alguns minutos.", status=503
-                )
+                if isinstance(e, (SemChaves, EnvelopeRecusado)) and not isinstance(e, RespostaSemPdf):
+                    o_que_fazer = f"não pode ser aberto por aqui. Procure na conta do DocuSign o envelope {sol.envelope_id_docusign}."
+                else:
+                    o_que_fazer = "não abriu agora. Tente de novo em alguns minutos."
+                return HttpResponse(f"O documento assinado, que está no DocuSign, {o_que_fazer}", status=503)
         else:
             return _pdf(request, sol, assinado, f"{nome}_assinado" if todos_assinaram else nome)
     try:

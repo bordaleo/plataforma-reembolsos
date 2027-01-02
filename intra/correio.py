@@ -19,6 +19,7 @@ from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 _requisicao = ContextVar("correio_da_requisicao", default=None)
+NA_TELA = 5
 
 
 CAIU = (SMTPServerDisconnected, TimeoutError, ConnectionError)
@@ -114,6 +115,34 @@ def recado(texto):
         estado["recados"].append(texto)
 
 
+def _novo():
+    return {"fora": False, "faltaram": 0, "recados": [], "na_tela": 0, "depois": 0}
+
+
+def mandar(avisos):
+    """Uma ação que avisa muita gente, um e-mail cada. `avisos`: funções sem argumento.
+
+    Os primeiros saem antes da resposta: se o servidor de e-mail caiu, os outros nem tentam, e a tela diz quantos
+    faltaram. Se ele está no ar, o resto sai depois dela, e uma falha ali só fica no registro do servidor.
+    """
+    from . import segundo_plano
+
+    estado = _requisicao.get() or _novo()
+    for posicao, aviso in enumerate(avisos):
+        if estado["na_tela"] >= NA_TELA and not estado["fora"]:
+            segundo_plano.depois(_um_por_um, avisos[posicao:])
+            estado["depois"] += len(avisos) - posicao
+            break
+        estado["na_tela"] += 1
+        aviso()
+
+
+def _um_por_um(avisos):
+    with uma_vez():
+        for aviso in avisos:
+            aviso()
+
+
 def nao_saiu():
     """Um aviso falhou, e a tela que o pediu não tem como dizer."""
     estado = _requisicao.get()
@@ -124,7 +153,7 @@ def nao_saiu():
 @contextmanager
 def uma_vez():
     """Nos comandos, o que a requisição é nas telas: se o servidor cair, os outros avisos desta vez nem tentam."""
-    anterior = _requisicao.set({"fora": False, "faltaram": 0, "recados": []})
+    anterior = _requisicao.set(_novo())
     try:
         yield
     finally:
@@ -138,7 +167,7 @@ class CorreioMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        estado = {"fora": False, "faltaram": 0, "recados": []}
+        estado = _novo()
         anterior = _requisicao.set(estado)
         try:
             resposta = self.get_response(request)
@@ -149,4 +178,6 @@ class CorreioMiddleware:
         if n := estado["faltaram"]:
             quantos = "o aviso por e-mail não saiu" if n == 1 else f"{n} avisos por e-mail não saíram"
             messages.warning(request, f"Ficou tudo gravado, mas {quantos}. Se for urgente, avise a pessoa.")
+        if (n := estado["depois"]) and not settings.DEMO:
+            messages.warning(request, f"Avisos por e-mail que ainda estão saindo: {n}. Se algum falhar, não aparece aqui.")
         return resposta

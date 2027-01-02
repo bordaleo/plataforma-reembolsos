@@ -1,11 +1,11 @@
 """A planilha para o contador: o que foi pago no período, somando igual ao dashboard."""
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 
 from django.urls import reverse
-from django.utils.timezone import make_aware
+from django.utils.timezone import localdate, make_aware
 from openpyxl import load_workbook
 
 from intra import contador, painel
@@ -140,6 +140,40 @@ class ContadorTest(Relatorios):
         self.pago(em=None)
         self.assertIn("2 pedidos sem a data do pagamento ficaram de fora.", self.recusa("2020-01-01", "2020-01-31"))
 
+    def agendado(self, dias):
+        """Pagamento programado para tantos dias atrás, que o sistema ainda não registrou."""
+        dia = localdate() - timedelta(days=dias)
+        return self.aprovada(
+            status=S.STATUS_PAGAMENTO_AGENDADO, data_pagamento_programada=dia, aprovado_por_gestor=self.chefe,
+        ), str(dia)
+
+    def test_programado_registrado_com_atraso_entra_no_dia_programado(self):
+        sol, dia = self.agendado(40)
+        self.assertEqual(
+            self.recusa(dia, dia), "Nenhum pedido pago nesse período. 1 pagamento agendado para esse período ainda não "
+            "foi registrado. Confira em Últimos reembolsos e exporte de novo.",
+        )
+        self.client.get(reverse("intra:ultimos_reembolsos"))
+        [linha] = self.lancamentos(dia, dia)
+        self.assertEqual((linha["Pedido"], str(linha["Data do pagamento"].date())), (sol.pk, dia))
+        self.assertNotIn("agendado", self.notas(self.livro(dia, dia)))
+        hoje = str(localdate())
+        self.assertEqual(self.recusa(hoje, hoje), "Nenhum pedido pago nesse período.")
+
+    def test_planilha_diz_os_agendados_que_faltam_registrar(self):
+        self.pago(em=as_(2026, 11, 10))
+        _, antes = self.agendado(40)
+        self.agendado(40)
+        _, hoje = self.agendado(0)
+        self.agendado(-1)
+        dois = "2 pagamentos agendados para esse período ainda não foram registrados."
+        self.assertIn(dois, self.recusa(antes, antes))
+        self.assertIn("1 pagamento agendado", self.recusa(hoje, hoje))
+        self.assertIn("3 pagamentos agendados", self.notas(self.livro()))
+        for dias in (41, 39):
+            dia = str(localdate() - timedelta(days=dias))
+            self.assertNotIn("agendado", self.recusa(dia, dia))
+
     def test_o_que_nao_da(self):
         self.pago()
         self.assertEqual(self.recusa("2026-12-01", "2026-11-01"), "A data inicial é depois da final.")
@@ -176,11 +210,11 @@ class ContadorTest(Relatorios):
 
     def test_consultas_nao_crescem_com_os_pedidos(self):
         self.pago()
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(5):
             contador.gerar()
         for _ in range(4):
             self.pago()
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(5):
             contador.gerar()
 
     def test_a_janela_abre_no_mes_passado(self):

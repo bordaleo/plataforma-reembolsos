@@ -9,6 +9,7 @@ from django.utils.timezone import localtime
 from openpyxl import Workbook
 
 from .catalogo import _tipos_despesa_labels
+from .decisoes import programados_vencidos
 from .excel_dashboard import _aba, _escrever, AZUL, DIA, INTEIRO, REAIS, TEXTO, VERDE
 from .filtros import Filtros, q_status, situacoes
 from .models import CentroCusto, SolicitacaoReembolso as S
@@ -85,16 +86,26 @@ def gerar(inicio="", fim=""):
     if inicio and fim and filtros.inicio > filtros.fim:
         raise NaoDa("A data inicial é depois da final.")
     sem_data = _pagos().filter(pago_em=None).count() if inicio or fim else 0
-    fora = (
+    fora = [(
         f"{sem_data} pedido{'s' if sem_data > 1 else ''} sem a data do pagamento fic{'aram' if sem_data > 1 else 'ou'} "
         "de fora. Para incluir, exporte sem escolher datas."
-    ) if sem_data else ""
+    )] if sem_data else []
+    vencidos = programados_vencidos()
+    if filtros.inicio:
+        vencidos = vencidos.filter(data_pagamento_programada__gte=filtros.inicio)
+    if filtros.fim:
+        vencidos = vencidos.filter(data_pagamento_programada__lte=filtros.fim)
+    if atrasados := vencidos.count():
+        fora.append(
+            f"{atrasados} pagamento{'s agendados' if atrasados > 1 else ' agendado'} para esse período ainda não "
+            f"{'foram registrados' if atrasados > 1 else 'foi registrado'}. Confira em Últimos reembolsos e exporte de novo."
+        )
     pedidos = list(
         _pagos().filter(filtros.q(campo_data="pago_em")).select_related("user__perfil_solicitante")
         .prefetch_related("itens").order_by("pago_em", "pk")
     )
     if not pedidos:
-        raise NaoDa(f"Nenhum pedido pago nesse período. {fora}".strip())
+        raise NaoDa(" ".join(["Nenhum pedido pago nesse período.", *fora]))
     linhas = _lancamentos(pedidos)
     por_codigo = defaultdict(lambda: [0, 0])
     for linha in linhas:
@@ -114,10 +125,10 @@ def gerar(inicio="", fim=""):
     periodo = [e["texto"].lower() for e in filtros.etiquetas()]
     notas = [
         f"Pedidos pagos: {len(pedidos)}. Data do pagamento: {', '.join(periodo) or 'qualquer uma'}.",
-        "Entram os pedidos concluídos e os pagos que ainda esperam assinatura.", fora,
+        "Entram os pedidos concluídos e os pagos que ainda esperam assinatura.", *fora,
         f"Gerado em {localtime():%d/%m/%Y às %H:%M}.",
     ]
-    for linha, nota in enumerate(filter(None, notas), fundo + 2):
+    for linha, nota in enumerate(notas, fundo + 2):
         _escrever(resumo, linha, 1, nota)
     _aba(livro, "Lançamentos", AZUL, [
         ("Data do pagamento", 16, DIA), ("Pedido", 10, INTEIRO), ("Pessoa", 32, TEXTO), ("Centro de custo", 28, TEXTO),

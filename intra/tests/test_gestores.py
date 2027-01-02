@@ -1,9 +1,13 @@
 """Entrada de gestores: lista prévia e indicação confirmada pelo financeiro."""
+from unittest import mock
+
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
+from django.test import override_settings
 from django.urls import reverse
 
-from intra import situacao
+from intra import correio, situacao
 from intra.models import GestorAutorizado, RegraUsuario
 
 from .base import BaseReembolso, PDF, S, User
@@ -248,3 +252,75 @@ class IndicacaoTest(BaseGestores):
         self.assertEqual(
             GestorAutorizado.objects.get(email=NOVO).situacao, GestorAutorizado.PENDENTE
         )
+
+
+class MuitosPedidosTest(BaseGestores):
+    """Um gestor com muitos pedidos: os primeiros avisos saem antes da resposta, e os outros depois dela."""
+
+    def esperando(self, quantos, email=NOVO):
+        for _ in range(quantos):
+            self.solicitacao(nome_gestor=email)
+        GestorAutorizado.objects.get_or_create(email=email)
+
+    def conferir(self, acao, quantos, para):
+        mail.outbox.clear()
+        with mock.patch("intra.segundo_plano.depois") as depois:
+            resposta = acao()
+            tela = self.client.get(resposta.url)
+        self.assertEqual([m.to for m in mail.outbox if para in m.to], [[para]] * correio.NA_TELA)
+        self.assertContains(tela, f"Avisos por e-mail que ainda estão saindo: {quantos - correio.NA_TELA}.")
+        for chamada in depois.call_args_list:
+            chamada.args[0](*chamada.args[1:])
+        self.assertEqual(len([m for m in mail.outbox if para in m.to]), quantos)
+
+    def test_autorizar(self):
+        self.esperando(7)
+        self.conferir(lambda: self.decidir(NOVO, "autorizar"), 7, NOVO)
+
+    def test_recusar(self):
+        self.esperando(7)
+        self.conferir(lambda: self.decidir(NOVO, "recusar"), 7, self.dono.email)
+
+    def test_varios_emails_somam_na_mesma_resposta(self):
+        outro = "mais.um@example.test"
+        self.esperando(4)
+        self.esperando(4, outro)
+        with mock.patch("intra.segundo_plano.depois") as depois:
+            self.adicionar(f"{NOVO} {outro}")
+        self.assertEqual(self.destinos(), [outro] + [NOVO] * 4)
+        depois.assert_called_once()
+
+    def test_trocar_o_email_em_gestao_de_cadastros(self):
+        self.esperando(7)
+        GestorAutorizado.objects.update(situacao=GestorAutorizado.AUTORIZADO)
+        self.entrar(self.financeiro)
+        self.conferir(lambda: self.client.post(reverse("intra:gestao_cadastro_editar", args=[self.colega.pk]), {
+            "editar_acesso": "1", "email": NOVO, "nome_solicitante": "Colega", "tipo_pessoa": "PF",
+        }), 7, NOVO)
+
+    def test_trocar_o_email_no_painel(self):
+        self.esperando(7)
+        GestorAutorizado.objects.update(situacao=GestorAutorizado.AUTORIZADO)
+        self.client.force_login(User.objects.create_superuser("adm", "adm@example.test"))
+        with mock.patch.object(transaction, "on_commit", lambda avisar: avisar()):  # no teste, a transação nunca termina
+            self.conferir(lambda: self.client.post(f"/admin/auth/user/{self.colega.pk}/change/", {
+                "username": self.colega.username, "email": NOVO, "is_active": "on",
+                "date_joined_0": "01/01/2026", "date_joined_1": "00:00:00",
+                "regras_usuario-TOTAL_FORMS": "0", "regras_usuario-INITIAL_FORMS": "0",
+            }), 7, NOVO)
+
+    def test_na_demonstracao_a_tela_nao_fala_dos_que_ainda_saem(self):
+        self.esperando(7)
+        with override_settings(DEMO=True), mock.patch("intra.segundo_plano.depois") as depois:
+            tela = self.client.get(self.decidir(NOVO, "autorizar").url)
+        depois.assert_called_once()
+        self.assertContains(tela, "agora é gestor")
+        self.assertNotContains(tela, "ainda estão saindo")
+
+    def test_poucos_saem_todos_antes_da_resposta(self):
+        self.esperando(correio.NA_TELA)
+        with mock.patch("intra.segundo_plano.depois") as depois:
+            resposta = self.decidir(NOVO, "autorizar")
+        depois.assert_not_called()
+        self.assertEqual(self.destinos(), [NOVO] * correio.NA_TELA)
+        self.assertNotContains(self.client.get(resposta.url), "ainda estão saindo")

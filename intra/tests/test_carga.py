@@ -66,6 +66,26 @@ class CargaTest(BaseReembolso):
     def retrato(self):
         return [list(m.objects.order_by("pk").values()) for m in (User, PerfilSolicitante, RegraUsuario, GestorAutorizado, Programa, CentroCusto)]
 
+    def test_diz_o_que_esta_inativo_e_continua(self):
+        Programa.objects.create(nome="Escola Velha", ativo=False)
+        Programa.objects.create(nome="Campo")
+        for codigo, ativo in (("1", False), ("2", True), ("3", False), ("3", True)):
+            CentroCusto.objects.create(PROGRAMA="Campo", CODIGO=codigo, DESCRICAO="a", ativo=ativo)
+        velha = "O programa Escola Velha está inativo e continua assim: não aparece em Pedir reembolso."
+        codigos = [("escola velha", "7", "a"), ("Escola Velha", "8", "a"), *(("Campo", n, "a") for n in "123")]
+        plano = self.conferir((), [("Escola Velha",), ("Campo",)], codigos).context["plano"]
+        self.assertEqual(plano.avisos, [
+            velha, "O código 1 de Campo está inativo e continua assim: não aparece em Pedir reembolso.",
+        ])
+        self.assertEqual(self.conferir((), (), codigos[:1]).context["plano"].avisos, [velha])
+        self.assertEqual(self.conferir((), [("Escola Velha",)]).context["plano"].avisos, [velha])
+        self.gravar((), [("Escola Velha",)], codigos)
+        self.assertFalse(Programa.objects.get(nome="Escola Velha").ativo)
+
+    def test_conta_os_erros_e_nao_as_linhas(self):
+        self.assertContains(self.conferir((), (), [(1.5, 2.1, date(2026, 1, 1))]), ">3 erros. Nada foi gravado.")
+        self.assertContains(self.conferir((), [("a" * 51,)]), ">1 erro. Nada foi gravado.")
+
     def test_grava_as_tres_abas(self):
         resposta = self.gravar(
             [("Ana Lima", "Ana@Empresa.com ", "Sim"), ("Beto", "beto@empresa.com", None)],

@@ -20,7 +20,8 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone
 from pypdf import PdfReader, PdfWriter
@@ -325,6 +326,12 @@ def retrato(sol):
     return [getattr(sol, c) or "" for c in campos], [
         [em_uma_linha(v) if n == 3 else v or "" for n, v in enumerate(item)] for item in itens
     ]
+
+
+def pagamento_registrado_em():
+    """O pagamento programado que atrasou tem `pago_em` no passado. Os prazos da assinatura contam do dia do registro."""
+    registro = HistoricoReembolso.objects.filter(solicitacao=OuterRef("pk"), acao="PAGAMENTO_REALIZADO").order_by("-pk")
+    return Coalesce(Subquery(registro.values("criado_em")[:1]), "pago_em")
 
 
 def cancelar_no_docusign(pk, envelope, user=None, **opcoes):

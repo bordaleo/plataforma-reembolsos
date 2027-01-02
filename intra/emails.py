@@ -4,6 +4,7 @@ O texto de cada aviso fica aqui; o desenho fica em templates/intra/emails/.
 """
 import logging
 from email.mime.image import MIMEImage
+from functools import partial
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, send_mail
@@ -57,8 +58,8 @@ def _enviar(sol, assunto, para, texto, modelo, contexto):
         correio.nao_saiu()
 
 
-def _avisar_decisao(sol, para, assunto, titulo, aprovado, rotulo_data, data, motivo, fecho):
-    """Conta a quem pediu se o pedido foi aprovado ou rejeitado."""
+def _avisar_decisao(sol, para, assunto, titulo, aprovado, rotulo_data, data, motivo, fecho, nome=""):
+    """Conta se o pedido foi aprovado ou rejeitado a quem pediu ou, com `nome`, a outra pessoa."""
     linhas = [
         ("ID", sol.pk),
         ("Valor total", _moeda(sol.valor_total)),
@@ -70,7 +71,7 @@ def _avisar_decisao(sol, para, assunto, titulo, aprovado, rotulo_data, data, mot
         motivo = motivo or "Não informado"
         fecho = f"Se tiver dúvidas sobre a rejeição, entre em contato com o {fecho}."
         linhas.append(("Motivo da rejeição", motivo))
-    nome = nome_de(sol.user)
+    nome = nome or nome_de(sol.user)
     texto = _texto(f"Olá {nome}", titulo, linhas, fecho)
     _enviar(sol, f"{assunto} - {empresa.atual().nome}", para, texto, "decisao", {
         "nome": nome,
@@ -102,21 +103,25 @@ def _enviar_email_aprovacao_gestor(solicitacao, aprovado=True, pelo_financeiro=F
 
 def _enviar_email_aprovacao_final(solicitacao, aprovado=True):
     """Avisa quem pediu, e o gestor, que o financeiro aprovou ou rejeitou."""
-    email_gestor, _ = gestor_indicado(solicitacao)
-    para = list(dict.fromkeys(e for e in (solicitacao.user.email, email_gestor) if e))
-    if not para:
-        return
-    _avisar_decisao(
-        solicitacao,
-        para,
-        "Solicitação de Reembolso " + ("Aprovada" if aprovado else "Rejeitada pelo Gestor Administrativo"),
-        "Seu pedido foi " + ("aprovado" if aprovado else "rejeitado pelo financeiro"),
-        aprovado,
-        "Data da aprovação final" if aprovado else "Data da rejeição",
-        solicitacao.aprovado_em_gestor_admin,
-        solicitacao.motivo_rejeicao_gestor_admin,
-        "O reembolso será processado conforme os procedimentos internos." if aprovado else "gestor administrativo",
-    )
+    dono, (email_gestor, nome_gestor) = solicitacao.user.email, gestor_indicado(solicitacao)
+    cartas = [(dono, "Seu pedido", "")]
+    if (email_gestor or "").lower() != (dono or "").lower():
+        cartas.append((email_gestor, f"O pedido de {nome_de(solicitacao.user)}", nome_gestor))
+    for para, qual, nome in cartas:
+        if not para:
+            continue
+        _avisar_decisao(
+            solicitacao,
+            [para],
+            "Solicitação de Reembolso " + ("Aprovada" if aprovado else "Rejeitada pelo Gestor Administrativo"),
+            f"{qual} foi " + ("aprovado" if aprovado else "rejeitado pelo financeiro"),
+            aprovado,
+            "Data da aprovação final" if aprovado else "Data da rejeição",
+            solicitacao.aprovado_em_gestor_admin,
+            solicitacao.motivo_rejeicao_gestor_admin,
+            "O reembolso será processado conforme os procedimentos internos." if aprovado else "gestor administrativo",
+            nome,
+        )
 
 
 def _pedir_decisao(sol, request, para, assunto, titulo, situacao, aviso):
@@ -155,6 +160,11 @@ def _enviar_email_nova_solicitacao_gestor(solicitacao, request, email_gestor, vo
         if voltou
         else "Alguém indicou você como gestor. Confira os comprovantes e aprove ou rejeite.",
     )
+
+
+def avisar_os_que_esperam(pedidos, request, email_gestor):
+    """Os pedidos que passaram a esperar por este gestor: um e-mail cada."""
+    correio.mandar([partial(_enviar_email_nova_solicitacao_gestor, sol, request, email_gestor) for sol in pedidos])
 
 
 def _enviar_email_nova_solicitacao_gestor_admin(solicitacao, request):

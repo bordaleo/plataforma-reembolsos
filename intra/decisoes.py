@@ -7,7 +7,7 @@ saem só depois que a decisão foi gravada.
 """
 import logging
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.core.cache import cache
@@ -237,10 +237,12 @@ def _conferir_pagamento(sol, user):
         raise NaoPermitido("Outra pessoa do financeiro precisa pagar o seu pedido.")
 
 
-def _marcar_paga(sol, user, texto):
+def _marcar_paga(sol, user, texto, dia=None):
+    """`dia`: a data programada. Registrado com atraso, o pagamento fica com ela, e não com o dia do registro."""
     _conferir_pagamento(sol, user)
     sol.pago = True
-    sol.pago_em = timezone.now()
+    atrasado = dia and dia < timezone.localdate()
+    sol.pago_em = timezone.make_aware(datetime(dia.year, dia.month, dia.day, 12)) if atrasado else timezone.now()
     sol.status = S.STATUS_PAGO_AGUARDANDO_ASSINATURAS
     sol.data_pagamento_programada = None
     sol.save()
@@ -323,6 +325,17 @@ def ha_tempo(request):
     return time.monotonic() < request.comeco_dos_pagamentos + SEGUNDOS_PARA_COMECAR
 
 
+def programados_vencidos():
+    """Agendados cuja data chegou e que o sistema ainda não registrou como pagos."""
+    return S.objects.filter(
+        data_pagamento_programada__lte=timezone.localdate(),
+        pago=False, concluido=False,
+        status_gestor=S.STATUS_APROVADO,
+        status_gestor_admin=S.STATUS_APROVADO,
+        status=S.STATUS_PAGAMENTO_AGENDADO,
+    )
+
+
 def pagar_programados(request, quantos=None, desiste=None):
     """Marca como pagos os pedidos cuja data chegou. Devolve os números: pagos, parados, com falha, sem e-mail e sem aviso.
 
@@ -332,13 +345,7 @@ def pagar_programados(request, quantos=None, desiste=None):
     pedir a assinatura agora.
     """
     pagos, falharam, sem_email, sem_aviso, seguidas = [], [], [], [], 0
-    chegou = S.objects.filter(
-        data_pagamento_programada__lte=timezone.localdate(),
-        pago=False, concluido=False,
-        status_gestor=S.STATUS_APROVADO,
-        status_gestor_admin=S.STATUS_APROVADO,
-        status=S.STATUS_PAGAMENTO_AGENDADO,
-    )
+    chegou = programados_vencidos()
     # Quem saiu não ocupa a vez dos outros.
     parados = list(chegou.filter(aprovado_por_gestor__in=contas_excluidas()).values_list("pk", flat=True))
     vencidos = chegou.exclude(pk__in=parados).order_by("data_pagamento_programada", "pk").values_list("pk", flat=True)[:quantos]
@@ -356,7 +363,7 @@ def pagar_programados(request, quantos=None, desiste=None):
                 data = sol.data_pagamento_programada
                 if sol.status != S.STATUS_PAGAMENTO_AGENDADO or not data or data > timezone.localdate():
                     continue  # alguém mudou a data ou a situação enquanto isso
-                _marcar_paga(sol, None, f"Paga automaticamente na data programada, {data:%d/%m/%Y}.")
+                _marcar_paga(sol, None, f"Paga automaticamente na data programada, {data:%d/%m/%Y}.", data)
             pagos.append(pk)
             resultado = "error" if seguidas == desiste else _pedir_assinaturas(sol, request)[0]
             if resultado == "error":
@@ -378,9 +385,9 @@ def pagar_programados(request, quantos=None, desiste=None):
 def pedir_assinaturas_que_faltam(request):
     """O pagamento foi gravado, mas as assinaturas não foram pedidas: algo falhou, ou o sistema parou no meio.
 
-    No próprio sistema, tenta de novo até 7 dias depois do pagamento. No DocuSign, só aponta, até 60 dias: se a resposta
-    dele se perdeu, o envelope pode existir, e pedir sozinho criaria outro igual. A última hora fica de fora, porque pode
-    ser de alguém pagando agora.
+    No próprio sistema, tenta de novo até 7 dias depois do registro do pagamento. No DocuSign, só aponta, até 60 dias: se
+    a resposta dele se perdeu, o envelope pode existir, e pedir sozinho criaria outro igual. A última hora fica de fora,
+    porque pode ser de alguém pagando agora.
 
     Devolve quantos foram pedidos e os números daqueles em que algum e-mail falhou, dos que continuam sem pedido e dos que
     têm alguém sem conta ativa ou sem e-mail.
@@ -388,9 +395,9 @@ def pedir_assinaturas_que_faltam(request):
     agora, no_docusign = timezone.now(), settings.ASSINATURA_PROVEDOR == "docusign"
     # O documento vigente mostra que a assinatura foi pedida aqui, mesmo que hoje o provedor seja outro.
     vigentes = DocumentoAssinatura.objects.filter(solicitacao=OuterRef("pk"), substituido_em=None)
-    fila = S.objects.filter(
+    fila = S.objects.annotate(registrado=assinaturas.pagamento_registrado_em()).filter(
         Q(envelope_id_docusign=None) | Q(envelope_id_docusign=""), pago=True, concluido=False,
-        pago_em__lt=agora - timedelta(hours=1), pago_em__gt=agora - timedelta(days=60 if no_docusign else 7),
+        registrado__lt=agora - timedelta(hours=1), registrado__gt=agora - timedelta(days=60 if no_docusign else 7),
     ).exclude(status=S.STATUS_RASCUNHO)
     if no_docusign:
         return 0, [], list(fila.filter(~Exists(vigentes)).order_by("pk").values_list("pk", flat=True)), []

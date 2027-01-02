@@ -15,7 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import consultas, convites, gestores, privacidade, saude, segundo_fator, tentativas
-from .emails import _enviar_email_nova_solicitacao_gestor, avisar_codigo_do_celular
+from .emails import avisar_codigo_do_celular, avisar_os_que_esperam
 from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ErroDoSistema, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SegundoFator, SinalDoSistema, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
 
@@ -181,8 +181,7 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         antes = User.objects.values_list("email", flat=True).get(pk=obj.pk) if change else ""
         super().save_model(request, obj, form, change)
         if change and gestores.normalizar(antes) != gestores.normalizar(obj.email):
-            for sol in gestores.trocar_email(obj, antes):
-                transaction.on_commit(partial(_enviar_email_nova_solicitacao_gestor, sol, request, obj.email))
+            transaction.on_commit(partial(avisar_os_que_esperam, gestores.trocar_email(obj, antes), request, obj.email))
             if convites.esquecer(obj):
                 messages.warning(request, "O convite mandado ao e-mail antigo não vale mais. O financeiro pode convidar de novo.")
             if aviso := gestores.aviso_dos_proprios(obj):
@@ -443,6 +442,10 @@ class PerfilSolicitanteAdmin(RegistraConsulta, admin.ModelAdmin):
     list_display = ("user", "nome_solicitante", "tipo_pessoa", "cnpj", "banco", "conta_tipo")
     list_filter = ("tipo_pessoa",)
     search_fields = ("nome_solicitante", "cnpj", "user__email")
+    readonly_fields = ("convite", "convite_em")  # quem muda é o envio, que pode terminar com esta tela aberta
+
+    def save_model(self, request, obj, form, change):
+        obj.save(update_fields=form.changed_data if change else None)
 
 
 @admin.register(SolicitacaoReembolso)

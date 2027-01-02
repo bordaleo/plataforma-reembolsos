@@ -64,9 +64,10 @@ def _sem_assinar():
     if settings.ASSINATURA_PROVEDOR == "docusign":
         return S.objects.none()
     agora = timezone.now()
-    return S.objects.annotate(pedida_em=Coalesce("assinatura_pedida_em", "pago_em")).filter(
+    registrado = assinaturas.pagamento_registrado_em()
+    return S.objects.annotate(registrado=registrado, pedida_em=Coalesce("assinatura_pedida_em", registrado)).filter(
         Q(envelope_id_docusign=None) | Q(envelope_id_docusign=""),
-        pago=True, concluido=False, pago_em__gt=agora - DESISTE, pedida_em__lte=agora - CADA + FOLGA,
+        pago=True, concluido=False, registrado__gt=agora - DESISTE, pedida_em__lte=agora - CADA + FOLGA,
     ).exclude(status=S.STATUS_RASCUNHO).order_by("pedida_em", "pk")
 
 

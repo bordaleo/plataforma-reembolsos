@@ -10,7 +10,7 @@ from django.core.management import CommandError
 from django.test import override_settings
 from django.utils import timezone
 
-from intra import convites, gestores
+from intra import convites, forms, gestores
 from intra.enderecos import SemTela
 from intra.models import PerfilSolicitante, RegraUsuario
 
@@ -260,6 +260,49 @@ class ConviteTest(BaseReembolso):
         }, follow=True)
         self.assertContains(tela, "não vale mais")
         self.assertEqual(self.estado(self.ana), "")
+
+    def test_salvar_o_cadastro_durante_o_envio_nao_repete_o_convite(self):
+        pix = {
+            "forma_pagamento": "PIX", "chave_pix": "ana@empresa.com", "banco_pix": "Nubank", "banco_pix_select": "Nubank",
+            "cpf_pix": "529.982.247-25",
+        }
+        nome = {"nome_solicitante": "Ana", "tipo_pessoa": "PF"}
+        casos = (
+            (self.financeiro, f"/gestao-cadastros/{self.ana.pk}/editar/", {"editar_pagamento": "1", **pix}, forms.EditarPagamentoForm),
+            (self.ana, "/meu-perfil/", {"editar_pagamento": "1", **pix}, forms.EditarPagamentoForm),
+            (self.ana, "/completar-cadastro/", {**nome, **pix}, forms.CompletarCadastroForm),
+        )
+        for quem, tela, dados, form in casos:
+            with self.subTest(tela):
+                P.objects.filter(user=self.ana).update(convite=P.CONVITE_NA_FILA, chave_pix="velha")
+                conferir = form.clean
+
+                def no_meio(este):
+                    convites.enviar(SemTela())
+                    return conferir(este)
+
+                self.entrar(quem)
+                with mock.patch.object(form, "clean", no_meio):
+                    self.client.post(tela, dados)
+                self.assertEqual(self.estado(self.ana), P.CONVITE_ENVIADO)
+                self.assertEqual(P.objects.get(user=self.ana).chave_pix, "ana@empresa.com")
+
+    def test_painel_mostra_o_convite_sem_mudar(self):
+        P.objects.filter(user=self.ana).update(convite=P.CONVITE_ENVIADO)
+        self.client.force_login(User.objects.create_superuser("adm", "adm@empresa.com", SENHA))
+        perfil = self.ana.perfil_solicitante
+        tela = f"/admin/intra/perfilsolicitante/{perfil.pk}/change/"
+        self.assertContains(self.client.get(tela), "Enviado")
+        conferir = PerfilSolicitante.full_clean
+
+        def no_meio(este, *args, **kwargs):
+            P.objects.filter(pk=este.pk).update(convite=P.CONVITE_FALHOU)
+            return conferir(este, *args, **kwargs)
+
+        with mock.patch.object(P, "full_clean", no_meio):
+            self.client.post(tela, {"user": self.ana.pk, "nome_solicitante": "Ana Lima", "convite": P.CONVITE_NA_FILA})
+        perfil.refresh_from_db()
+        self.assertEqual((perfil.nome_solicitante, perfil.convite), ("Ana Lima", P.CONVITE_FALHOU))
 
     def test_endereco_recusado_nao_prende_os_outros(self):
         beto, enviar = self.cadastrar("beto"), convites.send_mail

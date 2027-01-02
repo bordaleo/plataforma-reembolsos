@@ -249,6 +249,37 @@ class TarefasTest(ComTarefas):
         self.assertEqual(len(mail.outbox), 1)
 
     @override_settings(**SEM_COPIA)
+    def test_programado_para_hoje_fica_com_a_hora_do_registro(self):
+        sol, antes = self.agendada(), timezone.now()
+        self.rodar()
+        self.assertTrue(antes <= S.objects.get(pk=sol.pk).pago_em <= timezone.now())
+
+    @override_settings(**SEM_COPIA)
+    def test_pago_de_novo_conta_do_ultimo_registro(self):
+        sol = self.sem_assinar()
+        for dias in (30, 1):
+            registro = HistoricoReembolso.objects.create(solicitacao=sol, acao="PAGAMENTO_REALIZADO")
+            HistoricoReembolso.objects.filter(pk=registro.pk).update(criado_em=ha(dias))
+        self.assertIn("1 pedida(s) agora.", self.rodar())
+
+    @override_settings(**SEM_COPIA)
+    def test_prazos_da_assinatura_contam_do_registro_do_pagamento(self):
+        """O pagamento que o sistema registrou com atraso fica com a data programada, de meses atrás."""
+        sol, dia = self.agendada(), timezone.localdate() - timedelta(days=70)
+        S.objects.filter(pk=sol.pk).update(data_pagamento_programada=dia)
+        with patch("intra.assinaturas.preparar", side_effect=RuntimeError("x")), self.assertLogs("intra", "ERROR"):
+            self.rodar("Pagamentos programados.")
+        self.assertEqual(timezone.localdate(S.objects.get(pk=sol.pk).pago_em), dia)
+        self.rodar()
+        self.assertEqual(mail.outbox, [])  # pago há pouco: nem pede de novo, nem lembra
+        self.passa(days=1)
+        self.assertIn("1 pedida(s) agora.", self.rodar())
+        self.assertEqual(len(mail.outbox), 2)
+        self.passa(days=8)
+        self.rodar()
+        self.assertEqual(len([m for m in mail.outbox if "Lembrete" in m.subject]), 2)
+
+    @override_settings(**SEM_COPIA)
     def test_quem_pede_pela_tela_durante_a_fila_nao_gera_outro_email(self):
         um, dois = self.sem_assinar(), self.sem_assinar()
         S.objects.update(pago_em=ha(1))

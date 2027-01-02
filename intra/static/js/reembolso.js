@@ -964,6 +964,7 @@
                     ? document.getElementById('transf_carteira_digital') : transfContaNumero;
                 if (ondeVai && perfilData.conta_numero) ondeVai.value = perfilData.conta_numero;
                 if (transfCpf && perfilData.cpf_transferencia) transfCpf.value = perfilData.cpf_transferencia;
+                if (transfBancoOutro) transfBancoOutro.dispatchEvent(new Event('change')); // "carteira digital" pede a chave
             }
 
             cpfMudou(); // trocar por aqui não dispara "change"
@@ -1303,6 +1304,7 @@
                     if (transfContaNumero) transfContaNumero.value = sol.transf_conta_numero;
                 }
                 if (transfCpf && sol.transf_cpf) transfCpf.value = sol.transf_cpf;
+                if (transfBancoOutro) transfBancoOutro.dispatchEvent(new Event('change')); // "carteira digital" pede a chave
             }
         }
 

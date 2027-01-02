@@ -349,7 +349,9 @@ def _dados_recusados(dados_pagamento):
     for nome, texto in dados_pagamento.items():
         campo = SolicitacaoReembolso._meta.get_field(nome)
         if campo.max_length and len(texto) > campo.max_length:
-            recusados[nome] = f"{campo.verbose_name}: use até {campo.max_length} caracteres."
+            da_carteira = nome == "transf_conta_numero" and dados_pagamento["transf_banco"] == CARTEIRA
+            rotulo = "Chave da carteira digital" if da_carteira else campo.verbose_name
+            recusados[nome] = f"{rotulo}: use até {campo.max_length} caracteres."
     return recusados
 
 

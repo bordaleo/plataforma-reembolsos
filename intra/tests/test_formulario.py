@@ -68,6 +68,14 @@ class FormularioTest(PedidoPelaTela):
                     self.assertContains(resposta, aviso)
                     self.assertFalse(S.objects.exists())
 
+    def test_chave_comprida_e_recusada_pelo_nome_que_esta_na_tela(self):
+        comprida = "a" * 31
+        for campos, nome in (({**self.CARTEIRA, "transf_carteira_digital": comprida}, "Chave da carteira digital"),
+                             ({**self.CARTEIRA, "transf_banco": "Nubank", "transf_conta_numero": comprida}, "Conta (Transferência)")):
+            with self.subTest(nome):
+                self.assertContains(self.enviar(**campos), f"{nome}: use até 30 caracteres.")
+                self.assertFalse(S.objects.exists())
+
     def test_rascunho_de_carteira_digital_sem_chave_nao_guarda_a_conta_escondida(self):
         self.enviar(**self.CARTEIRA, acao="rascunho", transf_carteira_digital="", transf_conta_numero="98765")
         self.assertIsNone(S.objects.get().transf_conta_numero)

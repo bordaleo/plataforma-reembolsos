@@ -303,6 +303,16 @@ class CarteiraNoCadastroTest(BaseReembolso):
                     depois = self.gravado()
                     self.assertEqual((depois.banco, depois.conta_numero), (antes.banco, antes.conta_numero))
 
+    def test_quem_recebe_por_pix_nao_precisa_da_chave_da_carteira_que_ficou_escolhida(self):
+        for tela in self.telas:
+            with self.subTest(tela[1]):
+                self.antes(tela)
+                self.mandar(tela, "", forma_pagamento="PIX", chave_pix="ana@pix.example", banco_pix_select="Nubank",
+                            banco_pix="Nubank", cpf_pix="529.982.247-25")
+                perfil = self.gravado()
+                self.assertEqual((perfil.forma_pagamento, perfil.chave_pix, perfil.banco, perfil.conta_numero),
+                                 ("PIX", "ana@pix.example", "", ""))
+
     def test_telefone_com_ddd_cpf_e_email_comprido_servem_de_chave(self):
         for chave in ("(11) 8888-7777", "+55 11 98888-7777", "529.982.247-25", COMPRIDA):
             with self.subTest(chave):

@@ -116,6 +116,25 @@ class FormularioTest(PedidoPelaTela):
                 sol.refresh_from_db()
                 self.assertEqual(sol.itens.get().descricao, "almoço" if aceita else "recibo")
 
+    def test_dono_so_reenvia_com_uma_chave_mesmo_que_o_pedido_antigo_nao_tenha(self):
+        for antiga, chave, aviso in (("123456", "123456", "Isto parece o número de uma conta."), (None, "", "Informe a chave"),
+                                     ("eu@carteira.example", "", "Informe a chave")):
+            with self.subTest(antiga=antiga, chave=chave):
+                sol = self.rejeitada(centro_custo="Comercial", **self.CARTEIRA, transf_conta_numero=antiga)
+                resposta = self.enviar(**self.CARTEIRA, transf_carteira_digital=chave, editar_id=sol.pk)
+                self.assertContains(resposta, aviso)
+                sol.refresh_from_db()
+                self.assertEqual((sol.status, sol.transf_conta_numero, sol.itens.get().descricao), (S.STATUS_REJEITADO, antiga, "recibo"))
+
+    def test_financeiro_nao_troca_a_chave_por_algo_que_nao_e_chave(self):
+        for chave, aviso in (("", "Informe a chave"), ("123456", "Isto parece o número de uma conta.")):
+            with self.subTest(chave=chave):
+                sol = self.solicitacao(centro_custo="Comercial", **self.CARTEIRA, transf_conta_numero="eu@carteira.example")
+                campos = {**self.CARTEIRA, "transf_carteira_digital": chave, "valor_0": "10,00", "versao": situacao.versao(sol.pk)}
+                self.assertContains(self.entrar(self.financeiro).post(f"/reembolso/{sol.pk}/editar-admin/", self.dados(**campos)), aviso)
+                sol.refresh_from_db()
+                self.assertEqual((sol.transf_conta_numero, sol.itens.get().descricao), ("eu@carteira.example", "recibo"))
+
     def test_so_a_escolha_da_forma_torna_os_bancos_obrigatorios(self):
         resposta = self.entrar(self.dono).get(URL)
         for campo in ("pix_banco", "transf_banco"):

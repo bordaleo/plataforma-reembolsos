@@ -73,11 +73,13 @@ def _pedido(request, tipo, formulario, template, contexto=None, inicial=None):
 @never_cache
 @_so_com_site
 def assinar(request):
-    escolhido = request.GET.get("plano", "")
+    codigo = request.GET.get("plano", "")
+    escolhido = next((plano for plano in site.PLANOS if plano.codigo == codigo), None)
     return _pedido(request, site.ASSINAR, PedidoAssinaturaForm, "site/assinar.html", {
         "planos": site.PLANOS, "escolhido": escolhido,
+        "conversa_do_plano": site.whatsapp(site.ASSINAR, escolhido) if escolhido else "",
         "conversas": [(plano, site.whatsapp(site.ASSINAR, plano)) for plano in site.PLANOS],
-    }, {"plano": escolhido})
+    }, {"plano": codigo})
 
 
 @never_cache

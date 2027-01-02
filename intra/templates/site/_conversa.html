@@ -2,11 +2,18 @@
 <div class="fo-f fo-conversa">
     {% if whatsapp %}
     {% if conversas %}
+    {% if escolhido %}
+    <h2>Plano {{ escolhido.nome }}</h2>
+    <p>{{ escolhido.faixa|capfirst }} pessoas que pedem reembolso. A conversa abre no WhatsApp com a mensagem pronta. É só enviar.</p>
+    {% include "site/_whatsapp.html" with whatsapp=conversa_do_plano classe="botao zap fo-pede" texto="Pedir a proposta no WhatsApp" %}
+    <p class="fo-ou">Quer trocar de plano?</p>
+    {% else %}
     <h2>Toque no plano</h2>
     <p>O número é o de pessoas que pedem reembolso. A conversa abre no WhatsApp com a mensagem pronta. É só enviar.</p>
+    {% endif %}
     <ul class="escolha">
         {% for plano, link in conversas %}
-        <li><a href="{{ link }}" target="_blank" rel="noopener"{% if plano.codigo == escolhido %} class="on"{% endif %}><b>{{ plano.nome }}</b><span><small>{{ plano.antes }}</small> <strong>{{ plano.numero }}</strong> <small>que pedem</small></span><span class="so-leitor">{% if plano.codigo == escolhido %} Plano escolhido.{% endif %} Chamar no WhatsApp (abre em outra aba)</span></a></li>
+        <li><a href="{{ link }}" target="_blank" rel="noopener"{% if plano == escolhido %} class="on"{% endif %}><b>{{ plano.nome }}</b><span><small>{{ plano.antes }}</small> <strong>{{ plano.numero }}</strong> <small>que pedem</small></span><span class="so-leitor">{% if plano == escolhido %} Plano escolhido.{% endif %} Chamar no WhatsApp (abre em outra aba)</span></a></li>
         {% endfor %}
     </ul>
     <p><a href="{% url 'intra:site_planos' %}">Ver o que muda em cada plano</a></p>
@@ -17,7 +24,7 @@
     <p>Se puder, conte também:</p>
     <ul class="fo-conte"><li>o nome da empresa</li><li>quantas pessoas pedem reembolso</li><li>os dias e horários bons para vocês</li></ul>
     {% endif %}
-    {% include "site/_whatsapp.html" with classe="botao zap" %}
+    {% if escolhido %}{% include "site/_whatsapp.html" %}{% else %}{% include "site/_whatsapp.html" with classe="botao zap" %}{% endif %}
     {% if contato %}<p class="nota">Prefere e&#8209;mail? Escreva para <a href="mailto:{{ contato }}">{{ contato }}</a>.</p>{% endif %}
     {% elif contato %}
     <h2>Escreva para nós</h2>

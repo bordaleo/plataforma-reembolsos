@@ -4,7 +4,7 @@
 {% block descricao %}Três planos, por quantas pessoas pedem reembolso. O sistema é inteiro nos três; muda a ajuda no começo.{% endblock %}
 {% block content %}
 <section class="pl" aria-labelledby="t-pl">
-    <div class="pl-t"><h1 id="t-pl">Só conta quem pede reembolso.</h1><p>Mensalidade fixa, pedidos sem limite. Quem só aprova, paga ou consulta não conta.</p></div>
+    <div class="pl-t"><h1 id="t-pl">Só conta quem pede reembolso.</h1><p>Mensalidade fixa, pedidos sem limite. Quem só aprova, paga ou consulta não conta.</p><p class="pl-ex"><b>Exemplo:</b> 120 funcionários, 40 pedem reembolso. Conta&nbsp;40: plano {{ planos.1.nome }}.</p></div>
     <h2 class="so-leitor">Os três planos</h2>
     <div class="pl-degraus">
         {% for plano in planos %}
@@ -18,6 +18,7 @@
         </article>
         {% endfor %}
     </div>
+    <p class="pl-calma">Nada é cobrado pelo site, e o pedido não obriga a contratar.</p>
 </section>
 
 <section class="tt escura" aria-labelledby="t-tt">
@@ -26,24 +27,26 @@
         <h2 id="t-tt">O sistema é inteiro nos três.</h2>
         <ul>
             <li><b>Duas aprovações</b>Gestor e depois financeiro</li>
+            <li><b>Limite por tipo de despesa</b>Acima dele, o pedido não é enviado</li>
+            <li><b>Aviso de comprovante repetido</b>Quando o mesmo arquivo já entrou</li>
             <li><b>Assinatura no sistema</b>PDF guardado com os comprovantes</li>
             <li><b>Celular e computador</b>No navegador, sem aplicativo</li>
             <li><b>Painel</b>Por centro de custo, tipo, situação e período</li>
-            <li><b>Exportação</b>Excel e PowerPoint</li>
-            <li><b>Dados cifrados</b>CPF, chave PIX e conta, no banco de dados</li>
+            <li><b>Exportação</b>Excel, PowerPoint e planilha para o contador</li>
+            <li><b>Dados cifrados</b>CPF, chave PIX, conta e comprovantes</li>
         </ul>
     </div>
 </section>
 
 <section class="dp" aria-labelledby="t-dp">
-    <div><h2 id="t-dp">Depois de “Quero contratar”</h2><p class="guia">Nada é cobrado pelo site, e o pedido não obriga a contratar.</p></div>
+    <h2 id="t-dp">Depois de “Quero contratar”</h2>
     {% include "site/_depois.html" %}
 </section>
 
 <section class="du" aria-labelledby="t-du">
     <h2 id="t-du">Dúvidas</h2>
     <dl>
-        <div><dt>Quanto custa?</dt><dd>O valor vai na proposta, conforme quantas pessoas pedem reembolso e a ajuda no começo.</dd></div>
+        <div><dt>Quanto custa?</dt><dd>É uma mensalidade fixa. Ela depende de quantas pessoas pedem reembolso e da ajuda no começo, não da quantidade de pedidos. O valor vai na proposta.</dd></div>
         <div><dt>A Reeflua faz o PIX?</dt><dd>Não. O financeiro paga pelo banco da empresa e registra o pagamento no pedido.</dd></div>
         <div><dt>Quem cria as contas da equipe?</dt><dd>A do financeiro, nós criamos com vocês no começo. As outras pessoas informam o e&#8209;mail de trabalho na tela de entrada e recebem um link para criar a senha. O financeiro autoriza quem aprova como gestor.</dd></div>
         <div><dt>Precisa instalar aplicativo?</dt><dd>Não. A Reeflua abre no navegador do computador e do celular.</dd></div>
@@ -56,7 +59,7 @@
         <p class="guia">A gente mostra o sistema por vídeo e ajuda a achar o plano certo.</p>
         <div class="bts"><a class="botao branco" href="{% url 'intra:site_demonstracao' %}">Agendar demonstração</a>{% include "site/_whatsapp.html" %}</div>
     </div>
-    <img class="ve-foto" src="{% static 'site/img/sorriso-520.webp' %}" srcset="{% static 'site/img/sorriso-520.webp' %} 520w, {% static 'site/img/sorriso-1040.webp' %} 1040w" sizes="(max-width: 900px) min(72vw, 380px), min(38vw, 520px)" width="1040" height="967" loading="lazy" alt="">
+    <img class="ve-foto" src="{% static 'site/img/coral-520.webp' %}" srcset="{% static 'site/img/coral-520.webp' %} 520w, {% static 'site/img/coral-900.webp' %} 900w" sizes="(max-width: 900px) min(72vw, 380px), min(36vw, 480px)" width="900" height="1029" loading="lazy" alt="">
 </section>
 {% endblock %}
 {% block ressalva %}<p>Fotos: Unsplash. As pessoas das fotos não são clientes.</p>{% endblock %}

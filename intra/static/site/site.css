@@ -91,6 +91,7 @@ html:not(.js) .so-js { display: none; }
 .campo [aria-invalid="true"] { border-color: var(--ruim); box-shadow: inset 0 0 0 1px var(--ruim); }
 .errorlist { margin-top: 6px; color: var(--ruim); font-weight: 600; line-height: 1.35; }
 .errorlist:empty { display: none; }
+.me-conta { margin-top: 4px; font-size: 16px; text-align: right; }
 
 /* Comprovante de papel, em letra de recibo */
 .cp { position: relative; padding: 1.5em 1.4em 1.6em; background: var(--papel) url(img/papel.svg) 50% 0/600px; color: var(--tinta); font: 400 1em/1.45 var(--recibo); letter-spacing: -.03em; box-shadow: 0 1px 2px #0b131a80, 0 1em 2em #0b131a66; }
@@ -348,6 +349,7 @@ html:not(.js) .me-bts { display: none; }
 .pr-d h3 { font-size: clamp(22px, 1.9vw, 34px); }
 .pr-d h3 + p { margin-top: 8px; font-size: clamp(16px, 1.15vw, 21px); line-height: 1.4; }
 .pr-f { grid-column: 1/-1; display: flex; justify-content: space-between; align-items: center; gap: 20px 40px; margin-right: var(--m); }
+.pr-mais { display: inline-block; padding: 8px 0; font-weight: 700; text-underline-offset: 4px; }
 .pr-f .botao { min-height: clamp(76px, 6.6vw, 124px); padding: 0 clamp(36px, 4vw, 76px); background: var(--verde); font-size: clamp(26px, 2.5vw, 46px); letter-spacing: -.01em; }
 @media (hover: hover) { .pr-f .botao:hover { background: var(--azul); } }
 
@@ -545,6 +547,8 @@ html:not(.js) .me-bts { display: none; }
 .pl-t { padding: 0 var(--m); }
 .pl-t h1 { max-width: 10.6em; }
 .pl-t p { max-width: 25em; margin-top: 20px; font-size: var(--guia); }
+.pl-t .pl-ex { margin-top: 12px; }
+.pl-calma { margin-top: clamp(24px, 2.6vw, 48px); padding: 0 var(--m); font-size: var(--guia); font-weight: 600; line-height: 1.4; }
 .pl-degraus { display: grid; grid-template-columns: 1fr 1.2fr 1.4fr; align-items: end; margin-top: min(0px, -90px + (1rem - 16px)*6); } /* com letra maior, os degraus descem e não cobrem o texto */
 .pl-degraus article { --d: 20px; --dente: conic-gradient(from 135deg at 50% 0, #0000, #000 1deg 89deg, #0000 90deg) 0 0/var(--d) calc(var(--d)/2) repeat-x; --pe: conic-gradient(from -45deg at 50% 100%, #0000, #000 1deg 89deg, #0000 90deg) 0 100%/var(--d) calc(var(--d)/2) repeat-x; --meio: linear-gradient(#000 0 0) 0 50%/100% calc(100% - var(--d) + 1px) no-repeat; display: flex; flex-direction: column; align-items: flex-start; padding: 46px clamp(20px, 2.6vw, 56px) 56px; -webkit-mask: var(--dente), var(--pe), var(--meio); mask: var(--dente), var(--pe), var(--meio); }
 .pl-n { margin-top: auto; padding-top: 30px; font: 800 clamp(96px, 11.4vw, 210px)/.8 var(--titulo); letter-spacing: -.065em; }
@@ -591,7 +595,7 @@ html:not(.js) .me-bts { display: none; }
 .ve { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); column-gap: clamp(32px, 4.4vw, 90px); align-items: end; padding: 0 var(--m); background: var(--ceu); }
 .ve-diz { align-self: center; padding: var(--respiro) 0; }
 .ve .bts { margin-top: 28px; }
-.ve-foto { justify-self: end; width: 100%; max-width: 520px; height: auto; margin-top: 48px; }
+.ve-foto { justify-self: end; width: 100%; max-width: 480px; height: auto; margin-top: 48px; }
 
 /* fo: formulários. Bloco de cor com o título, o que vem depois e uma pessoa; ao lado, a folha branca */
 .fo { display: grid; grid-template: auto 1fr / minmax(0, 1fr) minmax(0, 1fr); min-height: calc(100svh - 164px); background: #fff; }
@@ -621,6 +625,8 @@ html:not(.js) .me-bts { display: none; }
 .fo-conversa .botao { white-space: normal; overflow-wrap: anywhere; } /* um e-mail comprido cabe no celular */
 .fo-conversa .fo-ou { margin-top: 28px; font-weight: 600; }
 .fo-conversa .fo-ou + .botao { margin-top: 12px; }
+.fo-conversa .fo-pede { width: 100%; min-height: 64px; margin-top: 24px; padding: 0 12px; font-size: clamp(16px, 4.6vw, 20px); }
+.fo-conversa .fo-ou + .escolha { margin-top: 12px; }
 .fo-conte { margin-top: 6px; padding-left: 1.2em; list-style: disc; }
 .fo-conte li { padding: 3px 0; }
 .nota { margin-top: 14px; color: var(--suave); font-size: 1rem; }
@@ -703,6 +709,8 @@ html:not(.js) .me-bts { display: none; }
 @media (max-width: 600px) {
     .rodape nav { column-gap: 15px; }
     .tt ul { grid-template-columns: 1fr; }
+    .tt-foto { display: none; }
+    .tt-diz { padding-bottom: var(--respiro); }
 }
 @media (max-width: 360px) {
     .escolha :where(label, li a) { gap: 8px; padding-inline: 10px; }

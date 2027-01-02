@@ -83,7 +83,7 @@
             </ul>
             <p class="me-ana so-js">No celular da Ana: <b id="me-ana">aguarda gestor</b></p>
             <div class="me-bts" id="me-bts"><button type="button" class="botao recusar" data-faz="motivo">Rejeitar</button><button type="button" class="botao" data-faz="aprova">Aprovar</button></div>
-            <form id="me-form" novalidate hidden><label for="me-motivo">Por que o pedido volta?</label><input id="me-motivo" maxlength="90" autocomplete="off" value="Falta o nome do cliente." aria-describedby="me-erro"><p class="errorlist" id="me-erro" role="alert"></p><div class="me-bts"><button type="button" class="botao vazado" data-faz="cancela">Cancelar</button><button type="submit" class="botao recusar">Rejeitar</button></div></form>
+            <form id="me-form" novalidate hidden><label for="me-motivo">Por que o pedido volta?</label><input id="me-motivo" maxlength="90" autocomplete="off" value="Falta o nome do cliente." aria-describedby="me-erro"><p class="me-conta" id="me-conta" aria-hidden="true"></p><p class="errorlist" id="me-erro" role="alert"></p><div class="me-bts"><button type="button" class="botao vazado" data-faz="cancela">Cancelar</button><button type="submit" class="botao recusar">Rejeitar</button></div></form>
         </div>
     </div>
     <div class="fone" role="group" aria-label="Exemplo da tela Meus reembolsos no celular da Ana">
@@ -140,7 +140,7 @@
         <article class="d{{ forloop.counter }}"><p class="d-n"><small>{{ plano.antes }} </small>{{ plano.numero }}<small class="d-u"> pessoas que pedem</small></p><div><h3>{{ plano.nome }}</h3><p>{{ plano.comeco }}</p></div></article>
         {% endfor %}
     </div>
-    <div class="pr-f"><p><b>O sistema é inteiro nos três.</b> Muda a ajuda no começo. O valor vai na proposta.</p><a class="botao" href="{% url 'intra:site_assinar' %}">Quero contratar</a></div>
+    <div class="pr-f"><p><b>O sistema é inteiro nos três.</b> Muda a ajuda no começo. O valor vai na proposta. <a class="pr-mais" href="{% url 'intra:site_planos' %}">Ver os planos completos e as dúvidas</a></p><a class="botao" href="{% url 'intra:site_assinar' %}">Quero contratar</a></div>
 </section>
 
 <section class="se" id="seguranca" aria-labelledby="t-se">

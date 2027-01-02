@@ -98,16 +98,23 @@ document.addEventListener('DOMContentLoaded', () => {
         foco(vez);
     };
     const avisar = (texto) => { aviso.textContent = texto; campo.setAttribute('aria-invalid', Boolean(texto)); };
+    const conta = $('#me-conta');
+    const contar = () => {
+        const cheio = campo.value.length >= campo.maxLength;
+        conta.textContent = `${campo.value.length} de ${campo.maxLength} letras`;
+        avisar('');
+        if (cheio) aviso.textContent = 'O texto chegou ao limite deste exemplo.';
+    };
     const FAZ = {
         aprova: () => vai('financeiro'),
         paga: () => vai('pago'),
         confirma: () => vai('fim'),
         comeco: () => { mostra(vers[0]); campo.value = campo.defaultValue; vai('gestor'); },
-        motivo: () => { avisar(''); abreForm(true); foco(campo); },
+        motivo: () => { contar(); abreForm(true); foco(campo); },
         cancela: () => { abreForm(false); foco($('[data-faz="motivo"]')); },
     };
     $('.me-lado').addEventListener('click', (e) => { const b = e.target.closest('[data-faz]'); if (b) FAZ[b.dataset.faz](); });
-    campo.addEventListener('input', () => avisar(''));
+    campo.addEventListener('input', contar);
     form.addEventListener('submit', (e) => {
         e.preventDefault();
         motivo = campo.value.trim();

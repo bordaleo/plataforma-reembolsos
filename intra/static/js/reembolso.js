@@ -707,6 +707,11 @@
     var camposPix = document.getElementById('campos-pix');
     var camposTransferencia = document.getElementById('campos-transferencia');
 
+    // No pedido antigo, o financeiro pode salvar o resto sem preencher o que já estava em branco.
+    function exige(campo) {
+        return !TELA.podemFaltar.includes(campo.id);
+    }
+
     // Função para atualizar campos quando Carteira Digital é selecionado
     function atualizarCamposCarteiraDigital(isCarteiraDigital) {
         var agenciaGroup = document.getElementById('transf-agencia-group');
@@ -726,7 +731,7 @@
             if (transfAgencia) transfAgencia.removeAttribute('required');
             if (transfContaTipo) transfContaTipo.removeAttribute('required');
             if (transfContaNumero) transfContaNumero.removeAttribute('required');
-            if (transfCarteiraDigital && !TELA.mantemCarteiraSemChave) transfCarteiraDigital.setAttribute('required', 'required');
+            if (transfCarteiraDigital) transfCarteiraDigital.required = exige(transfCarteiraDigital);
         } else {
             if (agenciaGroup) agenciaGroup.style.display = 'block';
             if (contaTipoGroup) contaTipoGroup.style.display = 'block';
@@ -750,7 +755,7 @@
             var pixBanco = document.getElementById('pix_banco');
             var pixCpf = document.getElementById('pix_cpf');
             if (pixChave) pixChave.setAttribute('required', 'required');
-            if (pixBanco) pixBanco.setAttribute('required', 'required');
+            if (pixBanco) pixBanco.required = exige(pixBanco);
             if (pixCpf) pixCpf.setAttribute('required', 'required');
             // Remover obrigatoriedade dos campos de transferência
             var transfBanco = document.getElementById('transf_banco');
@@ -781,7 +786,7 @@
             atualizarCamposCarteiraDigital(isCarteiraDigital);
             // Tornar campos de transferência obrigatórios
             var transfCpf = document.getElementById('transf_cpf');
-            if (transfBanco) transfBanco.setAttribute('required', 'required');
+            if (transfBanco) transfBanco.required = exige(transfBanco);
             if (transfCpf) transfCpf.setAttribute('required', 'required');
         } else {
             if (camposPix) camposPix.style.display = 'none';
@@ -808,9 +813,6 @@
         atualizarCampoOutroTransf();
     }
 
-    // No pedido antigo que só tem a palavra "Outro", o financeiro pode salvar o resto sem dizer o nome.
-    var pedeNomeDoBanco = !TELA.mantemBancoSemNome;
-
     // Função para atualizar campo "Outro" para banco PIX
     function atualizarCampoOutroPix() {
         var pixBanco = document.getElementById('pix_banco');
@@ -823,7 +825,7 @@
         }
 
         if (pixBancoOutro) {
-            if (isOutro && pedeNomeDoBanco && formaPagamento && formaPagamento.value === 'PIX') {
+            if (isOutro && exige(pixBancoOutro) && formaPagamento && formaPagamento.value === 'PIX') {
                 pixBancoOutro.setAttribute('required', 'required');
             } else {
                 pixBancoOutro.removeAttribute('required');
@@ -844,7 +846,7 @@
         }
 
         if (transfBancoOutro) {
-            if (isOutro && pedeNomeDoBanco && formaPagamento && formaPagamento.value === 'TRANSFERENCIA') {
+            if (isOutro && exige(transfBancoOutro) && formaPagamento && formaPagamento.value === 'TRANSFERENCIA') {
                 transfBancoOutro.setAttribute('required', 'required');
             } else {
                 transfBancoOutro.removeAttribute('required');
@@ -1110,15 +1112,15 @@
                 return false;
             }
 
-            if (!pixBanco || !pixBanco.value || pixBanco.value === '' || pixBanco.value === 'Selecione...') {
+            if (!pixBanco || (!pixBanco.value && exige(pixBanco))) {
                 alert('Por favor, selecione o banco.');
                 if (pixBanco) pixBanco.focus();
                 return false;
             }
 
-            if (pixBanco.value === 'Outro' && pedeNomeDoBanco) {
+            if (pixBanco.value === 'Outro') {
                 var pixBancoOutro = document.getElementById('pix_banco_outro');
-                if (!pixBancoOutro || !pixBancoOutro.value.trim()) {
+                if (!pixBancoOutro || (!pixBancoOutro.value.trim() && exige(pixBancoOutro))) {
                     alert('Por favor, digite o nome do banco.');
                     if (pixBancoOutro) pixBancoOutro.focus();
                     return false;
@@ -1144,15 +1146,15 @@
             var transfCpf = document.getElementById('transf_cpf');
             var transfCarteiraDigital = document.getElementById('transf_carteira_digital');
 
-            if (!transfBanco || !transfBanco.value || transfBanco.value === '' || transfBanco.value === 'Selecione...') {
+            if (!transfBanco || (!transfBanco.value && exige(transfBanco))) {
                 alert('Por favor, selecione o banco.');
                 if (transfBanco) transfBanco.focus();
                 return false;
             }
 
-            if (transfBanco.value === 'Outro' && pedeNomeDoBanco) {
+            if (transfBanco.value === 'Outro') {
                 var transfBancoOutro = document.getElementById('transf_banco_outro');
-                if (!transfBancoOutro || !transfBancoOutro.value.trim()) {
+                if (!transfBancoOutro || (!transfBancoOutro.value.trim() && exige(transfBancoOutro))) {
                     alert('Por favor, digite o nome do banco.');
                     if (transfBancoOutro) transfBancoOutro.focus();
                     return false;
@@ -1163,7 +1165,7 @@
 
             if (isCarteiraDigital) {
                 // Para Carteira Digital, validar apenas o campo de chave
-                if (!TELA.mantemCarteiraSemChave && (!transfCarteiraDigital || !transfCarteiraDigital.value.trim())) {
+                if (!transfCarteiraDigital || (!transfCarteiraDigital.value.trim() && exige(transfCarteiraDigital))) {
                     alert('Por favor, preencha a chave (E-mail, CPF ou Telefone).');
                     if (transfCarteiraDigital) transfCarteiraDigital.focus();
                     return false;

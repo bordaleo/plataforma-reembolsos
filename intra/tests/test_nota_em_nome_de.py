@@ -37,6 +37,8 @@ class ComRegra(test_valores.ValoresTest):
 
     def pedir(self, conteudo, nome="n.xml", user=None, **campos):
         antes = set(S.objects.values_list("pk", flat=True))
+        if user == self.colega:
+            campos = {"pix_cpf": CNPJ, **campos}  # recebe pela firma: nenhum CPF para comparar
         self.enviar(self.item(0, anexo=SimpleUploadedFile(nome, conteudo)), user=user, **campos)
         return S.objects.exclude(pk__in=antes).get()
 
@@ -115,6 +117,11 @@ class DeQuemTest(ComRegra):
         self.regra("PESSOA")
         PerfilSolicitante.objects.update_or_create(user=self.financeiro, defaults={"cpf_pix": OUTRO_CPF})
 
+        def antigo(documento):
+            sol = self.pedir(para(documento))
+            S.objects.filter(pk=sol.pk).update(pix_cpf=None)
+            return sol
+
         def modificar(sol, **campos):
             dados = {
                 **self.item(0, **campos.pop("item")), "versao": situacao.versao(sol.pk), "centro_custo": sol.centro_custo,
@@ -128,12 +135,12 @@ class DeQuemTest(ComRegra):
         for documento, esperado in ((CPF, "PESSOA"), (OUTRO_CPF, "OUTRO")):
             for campos in ({}, {"pix_cpf": "529.982.247-25"}):
                 with self.subTest(documento=documento, **campos):
-                    sol = self.pedir(para(documento))
-                    self.assertEqual((sol.pix_cpf, sol.transf_cpf, sol.itens.get().nota_de), (None, None, esperado))
+                    sol = antigo(documento)
+                    self.assertEqual(sol.itens.get().nota_de, esperado)
                     self.assertEqual(modificar(sol, item={"anexo": None}, **campos), esperado)
             trocado = SimpleUploadedFile("t.xml", para(documento))
             with self.subTest(documento=documento, trocado=True):
-                self.assertEqual(modificar(self.pedir(para(OUTRO)), item={"anexo": trocado}), esperado)
+                self.assertEqual(modificar(antigo(OUTRO), item={"anexo": trocado}), esperado)
 
     def test_o_mesmo_cpf_em_outro_campo_mantem_o_aviso(self):
         self.regra("PESSOA")

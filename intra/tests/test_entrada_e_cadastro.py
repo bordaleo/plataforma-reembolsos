@@ -475,7 +475,7 @@ class PedidoComDocumentoAntigoTest(BaseReembolso):
         from intra.formulario import _erros_do_pedido
 
         sol = self.solicitacao(pix_cpf="000.000.000-00")
-        dados = {"forma_pagamento": "PIX", "nome_gestor": "", "pix_cpf": "000.000.000-00", "transf_cpf": ""}
+        dados = {"forma_pagamento": "PIX", "nome_gestor": "", "pix_chave": "chave", "pix_banco": "Banco", "transf_banco": ""}
         casos = (
             (self.financeiro, "000.000.000-00", sol, False), (self.financeiro, "111.111.111-11", sol, True),
             (self.dono, "000.000.000-00", sol, True), (self.dono, "000.000.000-00", None, True),

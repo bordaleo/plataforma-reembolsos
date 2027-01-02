@@ -29,6 +29,7 @@ CARTEIRA = {
     "transf_carteira_digital": "chave-1", "transf_cpf": "529.982.247-25",
 }
 SEM_PIX = dict.fromkeys(("pix_chave", "pix_banco", "pix_cpf"))
+COMPRIDA = "m" * 83 + "@carteira.example"  # as 100 letras que cabem
 
 
 def do_banco(campos):
@@ -221,6 +222,13 @@ class FolhaTest(BaseReembolso):
         self.assertIn("529.982.247-25", texto)
 
 
+    def test_chave_comprida_da_carteira_sai_inteira_em_mais_de_uma_linha(self):
+        sol = self.solicitacao()
+        S.objects.filter(pk=sol.pk).update(**{**SEM_PIX, **do_banco({**CARTEIRA, "transf_conta_numero": COMPRIDA})})
+        texto = self.texto(S.objects.get(pk=sol.pk))
+        self.assertNotIn(COMPRIDA, texto)
+        self.assertIn(COMPRIDA, "".join(texto.split()))
+
     def test_pedido_antigo_sem_forma_usa_a_chave_da_carteira_do_cadastro(self):
         sol = self.solicitacao(forma_pagamento=None, pix_chave=None)
         conta = {"forma_pagamento": "TRANSFERENCIA", "chave_pix": "", "banco_pix": "", "cpf_pix": "", "banco": "Carteira Digital",
@@ -285,7 +293,7 @@ class CarteiraNoCadastroTest(BaseReembolso):
     def test_sem_a_chave_nada_muda_e_o_aviso_fica_no_campo(self):
         for tela in self.telas:
             for chave, aviso in (("", "Informe a chave"), (" \u200b ", "Informe a chave"), ("12.345-6", "parece o número de uma conta"),
-                                 ("98888-7777", "parece o número de uma conta"), ("a" * 31, "use até 30 caracteres")):
+                                 ("98888-7777", "parece o número de uma conta"), ("a" * 101, "use até 100 caracteres")):
                 with self.subTest(tela[1], chave=chave):
                     antes, escondidos = self.antes(tela)
                     resposta = self.mandar(tela, chave, **escondidos)
@@ -295,8 +303,8 @@ class CarteiraNoCadastroTest(BaseReembolso):
                     depois = self.gravado()
                     self.assertEqual((depois.banco, depois.conta_numero), (antes.banco, antes.conta_numero))
 
-    def test_telefone_com_ddd_e_cpf_servem_de_chave(self):
-        for chave in ("(11) 8888-7777", "+55 11 98888-7777", "529.982.247-25"):
+    def test_telefone_com_ddd_cpf_e_email_comprido_servem_de_chave(self):
+        for chave in ("(11) 8888-7777", "+55 11 98888-7777", "529.982.247-25", COMPRIDA):
             with self.subTest(chave):
                 self.perfil(conta_numero="antiga@carteira.example")
                 self.mandar(self.telas[1], chave)
@@ -308,6 +316,19 @@ class CarteiraNoCadastroTest(BaseReembolso):
                 self.antes(tela)
                 resposta = self.mandar(tela, "ana@carteira.example", banco_transf_select="Nubank", banco="Nubank")
                 self.assertEqual(set(resposta.context["form"].errors), {"agencia", "conta_tipo", "conta_numero"})
+
+    def test_conta_de_banco_continua_com_30_letras(self):
+        for tela in self.telas:
+            for conta, cabe in (("1" * 31, False), ("1" * 30, True)):
+                with self.subTest(tela[1], letras=len(conta)):
+                    self.antes(tela)
+                    resposta = self.mandar(
+                        tela, "", banco_transf_select="Nubank", banco="Nubank", agencia="1", conta_tipo="CORRENTE", conta_numero=conta)
+                    if not cabe:
+                        self.assertEqual(list(resposta.context["form"].errors), ["conta_numero"])
+                        self.assertContains(resposta, 'name="conta_numero"')
+                        self.assertEqual(resposta.context["form"]["conta_numero"].field.widget.attrs["maxlength"], "30")
+                    self.assertEqual(self.gravado().conta_numero == conta, cabe)
 
     def test_a_tela_abre_com_a_chave_no_campo_dela_e_a_conta_vazia(self):
         self.perfil(conta_numero="ana@carteira.example")

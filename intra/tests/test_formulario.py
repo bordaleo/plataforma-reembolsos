@@ -69,12 +69,34 @@ class FormularioTest(PedidoPelaTela):
                     self.assertFalse(S.objects.exists())
 
     def test_chave_comprida_e_recusada_pelo_nome_que_esta_na_tela(self):
-        comprida = "a" * 31
-        for campos, nome in (({**self.CARTEIRA, "transf_carteira_digital": comprida}, "Chave da carteira digital"),
-                             ({**self.CARTEIRA, "transf_banco": "Nubank", "transf_conta_numero": comprida}, "Conta (Transferência)")):
+        for campos, nome, maximo in (
+            ({**self.CARTEIRA, "transf_carteira_digital": "a" * 101}, "Chave da carteira digital", 100),
+            ({**self.CARTEIRA, "transf_banco": "Nubank", "transf_conta_numero": "a" * 31}, "Conta (Transferência)", 30),
+        ):
             with self.subTest(nome):
-                self.assertContains(self.enviar(**campos), f"{nome}: use até 30 caracteres.")
+                self.assertContains(self.enviar(**campos), f"{nome}: use até {maximo} caracteres.")
                 self.assertFalse(S.objects.exists())
+                self.enviar(**campos, acao="rascunho")
+                self.assertContains(self.client.get("/meus-reembolsos/"), f"{nome}: use até {maximo} caracteres. No rascunho ficou vazio.")
+                self.assertIsNone(S.objects.get().transf_conta_numero)
+                S.objects.all().delete()
+
+    def test_a_maior_chave_da_carteira_e_a_maior_conta_sao_gravadas(self):
+        for banco, campo, texto in (("Carteira Digital", "transf_carteira_digital", "a" * 100), ("Nubank", "transf_conta_numero", "1" * 30)):
+            with self.subTest(banco):
+                campos = {**self.CARTEIRA, "transf_banco": banco, campo: texto}
+                self.enviar(**campos, acao="rascunho")
+                rascunho = S.objects.get()
+                self.assertEqual(rascunho.transf_conta_numero, texto)
+                self.enviar(**campos, editar_id=rascunho.pk)
+                rascunho.refresh_from_db()
+                self.assertEqual((rascunho.status, rascunho.transf_conta_numero), (S.STATUS_PENDENTE, texto))
+                url = f"/reembolso/{rascunho.pk}/editar-admin/"
+                campos = self.dados(**campos, editar_id=rascunho.pk, descricao_0="jantar")
+                self.entrar(self.financeiro).post(url, campos)
+                rascunho.refresh_from_db()
+                self.assertEqual((rascunho.itens.get().descricao, rascunho.transf_conta_numero), ("jantar", texto))
+                S.objects.all().delete()
 
     def test_rascunho_de_carteira_digital_sem_chave_nao_guarda_a_conta_escondida(self):
         self.enviar(**self.CARTEIRA, acao="rascunho", transf_carteira_digital="", transf_conta_numero="98765")

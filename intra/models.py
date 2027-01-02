@@ -100,7 +100,7 @@ class PerfilSolicitante(models.Model):
         choices=CONTA_TIPO,
         blank=True,
     )
-    conta_numero = CampoProtegido("Conta Corrente ou Poupança", max_length=30, blank=True)
+    conta_numero = CampoProtegido("Conta Corrente ou Poupança", max_length=100, blank=True)
     cpf_transferencia = CampoProtegido("CPF/CNPJ (Transferência)", max_length=18, blank=True)
     # Campos de gestor (mantidos para compatibilidade, mas não mais obrigatórios no cadastro)
     nome_gestor = models.CharField("Nome do gestor", max_length=200, blank=True)
@@ -329,7 +329,7 @@ class SolicitacaoReembolso(models.Model):
         blank=True,
         null=True,
     )
-    transf_conta_numero = CampoProtegido("Conta (Transferência)", max_length=30, blank=True, null=True)
+    transf_conta_numero = CampoProtegido("Conta (Transferência)", max_length=100, blank=True, null=True)
     transf_cpf = CampoProtegido("CPF/CNPJ (Transferência)", max_length=18, blank=True, null=True)
     # E-mail digitado no pedido. Pode ser de alguém que ainda não tem conta.
     nome_gestor = models.CharField("Nome do Gestor", max_length=200, blank=True, null=True)

@@ -506,16 +506,14 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
             erros.append(erro)
 
     # O financeiro pode corrigir um pedido antigo sem trocar a forma de pagamento, o banco nem o documento que já estavam nele.
-    de_outro = sol and sol.user_id != request.user.pk
     forma = dados_pagamento["forma_pagamento"]
-    if forma not in dict(SolicitacaoReembolso.FORMA_PAGAMENTO_CHOICES) and not (
-        de_outro and forma == (sol.forma_pagamento or "")
-    ):
+    mesma_forma = sol and sol.user_id != request.user.pk and forma == (sol.forma_pagamento or "")
+    if forma not in dict(SolicitacaoReembolso.FORMA_PAGAMENTO_CHOICES) and not mesma_forma:
         erros.append("Escolha a forma de pagamento.")
 
     if forma == "TRANSFERENCIA" and dados_pagamento["transf_banco"] == CARTEIRA:
         chave = dados_pagamento["transf_conta_numero"]
-        ja_era = de_outro and sol.transf_banco == CARTEIRA and chave == (sol.transf_conta_numero or "")
+        ja_era = mesma_forma and sol.transf_banco == CARTEIRA and chave == (sol.transf_conta_numero or "")
         erro = "" if ja_era else erro_da_chave_da_carteira(chave)
         if erro:
             erros.append(erro)
@@ -526,7 +524,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
     if campo_banco and not banco:
         if campo_banco not in podem_faltar:
             erros.append(AO_LADO["banco"])
-    elif banco and banco_sem_nome(banco) and not (de_outro and banco == getattr(sol, campo_banco)):
+    elif banco and banco_sem_nome(banco) and not (mesma_forma and banco == getattr(sol, campo_banco)):
         erros.append(FALTA_O_BANCO)
 
     for campo in campos_do_deposito(forma, banco) if campo_banco else ():
@@ -537,7 +535,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
 
     campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(forma)
     cpf = dados_pagamento[campo_cpf] if campo_cpf else ""
-    do_pedido = campo_cpf and de_outro and cpf == getattr(sol, campo_cpf)
+    do_pedido = campo_cpf and mesma_forma and cpf == getattr(sol, campo_cpf)
     if nome_visivel(cpf) and not do_pedido and not documentos.valido(cpf):
         erros.append(documentos.ERRO)
 

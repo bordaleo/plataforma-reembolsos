@@ -9,7 +9,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from intra import situacao
+from intra import documentos, situacao
 from intra.formulario import MAIS_DESPESAS
 from intra.models import HistoricoReembolso, ItemReembolso, TipoDespesa
 
@@ -350,6 +350,24 @@ class FormularioTest(PedidoPelaTela):
         ):
             with self.subTest(antigo.get("transf_banco"), novo=novo["transf_banco"]):
                 self.assertEqual(self.modificar(self.solicitacao(centro_custo="Comercial", **antigo), **novo), avisos)
+
+    def test_ao_trocar_a_forma_o_que_sobrou_da_outra_e_conferido_como_novo(self):
+        resto_pix = {"pix_chave": "eu@pix.example", "pix_banco": "Outro", "pix_cpf": "000.000.000-00"}
+        conta = {**self.CONTA, "transf_banco": "Outro", "transf_cpf": "000.000.000-00"}
+        resto_conta = {k: v for k, v in conta.items() if k != "forma_pagamento"}
+        carteira = {**dict.fromkeys(self.CONTA, ""), "transf_banco": "Carteira Digital", "transf_cpf": "000.000.000-00"}
+        da_carteira = ["Informe a chave da carteira digital.", documentos.ERRO]
+        do_banco = ["Digite o nome do banco.", documentos.ERRO]
+        for forma, resto, nova, avisos in (
+            ("TRANSFERENCIA", carteira, carteira, da_carteira), ("TRANSFERENCIA", resto_conta, conta, do_banco),
+            ("PIX", resto_pix, resto_pix, do_banco),
+        ):
+            for antiga in ("", "PIX", "TRANSFERENCIA"):
+                with self.subTest(antiga=antiga, nova=forma, banco=resto.get("transf_banco")):
+                    guardado = {"pix_chave": None, **resto, "forma_pagamento": antiga}
+                    sol = self.solicitacao(centro_custo="Comercial", **guardado)
+                    erros = self.modificar(sol, **{**nova, "forma_pagamento": forma})
+                    self.assertEqual(erros, [] if antiga == forma else avisos)
 
     def test_dono_e_financeiro_no_proprio_pedido_preenchem_o_que_faltava(self):
         antigo = {"centro_custo": "Comercial", "pix_chave": "eu@pix.example", "pix_banco": "Banco"}

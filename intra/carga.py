@@ -12,15 +12,15 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Max
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import gestores, planilha
-from .catalogo import _programas_centro_custo
-from .formulario import MAIOR_CENTRO_DE_CUSTO, MAIOR_TEXTO
+from .catalogo import _programas_centro_custo, MAIOR_CENTRO_DE_CUSTO, travar_catalogo
+from .formulario import MAIOR_TEXTO
 from .forms import EmailQueRecebe
 from .models import CentroCusto, GestorAutorizado, PerfilSolicitante, Programa, RegraUsuario
 from .pessoas import CONTA_PARADA, travar_contas
@@ -397,11 +397,9 @@ def gravar(dados, mostrados, quem):
 
 
 def _gravar(dados, mostrados, quem):
-    if connection.vendor == "postgresql":  # uma carga por vez: o código não tem trava no banco contra repetição
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [SELO])
+    travar_catalogo()  # uma carga por vez: o código não tem trava no banco contra repetição
     antes = conferir(dados)
-    # A ordem de sempre: lista de gestores, pedidos, contas.
+    # A ordem de sempre: catálogo, lista de gestores, pedidos, contas.
     emails = [email for _, email, _ in antes.pessoas] + antes.viram_gestor
     gestores.travar(*emails, pedidos=True)
     donos = User.objects.filter(email__in=antes.viram_gestor).values_list("pk", flat=True)

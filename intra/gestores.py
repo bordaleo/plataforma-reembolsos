@@ -107,7 +107,7 @@ def travar(*emails, pedidos=False):
     """Segura a situação destes e-mails na lista e, se pedido, as solicitações abertas que os indicam.
 
     Devolve {e-mail: registro}. Toda gravação segue a mesma ordem, para ninguém ficar esperando o outro:
-    lista de gestores, pedidos, contas.
+    catálogo, lista de gestores, pedidos, contas.
     """
     registros = {}
     emails = sorted({normalizar(e) for e in emails} - {""})

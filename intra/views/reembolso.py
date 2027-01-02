@@ -15,7 +15,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
 from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, repetidos, situacao, uso
-from ..catalogo import _tipos_despesa_labels
+from ..catalogo import _tipos_despesa_labels, travar_catalogo
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url
 from ..emails import (
     _moeda,
@@ -253,6 +253,7 @@ def _salvar_edicao(request, pk, next_url):
         nome_gestor = dados_pagamento["nome_gestor"] = gestores.email_de_hoje(pk, nome_gestor)
 
     with transaction.atomic():
+        travar_catalogo(so_ler=True)
         gestores.travar(nome_gestor)
         sol = get_object_or_404(SolicitacaoReembolso.objects.select_for_update(), pk=pk)
         if not segurar(request.user, nome_gestor):
@@ -580,6 +581,7 @@ def _enviar_pedido(request, editado):
     """Envia um pedido novo, um rascunho ou um pedido rejeitado que foi corrigido."""
     centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, sol=editado)
     with transaction.atomic():
+        travar_catalogo(so_ler=True)
         gestores.travar(dados_pagamento["nome_gestor"])
         if editado:
             editado = _travar_para_editar(request, editado)

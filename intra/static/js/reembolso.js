@@ -542,6 +542,17 @@
         return cabe;
     }
 
+    // O mesmo com os comprovantes: recusar aqui evita enviar tudo à toa e escolher os arquivos de novo.
+    function cabemOsArquivos() {
+        var soma = 0;
+        container.querySelectorAll('.input-anexo').forEach(function(campo) {
+            if (campo.files[0]) soma += campo.files[0].size;
+        });
+        var cabem = !TELA.maiorEnvio || soma <= TELA.maiorEnvio;
+        if (!cabem) showError(TELA.avisoDoTamanho);
+        return cabem;
+    }
+
     btnAdd.addEventListener('click', function() {
         if (!cabeMais(1)) return;
         novaLinha();
@@ -1658,7 +1669,7 @@
             if (!liberado) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                if (conferindo || enviado || !cabeMais(0)) return;
+                if (conferindo || enviado || !cabeMais(0) || !cabemOsArquivos()) return;
                 conferindo = true;
                 showLoading('Enviando...');
                 var botao = e.submitter;

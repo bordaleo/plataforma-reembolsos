@@ -10,7 +10,7 @@ from django.core.validators import validate_email
 from django.urls import reverse
 from django.utils import timezone
 
-from . import comprovantes, documentos, empresa, gestores
+from . import comprovantes, documentos, empresa, gestores, protecao
 from .catalogo import (
     _contexto_tipos_despesa,
     _fora_do_cadastro,
@@ -151,6 +151,43 @@ def _aviso_de_despesas(sol):
 
 def _erros_da_quantidade(itens, sol=None):
     return [_aviso_de_despesas(sol)] if len(itens) > _mais_despesas(sol) else []
+
+
+def _aviso_do_tamanho(maior):
+    return (
+        f"Os comprovantes deste pedido podem somar até {maior // 1024 ** 2} MB. Envie arquivos menores ou coloque parte "
+        "das despesas em um novo pedido."
+    )
+
+
+def _erros_do_tamanho(request, itens, sol=None):
+    """Os comprovantes novos e os que ficam, somados. O pedido antigo que já passa do limite continua editável, mas não cresce."""
+    novos = [request.FILES[f"anexo_{item['idx']}"].size for item in itens if f"anexo_{item['idx']}" in request.FILES]
+    if not novos:
+        return []
+    guardados = _tamanhos_guardados(sol) if sol else {}
+    continuam = _anexos_atuais(sol, request) if sol else {}
+    ficam = [
+        guardados.get(int(item["idx"]), 0) for item in itens
+        if f"anexo_{item['idx']}" not in request.FILES and int(item["idx"]) in continuam
+    ]
+    maior = max(comprovantes.MAIOR_PEDIDO_MB * 1024 ** 2, sum(guardados.values()))
+    return [_aviso_do_tamanho(maior)] if sum(novos) + sum(ficam) > maior else []
+
+
+def _tamanhos_guardados(sol):
+    """{posição do item: bytes do comprovante}. O que não dá para medir agora fica fora: não pode impedir o envio."""
+    tamanhos = {}
+    for idx, item in enumerate(sol.itens.all()):
+        try:
+            if item.anexo:
+                tamanhos[idx] = item.anexo.size - protecao.A_MAIS
+        except FileNotFoundError:
+            continue
+        except Exception:
+            logger.exception("Não deu para medir os comprovantes da solicitação #%s", sol.pk)
+            break  # o lugar dos arquivos não responde: perguntar por todos prenderia a página
+    return tamanhos
 
 
 def _erros_dos_tipos(itens, sol=None):
@@ -409,7 +446,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         erros.append("Este centro de custo não está mais no cadastro. Escolha outro.")
     if not itens:
         erros.append("Informe ao menos um item de despesa.")
-    demais = _erros_da_quantidade(itens, sol)
+    demais = _erros_da_quantidade(itens, sol) or _erros_do_tamanho(request, itens, sol)
     erros += demais
     erros += _erros_dos_valores(itens)
     erros += _erros_dos_tipos(itens, sol)
@@ -669,6 +706,7 @@ def _build_contexto_formulario_reembolso(
         pedido = _dados_digitados(request, solicitacao_editar, dados_post, itens)
     else:
         pedido = _dados_da_solicitacao(solicitacao_editar) if solicitacao_editar else None
+    maior_pedido = comprovantes.MAIOR_PEDIDO_MB * 1024 ** 2
     context = {
         "tela": {
             "tiposDespesa": tipos["tipos_despesa"],
@@ -680,12 +718,17 @@ def _build_contexto_formulario_reembolso(
             "centavosPorKm": int(valor_km * 100),
             "maisDespesas": _mais_despesas(solicitacao_editar),
             "avisoDeDespesas": _aviso_de_despesas(solicitacao_editar),
+            # Com comprovante já guardado, só o servidor sabe a soma.
+            "maiorEnvio": None if solicitacao_editar and any(i.anexo for i in solicitacao_editar.itens.all()) else maior_pedido,
+            "avisoDoTamanho": _aviso_do_tamanho(maior_pedido),
             "perfil": _dados_do_perfil(perfil),
             "solicitacao": pedido,
         },
         "programas": programas,
         "codigos": codigos_visiveis,
         "valor_km": valor_km,
+        "maior_arquivo_mb": comprovantes.MAIOR_ARQUIVO_MB,
+        "maior_pedido_mb": comprovantes.MAIOR_PEDIDO_MB,
         "pedir_nota_em": "" if eh_edicao_admin else empresa.pedir_nota_em(),
         **tipos,
         "perfil": perfil,

@@ -33,6 +33,7 @@ from ..formulario import (
     _comprovantes_recusados,
     _dados_recusados,
     _erros_da_quantidade,
+    _erros_do_tamanho,
     _erros_do_pedido,
     _erros_dos_limites,
     _erros_dos_valores,
@@ -510,7 +511,7 @@ def _tela_velha(request, sol, *lidos):
 
 def _salvar_rascunho(request, sol):
     centro_custo, itens, valor_total, dados_pagamento = _ler_formulario(request, rascunho=True, sol=sol)
-    demais = _erros_da_quantidade(itens, sol)
+    demais = _erros_da_quantidade(itens, sol) or _erros_do_tamanho(request, itens, sol)
     if demais:
         return _mostrar_erros(
             request, demais, centro_custo, itens, dados_pagamento, solicitacao_editar=sol,

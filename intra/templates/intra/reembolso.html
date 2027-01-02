@@ -85,6 +85,7 @@
             <h2>Despesas</h2>
             <span class="etiqueta" id="contador-itens">1 despesa</span>
         </div>
+        <p class="form-help">Cada comprovante pode ter até {{ maior_arquivo_mb }} MB. Somados, os do pedido podem ter até {{ maior_pedido_mb }} MB.</p>
         {% if pedir_nota_em %}<p class="pedir-nota">{{ pedir_nota_em }}</p>{% endif %}
         <div id="linhas-container">
             <div class="linha-despesa" data-index="0">

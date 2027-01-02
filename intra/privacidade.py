@@ -210,7 +210,7 @@ def _em_uso(nome):
     )
 
 
-def _apagar_arquivos(arquivos, ficaram=None):
+def apagar_arquivos(arquivos, ficaram=None):
     """Devolve quantos foram apagados. `ficaram`: lista que recebe um item por arquivo que não saiu."""
     apagados = 0
     for armazenamento, nome in arquivos:
@@ -263,7 +263,7 @@ def apagar_pedido(sol, por=None, abertos=None, anotado=False, ficaram=None):
     sol.delete()
     if not anotado:
         anotar_no_log("pedido", pk)
-    transaction.on_commit(lambda: _apagar_arquivos(arquivos, ficaram))
+    transaction.on_commit(lambda: apagar_arquivos(arquivos, ficaram))
     if envelope and (sol.status_docusign or "").lower() not in assinaturas.ENVELOPE_ENCERRADO:
         transaction.on_commit(cancelar)
 
@@ -375,6 +375,8 @@ def _tirar_do_painel(user, perfil, emails):
     papeis = [f"{nome} — {papel}" for nome in nomes for _, papel in RegraUsuario.ROLE_CHOICES]
     codigos = [f"Código do celular de {nome}" for nome in nomes]
     fora = {"object_repr": "Pessoa excluída"}
+    na_lista = [f"{nome} ({situacao})" for nome in nomes for _, situacao in GestorAutorizado.SITUACAO_CHOICES]
+    acoes(GestorAutorizado, object_repr__in=na_lista).update(**fora)
     acoes(RegraUsuario, object_repr__in=papeis).update(**fora)
     acoes(SegundoFator, object_repr__in=codigos).update(**fora)
     if perfil:
@@ -407,8 +409,11 @@ def _completar_pagamento(sol, perfil):
     sol.save(update_fields=CAMPOS_DE_PAGAMENTO)
 
 
-def excluir(user, por):
-    """Apaga os dados pessoais. Devolve o resumo do que foi feito."""
+def excluir(user, por, pedido=None):
+    """Apaga os dados pessoais. Devolve o resumo do que foi feito.
+
+    `pedido`: o pedido de exclusão que a tela mostrava. Se ele não está mais em aberto, nada é apagado.
+    """
     with transaction.atomic():
         # Duas pessoas do financeiro não se excluem ao mesmo tempo: a segunda espera aqui.
         financeiro = RegraUsuario.objects.filter(role=RegraUsuario.ROLE_GESTOR_ADMINISTRATIVO)
@@ -427,6 +432,11 @@ def excluir(user, por):
         user = User.objects.select_for_update().filter(pk=pk).first()
         if not user or foi_excluida(user):
             raise NaoPodeExcluir("Esta pessoa já foi excluída.")
+        abertos = PedidoExclusao.objects.select_for_update().filter(user=user, situacao=PedidoExclusao.ABERTO)
+        if pedido and not abertos.filter(pk=pedido).first():
+            raise NaoPodeExcluir(
+                "O pedido de exclusão que esta tela mostrava foi cancelado ou já foi respondido. Nada foi apagado."
+            )
         motivos = impedimentos(user, por)
         if motivos:
             raise NaoPodeExcluir(" ".join(motivos))
@@ -454,6 +464,7 @@ def excluir(user, por):
         S.objects.filter(_indicado(user)).update(nome_gestor=None)
         for usado in emails:
             _tirar_do_historico(usado)
+            PerfilSolicitante.objects.filter(email_gestor__iexact=usado).update(nome_gestor="", email_gestor="")
 
         PedidoExclusao.objects.filter(user=user, situacao=PedidoExclusao.ABERTO).update(
             situacao=PedidoExclusao.ATENDIDO, decidido_por=por, decidido_em=timezone.now()
@@ -469,10 +480,11 @@ def excluir(user, por):
         SegundoFator.objects.filter(user=user).delete()
         PerfilSolicitante.objects.filter(user=user).delete()
         if _tem_registro(user):
-            # O pagamento continua dizendo a quem foi feito e quem aprovou.
+            # O pagamento continua dizendo a quem foi feito e quem aprovou. O CNPJ só serve ao documento de quem pediu.
+            pediu = perfil and S.objects.filter(user=user).exists()
             PerfilSolicitante.objects.create(
                 user=user, nome_solicitante=nome[:200],
-                tipo_pessoa=perfil.tipo_pessoa if perfil else "", cnpj=perfil.cnpj if perfil else "",
+                tipo_pessoa=perfil.tipo_pessoa if pediu else "", cnpj=perfil.cnpj if pediu else "",
             )
             user.username = f"{SEM_CONTA}{user.pk}"
             user.email = user.first_name = user.last_name = ""
@@ -591,10 +603,14 @@ def arquivos_sem_dono():
     usados = set(ItemReembolso.objects.exclude(anexo=None).values_list("anexo", flat=True))
     usados |= set(DocumentoAssinatura.objects.values_list("arquivo", flat=True))
     ontem = timezone.now() - timedelta(days=1)
-    return [
-        (guarda, nome) for guarda, nome in arquivos_guardados()
-        if nome not in usados and guarda.get_modified_time(nome) < ontem
-    ]
+    soltos = []
+    for guarda, nome in arquivos_guardados():
+        try:
+            if nome not in usados and guarda.get_modified_time(nome) < ontem:
+                soltos.append((guarda, nome))
+        except FileNotFoundError:
+            pass  # alguém o apagou enquanto a lista era feita
+    return soltos
 
 
 def contas_sem_registro(fora=()):
@@ -638,7 +654,7 @@ def limpar_vencidos(abertos=None, ficaram=None, sem_dono=True):
             # O arquivo que não saiu com o pedido já está entre os sem dono, e tem aqui a segunda chance: conta uma vez só.
             nomes = {nome for _, nome in soltos}
             ficaram[:] = [nome for nome in ficaram if nome not in nomes]
-        arquivos = _apagar_arquivos(soltos, ficaram)
+        arquivos = apagar_arquivos(soltos, ficaram)
     contas = contas_sem_registro()
     for conta in contas:
         _, por_tipo = conta.delete()

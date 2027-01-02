@@ -116,9 +116,12 @@ def _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, ane
     cpfs = _cpfs_de(sol.user, (sol.pix_cpf, sol.transf_cpf))
     _aplicar_dados_pagamento_solicitacao(sol, dados_pagamento)
     sol.save()
+    antes = [(item.anexo.storage, item.anexo.name) for item in sol.itens.all() if item.anexo]
     _salvar_itens_reembolso(
         sol, itens, request, anexos_existentes=anexos, outro_cpf=cpfs != _cpfs_de(sol.user, (sol.pix_cpf, sol.transf_cpf)),
     )
+    if antes:  # o comprovante trocado ou tirado sai; o que continua em uso fica
+        transaction.on_commit(lambda: privacidade.apagar_arquivos(antes))
 
 
 def _erro_do_limite(valor_total):

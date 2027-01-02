@@ -142,6 +142,7 @@
         {% if resumo.docusign %}<p class="aviso aviso-ambar">{{ resumo.docusign }} pedido{{ resumo.docusign|pluralize }} tem cópia no DocuSign. Ela não é apagada por aqui.</p>{% endif %}
         <form method="post" class="form-curto" action="{% url 'intra:cadastro_dados' usuario.pk %}">{% csrf_token %}
             <input type="hidden" name="acao" value="excluir">
+            {% if exclusao %}<input type="hidden" name="pedido" value="{{ exclusao.pk }}">{% endif %}
             <label class="opcao-box"><input type="checkbox" required><span>Entendo que a exclusão não pode ser desfeita.</span></label>
             <div class="form-group"><label for="senha-exclusao">Sua senha</label><input type="password" id="senha-exclusao" name="senha" autocomplete="current-password" required></div>
             <button class="btn btn-danger">Excluir os dados desta pessoa</button>

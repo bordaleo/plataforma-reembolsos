@@ -14,7 +14,7 @@ from ..comum import _is_gestor
 from ..emails import avisar_exclusao_pedida, avisar_exclusao_respondida
 from ..models import ConsultaDados, PedidoExclusao, SolicitacaoReembolso
 from ..tentativas import erro_na_senha
-from ..textos import ate
+from ..textos import ate, numero
 
 User = get_user_model()
 
@@ -68,8 +68,11 @@ def pedir_exclusao(request):
 @login_required
 @require_POST
 def cancelar_exclusao(request):
-    PedidoExclusao.objects.filter(user=request.user, situacao=PedidoExclusao.ABERTO).delete()
-    messages.success(request, "Pedido de exclusão cancelado. Sua conta continua igual.")
+    cancelados, _ = PedidoExclusao.objects.filter(user=request.user, situacao=PedidoExclusao.ABERTO).delete()
+    if cancelados:
+        messages.success(request, "Pedido de exclusão cancelado. Sua conta continua igual.")
+    else:
+        messages.error(request, "Não há pedido de exclusão em aberto.")
     return redirect("intra:meus_dados")
 
 
@@ -107,7 +110,7 @@ def cadastro_dados(request, user_id):
         return redirect(volta)
     email = pessoa.email
     try:
-        feito = privacidade.excluir(pessoa, request.user)
+        feito = privacidade.excluir(pessoa, request.user, pedido=numero(request.POST.get("pedido")))
     except privacidade.NaoPodeExcluir as e:
         messages.error(request, str(e))
         existe = type(pessoa).objects.filter(pk=pessoa.pk).exists()

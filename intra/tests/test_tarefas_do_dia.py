@@ -558,6 +558,12 @@ class TarefasTest(ComTarefas):
         self.assertIn("1 pedido(s) passaram do prazo", self.rodar())
         self.assertTrue(S.objects.filter(pk=sol.pk).exists())
 
+    def test_diz_quantos_arquivos_nenhum_pedido_usa(self):
+        self.assertNotIn("nenhum pedido usa", self.rodar())
+        with patch.object(privacidade, "arquivos_sem_dono", return_value=[(None, "a.pdf"), (None, "b.pdf")]):
+            saida = self.rodar()
+        self.assertIn("nenhum pedido passou do prazo. 2 arquivo(s) que nenhum pedido usa", saida)
+
     def test_limpeza_ligada_so_apaga_com_copia_feita_agora(self):
         sol = self.vencida()
         with override_settings(LIMPEZA_AUTOMATICA=True):

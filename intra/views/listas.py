@@ -35,11 +35,16 @@ STATUS_POR_ABA = {
     PELO_GESTOR: (SolicitacaoReembolso.STATUS_REJEITADO,),
 }
 
+# Quem assina cada pedido: a situação do envelope confere o nome e o e-mail de agora.
+PESSOAS = ("user__perfil_solicitante", "gestor__perfil_solicitante", "aprovado_por_gestor__perfil_solicitante")
+
 
 @login_required
 def meus_reembolsos(request):
     """Lista de solicitações de reembolso do usuário."""
-    pedidos = SolicitacaoReembolso.objects.filter(user=request.user).prefetch_related("itens").order_by("-criado_em")
+    pedidos = SolicitacaoReembolso.objects.filter(user=request.user).select_related(*PESSOAS).prefetch_related(
+        "itens"
+    ).order_by("-criado_em")
     page_obj = Paginator(pedidos, 10).get_page(request.GET.get("page"))
     solicitacoes = list(page_obj)
 
@@ -103,7 +108,7 @@ def _listar(request, abas, pedidos_por_aba):
         consultas[atual] = consultas[atual].filter(q_status(filtros.status))
 
     pagina = Paginator(
-        consultas[atual].select_related("user").prefetch_related("user__perfil_solicitante").order_by(
+        consultas[atual].select_related(*PESSOAS).order_by(
             F(campo_data[atual]).desc(nulls_last=True), "-pk"
         ),
         10,

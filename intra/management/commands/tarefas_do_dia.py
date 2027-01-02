@@ -181,23 +181,25 @@ class Command(BaseCommand):
 
     def docusign(self):
         """Conclui o que todos assinaram e avisa do que foi recusado, mesmo que ninguém abra uma lista."""
-        consultados, falharam, fora = 0, [], False
+        consultados, falharam, fora, sumidos = 0, [], False, []
         if settings.DOCUSIGN_INTEGRATION_KEY:
-            consultados, falharam, fora = pedido_assinatura.consultar_envelopes(ENVELOPES_POR_DIA, DOCUSIGN_FORA)
+            consultados, falharam, fora, sumidos = pedido_assinatura.consultar_envelopes(ENVELOPES_POR_DIA, DOCUSIGN_FORA)
         avisados, sem_email = [], []
-        if pedido_assinatura._sem_avisar().exists():
-            avisados, sem_email = pedido_assinatura.avisar_interrompidos(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
+        if pedido_assinatura._sem_avisar(sumidos).exists():
+            avisados, sem_email = pedido_assinatura.avisar_interrompidos(
+                self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS, sumidos
+            )
         if not (consultados or falharam or avisados or sem_email):
             return "nenhum envelope para consultar."
         texto = f"{consultados} envelope(s) consultado(s)."
         if avisados:
-            texto += f" Recusado ou cancelado, peça a assinatura de novo na tela: {_numeros(avisados)}."
+            texto += f" Recusado, cancelado ou não encontrado, peça a assinatura de novo na tela: {_numeros(avisados)}."
         if falharam:
             texto += f" Não consegui consultar {_numeros(falharam)}."
         if fora:
             texto += " O DocuSign não estava respondendo, e os outros ficaram para a próxima vez."
         if sem_email:
-            texto += f" Recusado ou cancelado, e o aviso ao financeiro não saiu: {_numeros(sem_email)}."
+            texto += f" Recusado, cancelado ou não encontrado, e o aviso ao financeiro não saiu: {_numeros(sem_email)}."
         if falharam or sem_email:
             raise (Falhou if fora else Pendente)(texto)
         return texto

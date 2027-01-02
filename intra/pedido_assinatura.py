@@ -13,7 +13,8 @@ from django.utils.dateparse import parse_datetime
 
 from . import assinaturas, emails
 from .docusign_integration import (
-    cancelar_envelope, consultar_status_envelope, EnvelopeRecusado, enviar_documento_para_assinatura, ErroDocusign, Prazo,
+    cancelar_envelope, consultar_status_envelope, conta_confere, EnvelopeNaoAchado, EnvelopeRecusado,
+    enviar_documento_para_assinatura, ErroDocusign, Prazo,
 )
 from .enderecos import SemTela
 from .models import HistoricoReembolso, SolicitacaoReembolso
@@ -25,6 +26,12 @@ ASSINOU = ("completed", "signed")
 # O envelope acabou sem todas as assinaturas: o que houve, como as telas, o histórico e o e-mail contam.
 NAO_ANDA = {"declined": "foi recusado", "voided": "foi cancelado ou venceu"}
 PEDIR_DE_NOVO = " O financeiro precisa pedir a assinatura de novo."
+NAO_ACHADO = "não foi encontrado"
+CONFIRA_A_CONTA = "Confira se a conta é a mesma de quando ele foi enviado."
+
+
+class PrecisaConfirmar(ErroDocusign):
+    """O envelope não existe na conta do DocuSign. Outro só vai se o financeiro confirmar."""
 
 
 def _nao_anda(sol):
@@ -102,7 +109,7 @@ def quem_mudou_de_email(sol, signers):
                 (pessoa.get("status") or "").lower() not in ASSINOU
                 and email != (pessoa.get("email") or "").strip().lower()
             )
-        if email and nome and mudou:
+        if email and nome and mudou and nome not in nomes:
             nomes.append(nome)
     return nomes
 
@@ -130,6 +137,8 @@ def com_aviso(sol, info):
     """Acrescenta à situação do envelope o que impede a assinatura. Confere na hora: o e-mail muda sem o DocuSign saber."""
     if not info or not sol.envelope_id_docusign:
         return info
+    if info.get("nao_achado"):
+        return {**info, "aviso": "O DocuSign não encontrou o documento deste pedido. O financeiro precisa conferir."}
     aviso = aviso_do_envelope(sol, info["signers"])
     return {
         **info, "aviso": aviso, "email_mudou": bool(aviso) and not _nao_anda(sol),
@@ -184,14 +193,16 @@ def _get_status_assinatura_docusign(solicitacao, use_cache=True, prazo=None):
         validade = 300
     except Exception as e:
         logger.warning(f"Erro ao consultar status DocuSign: {e}")
-        if not solicitacao.status_docusign:
+        nao_achado, status = isinstance(e, EnvelopeNaoAchado), solicitacao.status_docusign or ""
+        if not status and not nao_achado:
             return None
         resultado = {
-            "status": solicitacao.status_docusign,
-            "status_legivel": _traduzir_status_docusign(solicitacao.status_docusign),
+            "status": status,
+            "status_legivel": _traduzir_status_docusign(status),
             "signers": [],
             "aguardando_assinatura": [],
             "sem_resposta": True,
+            "nao_achado": nao_achado,
         }
         validade = 60
     cache.set(cache_key, resultado, validade)
@@ -347,18 +358,33 @@ def _guardar_envelope(sol, envelope_id, status, enviado):
     return ""
 
 
-def liberar_novo_envelope(pk, user):
+def liberar_novo_envelope(pk, user, confirmado=""):
     """Tira do pedido o envelope em que ninguém mais deve assinar, para outro poder ir. O pagamento não muda.
 
     É o recusado, o cancelado e o que tem um e-mail antigo de quem falta assinar. Devolve quem já tinha assinado
-    este último e vai precisar assinar de novo.
+    este último e vai precisar assinar de novo. `confirmado`: o envelope que o financeiro aceitou trocar porque o
+    DocuSign não o encontrou. Sem isso, levanta PrecisaConfirmar.
     """
     sol, prazo = SolicitacaoReembolso.objects.get(pk=pk), Prazo()
     envelope = sol.envelope_id_docusign
+    ja_mudou = ErroDocusign("O pedido mudou depois da sua confirmação. Confira na lista antes de pedir de novo")
+    if confirmado and confirmado != envelope:
+        raise ja_mudou
     if not envelope:
         return []
     info = _get_status_assinatura_docusign(sol, use_cache=False, prazo=prazo)
-    if not info or info.get("sem_resposta"):
+    sumiu = bool(info and info.get("nao_achado")) and not assinaturas.completa(sol)
+    if sumiu:
+        if not conta_confere(prazo):
+            raise ErroDocusign(
+                "O DocuSign não encontrou o documento deste pedido nem confirmou a conta configurada aqui. Nada mudou. "
+                "Peça a quem cuida do sistema para conferir a conta, o endereço e as chaves do DocuSign"
+            )
+        if not confirmado:
+            raise PrecisaConfirmar(
+                f"O DocuSign não encontrou o documento deste pedido. {CONFIRA_A_CONTA} Pedir de novo cria outro documento."
+            )
+    elif not info or info.get("sem_resposta"):
         raise ErroDocusign(
             "Esta solicitação já possui um envelope, e o DocuSign não respondeu sobre ele. Tente de novo em alguns minutos"
         )
@@ -366,9 +392,19 @@ def liberar_novo_envelope(pk, user):
         sol = SolicitacaoReembolso.objects.select_for_update().filter(pk=pk).first()
         # Outra pessoa pode ter pedido antes, ou desfeito o pagamento.
         if not sol or not sol.pago or sol.envelope_id_docusign != envelope:
+            if confirmado:
+                raise ja_mudou
             return []
         if _nao_anda(sol):
             assinaturas.descartar(sol, user, "O envelope foi recusado ou cancelado no DocuSign.")
+            return []
+        if sumiu:
+            if sol.concluido or assinaturas.completa(sol):
+                return []
+            sol.status_docusign = "voided"  # não há o que cancelar lá
+            assinaturas.descartar(
+                sol, user, "O DocuSign não encontrou o envelope, e o financeiro confirmou o pedido de outro documento."
+            )
             return []
         info = com_aviso(sol, info)
         if not info["email_mudou"] or assinaturas.completa(sol):
@@ -395,13 +431,13 @@ def envelopes_em_aberto():
 def consultar_envelopes(quantos, desiste):
     """Pergunta ao DocuSign pelos envelopes em aberto, sem ninguém abrir uma lista.
 
-    Devolve quantos foram consultados, os números dos que falharam e se ele parou de responder: `desiste` é depois
-    de quantas falhas seguidas.
+    Devolve quantos foram consultados, os números dos que falharam, se ele parou de responder e os envelopes que ele
+    diz que não existem, com a conta conferida. `desiste`: depois de quantas falhas seguidas para.
     """
     pks = list(envelopes_em_aberto().order_by("pk").values_list("pk", flat=True))
     # Se não cabem todos num dia, cada dia começa de onde o anterior parou.
     inicio = timezone.localdate().toordinal() * quantos % len(pks) if len(pks) > quantos else 0
-    consultados, falharam, seguidas = 0, [], 0
+    consultados, falharam, seguidas, sumidos, conta_certa = 0, [], 0, [], None
     for pk in (pks[inicio:] + pks[:inicio])[:quantos]:
         sol = envelopes_em_aberto().filter(pk=pk).first()
         if not sol:
@@ -411,34 +447,44 @@ def consultar_envelopes(quantos, desiste):
             _guardar_status_docusign(sol, resposta["status"], resposta.get("completedDateTime"))
             consultados, seguidas = consultados + 1, 0
         except Exception as erro:
+            if isinstance(erro, EnvelopeNaoAchado):
+                conta_certa = conta_confere() if conta_certa is None else conta_certa  # uma vez por execução
+                if conta_certa:
+                    sumidos.append(sol.envelope_id_docusign)
+                    consultados, seguidas = consultados + 1, 0
+                    continue
             logger.warning("Envelope da solicitação #%s não foi consultado (%s)", pk, type(erro).__name__)
             falharam.append(pk)
             # O que o DocuSign respondeu que não existe é problema só dele.
             seguidas = 0 if isinstance(erro, EnvelopeRecusado) else seguidas + 1
             if seguidas == desiste:
-                return consultados, falharam, True
-    return consultados, falharam, False
+                return consultados, falharam, True, sumidos
+    return consultados, falharam, False, sumidos
 
 
 AVISADO = "Financeiro avisado por e-mail"
 
 
-def _sem_avisar():
-    """Pedidos pagos com o envelope recusado ou cancelado, de que o financeiro ainda não soube por e-mail."""
-    # Cada envelope avisa uma vez: o que for pedido de novo e recusado de novo é outro.
+def _sem_avisar(sumidos=()):
+    """Pedidos pagos com o envelope recusado, cancelado ou em `sumidos`, de que o financeiro ainda não soube por e-mail."""
+    # Cada envelope avisa uma vez: o que for pedido de novo e recusado de novo é outro. Não ser encontrado e, depois,
+    # ser recusado são duas notícias.
     avisados = HistoricoReembolso.objects.filter(
         solicitacao=OuterRef("pk"), acao=AVISADO,
         descricao__startswith=Concat(Value("O envelope "), OuterRef("envelope_id_docusign"), Value(" ")),
     )
+    nao_achado = Q(descricao__endswith=f"{NAO_ACHADO}.")
     return SolicitacaoReembolso.objects.filter(
-        ~Exists(avisados), pago=True, concluido=False, status_docusign__in=list(NAO_ANDA)
+        Q(~Exists(avisados.exclude(nao_achado)), status_docusign__in=list(NAO_ANDA))
+        | Q(~Exists(avisados.filter(nao_achado)), envelope_id_docusign__in=sumidos),
+        pago=True, concluido=False,
     ).exclude(Q(envelope_id_docusign=None) | Q(envelope_id_docusign=""))
 
 
-def avisar_interrompidos(tela, quantos, desiste):
+def avisar_interrompidos(tela, quantos, desiste, sumidos=()):
     """Conta ao financeiro, uma vez, cada envelope que acabou sem as assinaturas. Devolve os avisados e os que falharam."""
     avisados, falharam, seguidas = [], [], 0
-    for pk in list(_sem_avisar().order_by("pk").values_list("pk", flat=True)[:quantos]):
+    for pk in list(_sem_avisar(sumidos).order_by("pk").values_list("pk", flat=True)[:quantos]):
         if seguidas == desiste:
             falharam.append(pk)
             continue
@@ -446,11 +492,12 @@ def avisar_interrompidos(tela, quantos, desiste):
             # Com o pedido travado até registrar: dois comandos juntos mandam um e-mail só.
             if not SolicitacaoReembolso.objects.select_for_update().filter(pk=pk).first():
                 continue
-            sol = _sem_avisar().filter(pk=pk).first()
+            sol = _sem_avisar(sumidos).filter(pk=pk).first()
             if not sol:
                 continue
-            o_que_houve = NAO_ANDA[sol.status_docusign.lower()]
-            if emails.avisar_envelope_interrompido(sol, tela, o_que_houve):
+            o_que_houve = NAO_ANDA[sol.status_docusign.lower()] if _nao_anda(sol) else NAO_ACHADO
+            confira = CONFIRA_A_CONTA if o_que_houve == NAO_ACHADO else ""
+            if emails.avisar_envelope_interrompido(sol, tela, o_que_houve, confira):
                 HistoricoReembolso.objects.create(
                     solicitacao=sol, acao=AVISADO, descricao=f"O envelope {sol.envelope_id_docusign} {o_que_houve}.",
                 )

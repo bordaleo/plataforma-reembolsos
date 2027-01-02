@@ -163,7 +163,7 @@ def _aviso_do_tamanho(maior):
 
 def _erros_do_tamanho(request, itens, sol=None):
     """Os comprovantes novos e os que ficam, somados. O pedido antigo que já passa do limite continua editável, mas não cresce."""
-    novos = [request.FILES[f"anexo_{item['idx']}"].size for item in itens if f"anexo_{item['idx']}" in request.FILES]
+    novos = {item["idx"]: request.FILES[f"anexo_{item['idx']}"].size for item in itens if f"anexo_{item['idx']}" in request.FILES}
     if not novos:
         return []
     guardados = _tamanhos_guardados(sol, da_pagina(request)) if sol else {}
@@ -173,7 +173,10 @@ def _erros_do_tamanho(request, itens, sol=None):
         if f"anexo_{item['idx']}" not in request.FILES and int(item["idx"]) in continuam
     ]
     maior = max(comprovantes.MAIOR_PEDIDO_MB * 1024 ** 2, sum(guardados.values()))
-    return [_aviso_do_tamanho(maior)] if sum(novos) + sum(ficam) > maior else []
+    # O que repõe um comprovante perdido ou sem medida não conta: o pedido pode já ter passado do limite com ele.
+    sem_medida = {str(idx) for idx, item in enumerate(sol.itens.all() if sol else ()) if item.anexo and idx not in guardados}
+    contam = [tamanho for idx, tamanho in novos.items() if idx not in sem_medida]
+    return [_aviso_do_tamanho(maior)] if sum(contam) + sum(ficam) > maior else []
 
 
 def _tamanhos_guardados(sol, seguidos):

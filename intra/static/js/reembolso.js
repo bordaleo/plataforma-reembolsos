@@ -700,7 +700,15 @@
     });
     atualizarTotal();
     // O botão Voltar devolve os valores sem avisar os campos.
-    window.addEventListener('pageshow', atualizarTotal);
+    window.addEventListener('pageshow', function() {
+        if (!TELA.solicitacao) container.querySelectorAll('.linha-despesa').forEach(function(linha) {
+            var tipo = linha.querySelector('select[name^="tipo_despesa_"]');
+            // O navegador não devolve o km, que é escondido: escolher o tipo de novo abre a janela que pergunta.
+            if (tipoExigeKm(tipo.value) && !linha.querySelector('input[name^="km_"]').value) tipo.value = '';
+            aplicarAnexoOpcional(linha, tipo.value);
+        });
+        atualizarTotal();
+    });
 
     // Controle de forma de pagamento
     var formaPagamento = document.getElementById('forma_pagamento');

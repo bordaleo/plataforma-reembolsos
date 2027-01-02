@@ -317,6 +317,37 @@ class MigracaoTest(TransactionTestCase):
         self.assertEqual([gravado(S, "pix_chave", pk) for pk in pks], ["a", "b"])
         self.assertEqual(gravado(S, "pix_cpf", pks[0]), "52998224725")
 
+    def test_chave_comprida_da_carteira_continua_inteira_na_ida_e_na_volta(self):
+        antes, depois = ("intra", "0057_nota_em_nome_de"), ("intra", "0058_chave_da_carteira")
+        antigo = self.migrar(antes)
+        user = antigo.get_model("auth", "User").objects.create(username="antiga")
+        perfil = antigo.get_model("intra", "PerfilSolicitante").objects.create(user=user, conta_numero="1" * 30)
+        sol = antigo.get_model("intra", "SolicitacaoReembolso").objects.create(user=user, cod_despesa="1", transf_conta_numero="2" * 30)
+        onde = (("PerfilSolicitante", "conta_numero", perfil.pk), ("SolicitacaoReembolso", "transf_conta_numero", sol.pk))
+
+        def lidos(estado):
+            return [estado.get_model("intra", m).objects.values_list(campo, flat=True).get(pk=pk) for m, campo, pk in onde]
+
+        novo = self.migrar(depois)
+        self.assertEqual(lidos(novo), ["1" * 30, "2" * 30])
+        for modelo, campo, pk in onde:
+            self.assertEqual(novo.get_model("intra", modelo)._meta.get_field(campo).max_length, 100)
+            novo.get_model("intra", modelo).objects.filter(pk=pk).update(**{campo: "x" * 100})
+        for alvo in (antes, depois):
+            self.assertEqual(lidos(self.migrar(alvo)), ["x" * 100] * 2)
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_volta_a_versao_sem_cifra_pede_chaves_de_ate_30_letras(self):
+        user = User.objects.create(username="antiga")
+        pk = S.objects.create(user=user, cod_despesa="1", transf_conta_numero="x" * 31).pk
+        with self.assertRaisesMessage(DataError, "30"):
+            self.migrar(("intra", "0034_pedido_exclusao"))
+        self.migrar()
+        self.assertEqual(S.objects.get(pk=pk).transf_conta_numero, "x" * 31)
+        S.objects.filter(pk=pk).update(transf_conta_numero="x" * 30)
+        self.migrar(("intra", "0034_pedido_exclusao"))
+        self.assertEqual(gravado(S, "transf_conta_numero", pk), "x" * 30)
+
     def test_pedido_antigo_fica_so_com_a_forma_de_pagamento_escolhida(self):
         antigo = self.migrar(("intra", "0042_aviso_do_novo_gestor"))
         user = antigo.get_model("auth", "User").objects.create(username="antiga")
@@ -449,11 +480,11 @@ class TamanhoNoCadastroTest(BaseReembolso):
         }
         url = reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
         self.entrar(self.financeiro)
-        r = self.client.post(url, {**dados, "carteira_digital": "x" * 31})
-        self.assertContains(r, "Chave da carteira digital: use até 30 caracteres.")
-        r = self.client.post(url, {**dados, "carteira_digital": "x" * 30})
+        r = self.client.post(url, {**dados, "carteira_digital": "x" * 101})
+        self.assertContains(r, "Chave da carteira digital: use até 100 caracteres.")
+        r = self.client.post(url, {**dados, "carteira_digital": "x" * 100})
         self.assertEqual(r.status_code, 302, r.context and r.context["form"].errors)
-        self.assertEqual(PerfilSolicitante.objects.get(user=self.dono).conta_numero, "x" * 30)
+        self.assertEqual(PerfilSolicitante.objects.get(user=self.dono).conta_numero, "x" * 100)
 
 
 class RegistroTest(BaseReembolso):

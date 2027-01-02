@@ -101,6 +101,16 @@ class RecusaTest(ComAmbiente):
             modulo="settings_teste", **BALDE, AWS_ACCESS_KEY_ID="uma", DEMO="sim", PERSONALIZACAO_ATIVA="sim", EMAIL_USE_TLS="sim"
         )
         self.assertEqual(feito.stdout.strip(), "ligou", feito.stderr)
+        feito = self.ligar(
+            modulo="settings_teste", ARQUIVOS_PASTA="solta", ATRAS_DE_PROXY="sim", HSTS_SEGUNDOS="muitos", PRAZO_GUARDA_ANOS="0",
+            CADASTROS_POR_HORA="0", EMAIL_PORT="porta",
+        )
+        self.assertEqual(feito.stdout.strip(), "ligou", feito.stderr)
+        # Estas duas só são lidas com o sistema publicado.
+        self.assertEqual(
+            self.le("s.os.environ['ATRAS_DE_PROXY'] + s.os.environ['HSTS_SEGUNDOS']", modulo="settings_teste", ATRAS_DE_PROXY="sim", HSTS_SEGUNDOS="muitos"),
+            "",
+        )
         feito = self.ligar(modulo="settings_teste", AWS_SECRET_ACCESS_KEY="outra")
         self.assertEqual(feito.stdout.strip(), "ligou", feito.stderr)
 

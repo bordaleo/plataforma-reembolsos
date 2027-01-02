@@ -47,6 +47,7 @@ def chave_de_pagamento(texto):
 
 
 CARTEIRA = "Carteira Digital"
+MAIOR_CONTA = 30  # a chave da carteira, que fica no mesmo campo, vai até o tamanho dele
 
 
 def nome_do_banco(texto):

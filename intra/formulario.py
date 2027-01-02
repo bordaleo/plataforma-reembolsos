@@ -25,7 +25,7 @@ from .catalogo import (
 from .forms import EmailQueRecebe
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, TipoDespesa, VALOR_KM_PADRAO
 from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
-from .textos import CARTEIRA, chave_de_pagamento, erro_da_chave_da_carteira, moeda, nome_do_banco
+from .textos import CARTEIRA, MAIOR_CONTA, chave_de_pagamento, erro_da_chave_da_carteira, moeda, nome_do_banco
 
 logger = logging.getLogger(__name__)
 DEMORADO = 5  # segundos para abrir os comprovantes de um envio
@@ -395,10 +395,12 @@ def _dados_recusados(dados_pagamento):
     recusados = {}
     for nome, texto in dados_pagamento.items():
         campo = SolicitacaoReembolso._meta.get_field(nome)
-        if campo.max_length and len(texto) > campo.max_length:
-            da_carteira = nome == "transf_conta_numero" and dados_pagamento["transf_banco"] == CARTEIRA
-            rotulo = "Chave da carteira digital" if da_carteira else campo.verbose_name
-            recusados[nome] = f"{rotulo}: use até {campo.max_length} caracteres."
+        rotulo, maximo = campo.verbose_name, campo.max_length
+        if nome == "transf_conta_numero":
+            da_carteira = dados_pagamento["transf_banco"] == CARTEIRA
+            rotulo, maximo = ("Chave da carteira digital", maximo) if da_carteira else (rotulo, MAIOR_CONTA)
+        if maximo and len(texto) > maximo:
+            recusados[nome] = f"{rotulo}: use até {maximo} caracteres."
     return recusados
 
 

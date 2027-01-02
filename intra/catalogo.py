@@ -1,12 +1,17 @@
 """Programas, tipos de despesa e códigos oferecidos nos formulários."""
 import re
 import unicodedata
+from collections import Counter
+from functools import wraps
 
-from django.db import connection
-from django.db.models import Case, Value, When
+from django.db import connection, OperationalError, transaction
+from django.db.models import Case, Count, Value, When
 
 from .models import CentroCusto, Programa, SolicitacaoReembolso, TipoDespesa
 
+MAIOR_ESPERA = 2000  # milésimos de segundo
+ESPERA_ESTOURADA = ("55P03", "57014")  # lock_timeout e statement_timeout
+OCUPADO = "Há pedidos sendo enviados agora. Tente de novo em instantes."
 MAIOR_CENTRO_DE_CUSTO = SolicitacaoReembolso._meta.get_field("centro_custo").max_length
 
 
@@ -18,6 +23,32 @@ def travar_catalogo(so_ler=False):
     if connection.vendor == "postgresql":
         with connection.cursor() as cursor:
             cursor.execute(f"SELECT pg_advisory_xact_lock{'_shared' if so_ler else ''}(hashtext('intra.catalogo'))")
+
+
+def _limitar(limite, valor):
+    """Vale até o fim da transação."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute(f"SET LOCAL {limite} TO {valor}")
+
+
+def muda_catalogo(tela):
+    """A tela inteira numa transação que não fica esperando: enquanto ela espera, ninguém envia pedido.
+
+    Se a espera estoura, nada foi gravado, e a tela roda de novo com `ocupado`, só para devolver o que a pessoa digitou.
+    """
+    @wraps(tela)
+    def com_limite(request, *args, **kwargs):
+        try:
+            with transaction.atomic():
+                if request.method == "POST":
+                    _limitar("lock_timeout", MAIOR_ESPERA)
+                return tela(request, *args, **kwargs)
+        except OperationalError as erro:
+            if getattr(erro.__cause__, "pgcode", None) not in ESPERA_ESTOURADA:
+                raise
+        return tela(request, *args, ocupado=OCUPADO, **kwargs)
+    return com_limite
 
 
 TIPOS_DESPESA = [
@@ -194,12 +225,32 @@ def _programa_tem_pedidos(nome):
     return any(_dono_do_centro(centro, nomes) == nome for centro in _centros_dos_pedidos())
 
 
+def avisos_de_programas_novos(novos):
+    """Quantos pedidos passam a contar para cada programa novo, e de quem eram. Chame antes de gravar os programas."""
+    antes, passam = _nomes_de_programas(), Counter()
+    depois = antes | set(novos)
+    pedidos = SolicitacaoReembolso.objects.exclude(status=SolicitacaoReembolso.STATUS_RASCUNHO).order_by()
+    for centro, quantos in pedidos.values_list("centro_custo").annotate(Count("pk")):
+        dono, novo = _dono_do_centro(centro, antes), _dono_do_centro(centro, depois)
+        if novo != dono:
+            passam[novo, dono or ""] += quantos
+    avisos = []
+    for (novo, dono), quantos in sorted(passam.items()):
+        um = quantos == 1
+        de = f'de "{dono}"' if dono else f"que não {'era' if um else 'eram'} de nenhum programa cadastrado"
+        avisos.append(f'{quantos} pedido{"" if um else "s"} {de} {"passa" if um else "passam"} a contar para "{novo}".')
+    return avisos
+
+
 def _renomear_programa(antigo, novo):
     """Leva os códigos e os pedidos do programa para o nome novo. Devolve por que não pode, sem mudar nada, ou vazio.
 
     Roda com o catálogo travado, antes de gravar o programa.
     """
     nomes, trocas = _nomes_de_programas(), {}
+    outros = {nome.strip().casefold() for nome in nomes if nome.strip() != antigo.strip()}
+    if novo.casefold() in outros:  # a tela já recusou o nome igual em Programa: sobra o dos códigos ou o gravado com espaço
+        return f'O nome "{novo}" já está em uso em outro programa ou nos códigos do orçamento. Escolha outro.'
     depois = nomes - {antigo} | {novo}
     for centro in _centros_dos_pedidos():
         dono = _dono_do_centro(centro, nomes)
@@ -216,9 +267,11 @@ def _renomear_programa(antigo, novo):
                 )
         if _dono_do_centro(fica, depois) != dono_certo:
             return f'Com o nome novo, os pedidos de "{centro}" se misturariam aos de outro programa. Escolha outro nome.'
+    pedidos = SolicitacaoReembolso.objects.filter(centro_custo__in=trocas)
+    _limitar("statement_timeout", MAIOR_ESPERA)  # o lock_timeout recomeça a cada linha presa
     CentroCusto.objects.filter(PROGRAMA=antigo).update(PROGRAMA=novo)
+    list(pedidos.select_for_update(no_key=True).order_by("pk").values_list("pk"))  # na ordem de quem trava vários
+    _limitar("statement_timeout", "DEFAULT")  # gravar muitos pedidos pode demorar, e já não espera ninguém
     if trocas:
-        pedidos = SolicitacaoReembolso.objects.filter(centro_custo__in=trocas)
-        list(pedidos.select_for_update(no_key=True).order_by("pk").values_list("pk"))  # na ordem de quem trava vários
         pedidos.update(centro_custo=Case(*(When(centro_custo=de, then=Value(para)) for de, para in trocas.items())))
     return ""

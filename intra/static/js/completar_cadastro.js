@@ -121,6 +121,7 @@
 
 // Atualizar campos hidden quando selecionar banco e controlar Carteira Digital
 (function() {
+    const formaPagamento = document.getElementById('id_forma_pagamento');
     const bancoPixSelect = document.getElementById('id_banco_pix_select');
     const bancoPixHidden = document.getElementById('id_banco_pix');
     const bancoTransfSelect = document.getElementById('id_banco_transf_select');
@@ -155,12 +156,12 @@
         }
 
         if (bancoPixOutro) {
-            if (isOutro) {
+            if (isOutro && formaPagamento.value === 'PIX') {
                 bancoPixOutro.setAttribute('required', 'required');
             } else {
                 bancoPixOutro.removeAttribute('required');
-                bancoPixOutro.value = '';
             }
+            if (!isOutro) bancoPixOutro.value = '';
         }
     }
 
@@ -174,16 +175,17 @@
         }
 
         if (bancoTransfOutro) {
-            if (isOutro) {
+            if (isOutro && formaPagamento.value === 'TRANSFERENCIA') {
                 bancoTransfOutro.setAttribute('required', 'required');
             } else {
                 bancoTransfOutro.removeAttribute('required');
-                bancoTransfOutro.value = '';
             }
+            if (!isOutro) bancoTransfOutro.value = '';
         }
     }
 
     if (bancoPixSelect && bancoPixHidden) {
+        formaPagamento.addEventListener('change', atualizarCampoOutroPix);
         bancoPixSelect.addEventListener('change', function() {
             atualizarCampoOutroPix();
             const bancoPixOutro = document.getElementById('banco_pix_outro');
@@ -208,6 +210,7 @@
     }
 
     if (bancoTransfSelect && bancoHidden) {
+        formaPagamento.addEventListener('change', atualizarCampoOutroTransf);
         bancoTransfSelect.addEventListener('change', function() {
             atualizarCampoOutroTransf();
             const bancoTransfOutro = document.getElementById('banco_transf_outro');

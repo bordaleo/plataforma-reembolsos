@@ -12,7 +12,7 @@ from .tentativas import erro_na_senha
 from . import documentos, empresa, site
 from .models import Configuracao, PerfilSolicitante
 from .gestores import erro_na_troca
-from .textos import CARTEIRA, chave_de_pagamento, erro_da_chave_da_carteira, nome_do_banco, nome_visivel
+from .textos import CARTEIRA, MAIOR_CONTA, chave_de_pagamento, erro_da_chave_da_carteira, nome_do_banco, nome_visivel
 
 User = get_user_model()
 
@@ -48,6 +48,10 @@ class ComCarteira(forms.Form):
     """A carteira digital não tem agência, tipo nem número: tem uma chave, guardada em `conta_numero`."""
 
     carteira_digital = forms.CharField(required=False)
+    conta_numero = forms.CharField(
+        label="Conta Corrente ou Poupança", max_length=MAIOR_CONTA, required=False,
+        widget=forms.TextInput(attrs={"placeholder": "000000"}),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -211,7 +215,6 @@ class CompletarCadastroForm(ComCarteira, forms.ModelForm):
             "cpf_pix": forms.TextInput(attrs={"placeholder": "CPF ou CNPJ"}),
             "banco": forms.HiddenInput(),
             "agencia": forms.TextInput(attrs={"placeholder": "0000", "maxlength": "4"}),
-            "conta_numero": forms.TextInput(attrs={"placeholder": "000000", "maxlength": "8"}),
             "cpf_transferencia": forms.TextInput(attrs={"placeholder": "CPF ou CNPJ"}),
         }
         labels = {
@@ -225,7 +228,6 @@ class CompletarCadastroForm(ComCarteira, forms.ModelForm):
             "banco": "Banco",
             "agencia": "Agência",
             "conta_tipo": "Tipo de conta",
-            "conta_numero": "Conta Corrente ou Poupança",
             "cpf_transferencia": "CPF/CNPJ",
         }
 
@@ -473,7 +475,6 @@ class EditarPagamentoForm(ComCarteira, forms.ModelForm):
             "cpf_pix": forms.TextInput(attrs={"placeholder": "CPF ou CNPJ"}),
             "banco": forms.HiddenInput(),
             "agencia": forms.TextInput(attrs={"placeholder": "0000", "maxlength": "4"}),
-            "conta_numero": forms.TextInput(attrs={"placeholder": "000000", "maxlength": "8"}),
             "cpf_transferencia": forms.TextInput(attrs={"placeholder": "CPF ou CNPJ"}),
         }
         labels = {
@@ -484,7 +485,6 @@ class EditarPagamentoForm(ComCarteira, forms.ModelForm):
             "banco": "Banco",
             "agencia": "Agência",
             "conta_tipo": "Tipo de conta",
-            "conta_numero": "Conta Corrente ou Poupança",
             "cpf_transferencia": "CPF/CNPJ",
         }
 

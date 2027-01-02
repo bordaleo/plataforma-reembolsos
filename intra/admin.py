@@ -17,6 +17,7 @@ from django.utils import timezone
 from . import consultas, convites, gestores, privacidade, saude, segundo_fator, tentativas
 from .arquivos import da_pagina
 from .cadastro import PAGAMENTO
+from .catalogo import avisos_de_programas_novos
 from .emails import avisar_codigo_do_celular, avisar_os_que_esperam
 from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ErroDoSistema, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SegundoFator, SinalDoSistema, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
 from .pessoas import travar_contas
@@ -563,6 +564,11 @@ class ProgramaAdmin(admin.ModelAdmin):
     # Renomear e excluir é no Catálogo de despesas, que cuida dos códigos e dos pedidos.
     def get_readonly_fields(self, request, obj=None):
         return ("nome",) if obj else ()
+
+    def save_model(self, request, obj, form, change):
+        for aviso in [] if change else avisos_de_programas_novos([obj.nome]):
+            messages.warning(request, aviso)
+        super().save_model(request, obj, form, change)
 
     def has_delete_permission(self, request, obj=None):
         return False

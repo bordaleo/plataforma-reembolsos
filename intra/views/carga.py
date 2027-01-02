@@ -63,6 +63,8 @@ def _gravar(request):
         novas = User.objects.filter(email__in=[email for _, email, _ in plano.pessoas])
         texto += f" {pedir_e_enviar(request, [*novas, *antigas])[1]}"
     messages.success(request, texto.strip())
+    if plano.passam:
+        messages.warning(request, " ".join(plano.passam))
 
 
 @_so_financeiro

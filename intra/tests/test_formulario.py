@@ -69,12 +69,34 @@ class FormularioTest(PedidoPelaTela):
                     self.assertFalse(S.objects.exists())
 
     def test_chave_comprida_e_recusada_pelo_nome_que_esta_na_tela(self):
-        comprida = "a" * 31
-        for campos, nome in (({**self.CARTEIRA, "transf_carteira_digital": comprida}, "Chave da carteira digital"),
-                             ({**self.CARTEIRA, "transf_banco": "Nubank", "transf_conta_numero": comprida}, "Conta (Transferência)")):
+        for campos, nome, maximo in (
+            ({**self.CARTEIRA, "transf_carteira_digital": "a" * 101}, "Chave da carteira digital", 100),
+            ({**self.CARTEIRA, "transf_banco": "Nubank", "transf_conta_numero": "a" * 31}, "Conta (Transferência)", 30),
+        ):
             with self.subTest(nome):
-                self.assertContains(self.enviar(**campos), f"{nome}: use até 30 caracteres.")
+                self.assertContains(self.enviar(**campos), f"{nome}: use até {maximo} caracteres.")
                 self.assertFalse(S.objects.exists())
+                self.enviar(**campos, acao="rascunho")
+                self.assertContains(self.client.get("/meus-reembolsos/"), f"{nome}: use até {maximo} caracteres. No rascunho ficou vazio.")
+                self.assertIsNone(S.objects.get().transf_conta_numero)
+                S.objects.all().delete()
+
+    def test_a_maior_chave_da_carteira_e_a_maior_conta_sao_gravadas(self):
+        for banco, campo, texto in (("Carteira Digital", "transf_carteira_digital", "a" * 100), ("Nubank", "transf_conta_numero", "1" * 30)):
+            with self.subTest(banco):
+                campos = {**self.CARTEIRA, "transf_banco": banco, campo: texto}
+                self.enviar(**campos, acao="rascunho")
+                rascunho = S.objects.get()
+                self.assertEqual(rascunho.transf_conta_numero, texto)
+                self.enviar(**campos, editar_id=rascunho.pk)
+                rascunho.refresh_from_db()
+                self.assertEqual((rascunho.status, rascunho.transf_conta_numero), (S.STATUS_PENDENTE, texto))
+                url = f"/reembolso/{rascunho.pk}/editar-admin/"
+                campos = self.dados(**campos, editar_id=rascunho.pk, descricao_0="jantar")
+                self.entrar(self.financeiro).post(url, campos)
+                rascunho.refresh_from_db()
+                self.assertEqual((rascunho.itens.get().descricao, rascunho.transf_conta_numero), ("jantar", texto))
+                S.objects.all().delete()
 
     def test_rascunho_de_carteira_digital_sem_chave_nao_guarda_a_conta_escondida(self):
         self.enviar(**self.CARTEIRA, acao="rascunho", transf_carteira_digital="", transf_conta_numero="98765")
@@ -93,6 +115,25 @@ class FormularioTest(PedidoPelaTela):
                 self.entrar(self.financeiro).post(f"/reembolso/{sol.pk}/editar-admin/", self.dados(**campos))
                 sol.refresh_from_db()
                 self.assertEqual(sol.itens.get().descricao, "almoço" if aceita else "recibo")
+
+    def test_dono_so_reenvia_com_uma_chave_mesmo_que_o_pedido_antigo_nao_tenha(self):
+        for antiga, chave, aviso in (("123456", "123456", "Isto parece o número de uma conta."), (None, "", "Informe a chave"),
+                                     ("eu@carteira.example", "", "Informe a chave")):
+            with self.subTest(antiga=antiga, chave=chave):
+                sol = self.rejeitada(centro_custo="Comercial", **self.CARTEIRA, transf_conta_numero=antiga)
+                resposta = self.enviar(**self.CARTEIRA, transf_carteira_digital=chave, editar_id=sol.pk)
+                self.assertContains(resposta, aviso)
+                sol.refresh_from_db()
+                self.assertEqual((sol.status, sol.transf_conta_numero, sol.itens.get().descricao), (S.STATUS_REJEITADO, antiga, "recibo"))
+
+    def test_financeiro_nao_troca_a_chave_por_algo_que_nao_e_chave(self):
+        for chave, aviso in (("", "Informe a chave"), ("123456", "Isto parece o número de uma conta.")):
+            with self.subTest(chave=chave):
+                sol = self.solicitacao(centro_custo="Comercial", **self.CARTEIRA, transf_conta_numero="eu@carteira.example")
+                campos = {**self.CARTEIRA, "transf_carteira_digital": chave, "valor_0": "10,00", "versao": situacao.versao(sol.pk)}
+                self.assertContains(self.entrar(self.financeiro).post(f"/reembolso/{sol.pk}/editar-admin/", self.dados(**campos)), aviso)
+                sol.refresh_from_db()
+                self.assertEqual((sol.transf_conta_numero, sol.itens.get().descricao), ("eu@carteira.example", "recibo"))
 
     def test_so_a_escolha_da_forma_torna_os_bancos_obrigatorios(self):
         resposta = self.entrar(self.dono).get(URL)

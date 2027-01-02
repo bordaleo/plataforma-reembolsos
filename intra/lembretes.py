@@ -60,7 +60,7 @@ def _enviar(request, por_vez=None, desiste=None):
 
 
 def _sem_assinar():
-    """Pagos há até 60 dias, com assinatura no próprio sistema, e sem e-mail nos últimos 7. O DocuSign tem os dele."""
+    """Com o pagamento registrado há até 60 dias, assinatura no próprio sistema e nenhum e-mail nos últimos 7. O DocuSign tem os dele."""
     if settings.ASSINATURA_PROVEDOR == "docusign":
         return S.objects.none()
     agora = timezone.now()

@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import StringIO
 from unittest.mock import patch
 
@@ -662,6 +662,20 @@ class RegistroTest(BaseReembolso):
         with patch("intra.views.consulta.baixar_pdf_assinado", return_value=b"%PDF-1.4"):
             self.assertEqual(self.client.get(url).content, b"%PDF-1.4")
         self.assertEqual(self.registros(), [(self.chefe.pk, self.dono.pk, C.PDF, self.sol.pk)])
+
+    def test_nome_do_pdf_tem_o_dia_de_brasilia(self):
+        url = f"/reembolso/{self.sol.pk}/pdf/"
+        self.entrar(self.dono)
+        for hora in ((20, 50), (21, 10)):
+            with self.subTest(hora):
+                S.objects.filter(pk=self.sol.pk).update(
+                    criado_em=timezone.make_aware(datetime(2027, 1, 1, *hora)), envelope_id_docusign=""
+                )
+                self.assertIn(f'"reembolso_{self.sol.pk}_20270101.pdf"', self.client.get(url)["Content-Disposition"])
+                S.objects.filter(pk=self.sol.pk).update(envelope_id_docusign="env-1")
+                with patch("intra.views.consulta.baixar_pdf_assinado", return_value=b"%PDF-1.4"):
+                    nome = self.client.get(url)["Content-Disposition"]
+                self.assertIn(f'"reembolso_{self.sol.pk}_20270101_assinado.pdf"', nome)
 
     def test_dados_que_vem_so_do_cadastro_tambem_registram(self):
         S.objects.filter(pk=self.sol.pk).update(pix_chave=None)

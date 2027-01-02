@@ -461,7 +461,7 @@
         if (verificarAlteracoes()) {
             e.preventDefault();
             e.returnValue = 'Você tem alterações não salvas. Deseja realmente sair?';
-            setTimeout(hideLoading, 0); // só roda se a pessoa ficar: o clique no menu já tinha ligado a espera
+            setTimeout(hideLoading, 0); // o clique no menu já tinha ligado a espera; roda se a pessoa ficar e também se sair
             return e.returnValue;
         }
     });

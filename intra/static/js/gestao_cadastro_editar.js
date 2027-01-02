@@ -1,3 +1,11 @@
+// Recarregar apaga também o que está nos outros blocos da tela.
+function podeRecarregar(outroBloco) {
+    const aberto = document.getElementById(outroBloco).classList.contains('active');
+    const temSenha = Array.from(document.querySelectorAll('#form-alterar-senha .campo-senha input')).some(campo => campo.value);
+    return !(aberto || temSenha)
+        || confirm('O que não foi salvo nos outros blocos desta tela será perdido. Deseja realmente cancelar?');
+}
+
 (function() {
     const btnEditar = document.getElementById('btn-editar-acesso');
     const btnCancelar = document.getElementById('btn-cancelar-acesso');
@@ -15,7 +23,7 @@
         btnEditar.style.display = 'none';
     });
     btnCancelar.addEventListener('click', function() {
-        location.href = location.pathname; // só recarregando voltam também os campos escondidos, como banco e nome
+        if (podeRecarregar('edit-mode')) location.href = location.pathname; // só recarregando voltam também os campos escondidos, como banco e nome
     });
 })();
 
@@ -76,7 +84,7 @@
         btnEditar.style.display = 'none';
     });
     btnCancelar.addEventListener('click', function() {
-        location.href = location.pathname; // só recarregando voltam também os campos escondidos, como banco e nome
+        if (podeRecarregar('edit-mode-acesso')) location.href = location.pathname; // só recarregando voltam também os campos escondidos, como banco e nome
     });
 })();
 

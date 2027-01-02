@@ -118,6 +118,7 @@ class RenomearTest(CatalogoComPedidos):
             self.assertEqual(renomear(self.client, self.programas[0], "Reformas").status_code, 500)
         self.assertEqual(self.estado(), antes)
 
+    def test_troca_de_nome_e_so_do_financeiro(self):
         programa = Programa.objects.create(nome="Vendas")
         sol = self.solicitacao(centro_custo="Vendas")
         for quem in (self.dono, self.chefe):
@@ -338,6 +339,18 @@ class CatalogoAoMesmoTempoTest(DuasConexoes, TransactionTestCase):
             S.objects.select_for_update(nowait=True).get(pk=outro.pk)
         linha.join(20)
         self.assertEqual((respostas, self.nomes()[2]), ([200], {"Comercial"}))
+
+    def test_exclusao_espera_o_envio_e_ve_o_pedido_dele(self):
+        novo, respostas = Programa.objects.create(nome="Novo"), []
+        excluir = {"acao": "excluir_programa", "programa_id": novo.pk}
+        erros = self.durante(
+            lambda: self.pedir(self.chefe.email, centro_custo="Novo"),
+            lambda: respostas.append(self.um.post(reverse("intra:gestao_despesas"), excluir, follow=True)),
+            (telas_do_pedido, "_gravar"),
+        )
+        self.assertEqual((erros, S.objects.filter(centro_custo="Novo").count()), ([], 1))
+        self.assertIn("já possui códigos ou solicitações", avisos(respostas[0]))
+        self.assertTrue(Programa.objects.filter(nome="Novo").exists())
 
     def test_duas_trocas_do_mesmo_programa(self):
         erros = self.durante(

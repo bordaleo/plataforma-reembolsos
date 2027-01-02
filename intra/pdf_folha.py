@@ -83,7 +83,9 @@ def _km_do_item(item, exige_km):
     """Pedidos antigos não guardavam o km: nesses, ele é calculado pelo valor."""
     if item.km is not None:
         return item.km
-    if (item.tipo_despesa or "").strip().upper() in exige_km and item.valor is not None:
+    codigo = (item.tipo_despesa or "").strip()
+    com_km = {outro.upper() for outro, usa in exige_km.items() if usa}
+    if exige_km.get(codigo, codigo.upper() in com_km) and item.valor is not None:
         return (Decimal(str(item.valor)) / item.solicitacao.valor_km).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return None
 
@@ -118,16 +120,15 @@ def _quebrar(c, texto, largura, fonte, tamanho):
 
 
 def _nomes_do_catalogo():
-    """Descrição de cada código, nome de cada tipo no PDF e tipos que usam km."""
+    """Descrição de cada código, nome de cada tipo no PDF e se ele usa km."""
     codigos = {}
     for codigo, descricao in CentroCusto.objects.exclude(CODIGO=None).values_list("CODIGO", "DESCRICAO"):
         if codigo.strip() and descricao:
             codigos.setdefault(codigo.strip(), descricao)
-    tipos, exige_km = dict(ROTULOS_TIPO), {"DESLOCAMENTO"}
+    tipos, exige_km = dict(ROTULOS_TIPO), {"DESLOCAMENTO": True}
     for tipo in TipoDespesa.objects.all():
         tipos[tipo.codigo] = (tipo.rotulo_pdf or tipo.nome or tipo.codigo).strip().upper()
-        if tipo.exige_km:
-            exige_km.add(tipo.codigo)
+        exige_km[tipo.codigo] = tipo.exige_km or tipo.codigo in exige_km
     return codigos, tipos, exige_km
 
 

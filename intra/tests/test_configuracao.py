@@ -13,7 +13,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 from .. import decisoes, empresa
-from ..models import Configuracao, SolicitacaoReembolso as S
+from ..models import Configuracao, PerfilSolicitante, SolicitacaoReembolso as S
 from ..pdf_folha import gerar_folha
 from intra import situacao
 from .base import BaseReembolso
@@ -156,6 +156,13 @@ class LigadaTest(ComEmpresa):
         self.assertIn(b"Content-ID: <logo>", mensagem.message().as_bytes())
         self.assertIn("Acme & Filhos", self.folha().extract_text())
         self.assertEqual(len(self.folha().images), 1)
+
+    def test_logo_abre_antes_de_completar_o_cadastro(self):
+        PerfilSolicitante.objects.filter(user__in=(self.dono, self.chefe)).delete()
+        for pessoa, url in ((self.dono, "/completar-cadastro/"), (self.chefe, "/aprovar-reembolsos/")):
+            with self.subTest(url):
+                self.assertContains(self.entrar(pessoa).get(url), "/marca/logo.png")
+                self.assertEqual(self.client.get(reverse("intra:marca_logo"))["Content-Type"], "image/png")
 
     def test_nenhuma_tela_mostra_a_marca_da_plataforma(self):
         for logo in (png(), None):

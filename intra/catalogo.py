@@ -50,20 +50,18 @@ def _tipos_despesa_flags():
     return flags
 
 
+def _regras_do_tipo(codigo):
+    """Vale o código como está, que é o que a tela usa. Sem ele, o mesmo com outras maiúsculas."""
+    codigo, flags = (codigo or "").strip(), _tipos_despesa_flags()
+    return flags.get(codigo) or {outro.upper(): regras for outro, regras in flags.items()}.get(codigo.upper(), {})
+
+
 def _tipo_exige_km(codigo):
-    codigo_norm = (codigo or "").strip().upper()
-    flags = _tipos_despesa_flags().get(codigo_norm)
-    if flags is not None:
-        return bool(flags.get("exige_km"))
-    return codigo_norm == "DESLOCAMENTO"
+    return bool(_regras_do_tipo(codigo).get("exige_km"))
 
 
 def _tipo_anexo_opcional(codigo):
-    codigo_norm = (codigo or "").strip().upper()
-    flags = _tipos_despesa_flags().get(codigo_norm)
-    if flags is not None:
-        return bool(flags.get("anexo_opcional"))
-    return codigo_norm == "PASSAGENS"
+    return bool(_regras_do_tipo(codigo).get("anexo_opcional"))
 
 
 def _contexto_tipos_despesa(incluir_codigos=None):
@@ -90,7 +88,7 @@ def _slug_codigo_tipo_despesa(nome, pk=None):
     base = slug
     n = 2
     while True:
-        qs = TipoDespesa.objects.filter(codigo=slug)
+        qs = TipoDespesa.objects.filter(codigo__iexact=slug)
         if pk:
             qs = qs.exclude(pk=pk)
         if not qs.exists():

@@ -19,6 +19,7 @@ from .catalogo import (
     BANCOS_CHOICES_REEMBOLSO,
     _tipos_despesa_labels,
 )
+from .forms import EmailQueRecebe
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, TipoDespesa, VALOR_KM_PADRAO
 from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
 from .textos import chave_de_pagamento, moeda
@@ -307,7 +308,7 @@ def _capturar_dados_pagamento_post(request):
     if transf_banco == "Carteira Digital":
         transf_conta_numero = chave_de_pagamento(request.POST.get("transf_carteira_digital")) or transf_conta_numero
     transf_cpf = request.POST.get("transf_cpf", "").strip()
-    nome_gestor = request.POST.get("nome_gestor", "").strip()
+    nome_gestor = EmailQueRecebe().to_python(request.POST.get("nome_gestor", ""))
     return {
         "forma_pagamento": forma_pagamento,
         "pix_chave": pix_chave,

@@ -10,6 +10,7 @@ from django.views.decorators.http import require_POST
 
 from .. import gestores
 from ..emails import avisar_os_que_esperam
+from ..forms import EmailQueRecebe
 from ..models import GestorAutorizado, RegraUsuario
 from ..permissao import tem_papel
 
@@ -55,7 +56,7 @@ def gestores_adicionar(request):
     """Autoriza um ou vários e-mails, separados por espaço, vírgula ou linha."""
     novos, invalidos, recusados = [], [], []
     for email in re.split(r"[\s,;]+", request.POST.get("emails", "").lower()):
-        email = email.strip("<>")
+        email = EmailQueRecebe().to_python(email).strip("<>")
         if not email or email in novos:
             continue
         try:

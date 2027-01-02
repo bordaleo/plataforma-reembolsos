@@ -1043,7 +1043,7 @@ class PedidoDoSiteForm(forms.Form):
 class PedidoAssinaturaForm(PedidoDoSiteForm):
     plano = forms.ChoiceField(
         label="Plano",
-        choices=[(p.codigo, f"{p.nome} ({p.tamanho.lower()})") for p in site.PLANOS],
+        choices=[(p.codigo, str(p)) for p in site.PLANOS],
         widget=forms.RadioSelect,
         error_messages={"required": "Escolha um plano. Dá para mudar depois, na conversa."},
     )
@@ -1052,8 +1052,8 @@ class PedidoAssinaturaForm(PedidoDoSiteForm):
 
 class PedidoDemonstracaoForm(PedidoDoSiteForm):
     pessoas = forms.ChoiceField(
-        label="Número de pessoas na equipe",
-        choices=[("", "Escolha"), *((t, t) for t in site.TAMANHOS)],
-        error_messages={"required": "Escolha o número de pessoas."},
+        label="Pessoas que pedem reembolso",
+        choices=[("", "Escolha"), *((f, f) for f in site.FAIXAS)],
+        error_messages={"required": "Escolha quantas pessoas pedem reembolso."},
     )
     field_order = ["nome", "email", "empresa", "pessoas", "telefone", "recado", "confirmacao"]

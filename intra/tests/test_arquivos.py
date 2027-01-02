@@ -89,6 +89,16 @@ class CifraTest(SimpleTestCase):
         sorteio = os.urandom(12)  # e como ela gravava
         self.assertEqual(protecao.decifrar_arquivo(marca + sorteio + AESGCM(chave).encrypt(sorteio, dados, marca)), dados)
 
+    def test_abrir_ocupa_so_o_conteudo_aberto(self):
+        gravado = protecao.cifrar_arquivo(bytes(4_000_000))
+        tracemalloc.start()
+        try:
+            protecao.decifrar_arquivo(gravado)
+            pico = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(pico, 1.5 * len(gravado))
+
     def test_formato_gravado_continua_abrindo(self):
         """Se isto cair, os arquivos já gravados não abrem mais: mude o código, e não o teste."""
         gravado = bytes.fromhex(

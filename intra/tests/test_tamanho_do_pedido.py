@@ -204,6 +204,14 @@ class DocumentoGrandeTest(ComTamanho):
         self.assertGreater(len(documento), 16 * MB)
         self.assertLess(pico, 1.75 * len(documento))
 
+    def test_so_a_demora_e_chamada_de_demora(self):
+        sol = self.pago(1, 100)
+        for parte in ("gerar_folha", "PdfWriter.write"):
+            with self.subTest(parte), patch(f"intra.pdf_reembolso.{parte}", side_effect=MemoryError), \
+                    self.assertLogs("intra.assinaturas", "ERROR"), \
+                    self.assertRaisesMessage(assinaturas.ErroAssinatura, "Não foi possível gerar o documento agora"):
+                assinaturas.preparar(sol)
+
     def test_documento_que_nao_pode_ser_gerado_vira_aviso_na_tela_de_assinar(self):
         sol = self.pago(1, 100)
         url = reverse("intra:reembolso_assinar", args=[sol.pk])

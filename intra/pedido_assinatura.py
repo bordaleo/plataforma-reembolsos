@@ -258,7 +258,8 @@ def _pedir_assinaturas(sol, request):
             sem_aviso = assinaturas.avisar(sol, request)
             resultado = ("sem_aviso", f"o e-mail não saiu para {' e '.join(sem_aviso)}") if sem_aviso else ("ok", None)
         except assinaturas.ErroAssinatura as erro:
-            resultado = "error", str(erro).rstrip(".")
+            texto = str(erro).rstrip(".")
+            resultado = "error", texto[:1].lower() + texto[1:]  # entra no meio de uma frase
         except Exception:
             logger.exception("Erro ao pedir assinaturas da solicitação #%s", sol.pk)
             resultado = "error", "não foi possível gerar o documento"

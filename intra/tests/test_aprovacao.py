@@ -46,6 +46,15 @@ class ProprioPedidoTest(BaseReembolso):
         self.assertEqual(self.de_outro.status_gestor, S.STATUS_APROVADO)
         self.assertEqual(self.de_outro.aprovado_por_gestor, self.chefe)
 
+    def test_motivo_do_tamanho_que_a_tela_aceita_chega_inteiro(self):
+        linhas = ["x" * 99] * 5  # 499 letras na tela, com as quebras; no envio cada quebra chega como duas
+        self.client.post(f"/reembolso/{self.de_outro.pk}/decidir/", {
+            "acao": "rejeitar", "motivo_rejeicao": "\r\n".join(linhas), "versoes": self.versoes(self.de_outro),
+        })
+        self.de_outro.refresh_from_db()
+        self.assertEqual(self.de_outro.motivo_rejeicao_gestor.split(), linhas)
+        self.assertLessEqual(len(self.de_outro.motivo_rejeicao_gestor), 500)
+
     def test_gestor_nao_indicado_nao_decide(self):
         self.entrar(self.outro_gestor)
         self.client.post(f"/reembolso/{self.de_outro.pk}/decidir/", {"acao": "aprovar", "versoes": self.versoes(self.de_outro)})

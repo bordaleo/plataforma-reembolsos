@@ -15,9 +15,7 @@
         btnEditar.style.display = 'none';
     });
     btnCancelar.addEventListener('click', function() {
-        viewMode.classList.remove('hidden');
-        editMode.classList.remove('active');
-        btnEditar.style.display = '';
+        location.href = location.pathname; // só recarregando voltam também os campos escondidos, como banco e nome
     });
 })();
 
@@ -78,9 +76,7 @@
         btnEditar.style.display = 'none';
     });
     btnCancelar.addEventListener('click', function() {
-        viewMode.classList.remove('hidden');
-        editMode.classList.remove('active');
-        btnEditar.style.display = '';
+        location.href = location.pathname; // só recarregando voltam também os campos escondidos, como banco e nome
     });
 })();
 

@@ -38,6 +38,7 @@
             abrirPagamento({ titulo, acao, ids, versoes: versoes(ids), resumo });
             return;
         }
+        if (!travarEnvio()) return; // form.submit() não passa pelo tratador de envio de base.js
         const form = document.getElementById('form-aprovar');
         form.action = ids.length === 1 ? `/reembolso/${ids[0]}/decidir/` : TELA.urlLote;
         form.ids_csv.value = ids.join(',');
@@ -55,7 +56,7 @@
         document.getElementById('rejeitar-motivos').innerHTML = ids.map(pk => {
             const campo = varios ? `motivo_${pk}` : 'motivo_rejeicao';
             return `<div class="form-group"><label for="${campo}">Motivo ${varios ? escapeHtml(nome(pk)) : ''}</label>
-                <textarea id="${campo}" name="${campo}" rows="${varios ? 2 : 4}" required></textarea></div>`;
+                <textarea id="${campo}" name="${campo}" rows="${varios ? 2 : 4}" maxlength="500" required></textarea></div>`;
         }).join('');
         abrirJanela('janela-rejeitar');
     }

@@ -50,7 +50,7 @@ from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _pedir_assinaturas
 from ..pessoas import conta_que_assina_como_gestor, CONTA_PARADA, foi_excluida, segurar
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
-from ..textos import numero
+from ..textos import ate, numero
 
 
 VALOR_ZERO = "O valor total do pedido não pode ser R$ 0,00."
@@ -240,7 +240,7 @@ def _salvar_edicao(request, pk, next_url):
         request, sol=get_object_or_404(SolicitacaoReembolso, pk=pk)
     )
     nome_gestor = dados_pagamento["nome_gestor"]
-    motivo, data = request.POST.get("motivo_rejeicao", "").strip()[:500], _data_do_pagamento(request)
+    motivo, data = ate(500, request.POST.get("motivo_rejeicao")), _data_do_pagamento(request)
     alvo = (request.POST.get("status_admin") or request.POST.get("status_descritivo") or "").strip()
     gestor_da_tela = nome_gestor
     if situacao.deixa_de_ser_pago(alvo):

@@ -22,6 +22,11 @@ def em_uma_linha(texto):
     return " ".join(re.sub(r"[\r\n]", "", texto or "").split())
 
 
+def ate(limite, texto):
+    """Corta como o `maxlength` da tela conta: ali cada quebra de linha vale uma letra, e no envio chegam duas."""
+    return (texto or "").replace("\r\n", "\n").strip()[:limite]
+
+
 def nome_visivel(texto):
     """Um nome numa linha só, sem caracteres invisíveis. Vazio se não sobrar letra nem número."""
     limpo = "".join(c for c in " ".join((texto or "").split()) if unicodedata.category(c) not in ("Cc", "Cf"))

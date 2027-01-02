@@ -23,8 +23,10 @@
     <a class="marca" href="{{ inicio }}"><img src="{% static 'marca/nome-claro.svg' %}" alt="Reeflua" width="711" height="156"></a>
     <button type="button" class="abre-menu" popovertarget="menu">Menu</button>
     <nav class="menu" id="menu" popover aria-label="Principal">
-        {% if not user.is_authenticated %}<a href="{{ inicio }}#como-funciona">Como funciona</a>{% endif %}
+        {% if not user.is_authenticated %}<a href="{{ inicio }}#como-funciona">Como funciona</a>
+        <a href="{{ inicio }}#financeiro">Para o financeiro</a>{% endif %}
         <a href="{% if pagina == 'home' %}#planos{% else %}{% url 'intra:site_planos' %}{% endif %}"{% if pagina == 'site_planos' %} aria-current="page"{% endif %}>Planos</a>
+        {% if not user.is_authenticated %}<a href="{{ inicio }}#seguranca">Segurança</a>{% endif %}
         <a class="entrar" href="{% url 'intra:login' %}">{% if user.is_authenticated %}Voltar ao sistema{% else %}Entrar{% endif %}</a>
         {% if pagina != 'site_demonstracao' %}<a class="botao branco" href="{% url 'intra:site_demonstracao' %}">Agendar demonstração</a>{% endif %}
     </nav>

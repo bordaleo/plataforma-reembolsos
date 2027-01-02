@@ -32,7 +32,7 @@ NUMERO = "5511900000000"
 class ComSite(BaseReembolso):
     def pedido(self, url=ASSINAR, **campos):
         dados = {"nome": "Helena Exemplo", "email": "helena@organizacao.example", "empresa": "Organização Exemplo"}
-        dados.update({"plano": "acompanhado"} if url == ASSINAR else {"pessoas": site.TAMANHOS[0]})
+        dados.update({"plano": "acompanhado"} if url == ASSINAR else {"pessoas": site.FAIXAS[0]})
         dados.update(campos)
         return self.client.post(url, dados)
 
@@ -47,30 +47,94 @@ class QuemVeTest(ComSite):
             self.assertEqual(self.client.get(url).status_code, 200, url)
         self.assertContains(self.client.get("/login/"), "Conhecer a Reeflua")
 
-    def test_inicio_mostra_os_planos_e_leva_a_cada_um(self):
-        inicio = self.client.get("/")
+    def test_planos_na_inicial_e_na_pagina_deles(self):
+        inicio, planos = self.client.get("/"), self.client.get("/planos/")
         self.assertContains(inicio, "<h1", count=1)
         for plano in site.PLANOS:
-            self.assertContains(inicio, f'href="/quero-assinar/?plano={plano.codigo}"')
-            self.assertContains(inicio, f"<small>{plano.antes} </small>{plano.numero}")
-            self.assertContains(inicio, plano.comeco)
+            for resposta in (inicio, planos):
+                self.assertContains(resposta, f"<small>{plano.antes} </small>{plano.numero}")
+                self.assertContains(resposta, plano.comeco)
+            self.assertContains(planos, f'href="/quero-assinar/?plano={plano.codigo}"')
+        for resposta in (inicio, planos):
+            self.assertContains(resposta, "pessoas que pedem<", count=3)
 
-    def test_inicio_tem_as_seis_telas_na_ordem(self):
+    def test_inicio_tem_as_sete_partes_na_ordem(self):
         inicio = self.client.get("/").content.decode()
         self.assertEqual(re.findall(r'<section [^>]*aria-labelledby="([^"]+)"', inicio),
-                         ["t-ab", "t-pa", "t-ge", "t-an", "t-pl", "t-fi"])
-        self.assertEqual(inicio.count("<section"), 6)
+                         ["t-ab", "t-ca", "t-ce", "t-fn", "t-pr", "t-se", "t-fe"])
+        self.assertEqual(inicio.count("<section"), 7)
+
+    def trecho(self, comeco, fim):
+        inicio = self.client.get("/").content.decode()
+        return inicio[inicio.index(comeco):].split(fim)[0]
+
+    def test_gestor_ve_os_tres_recibos_completos(self):
+        for recibo, linhas in (
+            ("alm", ("Restaurante Exemplo", "Cupom da mesa 12", "2 pratos do dia</span><span>104,00", "2 sucos</span><span>21,60",
+                     "Serviço</span><span>12,60", "Total</span><strong>138,20", "cp-bar")),
+            ("oni", ("Viação Modelo", "Ida</span><span>45,00", "Volta</span><span>45,00", "Total</span><strong>90,00")),
+            ("tax", ("Recibo de táxi", "Bandeirada</span><span>6,50", "Percurso</span><span>78,00", "Total</span><strong>84,50")),
+        ):
+            papel = self.trecho(f'data-cp="{recibo}"', "</div>")
+            for linha in linhas:
+                self.assertIn(linha, papel)
+
+    def test_celular_da_ana_tem_a_barra_do_sistema_e_o_historico(self):
+        celular = self.trecho('<div class="fone"', "</section>")
+        for certo in ("fone-menu", "marca/nome-claro.svg", "fone-sino", "Meus reembolsos", "O celular da Ana, agora.",
+                      "Pedido #131", "Aguarda gestor", "Pedido #112", "Pedido #98"):
+            self.assertIn(certo, celular)
 
     def test_correcao_no_celular_da_ana_segue_a_regra_do_sistema(self):
-        """Rejeitado pelo financeiro: se só o pagamento muda, volta ao financeiro, sem passar de novo pelo gestor."""
-        inicio = self.client.get("/").content.decode()
-        pedido = inicio[inicio.index("Pedido #98"):].split("</li>")[0]
-        for certo in ("Rejeitado pelo financeiro", "A chave PIX não confere.", "Com o financeiro.", 'data-sit="aprovado"'):
-            self.assertIn(certo, pedido)
+        """O motivo do exemplo pede para mudar a despesa: o pedido corrigido passa de novo pelo gestor."""
+        self.assertContains(self.client.get("/"), 'value="Falta o nome do cliente."')
+        with open(finders.find("site/site.js"), encoding="utf-8") as arquivo:
+            reenviado = re.search(r"^ *reenviado: .*$", arquivo.read(), re.M).group()
+        for certo in ("Vez de Bruno", "ACOES.gestor", "Aguarda gestor", "Com Bruno Modelo."):
+            self.assertIn(certo, reenviado)
+        self.assertNotIn("${", reenviado)
 
-    def test_centro_de_custo_e_do_pedido_e_nao_de_cada_despesa(self):
-        self.assertContains(
-            self.client.get("/"), "num pedido só, com o centro de custo. Cada uma leva tipo, valor e comprovante.")
+    def test_painel_do_financeiro_completo(self):
+        painel = self.trecho('<div class="cartao da"', '<ul class="fn-l">')
+        for certo in ("Painel de dezembro", "Excel e PowerPoint", "55 pedidos", "R$ 3.828,18", "R$ 4.259,93", "R$ 776,48",
+                      "Centro de custo", "Tipo de despesa", "Comercial", "Hospedagem"):
+            self.assertIn(certo, painel)
+
+    def test_planos_da_inicial_com_o_texto_inteiro_e_o_botao(self):
+        planos = self.trecho('id="planos"', "</section>")
+        for certo in ("Só conta quem pede reembolso.", "Mensalidade fixa, pedidos sem limite. Quem só aprova, paga ou consulta não conta.",
+                      "120 funcionários, 40 na rua.</b> Conta&nbsp;40.", "O sistema é inteiro nos três.</b> Muda a ajuda no começo. O valor vai na proposta.",
+                      'href="/quero-assinar/">Quero contratar</a>'):
+            self.assertIn(certo, planos)
+        for sobra in ("R$", "Valor na proposta"):
+            self.assertNotIn(sobra, planos)
+
+    def test_menu_da_inicial(self):
+        menu = self.trecho('<nav class="menu"', "</nav>")
+        self.assertEqual(re.findall(r'href="([^"]+)">([^<]+)</a>', menu), [
+            ("/#como-funciona", "Como funciona"), ("/#financeiro", "Para o financeiro"), ("#planos", "Planos"),
+            ("/#seguranca", "Segurança"), ("/login/", "Entrar"), ("/demonstracao/", "Agendar demonstração")])
+        inicio = self.client.get("/")
+        for sobra in ("quem-responde", "Quem responde", "Dono da Reeflua", "falta preencher", "CNPJ"):
+            self.assertNotContains(inicio, sobra)
+
+    def test_todo_o_site_conta_so_quem_pede_e_chama_o_botao_de_quero_contratar(self):
+        self.assertEqual(site.FAIXAS, ["Até 30", "De 31 a 120", "Mais de 120"])
+        self.pedido()
+        paginas = {url: self.client.get(url) for url in ("/", *PAGINAS, "/pedido-recebido/")}
+        with self.settings(DEMO=True):
+            paginas |= {f"{url} sem formulário": self.client.get(url) for url in (ASSINAR, DEMONSTRACAO)}
+        for nome, resposta in paginas.items():
+            texto = re.sub(r"</?(span|small|strong|b)[^>]*>", "", resposta.content.decode()).lower()
+            for fora in ("quero assinar", "pedido de assinatura", "vão usar", "número de pessoas", "pessoas na equipe", "tamanho da equipe",
+                         "todos os planos", "até 150", "151 a", "mais de 500"):
+                self.assertNotIn(fora, texto, nome)
+        for url in (ASSINAR, f"{ASSINAR} sem formulário"):
+            self.assertContains(paginas[url], "<small>que pedem</small>", count=3)
+            self.assertContains(paginas[url], "pedem reembolso")
+        self.assertContains(paginas[DEMONSTRACAO], "Pessoas que pedem reembolso")
+        self.assertContains(paginas[f"{DEMONSTRACAO} sem formulário"], "quantas pessoas pedem reembolso")
+        self.assertContains(paginas["/planos/"], "Quero contratar<span", count=3)
 
     def test_todo_link_do_site_leva_a_algum_lugar(self):
         self.pedido()
@@ -98,8 +162,8 @@ class QuemVeTest(ComSite):
             for url in ("/", "/planos/", ASSINAR):
                 resposta = self.client.get(url)
                 for novo, velho in zip(outros, atuais):
-                    certos = (novo.nome, novo.antes, novo.numero)
-                    for certo in certos if url == ASSINAR else (*certos, novo.comeco, novo.preco):
+                    certos = {"/": [novo.comeco], "/planos/": [novo.comeco, novo.preco], ASSINAR: []}[url]
+                    for certo in (novo.nome, novo.antes, novo.numero, *certos):
                         self.assertContains(resposta, certo)
                     for sobra in (velho.nome, velho.comeco):
                         self.assertNotContains(resposta, sobra)
@@ -109,7 +173,7 @@ class QuemVeTest(ComSite):
         paginas = {url: self.client.get(url) for url in ("/", *PAGINAS, "/pedido-recebido/")}
         self.client = Client()
         paginas["confirmação da demonstração"] = self.client.post(DEMONSTRACAO, {
-            "nome": "Helena", "email": "h@o.example", "empresa": "O", "pessoas": site.TAMANHOS[0]}, follow=True)
+            "nome": "Helena", "email": "h@o.example", "empresa": "O", "pessoas": site.FAIXAS[0]}, follow=True)
         paginas["erro"] = self.pedido(nome="", plano="", email="x")
         for nome, resposta in paginas.items():
             texto = resposta.content.decode().lower()
@@ -190,10 +254,10 @@ class WhatsAppTest(ComSite):
         return [endereco for _, endereco, _ in achados]
 
     def test_cada_pagina_abre_a_conversa_com_a_sua_mensagem(self):
-        conhecer, demonstracao, assinar = (
-            "Olá! Quero conhecer a Reeflua.", "Olá! Quero agendar uma demonstração da Reeflua.", "Olá! Quero assinar a Reeflua.")
-        casos = {"/": (conhecer, 2), "/planos/": (conhecer, 2), "/privacidade-do-site/": (conhecer, 1),
-                 DEMONSTRACAO: (demonstracao, 2), ASSINAR: (assinar, 2)}
+        conhecer, demonstracao, contratar = (
+            "Olá! Quero conhecer a Reeflua.", "Olá! Quero agendar uma demonstração da Reeflua.", "Olá! Quero contratar a Reeflua.")
+        casos = {"/": (conhecer, 3), "/planos/": (conhecer, 2), "/privacidade-do-site/": (conhecer, 1),
+                 DEMONSTRACAO: (demonstracao, 2), ASSINAR: (contratar, 2)}
         for url, (mensagem, quantos) in casos.items():
             links = self.links(self.client.get(url))
             self.assertEqual(len(links), quantos, url)
@@ -229,10 +293,10 @@ class WhatsAppTest(ComSite):
                     self.assertEqual("mailto:vendas@reeflua.example" in resposta.content.decode(), email)
                 textos = [parse_qs(urlsplit(link).query)["text"][0] for link in self.links(assinar)]
                 self.assertEqual(textos, [
-                    "Olá! Quero assinar a Reeflua. Plano Essencial (até 150 pessoas).",
-                    "Olá! Quero assinar a Reeflua. Plano Acompanhado (de 151 a 500 pessoas).",
-                    "Olá! Quero assinar a Reeflua. Plano Sob medida (mais de 500 pessoas).",
-                    "Olá! Quero assinar a Reeflua.", "Olá! Quero assinar a Reeflua."])
+                    "Olá! Quero contratar a Reeflua. Plano Essencial (até 30 pessoas que pedem reembolso).",
+                    "Olá! Quero contratar a Reeflua. Plano Acompanhado (de 31 a 120 pessoas que pedem reembolso).",
+                    "Olá! Quero contratar a Reeflua. Plano Sob medida (mais de 120 pessoas que pedem reembolso).",
+                    "Olá! Quero contratar a Reeflua.", "Olá! Quero contratar a Reeflua."])
                 self.assertContains(assinar, 'class="on"', count=1)
                 self.assertContains(assinar, "Plano escolhido.", count=1)  # não só pela cor
                 self.assertEqual(len(self.links(demonstracao)), 2)
@@ -300,15 +364,16 @@ class PedidoTest(ComSite):
         self.assertRedirects(resposta, "/pedido-recebido/")
         [carta] = mail.outbox
         self.assertEqual((carta.to, carta.reply_to), (["vendas@reeflua.example"], ["helena@organizacao.example"]))
-        for certo in ("Plano: Acompanhado (de 151 a 500 pessoas)", "Empresa ou organização: Organização Exemplo",
+        for certo in ("Plano: Acompanhado (de 31 a 120 pessoas que pedem reembolso)", "Empresa ou organização: Organização Exemplo",
                       "Seu nome: Helena Exemplo", "Telefone: 11 99999-0000", "Recado: Somos 200.\nTemos 6 projetos."):
             self.assertIn(certo, carta.body)
-        self.assertContains(self.client.get("/pedido-recebido/"), "Pedido de assinatura")
+        self.assertContains(self.client.get("/pedido-recebido/"), "Pedido de contratação")
+        self.assertEqual(carta.subject, "Reeflua: pedido de contratação")
 
     def test_pedido_de_demonstracao(self):
         self.pedido(DEMONSTRACAO)
         self.assertEqual(mail.outbox[0].subject, "Reeflua: pedido de demonstração")
-        self.assertIn("Número de pessoas na equipe: Até 150 pessoas", mail.outbox[0].body)
+        self.assertIn("Pessoas que pedem reembolso: Até 30", mail.outbox[0].body)
         self.assertContains(self.client.get("/pedido-recebido/"), "Pedido de demonstração")
 
     def test_o_botao_do_plano_ja_marca_o_plano(self):
@@ -330,7 +395,7 @@ class PedidoTest(ComSite):
 
     def test_campo_vazio_diz_o_que_falta(self):
         nome, email, empresa = "Escreva o seu nome.", "Escreva o seu e-mail.", "Escreva o nome da empresa."
-        for url, proprio in ((ASSINAR, "Escolha um plano."), (DEMONSTRACAO, "Escolha o número de pessoas.")):
+        for url, proprio in ((ASSINAR, "Escolha um plano."), (DEMONSTRACAO, "Escolha quantas pessoas pedem reembolso.")):
             vazio = self.client.post(url, {"nome": ""})
             for frase in (nome, email, empresa, proprio):
                 self.assertContains(vazio, frase)

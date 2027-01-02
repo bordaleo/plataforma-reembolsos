@@ -20,28 +20,33 @@ logger = logging.getLogger(__name__)
 class Plano:
     codigo: str
     nome: str
-    tamanho: str
     antes: str  # a palavra que vem antes do número grande
     numero: str
     comeco: str  # como a empresa começa: é o que muda de um plano para o outro
     preco: str = ""  # vazio: "Valor na proposta"
 
+    @property
+    def faixa(self):
+        """Quantas pessoas pedem reembolso. Quem só aprova, paga ou consulta não conta."""
+        return f"{self.antes} {self.numero}"
+
+    def __str__(self):
+        return f"{self.nome} ({self.faixa} pessoas que pedem reembolso)"
+
 
 PLANOS = (
-    Plano("essencial", "Essencial", "Até 150 pessoas", "até", "150",
-          "Vocês fazem os cadastros com o manual e uma conversa por vídeo."),
-    Plano("acompanhado", "Acompanhado", "De 151 a 500 pessoas", "de 151 a", "500",
-          "Fazemos os primeiros cadastros com vocês e treinamos gestores e financeiro."),
-    Plano("sob-medida", "Sob medida", "Mais de 500 pessoas", "mais de", "500",
-          "Desenhamos juntos os cadastros e o começo por etapas."),
+    Plano("essencial", "Essencial", "até", "30", "Vocês cadastram, com o manual e uma conversa por vídeo."),
+    Plano("acompanhado", "Acompanhado", "de 31 a", "120",
+          "Cadastramos os primeiros com vocês e treinamos gestores e financeiro."),
+    Plano("sob-medida", "Sob medida", "mais de", "120", "Desenhamos com vocês os cadastros e o começo por etapas."),
 )
-TAMANHOS = [plano.tamanho for plano in PLANOS]
+FAIXAS = [plano.faixa.capitalize() for plano in PLANOS]
 ASSINAR, DEMONSTRACAO, ENVIADO = "assinar", "demonstracao", "enviado"
-ASSUNTOS = {ASSINAR: "Reeflua: pedido de assinatura", DEMONSTRACAO: "Reeflua: pedido de demonstração"}
+ASSUNTOS = {ASSINAR: "Reeflua: pedido de contratação", DEMONSTRACAO: "Reeflua: pedido de demonstração"}
 CONVERSAS = {
     "": "Olá! Quero conhecer a Reeflua.",
     DEMONSTRACAO: "Olá! Quero agendar uma demonstração da Reeflua.",
-    ASSINAR: "Olá! Quero assinar a Reeflua.",
+    ASSINAR: "Olá! Quero contratar a Reeflua.",
     ENVIADO: "Olá! Acabei de mandar um pedido pelo site da Reeflua.",
 }
 
@@ -59,7 +64,7 @@ def whatsapp(tipo="", plano=None):
     """Link que abre a conversa com a mensagem pronta. Vazio sem número. Nada do que a pessoa escreveu vai no endereço."""
     if not settings.SITE_WHATSAPP:
         return ""
-    texto = CONVERSAS[tipo] + (f" Plano {plano.nome} ({plano.tamanho.lower()})." if plano else "")
+    texto = CONVERSAS[tipo] + (f" Plano {plano}." if plano else "")
     return f"https://wa.me/{settings.SITE_WHATSAPP}?text={quote(texto, safe='')}"
 
 

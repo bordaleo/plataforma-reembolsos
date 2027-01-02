@@ -101,7 +101,7 @@ reeflua/
 
 ### Site de apresentação
 
-Pronto, mas desligado. Com `SITE_ATIVO=True`, quem não entrou vê o site no endereço principal: apresentação, planos, pedido de assinatura e pedido de demonstração. Quem já entrou continua na tela inicial. Sem a variável, o endereço principal leva ao login e as páginas do site respondem 404. É para a instalação da própria Reeflua, não para a de um cliente.
+Pronto, mas desligado. Com `SITE_ATIVO=True`, quem não entrou vê o site no endereço principal: apresentação, planos, pedido de contratação e pedido de demonstração. Quem já entrou continua na tela inicial. Sem a variável, o endereço principal leva ao login e as páginas do site respondem 404. É para a instalação da própria Reeflua, não para a de um cliente.
 
 Os pedidos vão por e-mail a `SITE_EMAIL`, com o visitante no "Responder para". O site não cria conta nem cobra. O limite é de 5 pedidos por e-mail e 60 no total por hora. Sem esse endereço, ou com `DEMO=True`, que não manda e-mail, o formulário dá lugar ao WhatsApp, com a mensagem e o plano prontos, e ao endereço de `SITE_EMAIL`, se houver. Nomes, tamanhos e preços dos planos ficam em `intra/site.py`.
 

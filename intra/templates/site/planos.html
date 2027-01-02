@@ -1,18 +1,29 @@
 {% extends "site/_base.html" %}
 {% load static %}
 {% block title %}Planos | Reeflua{% endblock %}
-{% block descricao %}Três planos por número de pessoas. O sistema é o mesmo em todos; muda a ajuda para começar.{% endblock %}
+{% block descricao %}Três planos, por quantas pessoas pedem reembolso. O sistema é inteiro nos três; muda a ajuda no começo.{% endblock %}
 {% block content %}
 <section class="pl" aria-labelledby="t-pl">
-    <div class="pl-t"><h1 id="t-pl">Quantas pessoas vão usar?</h1><p>O sistema é o mesmo nos três planos. Muda o tamanho da equipe e a ajuda para começar.</p></div>
+    <div class="pl-t"><h1 id="t-pl">Só conta quem pede reembolso.</h1><p>Mensalidade fixa, pedidos sem limite. Quem só aprova, paga ou consulta não conta.</p></div>
     <h2 class="so-leitor">Os três planos</h2>
-    {% include "site/_degraus.html" %}
+    <div class="pl-degraus">
+        {% for plano in planos %}
+        <article class="pl-{{ forloop.counter }}">
+            <h3>{{ plano.nome }}</h3>
+            <p class="pl-n"><small>{{ plano.antes }} </small>{{ plano.numero }}</p>
+            <p class="pl-g">pessoas que pedem</p>
+            <p class="pl-d">{{ plano.comeco }}</p>
+            <div><p class="pl-v">{{ plano.preco|default:"Valor na proposta" }}</p>
+            <a class="botao{% if not forloop.first %} branco{% endif %}" href="{% url 'intra:site_assinar' %}?plano={{ plano.codigo }}">Quero contratar<span class="so-leitor"> o plano {{ plano.nome }}</span></a></div>
+        </article>
+        {% endfor %}
+    </div>
 </section>
 
 <section class="tt escura" aria-labelledby="t-tt">
     <img class="tt-foto" src="{% static 'site/img/amarela-600.webp' %}" srcset="{% static 'site/img/amarela-600.webp' %} 600w, {% static 'site/img/amarela-1200.webp' %} 1200w" sizes="(max-width: 900px) min(72vw, 380px), min(40vw, 600px)" width="1200" height="1433" loading="lazy" alt="">
     <div class="tt-diz">
-        <h2 id="t-tt">Todos os planos têm tudo.</h2>
+        <h2 id="t-tt">O sistema é inteiro nos três.</h2>
         <ul>
             <li><b>Duas aprovações</b>Gestor e depois financeiro</li>
             <li><b>Assinatura no sistema</b>PDF guardado com os comprovantes</li>
@@ -25,14 +36,14 @@
 </section>
 
 <section class="dp" aria-labelledby="t-dp">
-    <div><h2 id="t-dp">Depois de “Quero assinar”</h2><p class="guia">Nada é cobrado pelo site, e o pedido não obriga a contratar.</p></div>
+    <div><h2 id="t-dp">Depois de “Quero contratar”</h2><p class="guia">Nada é cobrado pelo site, e o pedido não obriga a contratar.</p></div>
     {% include "site/_depois.html" %}
 </section>
 
 <section class="du" aria-labelledby="t-du">
     <h2 id="t-du">Dúvidas</h2>
     <dl>
-        <div><dt>Quanto custa?</dt><dd>O valor vai na proposta, conforme o número de pessoas e a ajuda para começar.</dd></div>
+        <div><dt>Quanto custa?</dt><dd>O valor vai na proposta, conforme quantas pessoas pedem reembolso e a ajuda no começo.</dd></div>
         <div><dt>A Reeflua faz o PIX?</dt><dd>Não. O financeiro paga pelo banco da empresa e registra o pagamento no pedido.</dd></div>
         <div><dt>Quem cria as contas da equipe?</dt><dd>A do financeiro, nós criamos com vocês no começo. As outras pessoas informam o e&#8209;mail de trabalho na tela de entrada e recebem um link para criar a senha. O financeiro autoriza quem aprova como gestor.</dd></div>
         <div><dt>Precisa instalar aplicativo?</dt><dd>Não. A Reeflua abre no navegador do computador e do celular.</dd></div>

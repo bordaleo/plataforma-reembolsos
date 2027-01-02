@@ -62,9 +62,55 @@ preparar() {
   nginx -tq || rm -f /etc/nginx/conf.d/reeflua.conf
   recarregar_nginx
   [ "$(readlink -f "$0")" = /usr/local/sbin/reeflua ] || install -m 755 "$0" /usr/local/sbin/reeflua
-  # O certbot renova sozinho. O nginx precisa reler o certificado novo.
+  # O certbot renova sozinho. O nginx precisa passar a mostrar o certificado novo.
   install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
-  printf '#!/bin/sh\nsystemctl reload nginx\n' >/etc/letsencrypt/renewal-hooks/deploy/reeflua
+  cat >/etc/letsencrypt/renewal-hooks/deploy/reeflua <<'FIM'
+#!/bin/sh
+# Escrito por `reeflua preparar`. O certbot chama uma vez para cada certificado renovado, com a pasta em RENEWED_LINEAGE.
+# O reload só dá o recado: aqui se confere se o nginx passou a mostrar o certificado novo. Nunca liga nem para o nginx
+# com uma configuração recusada, porque ele atende todas as empresas.
+set -u
+dizer() { echo "reeflua: $*" >&2; logger -t reeflua-certificado -- "$*" 2>/dev/null || true; }
+falhar() { dizer "ERRO: $*"; exit 1; }
+marca() { openssl x509 -noout -fingerprint -sha256 2>/dev/null; }
+servido() { timeout 3 openssl s_client -connect 127.0.0.1:443 -servername "$1" </dev/null 2>/dev/null | marca; }
+
+pasta="${RENEWED_LINEAGE:-}"
+[ -n "$pasta" ] || falhar "sem RENEWED_LINEAGE: quem chama este arquivo é o certbot."
+novo="$(marca <"$pasta/fullchain.pem")" || falhar "não li o certificado novo em $pasta."
+
+# Os endereços das empresas que usam este certificado. Nenhum: o certificado é de outro site deste servidor.
+enderecos="$(for site in /etc/nginx/sites-enabled/reeflua-*; do
+  [ -e "$site" ] && awk -v c="ssl_certificate $pasta/fullchain.pem;" '$1 == "server_name" { n = $0 } index($0, c) { print n }' "$site"
+done | sed 's/^ *server_name //; s/;.*//' | tr ' ' '\n' | sort -u)"
+
+adotou() {  # o nginx troca os processos aos poucos: espera até 10 segundos por endereço
+  for endereco in $enderecos; do
+    vezes=0
+    until [ "$(servido "$endereco")" = "$novo" ]; do
+      vezes=$((vezes + 1))
+      [ "$vezes" -lt 10 ] || return 1
+      sleep 1
+    done
+  done
+}
+
+if ! systemctl is-active -q nginx; then
+  dizer "o nginx está parado. O certificado novo de $pasta vale quando ele ligar."
+  exit 0
+fi
+nginx -tq || falhar "o nginx recusa a configuração deste servidor, e o certificado novo de $pasta NÃO está em uso. Nada foi reiniciado. Corrija o que 'nginx -t' mostra e rode: systemctl reload nginx"
+for _ in 1 2 3; do
+  if systemctl reload nginx && adotou; then exit 0; fi
+done
+# Reiniciar com a porta presa por outro programa derrubaria todas as empresas, e o certificado antigo ainda vale semanas.
+if ss -Hltnp '( sport = :80 or sport = :443 )' | grep -v '"nginx"' >&2; then
+  falhar "outro programa usa a porta 80 ou 443, e o certificado novo de $pasta NÃO está em uso. O nginx não foi reiniciado. Veja: ss -ltnp"
+fi
+dizer "o nginx não passou a usar o certificado novo de $pasta. Reiniciando o nginx: as empresas param por um instante"
+systemctl restart nginx || systemctl start nginx || falhar "o nginx NÃO LIGA, e nenhuma empresa deste servidor abre. Veja: systemctl status nginx"
+adotou || falhar "nem reiniciado o nginx mostra o certificado novo de $pasta em $endereco. Veja: journalctl -u nginx"
+FIM
   chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reeflua
   dizer "Servidor pronto. Agora: reeflua nova <empresa> <endereço> <e-mail do administrador>"
 }
@@ -187,8 +233,13 @@ nova() {
   [[ "$email" =~ ^[^[:space:]@,\;\<\>]+@[^[:space:]@,\;\<\>]+\.[^[:space:]@,\;\<\>]+$ ]] || morrer "o e-mail do administrador não parece certo."
   [ -z "$de_teste" ] || [ "$de_teste" = --certificado-de-teste ] || morrer "não conheço a opção $de_teste."
   [ ! -e "$casa/instalada" ] || morrer "a empresa $empresa já está instalada. Para atualizar: reeflua atualizar $empresa"
-  if [ -e "$variaveis" ] && [ "$(endereco_dela)" != "$endereco" ]; then
-    morrer "a instalação de $empresa começou com o endereço $(endereco_dela). Use o mesmo, ou corrija em $variaveis."
+  if [ -e "$variaveis" ]; then
+    local duas="as duas linhas em $variaveis: DJANGO_ALLOWED_HOSTS e DJANGO_CSRF_TRUSTED_ORIGINS"
+    [ "$(endereco_dela)" = "$endereco" ] || morrer \
+      "a instalação de $empresa começou com o endereço $(endereco_dela). Use o mesmo, ou corrija $duas."
+    # É dela que saem os links dos e-mails das tarefas do dia.
+    [[ ",$(variavel DJANGO_CSRF_TRUSTED_ORIGINS | tr -d " '\"")," = *",https://$endereco,"* ]] || morrer \
+      "falta https://$endereco em DJANGO_CSRF_TRUSTED_ORIGINS. Corrija $duas."
   fi
   endereco_livre "$endereco"
   baixar_versao "${VERSAO:-main}"
@@ -231,10 +282,14 @@ $empresa está no ar em https://$endereco
 Falta você:
 1. Guardar DADOS_CHAVE e COPIA_CHAVE fora deste servidor. Sem elas, os dados não voltam. Estão em $variaveis
 2. Criar a senha do administrador: reeflua comando $empresa changepassword administrador
-3. Preencher o e-mail (EMAIL_*, DEFAULT_FROM_EMAIL e AVISO_DE_ERRO_EMAIL) em $variaveis e rodar: systemctl restart reeflua@$empresa
-4. Mandar as cópias para fora deste servidor, senão elas somem junto com ele: COPIA_DESTINO=s3://bucket/pasta, ou outro
-   disco montado em $casa/copias, com dono $conta. Prove com: systemctl start reeflua-tarefas@$empresa
-5. Apontar um vigia para https://$endereco/saude/
+3. Dar o papel do financeiro, senão ninguém autoriza gestor, aprova nem paga: entrar em https://$endereco/admin/ com
+   essa conta, abrir Usuários, administrador, e em "Regras de usuários" acrescentar Gestor Administrativo e salvar.
+   Para outra pessoa, o mesmo caminho na conta dela
+4. Preencher o e-mail (EMAIL_*, DEFAULT_FROM_EMAIL e AVISO_DE_ERRO_EMAIL) em $variaveis e rodar: systemctl restart reeflua@$empresa
+5. Mandar as cópias para fora deste servidor, senão elas somem junto com ele: COPIA_DESTINO=s3://bucket/pasta, com
+   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY e AWS_S3_REGION_NAME (a região desse bucket), ou outro disco montado em
+   $casa/copias, com dono $conta. Prove com: systemctl start reeflua-tarefas@$empresa
+6. Apontar um vigia para https://$endereco/saude/
 FIM
 }
 
@@ -266,6 +321,11 @@ DADOS_CHAVE=$(python3 -c "$chave")
 COPIA_CHAVE=$(python3 -c "$chave")
 COPIA_DESTINO=$casa/copias
 COPIA_DIAS=30
+# Só para COPIA_DESTINO=s3://... A região é a desse bucket.
+# Não acrescente AWS_STORAGE_BUCKET_NAME: ela muda o lugar dos comprovantes, e os que já estão aqui não abririam.
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+AWS_S3_REGION_NAME=us-east-2
 PERSONALIZACAO_ATIVA=False
 EMAIL_HOST=
 EMAIL_PORT=587
@@ -291,10 +351,15 @@ contar_administradores() { como_postgres psql -XAt -d "$conta" -c "SELECT count(
 
 certificado() {
   local endereco="$1" email="$2" pasta="/etc/letsencrypt/live/$1" site="/etc/nginx/sites-available/reeflua-$empresa"
+  # O link de nova senha e o de convite valem por dias: ficam fora do registro de acessos, como no do sistema.
+  local registro="set \$registrar 1;
+    if (\$uri ~* /(redefinir-senha|convite)/) { set \$registrar 0; }
+    access_log /var/log/nginx/access.log combined if=\$registrar;"
   local desafio="server {
     listen 80;
     listen [::]:80;
     server_name $endereco;
+    $registro
     location /.well-known/acme-challenge/ { root /var/www/reeflua; }
     location / { return 301 https://\$host\$request_uri; }
 }"
@@ -316,6 +381,7 @@ server {
     ssl_certificate $pasta/fullchain.pem;
     ssl_certificate_key $pasta/privkey.pem;
     client_max_body_size 250m;
+    $registro
     # reeflua fechar e abrir. Também fica fechada enquanto uma versão nova é provada.
     set \$fechada '';
     if (-f $casa/fechada) { set \$fechada sim; }
@@ -627,6 +693,7 @@ abrir() {
   if [ $# = 3 ]; then
     [[ "$3" =~ ^[0-9a-f.:]{7,45}$ ]] || morrer "o IP não parece certo. É o do seu computador na internet."
     touch "$casa/fechada"
+    rm -rf "$casa/so-para"  # só para este: quem foi liberado antes sai
     install -d -m 755 "$casa/so-para"
     touch "$casa/so-para/$3"
   fi
@@ -657,8 +724,15 @@ listar() {
     usar "$(basename "$pasta")"
     [ -e "$casa/instalada" ] || { echo "$empresa: instalação incompleta. Rode de novo o comando nova."; continue; }
     echo "$empresa: https://$(endereco_dela), versão $(basename "$(readlink -f "$casa/atual")" | cut -c1-12)," \
-      "serviço $(systemctl is-active "reeflua@$empresa"), $(situacao)"
+      "serviço $(systemctl is-active "reeflua@$empresa"), $(situacao), $(certificado_ate)"
   done
+}
+
+certificado_ate() {  # o que o nginx mostra a quem visita, e não o do arquivo
+  local fim
+  fim="$(timeout 5 openssl s_client -connect 127.0.0.1:443 -servername "$(endereco_dela)" </dev/null 2>/dev/null \
+    | openssl x509 -noout -enddate 2>/dev/null)" || true
+  if [ -n "$fim" ]; then echo "certificado até $(date -d "${fim#*=}" +%d/%m/%Y)"; else echo "o nginx NÃO mostra o certificado"; fi
 }
 
 situacao() {  # quem sabe das tarefas do dia, do e-mail e das falhas é a página de saúde

@@ -3,6 +3,7 @@
 O pypdf limita cada lista e cada fluxo, mas não a soma deles: um arquivo pequeno pode pedir muito.
 """
 import re
+import tempfile
 import time
 from io import BytesIO
 
@@ -26,6 +27,7 @@ MAIOR_RECUPERACAO = 200_000  # bytes de um fluxo estragado, que o pypdf tenta sa
 MAIS_ENTRADAS = 5_000  # páginas e grupos de páginas
 MAIS_OBJETOS = 300_000
 ANTIGOS = {"/LZWDecode", "/LZW", "/RunLengthDecode", "/RL"}
+NA_MEMORIA = 2_500_000  # bytes de um documento em arquivo; o que passa disso vai para o disco
 ESPACOS = re.compile(rb"[\s\x00]*")
 LIMITES = {
     "zlib_maximum_output_length": MAIOR_FLUXO, "lzw_maximum_output_length": MAIOR_FLUXO,
@@ -155,11 +157,11 @@ class Fonte(BytesIO):
         return lido
 
 
-class Saida(BytesIO):
+class _NoPrazo:
     """Olha o tempo enquanto o resultado é escrito."""
 
-    def __init__(self, conta):
-        super().__init__()
+    def __init__(self, conta, **opcoes):
+        super().__init__(**opcoes)
         self.conta = conta
         self.vezes = 0
 
@@ -168,6 +170,17 @@ class Saida(BytesIO):
         if self.vezes % 100 == 0 or len(dados) > 10_000:
             self.conta.conferir()
         return super().write(dados)
+
+
+class Saida(_NoPrazo, BytesIO):
+    """Na memória."""
+
+
+class SaidaEmArquivo(_NoPrazo, tempfile.SpooledTemporaryFile):
+    """Num arquivo temporário, que some ao fechar."""
+
+    def __init__(self, conta):
+        super().__init__(conta, max_size=NA_MEMORIA)
 
 
 class Leitor(PdfReader):

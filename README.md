@@ -115,6 +115,8 @@ Pronta, mas desligada. Com `PERSONALIZACAO_ATIVA=True`, o financeiro ganha a tel
 
 Cada pedido aceita até 100 despesas. A tela não deixa pôr outra e diz para abrir um novo pedido, e o servidor recusa com a mesma frase, no envio, no rascunho, no reenvio e em Modificar. Pedido antigo que já tem mais continua editável, mas não cresce. O número é `MAIS_DESPESAS`, em `intra/formulario.py`; quem mudar confere também `DATA_UPLOAD_MAX_NUMBER_FILES` e `DATA_UPLOAD_MAX_NUMBER_FIELDS`, em `base/settings.py`.
 
+Os comprovantes de um pedido podem somar até 60 MB, os novos mais os que já estavam nele. A tela diz o limite, e o servidor recusa nos mesmos quatro lugares. Pedido antigo que já passa disso continua editável, mas não cresce, e o documento dele é gerado do mesmo jeito. O número é `MAIOR_PEDIDO_MB`, em `intra/comprovantes.py`. Quem aumentar confere a memória do servidor e, na instalação própria, `client_max_body_size` em `instalar/reeflua.sh` (250 MB), que precisa ficar acima dele para o aviso chegar.
+
 ### Limite por tipo de despesa
 
 Em Catálogo de despesas, o financeiro pode dar a cada tipo um limite, que vale para cada despesa e não para a soma. A tela avisa e o servidor recusa o envio. Tipo que não está no catálogo também é recusado no envio; o pedido já enviado pode manter o que tinha. Em Modificar, o financeiro também não passa do limite, mas uma despesa que já estava acima pode ficar como está ou diminuir. A troca do limite fica registrada com quem trocou, no painel (`/admin/`) e em Configurações.

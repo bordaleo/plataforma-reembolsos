@@ -804,6 +804,8 @@
             if (transfContaNumero) transfContaNumero.removeAttribute('required');
             if (transfCarteiraDigital) transfCarteiraDigital.removeAttribute('required');
         }
+        atualizarCampoOutroPix();
+        atualizarCampoOutroTransf();
     }
 
     // Função para atualizar campo "Outro" para banco PIX
@@ -818,14 +820,12 @@
         }
 
         if (pixBancoOutro) {
-            if (isOutro) {
+            if (isOutro && formaPagamento && formaPagamento.value === 'PIX') {
                 pixBancoOutro.setAttribute('required', 'required');
             } else {
                 pixBancoOutro.removeAttribute('required');
-                if (!isOutro) {
-                    pixBancoOutro.value = '';
-                }
             }
+            if (!isOutro) pixBancoOutro.value = '';
         }
     }
 
@@ -841,14 +841,12 @@
         }
 
         if (transfBancoOutro) {
-            if (isOutro) {
+            if (isOutro && formaPagamento && formaPagamento.value === 'TRANSFERENCIA') {
                 transfBancoOutro.setAttribute('required', 'required');
             } else {
                 transfBancoOutro.removeAttribute('required');
-                if (!isOutro) {
-                    transfBancoOutro.value = '';
-                }
             }
+            if (!isOutro) transfBancoOutro.value = '';
         }
     }
 
@@ -884,11 +882,7 @@
         formaPagamento.addEventListener('change', validarCpfCnpjEmTempoReal);
     }
     // O botão Voltar devolve a forma e o banco escolhidos, mas não mostra os campos deles.
-    window.addEventListener('pageshow', function() {
-        atualizarCamposPagamento();
-        atualizarCampoOutroPix();
-        atualizarCampoOutroTransf();
-    });
+    window.addEventListener('pageshow', atualizarCamposPagamento);
 
     // Botão para usar dados do perfil
     var btnUsarDadosPerfil = document.getElementById('btn-usar-dados-perfil');

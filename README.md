@@ -238,7 +238,7 @@ Sem o agendamento, o sistema continua como antes: confere os pagamentos quando a
 * o banco não responder;
 * a última execução de alguma tarefa de todo dia ter falhado. Não conta o que só depende de alguém, como um endereço de e-mail recusado ou um pedido de quem saiu: o comando termina com erro e cita os números, mas `/saude/` continua `ok`;
 * `tarefas_do_dia` não terminar há mais de 30 horas. Se nunca rodou, `/saude/` não reclama, e o painel avisa;
-* o servidor de e-mail não responder, ou recusar o remetente ou a mensagem, no último envio. Se ele não responde ou recusa o remetente, o teste que `tarefas_do_dia` faz, sem mandar nada, também acusa. Acusa ainda a falta de remetente: `DEFAULT_FROM_EMAIL` vazia quando `EMAIL_HOST_USER` não é um endereço de e-mail.
+* o servidor de e-mail não responder, ou recusar o remetente ou a mensagem, no último envio. Se ele não responde ou recusa o remetente, o teste que `tarefas_do_dia` faz, sem mandar nada, também acusa. Acusa ainda a falta de remetente: `DEFAULT_FROM_EMAIL` vazia quando `EMAIL_HOST_USER` está preenchida e não é um endereço de e-mail. Com as duas vazias, não acusa: o envio conta como não configurado.
 
 Os detalhes ficam no painel administrativo, só para o superusuário: **Saúde do sistema**, com o último resultado de cada tarefa, e **Erros do sistema**, com o tipo e o lugar no código. O texto do erro não é guardado, porque pode ter dado de pessoas. As vezes são um mínimo: repetições no mesmo minuto podem não entrar. Apagar um erro da lista é dizer que foi resolvido.
 
@@ -358,8 +358,8 @@ No Render, use `bash build.sh` como comando de build. Ele instala as dependênci
 
 Publicado, o sistema não liga se faltar uma variável sem a qual os dados se perderiam ou ficariam desprotegidos, e a mensagem diz qual é:
 
-* `DJANGO_SECRET_KEY`, `DADOS_CHAVE` e `DATABASE_URL`. Um banco SQLite só vale escrito: `sqlite:///` e o caminho inteiro do arquivo;
-* o lugar dos comprovantes: `AWS_STORAGE_BUCKET_NAME` com as duas chaves da AWS, ou `ARQUIVOS_PASTA`. Se a sua instalação guardava na pasta `media`, dentro do código, escreva em `ARQUIVOS_PASTA` o caminho inteiro dela antes de atualizar.
+* `DJANGO_SECRET_KEY`, `DADOS_CHAVE` e `DATABASE_URL`. Um banco SQLite só vale escrito: `sqlite:///` e o caminho inteiro do arquivo. Se a sua instalação não tinha `DATABASE_URL`, o banco dela é o `db.sqlite3`, dentro do código;
+* o lugar dos comprovantes: `AWS_STORAGE_BUCKET_NAME` com as duas chaves da AWS, ou `ARQUIVOS_PASTA`. Se a sua instalação guardava na pasta `media`, dentro do código, escreva em `ARQUIVOS_PASTA` o caminho inteiro dela antes de atualizar. Se ela tinha só parte das três variáveis do S3, os comprovantes também estão na pasta: antes de completá-las, copie tudo para o bucket, com os mesmos caminhos, senão eles deixam de abrir.
 
 Também não liga com uma chave da AWS sem a outra, com o bucket sem as chaves, nem com `EMAIL_USE_TLS`, `PERSONALIZACAO_ATIVA` ou `DEMO` diferentes de `True` e `False`. Vazias, valem `True`, `False` e `False`, nessa ordem. A demonstração (`DEMO=True`) dispensa `DATABASE_URL`, o lugar dos comprovantes e `DADOS_CHAVE`.
 

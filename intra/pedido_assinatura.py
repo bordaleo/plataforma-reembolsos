@@ -137,7 +137,7 @@ def com_aviso(sol, info):
     """Acrescenta à situação do envelope o que impede a assinatura. Confere na hora: o e-mail muda sem o DocuSign saber."""
     if not info or not sol.envelope_id_docusign:
         return info
-    if info.get("nao_achado"):
+    if info.get("nao_achado") and not (sol.concluido or assinaturas.completa(sol)):
         return {**info, "aviso": "O DocuSign não encontrou o documento deste pedido. O financeiro precisa conferir."}
     aviso = aviso_do_envelope(sol, info["signers"])
     return {
@@ -147,7 +147,7 @@ def com_aviso(sol, info):
 
 
 def _get_status_assinatura_docusign(solicitacao, use_cache=True, prazo=None):
-    """Quem já assinou e quem falta. Guarda a resposta do DocuSign por 5 minutos."""
+    """Quem já assinou e quem falta. Guarda a resposta do DocuSign por 5 minutos, e a falha, por 1."""
     envelope_id = solicitacao.envelope_id_docusign
     if not envelope_id:
         return assinaturas.situacao(solicitacao)
@@ -190,7 +190,7 @@ def _get_status_assinatura_docusign(solicitacao, use_cache=True, prazo=None):
                 s for s in signers if s["status"] in ("created", "sent", "delivered")
             ],
         }
-        validade = 300
+        guardar, validade = cache.set, 300
     except Exception as e:
         logger.warning(f"Erro ao consultar status DocuSign: {e}")
         nao_achado, status = isinstance(e, EnvelopeNaoAchado), solicitacao.status_docusign or ""
@@ -204,8 +204,9 @@ def _get_status_assinatura_docusign(solicitacao, use_cache=True, prazo=None):
             "sem_resposta": True,
             "nao_achado": nao_achado,
         }
-        validade = 60
-    cache.set(cache_key, resultado, validade)
+        # Uma falha passageira não tira a resposta boa, que continua só até o prazo dela. Quem chamou recebe a falha.
+        guardar, validade = cache.set if nao_achado else cache.add, 60
+    guardar(cache_key, resultado, validade)
     return resultado
 
 

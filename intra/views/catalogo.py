@@ -19,6 +19,7 @@ from ..catalogo import (
     _slug_codigo_tipo_despesa,
     avisos_de_programas_novos,
     MAIOR_CENTRO_DE_CUSTO,
+    muda_catalogo,
     travar_catalogo,
 )
 from ..comum import _is_gestor
@@ -177,9 +178,12 @@ CATALOGO = {
 }
 
 
-@transaction.atomic
-def _mudar_catalogo(request):
+@muda_catalogo
+def _mudar_catalogo(request, ocupado=""):
     """Ativa, inativa ou exclui um tipo, código ou programa."""
+    if ocupado:
+        messages.error(request, ocupado)
+        return _redirect_gestao_despesas(request)
     operacao, _, alvo = (request.POST.get("acao") or "").strip().partition("_")
     if operacao not in ("toggle", "excluir") or alvo not in CATALOGO:
         messages.error(request, "Ação inválida.")
@@ -282,7 +286,8 @@ def gestao_despesas(request):
 
 
 @login_required
-def gestao_tipo_despesa_form(request, tipo_id=None):
+@muda_catalogo
+def gestao_tipo_despesa_form(request, tipo_id=None, ocupado=""):
     """Adiciona ou edita um tipo de despesa em tela própria."""
     if not _is_gestor(request.user):
         messages.error(request, "Acesso restrito ao gestor administrativo.")
@@ -302,7 +307,9 @@ def gestao_tipo_despesa_form(request, tipo_id=None):
             erro = str(problema)
         if not dados["nome"]:
             erro = "Informe o nome do tipo de despesa."
-        if not erro:
+        if ocupado:
+            erro = ocupado
+        elif not erro:
             erro = _gravar_tipo(tipo or TipoDespesa(), dados, request.user, limite_visto)
             limite_visto = None  # se não gravou, a tela volta com o que está gravado agora
         if not erro:
@@ -328,14 +335,14 @@ def gestao_tipo_despesa_form(request, tipo_id=None):
 
 
 @login_required
-@transaction.atomic
-def gestao_codigo_orcamento_form(request, codigo_id=None):
+@muda_catalogo
+def gestao_codigo_orcamento_form(request, codigo_id=None, ocupado=""):
     """Adiciona ou edita um código no orçamento em tela própria."""
     if not _is_gestor(request.user):
         messages.error(request, "Acesso restrito ao gestor administrativo.")
         return redirect("intra:home")
 
-    if request.method == "POST":
+    if request.method == "POST" and not ocupado:
         travar_catalogo()
     registro = get_object_or_404(CentroCusto, pk=codigo_id) if codigo_id else None
     eh_novo = registro is None
@@ -349,7 +356,9 @@ def gestao_codigo_orcamento_form(request, codigo_id=None):
         registro.CODIGO = codigo
         registro.DESCRICAO = descricao
         registro.ativo = request.POST.get("ativo") == "on"
-        if not programa or not codigo or not descricao:
+        if ocupado:
+            messages.error(request, ocupado)
+        elif not programa or not codigo or not descricao:
             messages.error(request, "Informe programa, código e descrição.")
         elif _fora_do_cadastro(programa):
             messages.error(request, "Este programa não está mais no cadastro. Escolha outro.")
@@ -379,14 +388,14 @@ def gestao_codigo_orcamento_form(request, codigo_id=None):
 
 
 @login_required
-@transaction.atomic
-def gestao_programa_form(request, programa_id=None):
+@muda_catalogo
+def gestao_programa_form(request, programa_id=None, ocupado=""):
     """Adiciona ou edita um programa / centro de custo em tela própria."""
     if not _is_gestor(request.user):
         messages.error(request, "Acesso restrito ao gestor administrativo.")
         return redirect("intra:home")
 
-    if request.method == "POST":
+    if request.method == "POST" and not ocupado:
         travar_catalogo()
     programa = get_object_or_404(Programa, pk=programa_id) if programa_id else None
     eh_novo = programa is None
@@ -397,7 +406,9 @@ def gestao_programa_form(request, programa_id=None):
         ativo = request.POST.get("ativo") == "on"
         programa = programa or Programa()
         mudou, erro = nome != programa.nome, ""
-        if not nome:
+        if ocupado:
+            erro = ocupado
+        elif not nome:
             erro = "Informe o nome do programa."
         elif mudou and len(nome) > MAIOR_CENTRO_DE_CUSTO:
             erro = f"O nome pode ter até {MAIOR_CENTRO_DE_CUSTO} letras."

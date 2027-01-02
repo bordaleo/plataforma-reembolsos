@@ -1,16 +1,17 @@
 """Trocar o nome de um programa, excluir um programa e enviar pedido para um centro de custo do cadastro."""
 import threading
+import time
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, connections, transaction
+from django.db import OperationalError, connection, connections, transaction
 from django.test import TransactionTestCase, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.html import escape
 
-from intra import carga, situacao
-from intra.catalogo import travar_catalogo
+from intra import carga, catalogo, situacao
+from intra.catalogo import OCUPADO, travar_catalogo
 from intra.models import CentroCusto, Programa, TipoDespesa
 from intra.views import catalogo as telas_do_catalogo, reembolso as telas_do_pedido
 
@@ -113,6 +114,12 @@ class RenomearTest(CatalogoComPedidos):
                 self.assertIn("já está em uso em outro programa ou nos códigos do orçamento", avisos(renomear(self.client, self.programas[0], nome)))
                 self.assertEqual(self.estado(), antes)
 
+    def test_programa_que_so_esta_nos_codigos_fica_com_os_pedidos_dele(self):
+        self.montar(["Obras"], ["Obras", "Obras - Norte", "Obras - Norte - x"])
+        CentroCusto.objects.create(PROGRAMA="Obras - Norte", CODIGO="2", DESCRICAO="d")
+        renomear(self.client, self.programas[0], "Reformas")
+        self.assertEqual(self.estado(), (["Reformas"], ["Reformas", "Obras - Norte"], ["Reformas", "Obras - Norte", "Obras - Norte - x"]))
+
     def test_nome_de_outro_programa_gravado_com_espaco_e_recusado(self):
         self.montar(["Comercial", "Vendas "], [])
         antes = self.estado()
@@ -139,6 +146,12 @@ class RenomearTest(CatalogoComPedidos):
         with patch.object(Programa, "save", side_effect=RuntimeError("caiu")):
             self.assertEqual(renomear(self.client, self.programas[0], "Reformas").status_code, 500)
         self.assertEqual(self.estado(), antes)
+
+    def test_outra_falha_do_banco_nao_vira_aviso_de_pedidos_sendo_enviados(self):
+        self.montar(["Obras"], ["Obras"])
+        with patch.object(telas_do_catalogo, "_renomear_programa", side_effect=OperationalError("fora do ar")):
+            with self.assertRaises(OperationalError):
+                renomear(self.client, self.programas[0], "Reformas")
 
     def test_troca_de_nome_e_so_do_financeiro(self):
         programa = Programa.objects.create(nome="Vendas")
@@ -309,6 +322,9 @@ class CentroForaDoCadastroTest(ComFinanceiro):
 class CatalogoAoMesmoTempoTest(DuasConexoes, TransactionTestCase):
     def setUp(self):
         super().setUp()
+        folga = patch.object(catalogo, "MAIOR_ESPERA", 15000)  # aqui importa a ordem, mesmo com o computador ocupado
+        folga.start()
+        self.addCleanup(folga.stop)
         self.vendas = Programa.objects.create(nome="Vendas")
         self.codigo = CentroCusto.objects.create(PROGRAMA="Vendas", CODIGO="1", DESCRICAO="d")
         self.modelo = self.solicitacao(centro_custo="Vendas")
@@ -428,6 +444,93 @@ class CatalogoAoMesmoTempoTest(DuasConexoes, TransactionTestCase):
         self.assertEqual((erros, S.objects.filter(centro_custo="Novo").count()), ([], 1))
         self.assertIn("já possui códigos ou solicitações", avisos(respostas[0]))
         self.assertTrue(Programa.objects.filter(nome="Novo").exists())
+
+    def enquanto(self, segurar, agir):
+        """Faz `agir` com esta conexão segurando o que `segurar` travou."""
+        respostas = []
+
+        def rodar():
+            respostas.append(agir())
+            connections.close_all()
+
+        linha = threading.Thread(target=rodar)
+        with patch.object(catalogo, "MAIOR_ESPERA", 300), transaction.atomic():
+            segurar()
+            linha.start()
+            linha.join(10)
+            self.assertFalse(linha.is_alive())
+        return respostas[0]
+
+    def test_com_um_envio_demorado_as_telas_desistem_e_devolvem_o_que_foi_digitado(self):
+        novo = Programa.objects.create(nome="Novo")
+        ativar, tipo = {"acao": "toggle_programa", "programa_id": novo.pk}, TipoDespesa.objects.create(codigo="X", nome="X")
+        for tela, args, dados, volta in (
+            ("gestao_programa_editar", [self.vendas.pk], {"nome": "Digitado", "ordem": "7"}, 'value="Digitado"'),
+            ("gestao_codigo_orcamento_novo", [], {"programa": "Vendas", "codigo": "9", "descricao": "Digitado"}, "Digitado"),
+            # O limite que a tela mostrava também volta: é ele que diz se alguém o trocou enquanto isso.
+            ("gestao_tipo_despesa_editar", [tipo.pk], {"nome": "Digitado", "limite": "12,34", "limite_visto": "5,00"},
+             'name="limite_visto" value="5,00"'),
+            ("gestao_despesas", [], ativar, "Novo"),
+        ):
+            with self.subTest(tela):
+                antes = [list(modelo.objects.order_by("pk").values()) for modelo in (Programa, CentroCusto, TipoDespesa, S)]
+                resposta = self.enquanto(
+                    lambda: travar_catalogo(so_ler=True),
+                    lambda: self.um.post(reverse(f"intra:{tela}", args=args), dados, follow=True),  # noqa: B023
+                )
+                self.assertEqual([str(m) for m in resposta.context["messages"]], [OCUPADO])
+                self.assertContains(resposta, volta)
+                self.assertEqual([list(modelo.objects.order_by("pk").values()) for modelo in (Programa, CentroCusto, TipoDespesa, S)], antes)
+
+    def test_desistir_no_fim_desfaz_o_que_ja_tinha_mudado(self):
+        antes = self.nomes()
+        resposta = self.enquanto(
+            lambda: Programa.objects.select_for_update().get(pk=self.vendas.pk), lambda: renomear(self.um, self.vendas, "Comercial")
+        )
+        self.assertIn(OCUPADO, avisos(resposta))
+        self.assertEqual(self.nomes(), antes)
+
+    def test_varios_pedidos_ou_codigos_presos_nao_somam_as_esperas(self):
+        """Cada um é solto antes do limite, mas esperar por todos passaria dele."""
+        for numero in "23":
+            self.solicitacao(centro_custo="Vendas")
+            CentroCusto.objects.create(PROGRAMA="Vendas", CODIGO=numero, DESCRICAO="d")
+        antes = self.nomes()
+        for modelo in (S, CentroCusto):
+            with self.subTest(modelo.__name__):
+                prontos = threading.Barrier(4)
+
+                def prender(vez, pk):
+                    with transaction.atomic():
+                        modelo.objects.select_for_update().get(pk=pk)  # noqa: B023
+                        prontos.wait(10)  # noqa: B023
+                        time.sleep(0.7 * vez)
+                    connections.close_all()
+
+                pks = modelo.objects.order_by("pk").values_list("pk", flat=True)
+                linhas = [threading.Thread(target=prender, args=presa) for presa in enumerate(pks, 1)]
+                for linha in linhas:
+                    linha.start()
+                prontos.wait(10)
+                with patch.object(catalogo, "MAIOR_ESPERA", 1000):
+                    resposta = renomear(self.um, self.vendas, "Comercial")
+                for linha in linhas:
+                    linha.join(10)
+                self.assertIn(OCUPADO, avisos(resposta))
+                self.assertEqual(self.nomes(), antes)
+
+    def test_depois_de_segurar_os_pedidos_gravar_nao_tem_limite(self):
+        original, limites = Programa.save, []
+
+        def gravar(programa, *args, **kwargs):
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW statement_timeout")
+                limites.append(cursor.fetchone()[0])
+            return original(programa, *args, **kwargs)
+
+        with patch.object(Programa, "save", gravar):
+            renomear(self.um, self.vendas, "Comercial")
+        self.assertEqual((limites, self.nomes()[2]), (["0"], {"Comercial"}))
 
     def test_duas_trocas_do_mesmo_programa(self):
         erros = self.durante(

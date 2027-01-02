@@ -368,6 +368,15 @@ class CarteiraNoCadastroTest(BaseReembolso):
                         depois = self.gravado()
                         self.assertEqual((depois.forma_pagamento, depois.banco, depois.banco_pix), (antes.forma_pagamento, antes.banco, ""))
 
+    def test_vale_o_banco_escolhido_na_lista_e_nao_o_do_campo_escondido(self):
+        for tela in self.telas:
+            for campo, escolha, campos in (("banco_pix", "banco_pix_select", self.PELO_PIX), ("banco", "banco_transf_select", self.VELHA)):
+                with self.subTest(tela[1], campo=campo):
+                    self.antes(tela)
+                    self.mandar(tela, "", **{**campos, escolha: "Nubank", campo: "Bradesco"})
+                    perfil = self.gravado()
+                    self.assertEqual((perfil.forma_pagamento, getattr(perfil, campo)), (campos.get("forma_pagamento", "TRANSFERENCIA"), "Nubank"))
+
     def test_banco_outro_da_forma_que_nao_foi_escolhida_nao_impede(self):
         for tela in self.telas:
             with self.subTest(tela[1]):

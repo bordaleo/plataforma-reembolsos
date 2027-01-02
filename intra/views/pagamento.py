@@ -155,6 +155,9 @@ def reembolso_reenviar_docusign(request, pk):
     if info and info["aviso"]:  # o lembrete iria para o e-mail antigo
         messages.warning(request, info["aviso"])
         return _voltar_para_origem(request)
+    if not info or info.get("sem_resposta"):
+        messages.error(request, "O DocuSign não respondeu agora. Nada foi reenviado. Tente de novo em alguns minutos.")
+        return _voltar_para_origem(request)
     try:
         reenviar_envelope_docusign(sol.envelope_id_docusign, prazo)
         messages.success(

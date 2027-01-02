@@ -57,6 +57,7 @@ def nome_do_banco(texto):
 
 OUTRO_BANCO = "Outro"  # a opção da lista para quem vai digitar o nome
 FALTA_O_BANCO = "Digite o nome do banco."
+FALTA_A_CHAVE = "Informe a chave da carteira digital."
 
 
 def banco_sem_nome(texto):
@@ -66,8 +67,8 @@ def banco_sem_nome(texto):
 
 def erro_da_chave_da_carteira(chave):
     """Por que o texto não serve como chave de carteira digital, ou vazio."""
-    if not chave:
-        return "Informe a chave da carteira digital."
+    if not nome_visivel(chave):
+        return FALTA_A_CHAVE
     so_numeros = re.sub(r"[\s.()/+-]", "", chave)
     if len(so_numeros) < 10 and re.fullmatch(r"\d*[xX]?", so_numeros):  # o telefone com DDD tem 10
         return "Isto parece o número de uma conta. Informe a chave: e-mail, CPF ou telefone com DDD."

@@ -402,6 +402,37 @@ class TrocaDeEmailTest(BaseDocusign):
         self.assertIn("mudou depois do envio", self.ir(self.financeiro, "reembolso_reenviar_docusign", sol, post=True).avisos)
         self.assertFalse([c for c in self.docusign.chamadas if c.startswith("put")])
 
+    def test_reenviar_sem_resposta_do_docusign_nao_reenvia(self):
+        for situacao in ("sent", None):
+            for guardada in (False, True):
+                with self.subTest(situacao, guardada=guardada):
+                    sol = self.enviada()
+                    cache.clear()
+                    if guardada:
+                        pedido_assinatura._get_status_assinatura_docusign(sol)
+                    S.objects.filter(pk=sol.pk).update(status_docusign=situacao)
+                    self.docusign.chamadas.clear()
+                    self.docusign.regra = lambda verbo, caminho: Resposta(503, {}) if verbo == "get" else None
+                    avisos = self.ir(self.financeiro, "reembolso_reenviar_docusign", sol, post=True).avisos
+                    self.docusign.regra = None
+                    self.assertEqual(
+                        avisos, "O DocuSign não respondeu agora. Nada foi reenviado. Tente de novo em alguns minutos.",
+                    )
+                    self.assertEqual([c for c in self.docusign.chamadas if "token" not in c], [f"get /{sol.envelope_id_docusign}"])
+
+    def test_reenviar_sem_resposta_diz_antes_o_que_ja_se_sabe_do_pedido(self):
+        for codigo, campos, aviso in (
+            (503, {"concluido": True}, "Todos já assinaram"), (404, {}, "O DocuSign não encontrou o documento"),
+        ):
+            with self.subTest(codigo):
+                sol = self.enviada()
+                S.objects.filter(pk=sol.pk).update(**campos)
+                self.docusign.regra = lambda verbo, caminho: Resposta(codigo, {}) if verbo == "get" else None
+                avisos = self.ir(self.financeiro, "reembolso_reenviar_docusign", sol, post=True).avisos
+                self.docusign.regra = None
+                self.assertIn(aviso, avisos)
+                self.assertNotIn("não respondeu", avisos)
+
     def test_so_o_financeiro_pede_outro(self):
         sol = self.enviada()
         self.trocar_email(self.dono, "novo@example.test")
@@ -700,6 +731,62 @@ class InterrompidoTest(BaseDocusign):
         self.assertEqual(sol.status_docusign, "declined")
 
 
+class RespostaGuardadaTest(BaseDocusign):
+    rodar = InterrompidoTest.rodar
+
+    def consultar(self, sol, guardada=True, depois=0):
+        """Uma consulta feita `depois` de tantos segundos."""
+        with patch("time.time", return_value=self.agora + depois):
+            return pedido_assinatura._get_status_assinatura_docusign(S.objects.get(pk=sol.pk), use_cache=guardada)
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.agora = time.time()
+
+    def fora(self, codigo=503):
+        self.docusign.regra = lambda verbo, caminho: Resposta(codigo, {}) if verbo == "get" else None
+
+    def test_falha_passageira_nao_tira_a_resposta_boa_nem_aumenta_o_prazo_dela(self):
+        sol = self.enviada()
+        boa = self.consultar(sol)
+        self.fora()
+        for depois in (100, 200, 290):
+            self.assertTrue(self.consultar(sol, guardada=False, depois=depois)["sem_resposta"])  # quem pergunta fica sabendo
+            self.assertEqual(self.consultar(sol, depois=depois), boa)
+        self.assertTrue(self.consultar(sol, depois=301)["sem_resposta"])
+
+    def test_sem_resposta_boa_a_falha_fica_guardada_por_um_minuto(self):
+        sol = self.enviada()
+        self.fora()
+        self.consultar(sol)
+        self.docusign.regra = None
+        self.assertTrue(self.consultar(sol, depois=59)["sem_resposta"])
+        self.assertEqual(len(self.consultar(sol, depois=61)["signers"]), 2)
+
+    def test_a_resposta_nova_entra_no_lugar_da_falha(self):
+        sol = self.enviada()
+        self.fora()
+        self.consultar(sol)
+        self.docusign.regra = None
+        boa = self.consultar(sol, guardada=False)
+        self.assertEqual((len(boa["signers"]), self.consultar(sol)), (2, boa))
+
+    def test_nao_ser_encontrado_entra_no_lugar_da_resposta_boa(self):
+        sol = self.enviada()
+        self.consultar(sol)
+        self.fora(404)
+        self.consultar(sol, guardada=False)
+        self.assertTrue(self.consultar(sol)["nao_achado"])
+
+    def test_a_tarefa_do_dia_e_a_saude_nao_usam_a_resposta_guardada(self):
+        for _ in range(3):
+            pedido_assinatura._get_status_assinatura_docusign(self.enviada())
+        self.fora()
+        self.assertIn("os outros ficaram para a próxima vez", self.rodar()[1])
+        self.assertIn("DocuSign", saude.problemas())
+
+
 class NaoAchadoTest(BaseDocusign):
     """O DocuSign responde que o envelope do pedido não existe."""
 
@@ -844,6 +931,16 @@ class NaoAchadoTest(BaseDocusign):
         self.assertNotIn("conta", self.docusign.chamadas)  # a lista não gasta outra consulta
         detalhe = self.ir(self.financeiro, "reembolso_detalhe_gestor_json", sol).json()
         self.assertIn("não encontrou", detalhe["status_docusign"]["aviso"])
+
+    def test_detalhe_do_concluido_nao_pede_para_conferir(self):
+        for campos in ({"concluido": True, "status": S.STATUS_CONCLUIDO}, {"status_docusign": "completed"}):
+            with self.subTest(**campos):
+                sol = self.sumida()
+                S.objects.filter(pk=sol.pk).update(**campos)
+                for quem, rota in ((self.financeiro, "reembolso_detalhe_gestor_json"), (self.dono, "reembolso_detalhe_json")):
+                    detalhe = self.ir(quem, rota, sol).json()
+                    self.assertEqual(detalhe["status_descritivo"], "concluido")
+                    self.assertEqual(detalhe["status_docusign"]["aviso"], "")
 
     def test_envelope_antigo_sem_situacao_guardada_tambem_aparece(self):
         sol = self.sumida()

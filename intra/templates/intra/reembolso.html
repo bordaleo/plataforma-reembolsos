@@ -172,6 +172,7 @@
                 <label for="pix_chave">Chave PIX <span class="required">*</span></label>
                 <input type="text" name="pix_chave" id="pix_chave" class="form-control" 
                        placeholder="CPF, e-mail, telefone ou chave aleatória">
+                {% if falta.pix_chave %}<ul class="errorlist"><li>{{ falta.pix_chave }}</li></ul>{% endif %}
             </div>
             <div class="form-group">
                 <label for="pix_banco">Banco <span class="required">*</span></label>
@@ -180,6 +181,7 @@
                         <option value="{{ value }}">{{ label }}</option>
                     {% endfor %}
                 </select>
+                {% if falta.banco %}<ul class="errorlist"><li>{{ falta.banco }}</li></ul>{% endif %}
                 <div class="campo-outro" id="pix-banco-outro-group" style="display: none;">
                     <label for="pix_banco_outro">
                         Nome do banco
@@ -187,13 +189,14 @@
                     </label>
                     <input type="text" id="pix_banco_outro" name="pix_banco_outro" class="form-control" 
                            placeholder="Digite o nome do banco">
-                    {% if falta_o_banco %}<ul class="errorlist"><li>{{ falta_o_banco }}</li></ul>{% endif %}
+                    {% if falta.banco_outro %}<ul class="errorlist"><li>{{ falta.banco_outro }}</li></ul>{% endif %}
                 </div>
             </div>
             <div class="form-group">
                 <label for="pix_cpf">CPF/CNPJ <span class="required">*</span></label>
                 <input type="text" name="pix_cpf" id="pix_cpf" class="form-control" 
                        placeholder="CPF ou CNPJ" maxlength="18">
+                {% if falta.pix_cpf %}<ul class="errorlist"><li>{{ falta.pix_cpf }}</li></ul>{% endif %}
             </div>
         </div>
 
@@ -206,6 +209,7 @@
                         <option value="{{ value }}">{{ label }}</option>
                     {% endfor %}
                 </select>
+                {% if falta.banco %}<ul class="errorlist"><li>{{ falta.banco }}</li></ul>{% endif %}
                 <div class="campo-outro" id="transf-banco-outro-group" style="display: none;">
                     <label for="transf_banco_outro">
                         Nome do banco
@@ -213,13 +217,14 @@
                     </label>
                     <input type="text" id="transf_banco_outro" name="transf_banco_outro" class="form-control" 
                            placeholder="Digite o nome do banco">
-                    {% if falta_o_banco %}<ul class="errorlist"><li>{{ falta_o_banco }}</li></ul>{% endif %}
+                    {% if falta.banco_outro %}<ul class="errorlist"><li>{{ falta.banco_outro }}</li></ul>{% endif %}
                 </div>
             </div>
             <div class="form-group" id="transf-agencia-group">
                 <label for="transf_agencia">Agência <span class="required">*</span></label>
                 <input type="text" name="transf_agencia" id="transf_agencia" class="form-control" 
                        placeholder="0000" maxlength="20">
+                {% if falta.transf_agencia %}<ul class="errorlist"><li>{{ falta.transf_agencia }}</li></ul>{% endif %}
             </div>
             <div class="form-group" id="transf-conta-tipo-group">
                 <label for="transf_conta_tipo">Tipo de conta <span class="required">*</span></label>
@@ -228,21 +233,25 @@
                     <option value="CORRENTE">Conta corrente</option>
                     <option value="POUPANCA">Poupança</option>
                 </select>
+                {% if falta.transf_conta_tipo %}<ul class="errorlist"><li>{{ falta.transf_conta_tipo }}</li></ul>{% endif %}
             </div>
             <div class="form-group" id="transf-conta-numero-group">
                 <label for="transf_conta_numero">Número da conta <span class="required">*</span></label>
                 <input type="text" name="transf_conta_numero" id="transf_conta_numero" class="form-control" 
                        placeholder="000000" maxlength="30">
+                {% if falta.transf_conta_numero %}<ul class="errorlist"><li>{{ falta.transf_conta_numero }}</li></ul>{% endif %}
             </div>
             <div class="form-group" id="transf-carteira-digital-group" style="display: none;">
                 <label for="transf_carteira_digital">Chave (E-mail, CPF ou Telefone) <span class="required">*</span></label>
                 <input type="text" name="transf_carteira_digital" id="transf_carteira_digital" class="form-control" 
                        placeholder="Digite e-mail, CPF ou telefone">
+                {% if falta.transf_carteira_digital %}<ul class="errorlist"><li>{{ falta.transf_carteira_digital }}</li></ul>{% endif %}
             </div>
             <div class="form-group">
                 <label for="transf_cpf">CPF/CNPJ <span class="required">*</span></label>
                 <input type="text" name="transf_cpf" id="transf_cpf" class="form-control" 
                        placeholder="CPF ou CNPJ" maxlength="18">
+                {% if falta.transf_cpf %}<ul class="errorlist"><li>{{ falta.transf_cpf }}</li></ul>{% endif %}
             </div>
         </div>
     </div>

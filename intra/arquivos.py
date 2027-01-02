@@ -8,6 +8,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from functools import lru_cache
+from io import UnsupportedOperation
 
 from django.core.files.base import ContentFile, File
 from django.core.files.storage import FileSystemStorage
@@ -22,6 +23,16 @@ ABRIR_ATE = 34  # segundos desde o começo da página: um que não responde leva
 
 class SemPastaTemporaria(OSError):
     """O Python diz FileNotFoundError também quando o servidor não tem onde pôr o temporário. O arquivo guardado não se perdeu."""
+
+
+class Temporario(tempfile.SpooledTemporaryFile):
+    """Na memória até `max_size` e, daí em diante, no disco. Some ao fechar."""
+
+    def fileno(self):
+        # O gunicorn pergunta por ele em toda resposta, e o do Python responde passando para o disco até o que cabe na memória.
+        if not self._rolled:
+            raise UnsupportedOperation("fileno")
+        return super().fileno()
 
 
 class Aberto(File):
@@ -60,7 +71,7 @@ class Cifrados:
 
     def aberto(self, nome):
         """Um arquivo temporário com o conteúdo já conferido. Quem chama fecha."""
-        temporario = tempfile.SpooledTemporaryFile(max_size=NA_MEMORIA)
+        temporario = Temporario(max_size=NA_MEMORIA)
         try:
             with self._como_esta(nome) as gravado:
                 protecao.decifrar_em(gravado, temporario)

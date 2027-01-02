@@ -13,7 +13,6 @@ import hashlib
 import logging
 import re
 import secrets
-import tempfile
 from collections import Counter
 from io import BytesIO
 from datetime import timedelta
@@ -34,7 +33,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from xml.sax.saxutils import escape
 
 from . import correio, empresa
-from .arquivos import NA_MEMORIA
+from .arquivos import NA_MEMORIA, Temporario
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE, cancelar_envelope
 from .enderecos import url_publica
 from .models import (
@@ -463,7 +462,7 @@ def pdf_final(sol, doc):
             for pagina in PdfReader(parte).pages:
                 saida.add_page(pagina)
         escrever_assinaturas(saida.pages, feitas)
-        final = tempfile.SpooledTemporaryFile(max_size=NA_MEMORIA)
+        final = Temporario(max_size=NA_MEMORIA)
         try:
             saida.write(final)
         except BaseException:

@@ -700,12 +700,27 @@
     });
     atualizarTotal();
     // O botão Voltar devolve os valores sem avisar os campos.
-    window.addEventListener('pageshow', atualizarTotal);
+    window.addEventListener('pageshow', function() {
+        var sol = TELA.solicitacao;
+        // Com despesa guardada, as linhas são refeitas com o que está no pedido.
+        if (!sol || !(sol.itens.length || sol.proximo_item)) container.querySelectorAll('.linha-despesa').forEach(function(linha) {
+            var tipo = linha.querySelector('select[name^="tipo_despesa_"]');
+            // O navegador não devolve o km, que é escondido: escolher o tipo de novo abre a janela que pergunta.
+            if (tipoExigeKm(tipo.value) && !linha.querySelector('input[name^="km_"]').value) tipo.value = '';
+            aplicarAnexoOpcional(linha, tipo.value);
+        });
+        atualizarTotal();
+    });
 
     // Controle de forma de pagamento
     var formaPagamento = document.getElementById('forma_pagamento');
     var camposPix = document.getElementById('campos-pix');
     var camposTransferencia = document.getElementById('campos-transferencia');
+
+    // No pedido antigo, o financeiro pode salvar o resto sem preencher o que já estava em branco.
+    function exige(campo) {
+        return !TELA.podemFaltar.includes(campo.id);
+    }
 
     // Função para atualizar campos quando Carteira Digital é selecionado
     function atualizarCamposCarteiraDigital(isCarteiraDigital) {
@@ -726,15 +741,15 @@
             if (transfAgencia) transfAgencia.removeAttribute('required');
             if (transfContaTipo) transfContaTipo.removeAttribute('required');
             if (transfContaNumero) transfContaNumero.removeAttribute('required');
-            if (transfCarteiraDigital && !TELA.mantemCarteiraSemChave) transfCarteiraDigital.setAttribute('required', 'required');
+            if (transfCarteiraDigital) transfCarteiraDigital.required = exige(transfCarteiraDigital);
         } else {
             if (agenciaGroup) agenciaGroup.style.display = 'block';
             if (contaTipoGroup) contaTipoGroup.style.display = 'block';
             if (contaNumeroGroup) contaNumeroGroup.style.display = 'block';
             if (carteiraDigitalGroup) carteiraDigitalGroup.style.display = 'none';
-            if (transfAgencia) transfAgencia.setAttribute('required', 'required');
-            if (transfContaTipo) transfContaTipo.setAttribute('required', 'required');
-            if (transfContaNumero) transfContaNumero.setAttribute('required', 'required');
+            if (transfAgencia) transfAgencia.required = exige(transfAgencia);
+            if (transfContaTipo) transfContaTipo.required = exige(transfContaTipo);
+            if (transfContaNumero) transfContaNumero.required = exige(transfContaNumero);
             if (transfCarteiraDigital) transfCarteiraDigital.removeAttribute('required');
         }
     }
@@ -749,9 +764,9 @@
             var pixChave = document.getElementById('pix_chave');
             var pixBanco = document.getElementById('pix_banco');
             var pixCpf = document.getElementById('pix_cpf');
-            if (pixChave) pixChave.setAttribute('required', 'required');
-            if (pixBanco) pixBanco.setAttribute('required', 'required');
-            if (pixCpf) pixCpf.setAttribute('required', 'required');
+            if (pixChave) pixChave.required = exige(pixChave);
+            if (pixBanco) pixBanco.required = exige(pixBanco);
+            if (pixCpf) pixCpf.required = exige(pixCpf);
             // Remover obrigatoriedade dos campos de transferência
             var transfBanco = document.getElementById('transf_banco');
             var transfAgencia = document.getElementById('transf_agencia');
@@ -781,8 +796,8 @@
             atualizarCamposCarteiraDigital(isCarteiraDigital);
             // Tornar campos de transferência obrigatórios
             var transfCpf = document.getElementById('transf_cpf');
-            if (transfBanco) transfBanco.setAttribute('required', 'required');
-            if (transfCpf) transfCpf.setAttribute('required', 'required');
+            if (transfBanco) transfBanco.required = exige(transfBanco);
+            if (transfCpf) transfCpf.required = exige(transfCpf);
         } else {
             if (camposPix) camposPix.style.display = 'none';
             if (camposTransferencia) camposTransferencia.style.display = 'none';
@@ -808,9 +823,6 @@
         atualizarCampoOutroTransf();
     }
 
-    // No pedido antigo que só tem a palavra "Outro", o financeiro pode salvar o resto sem dizer o nome.
-    var pedeNomeDoBanco = !TELA.mantemBancoSemNome;
-
     // Função para atualizar campo "Outro" para banco PIX
     function atualizarCampoOutroPix() {
         var pixBanco = document.getElementById('pix_banco');
@@ -823,7 +835,7 @@
         }
 
         if (pixBancoOutro) {
-            if (isOutro && pedeNomeDoBanco && formaPagamento && formaPagamento.value === 'PIX') {
+            if (isOutro && exige(pixBancoOutro) && formaPagamento && formaPagamento.value === 'PIX') {
                 pixBancoOutro.setAttribute('required', 'required');
             } else {
                 pixBancoOutro.removeAttribute('required');
@@ -844,7 +856,7 @@
         }
 
         if (transfBancoOutro) {
-            if (isOutro && pedeNomeDoBanco && formaPagamento && formaPagamento.value === 'TRANSFERENCIA') {
+            if (isOutro && exige(transfBancoOutro) && formaPagamento && formaPagamento.value === 'TRANSFERENCIA') {
                 transfBancoOutro.setAttribute('required', 'required');
             } else {
                 transfBancoOutro.removeAttribute('required');
@@ -1025,8 +1037,7 @@
 
     // O financeiro pode corrigir um pedido antigo sem trocar o documento que já estava nele.
     function validarCPFCNPJ(valor) {
-        var gravado = (TELA.mantemValor && TELA.solicitacao) || {};
-        return documentoValido(valor) || [gravado.pix_cpf, gravado.transf_cpf].includes(valor);
+        return documentoValido(valor) || TELA.documentoAntigo[formaPagamento.value] === valor;
     }
 
     function atualizarErroCpfCnpj(input, mensagem) {
@@ -1104,34 +1115,34 @@
             var pixBanco = document.getElementById('pix_banco');
             var pixCpf = document.getElementById('pix_cpf');
 
-            if (!pixChave || !pixChave.value.trim()) {
+            if (!pixChave || (!pixChave.value.trim() && exige(pixChave))) {
                 alert('Por favor, preencha a Chave PIX.');
                 if (pixChave) pixChave.focus();
                 return false;
             }
 
-            if (!pixBanco || !pixBanco.value || pixBanco.value === '' || pixBanco.value === 'Selecione...') {
+            if (!pixBanco || (!pixBanco.value && exige(pixBanco))) {
                 alert('Por favor, selecione o banco.');
                 if (pixBanco) pixBanco.focus();
                 return false;
             }
 
-            if (pixBanco.value === 'Outro' && pedeNomeDoBanco) {
+            if (pixBanco.value === 'Outro') {
                 var pixBancoOutro = document.getElementById('pix_banco_outro');
-                if (!pixBancoOutro || !pixBancoOutro.value.trim()) {
+                if (!pixBancoOutro || (!pixBancoOutro.value.trim() && exige(pixBancoOutro))) {
                     alert('Por favor, digite o nome do banco.');
                     if (pixBancoOutro) pixBancoOutro.focus();
                     return false;
                 }
             }
 
-            if (!pixCpf || !pixCpf.value.trim()) {
+            if (!pixCpf || (!pixCpf.value.trim() && exige(pixCpf))) {
                 alert('Por favor, preencha o CPF/CNPJ.');
                 if (pixCpf) pixCpf.focus();
                 return false;
             }
 
-            if (!validarCPFCNPJ(pixCpf.value)) {
+            if (pixCpf.value.trim() && !validarCPFCNPJ(pixCpf.value)) {
                 alert(DOCUMENTO_INVALIDO);
                 if (pixCpf) pixCpf.focus();
                 return false;
@@ -1144,15 +1155,15 @@
             var transfCpf = document.getElementById('transf_cpf');
             var transfCarteiraDigital = document.getElementById('transf_carteira_digital');
 
-            if (!transfBanco || !transfBanco.value || transfBanco.value === '' || transfBanco.value === 'Selecione...') {
+            if (!transfBanco || (!transfBanco.value && exige(transfBanco))) {
                 alert('Por favor, selecione o banco.');
                 if (transfBanco) transfBanco.focus();
                 return false;
             }
 
-            if (transfBanco.value === 'Outro' && pedeNomeDoBanco) {
+            if (transfBanco.value === 'Outro') {
                 var transfBancoOutro = document.getElementById('transf_banco_outro');
-                if (!transfBancoOutro || !transfBancoOutro.value.trim()) {
+                if (!transfBancoOutro || (!transfBancoOutro.value.trim() && exige(transfBancoOutro))) {
                     alert('Por favor, digite o nome do banco.');
                     if (transfBancoOutro) transfBancoOutro.focus();
                     return false;
@@ -1163,18 +1174,18 @@
 
             if (isCarteiraDigital) {
                 // Para Carteira Digital, validar apenas o campo de chave
-                if (!TELA.mantemCarteiraSemChave && (!transfCarteiraDigital || !transfCarteiraDigital.value.trim())) {
+                if (!transfCarteiraDigital || (!transfCarteiraDigital.value.trim() && exige(transfCarteiraDigital))) {
                     alert('Por favor, preencha a chave (E-mail, CPF ou Telefone).');
                     if (transfCarteiraDigital) transfCarteiraDigital.focus();
                     return false;
                 }
             } else {
                 // Para banco tradicional, validar agência, conta e CPF
-                if (!transfAgencia || !transfAgencia.value.trim()) {
+                if (!transfAgencia || (!transfAgencia.value.trim() && exige(transfAgencia))) {
                     alert('Por favor, preencha a agência.');
                     if (transfAgencia) transfAgencia.focus();
                     return false;
-                } else {
+                } else if (transfAgencia.value.trim()) {
                     // Validar formato da agência: 4 a 5 dígitos (com ou sem hífen)
                     var agenciaNumeros = digitosDoBanco(transfAgencia.value);
                     if (agenciaNumeros.length < 4 || agenciaNumeros.length > 5) {
@@ -1184,17 +1195,17 @@
                     }
                 }
 
-                if (!transfContaTipo || !transfContaTipo.value.trim()) {
+                if (!transfContaTipo || (!transfContaTipo.value.trim() && exige(transfContaTipo))) {
                     alert('Por favor, selecione o tipo de conta.');
                     if (transfContaTipo) transfContaTipo.focus();
                     return false;
                 }
 
-                if (!transfContaNumero || !transfContaNumero.value.trim()) {
+                if (!transfContaNumero || (!transfContaNumero.value.trim() && exige(transfContaNumero))) {
                     alert('Por favor, preencha o número da conta.');
                     if (transfContaNumero) transfContaNumero.focus();
                     return false;
-                } else {
+                } else if (transfContaNumero.value.trim()) {
                     // Validar formato da conta: 5 a 13 dígitos (com ou sem hífen)
                     var contaNumeros = digitosDoBanco(transfContaNumero.value);
                     if (contaNumeros.length < 5 || contaNumeros.length > 13) {
@@ -1205,13 +1216,13 @@
                 }
             }
 
-            if (!transfCpf || !transfCpf.value.trim()) {
+            if (!transfCpf || (!transfCpf.value.trim() && exige(transfCpf))) {
                 alert('Por favor, preencha o CPF/CNPJ.');
                 if (transfCpf) transfCpf.focus();
                 return false;
             }
 
-            if (!validarCPFCNPJ(transfCpf.value)) {
+            if (transfCpf.value.trim() && !validarCPFCNPJ(transfCpf.value)) {
                 alert(DOCUMENTO_INVALIDO);
                 if (transfCpf) transfCpf.focus();
                 return false;

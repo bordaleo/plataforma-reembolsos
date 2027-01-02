@@ -116,7 +116,8 @@ class VoltaParaAPaginaTest(BaseReembolso):
             ("reembolso_reenviar_docusign", encerrado, {}, "Este envelope não permite reenvio"),
             ("reembolso_reenviar_docusign", com_envelope, {}, "Reenvio ao DocuSign acionado"),
         ):
-            with self.subTest(rota=rota, aviso=aviso), patch("intra.views.pagamento.reenviar_envelope_docusign"):
+            with self.subTest(rota=rota, aviso=aviso), patch("intra.views.pagamento.reenviar_envelope_docusign"), \
+                    patch("intra.pedido_assinatura.consultar_status_envelope", return_value={"status": "sent"}):
                 resposta = self.voltar(rota, sol, origem, versoes=self.versoes(sol), **dados)
                 self.assertRedirects(resposta, origem, fetch_redirect_response=False)
                 if aviso:

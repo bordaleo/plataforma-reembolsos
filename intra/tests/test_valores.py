@@ -29,7 +29,10 @@ class ValoresTest(BaseReembolso):
         return self.item(n, **{"tipo_despesa": "DESLOCAMENTO", **campos})
 
     def enviar(self, *itens, user=None, url=URL, **campos):
-        dados = {"centro_custo": "Comercial", "nome_gestor": self.chefe.email, "forma_pagamento": "PIX", **campos}
+        dados = {
+            "centro_custo": "Comercial", "nome_gestor": self.chefe.email, "forma_pagamento": "PIX", "pix_chave": "PIX-SECRETA",
+            "pix_banco": "Banco", "pix_cpf": "52998224725", **campos,
+        }
         if "editar_id" in campos:
             dados["versao"] = situacao.versao(campos["editar_id"])
         for item in itens:
@@ -303,6 +306,7 @@ class ValoresTest(BaseReembolso):
         """A tela recebe o km vazio, calcula 50,00 / 1,10 = 45,45 e o valor volta igual."""
         sol = self.solicitacao(
             valor_total=50, centro_custo="Comercial", status=S.STATUS_REJEITADO, status_gestor=S.STATUS_REJEITADO,
+            pix_banco="Banco", pix_cpf="52998224725",
         )
         sol.itens.all().delete()
         ItemReembolso.objects.create(

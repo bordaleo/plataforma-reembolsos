@@ -475,7 +475,7 @@ class PedidoComDocumentoAntigoTest(BaseReembolso):
         from intra.formulario import _erros_do_pedido
 
         sol = self.solicitacao(pix_cpf="000.000.000-00")
-        dados = {"forma_pagamento": "PIX", "nome_gestor": "", "pix_cpf": "000.000.000-00", "transf_cpf": ""}
+        dados = {"forma_pagamento": "PIX", "nome_gestor": "", "pix_chave": "chave", "pix_banco": "Banco", "transf_banco": ""}
         casos = (
             (self.financeiro, "000.000.000-00", sol, False), (self.financeiro, "111.111.111-11", sol, True),
             (self.dono, "000.000.000-00", sol, True), (self.dono, "000.000.000-00", None, True),
@@ -486,6 +486,20 @@ class PedidoComDocumentoAntigoTest(BaseReembolso):
                 pede = mock.Mock(user=quem, POST=QueryDict(), FILES={})
                 erros = _erros_do_pedido(pede, "Área", [], {**dados, "pix_cpf": cpf}, self.dono, sol=pedido)
                 self.assertEqual(documentos.ERRO in erros, recusa)
+
+    def test_a_tela_recebe_o_documento_que_so_o_financeiro_pode_manter(self):
+        invalidos = {"pix_cpf": "000.000.000-00", "transf_cpf": "111.111.111-11"}
+        for forma, dono, certo in (
+            ("PIX", self.dono, {"PIX": "000.000.000-00"}), ("TRANSFERENCIA", self.dono, {"TRANSFERENCIA": "111.111.111-11"}),
+            ("", self.dono, {}), ("PIX", self.financeiro, {}),
+        ):
+            with self.subTest(forma, dono=dono.email):
+                sol = self.solicitacao(user=dono, forma_pagamento=forma, **invalidos)
+                tela = self.entrar(self.financeiro).get(f"/reembolso/{sol.pk}/editar-admin/").context["tela"]
+                self.assertEqual(tela["documentoAntigo"], certo)
+        sol = self.solicitacao(status=S.STATUS_RASCUNHO, **invalidos)
+        for url in ("/reembolso/", f"/reembolso/?editar={sol.pk}"):
+            self.assertEqual(self.entrar(self.dono).get(url).context["tela"]["documentoAntigo"], {})
 
 
 class ContaDesativadaTest(BaseReembolso):

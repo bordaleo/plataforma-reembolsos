@@ -488,7 +488,7 @@ class EnvioTest(BaseReembolso):
     def enviar(self, conteudo, nome="nota.webp", **campos):
         return self.entrar(self.dono).post("/reembolso/", {
             "centro_custo": "Comercial", "nome_gestor": self.chefe.email, "forma_pagamento": "PIX",
-            "pix_chave": "chave", "tipo_despesa_0": "REFEICAO", "cod_despesa_0": "1",
+            "pix_chave": "chave", "pix_banco": "Banco", "pix_cpf": "52998224725", "tipo_despesa_0": "REFEICAO", "cod_despesa_0": "1",
             "data_despesa_0": "2026-12-01", "descricao_0": "almoço", "valor_0": "10,00",
             "anexo_0": SimpleUploadedFile(nome, conteudo), **campos,
         })

@@ -26,6 +26,7 @@ from ..emails import (
     _enviar_email_nova_solicitacao_gestor_admin,
 )
 from ..formulario import (
+    AO_LADO,
     _anexos_atuais,
     _aplicar_dados_pagamento_solicitacao,
     _cpfs_de,
@@ -53,7 +54,7 @@ from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _pedir_assinaturas
 from ..pessoas import conta_que_assina_como_gestor, CONTA_PARADA, foi_excluida, segurar
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
-from ..textos import ate, FALTA_O_BANCO, numero
+from ..textos import ate, numero
 
 
 VALOR_ZERO = "O valor total do pedido não pode ser R$ 0,00."
@@ -88,7 +89,7 @@ def _mostrar_erros(request, erros, centro_custo, itens, dados_pagamento, **conte
     }
     return render(request, "intra/reembolso.html", {
         **_build_contexto_formulario_reembolso(request, dados_post=dados_post, itens=itens, **contexto),
-        "falta_o_banco": FALTA_O_BANCO if FALTA_O_BANCO in erros else "",
+        "falta": {campo: aviso for campo, aviso in AO_LADO.items() if aviso in erros},
     })
 
 

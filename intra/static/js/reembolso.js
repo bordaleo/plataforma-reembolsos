@@ -701,7 +701,9 @@
     atualizarTotal();
     // O botão Voltar devolve os valores sem avisar os campos.
     window.addEventListener('pageshow', function() {
-        if (!TELA.solicitacao) container.querySelectorAll('.linha-despesa').forEach(function(linha) {
+        var sol = TELA.solicitacao;
+        // Com despesa guardada, as linhas são refeitas com o que está no pedido.
+        if (!sol || !(sol.itens.length || sol.proximo_item)) container.querySelectorAll('.linha-despesa').forEach(function(linha) {
             var tipo = linha.querySelector('select[name^="tipo_despesa_"]');
             // O navegador não devolve o km, que é escondido: escolher o tipo de novo abre a janela que pergunta.
             if (tipoExigeKm(tipo.value) && !linha.querySelector('input[name^="km_"]').value) tipo.value = '';

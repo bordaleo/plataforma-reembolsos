@@ -26,7 +26,7 @@ from .textos import imprimivel
 FORMATOS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF")
 ACEITOS = "PDF, JPG, PNG, WEBP, GIF, BMP, TIFF ou XML de nota fiscal"
 MAIOR_ARQUIVO_MB = 20
-MAIOR_PEDIDO_MB = 60  # os comprovantes do pedido somados: o documento leva todos, e ao assinar ele fica inteiro na memória
+MAIOR_PEDIDO_MB = 60  # os comprovantes do pedido somados: o documento leva todos, e montar o assinado põe uma cópia dele na memória
 # Em pontos. A foto JPEG abre já reduzida; os outros formatos abrem inteiros e ocupam a memória do servidor.
 MAIOR_FOTO = 100_000_000
 MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões

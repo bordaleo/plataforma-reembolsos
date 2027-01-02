@@ -392,7 +392,7 @@ def copiar(aceitar_faltando=0):
     # Numa pasta, só ganha o nome de cópia depois de conferida: um corte de energia não deixa meia cópia na lista.
     numa_pasta = isinstance(guarda, FileSystemStorage)
     gravada = nome + PARCIAL if numa_pasta else nome
-    with tempfile.TemporaryFile() as arquivo:  # já cifrado: nada aberto vai para o disco
+    with tempfile.TemporaryFile() as arquivo:  # a cópia já vai cifrada para o disco
         fim = _escrever(arquivo, agora)
         tamanho = arquivo.tell()
         arquivo.seek(0)

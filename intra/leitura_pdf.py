@@ -46,7 +46,8 @@ def _nome_como_veio(nome, escrever=NameObject.renumber):
 
 
 # O desenho da página chama a imagem e a fonte pelo nome, e o pypdf não mexe nele. Por isso o nome é lido e escrito byte a
-# byte: em UTF-8, a letra com acento mudaria só na lista da página, e a imagem sumiria.
+# byte: em UTF-8, a letra com acento mudaria só na lista da página, e a imagem sumiria. Só vale para o nome bem
+# formado: o que traz "#" sem dois dígitos hexadecimais depois ainda muda, e a imagem pode sumir.
 NameObject.CHARSETS = ("latin1",)
 NameObject.renumber = _nome_como_veio
 

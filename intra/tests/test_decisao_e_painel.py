@@ -78,6 +78,15 @@ class RejeicaoTest(Itens, ComFinanceiro):
                     self.assertIn(titulo, carta.alternatives[0][0])
                     self.assertEqual("falta nota" in carta.body, not aprovar)
 
+    def test_dono_sem_email_nao_tira_a_carta_do_gestor(self):
+        type(self.dono).objects.filter(pk=self.dono.pk).update(email="")
+        for decidir, extra in ((decisoes.aprovar_no_financeiro, ()), (decisoes.rejeitar_no_financeiro, ("falta nota",))):
+            with self.subTest(decidir.__name__):
+                sol = self.solicitacao(status_gestor=APROVADO)
+                mail.outbox.clear()
+                decidir(sol.pk, self.financeiro, *extra)
+                self.assertEqual([m.to for m in mail.outbox], [[self.chefe.email]])
+
     def test_dono_e_gestor_com_o_mesmo_email_recebem_um_so(self):
         sol = self.solicitacao(status_gestor=APROVADO)
         type(self.chefe).objects.filter(pk=self.chefe.pk).update(email=self.dono.email.upper())

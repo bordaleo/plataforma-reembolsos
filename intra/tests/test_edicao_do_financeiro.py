@@ -233,6 +233,18 @@ class SituacaoEscolhidaTest(ComFinanceiro):
                 self.assertIn("nota ilegível", mail.outbox[0].body)
                 self.assertIn("nota ilegível", sol.historico.latest("pk").descricao)
 
+    def test_motivo_de_500_letras_cabe_com_quebras_de_linha_e_o_resto_sai(self):
+        motivo = "linha\n" * 83 + "ab"  # 500 letras, como o limite da tela conta
+        digitado = " " + motivo.replace("\n", "\r\n")
+        for sobra in ("", "cortado"):
+            with self.subTest(sobra):
+                na_lista, na_edicao = self.solicitacao(status_gestor=APROVADO), self.solicitacao(status_gestor=APROVADO)
+                decisoes.rejeitar_no_financeiro(na_lista.pk, self.financeiro, digitado + sobra)
+                self.salvar(na_edicao, status_admin="rejeitado_gestor_admin", motivo_rejeicao=digitado + sobra)
+                na_lista.refresh_from_db()
+                self.assertEqual(na_lista.motivo_rejeicao_gestor_admin, motivo)
+                self.assertEqual(na_edicao.motivo_rejeicao_gestor_admin, motivo)
+
     def test_corrigir_so_o_motivo_grava_e_avisa(self):
         for quem, campos in (
             ("gestor", {"status_gestor": REJEITADO}),

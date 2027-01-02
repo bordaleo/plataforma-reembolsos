@@ -201,6 +201,11 @@ def preparar(sol, user=None, comeco=None):
         return doc
 
 
+def para_lembrar_amanha():
+    """A data de pedido que faz o lembrete voltar em um dia, e não em sete. Ainda não venceu: hoje ninguém manda outro."""
+    return timezone.now() - ENTRE_LEMBRETES + timedelta(days=1)
+
+
 def avisar(sol, request, lembrete=False, falhas=None):
     """Manda o link a quem falta assinar. Devolve os nomes de quem falta e não foi avisado.
 
@@ -210,7 +215,8 @@ def avisar(sol, request, lembrete=False, falhas=None):
     """
     sol.email_falhou, sol.sem_contato = set(), False
     falhas = Counter() if falhas is None else falhas
-    SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
+    # Se nenhum e-mail sair, ou se o processo parar no meio, o lembrete tenta de novo em um dia.
+    SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=para_lembrar_amanha())
     link = url_publica(request, reverse("intra:reembolso_assinar", args=[sol.pk]))
     valor = f"{sol.valor_total:.2f}".replace(".", ",")
     sem_aviso, faltam = [], [parte for parte in signatarios(sol) if not parte["assinatura"]]
@@ -244,11 +250,8 @@ def avisar(sol, request, lembrete=False, falhas=None):
             falhas[chave] += 1
         else:
             falhas[chave] = 0
-    if faltam and len(sem_aviso) == len(faltam):
-        # Nenhum e-mail saiu: o lembrete tenta de novo em um dia, e não em sete.
-        SolicitacaoReembolso.objects.filter(pk=sol.pk).update(
-            assinatura_pedida_em=timezone.now() - ENTRE_LEMBRETES + timedelta(days=1)
-        )
+    if not faltam or len(sem_aviso) < len(faltam):
+        SolicitacaoReembolso.objects.filter(pk=sol.pk).update(assinatura_pedida_em=timezone.now())
     return sem_aviso
 
 

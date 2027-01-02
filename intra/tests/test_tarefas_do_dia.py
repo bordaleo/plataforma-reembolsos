@@ -309,6 +309,61 @@ class TarefasTest(ComTarefas):
         self.assertNotIn("Lembrete", mail.outbox[0].subject)
 
     @override_settings(**SEM_COPIA)
+    def test_parado_entre_os_emails_lembra_no_dia_seguinte_e_uma_vez_por_dia(self):
+        """Ao pagar e no lembrete, antes do primeiro e-mail e entre os dois."""
+        for criar, sairam in ((self.agendada, 0), (self.agendada, 1), (self.sem_assinar, 0), (self.sem_assinar, 1)):
+            with self.subTest(criar.__name__, sairam=sairam):
+                S.objects.all().delete()
+                mail.outbox.clear()
+                agora = timezone.now()
+                with patch("django.utils.timezone.now", return_value=agora) as relogio:
+                    sol = criar()
+                    if criar == self.sem_assinar:
+                        assinaturas.preparar(sol)
+                    enviar = [assinaturas.send_mail] * sairam + [KeyboardInterrupt]
+                    with patch("intra.assinaturas.send_mail", side_effect=lambda *a: self.ou_para(enviar.pop(0), *a)), \
+                            self.assertRaises(KeyboardInterrupt):
+                        self.rodar()
+                    self.assertEqual(len(mail.outbox), sairam)
+                    for horas, total in ((1, 0), (20, 0), (24, 2), (25, 2), (24 * 7, 2), (24 * 8, 4)):
+                        relogio.return_value = agora + timedelta(hours=horas)
+                        self.rodar()
+                        self.assertEqual(len(mail.outbox), sairam + total, f"{horas} horas depois")
+
+    def ou_para(self, enviar, *args):
+        if enviar is KeyboardInterrupt:
+            raise enviar
+        return enviar(*args)
+
+    def test_dois_servidores_nao_mandam_o_mesmo_lembrete(self):
+        """O outro chega depois de este pegar o pedido e antes de o e-mail sair."""
+        sol, tela, ler = self.sem_assinar(), SemTela(), assinaturas.signatarios
+
+        def no_meio(pedido):
+            with patch.object(assinaturas, "signatarios", ler):
+                self.assertEqual(lembretes._lembrar_assinatura(sol.pk, tela), (False, set()))
+            return ler(pedido)
+
+        with patch.object(assinaturas, "signatarios", no_meio):
+            self.assertEqual(lembretes._lembrar_assinatura(sol.pk, tela), (True, set()))
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_lembrete_parado_antes_de_avisar_volta_no_dia_seguinte(self):
+        sol = self.sem_assinar()
+        with patch.object(assinaturas, "avisar", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            lembretes._lembrar_assinatura(sol.pk, SemTela())
+        self.assertFalse(lembretes._sem_assinar().exists())
+        self.passa(days=1)
+        self.assertTrue(lembretes._sem_assinar().exists())
+
+    def test_sem_ninguem_para_assinar_espera_os_sete_dias(self):
+        sol = self.sem_assinar()
+        with patch.object(assinaturas, "signatarios", return_value=[]):
+            assinaturas.avisar(sol, SemTela())
+        self.passa(days=6)
+        self.assertFalse(lembretes._sem_assinar().exists())
+
+    @override_settings(**SEM_COPIA)
     def test_email_que_falhou_ao_pagar_sai_no_dia_seguinte(self):
         self.agendada()
         with patch("intra.assinaturas.send_mail", side_effect=OSError("fora")), self.assertLogs("intra", "ERROR"):

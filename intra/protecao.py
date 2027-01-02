@@ -6,6 +6,7 @@ na frente, rode `python manage.py trocar_chave` e só depois tire a antiga.
 import base64
 import os
 import re
+import shutil
 from functools import lru_cache
 from io import BytesIO
 
@@ -29,7 +30,10 @@ LOTE = 500
 MARCA_ARQUIVO = b"REEFLUA-ARQUIVO-1\n"  # todo arquivo cifrado começa assim
 CONTEXTO_ARQUIVO = b"reembolsos:arquivos:1"  # não mude, pelo mesmo motivo
 SORTEIO = 12
-A_MAIS = len(MARCA_ARQUIVO) + SORTEIO + 16  # bytes que a cifra acrescenta a cada arquivo; os 16 conferem o conteúdo
+PROVA = 16  # bytes no fim do arquivo cifrado, que conferem o conteúdo
+A_MAIS = len(MARCA_ARQUIVO) + SORTEIO + PROVA  # bytes que a cifra acrescenta a cada arquivo
+PEDACO = 64 * 1024
+NAO_ABRE = "Um arquivo guardado não abre: falta a chave dele em DADOS_CHAVE, ou ele foi danificado."
 # Os campos cifrados de cada modelo.
 CAMPOS = {
     "PerfilSolicitante": ("chave_pix", "cpf_pix", "agencia", "conta_numero", "cpf_transferencia"),
@@ -86,7 +90,7 @@ def _chave_de_arquivos(chave):
 
 
 def cifrar_em(pedacos, destino):
-    """Cifra um pedaço de cada vez, para o arquivo grande não ocupar a memória. O resultado é o que `_abrir_arquivo` lê."""
+    """Cifra um pedaço de cada vez, para o arquivo grande não ocupar a memória. Quem abre é `decifrar_em` ou `decifrar_arquivo`."""
     sorteio = os.urandom(SORTEIO)
     chave = _chave_de_arquivos(settings.DADOS_CHAVES_SECRETAS[0])
     cifra = Cipher(algorithms.AES(chave), modes.GCM(sorteio)).encryptor()
@@ -115,16 +119,56 @@ def _abrir_arquivo(dados, chave):
         return None
 
 
+def _tem_marca(comeco):
+    """Sem a marca, é um arquivo antigo, gravado aberto."""
+    if len(comeco) < len(MARCA_ARQUIVO) and MARCA_ARQUIVO.startswith(comeco):
+        raise ChaveErrada("Um arquivo guardado está vazio ou foi cortado no começo.")
+    return comeco.startswith(MARCA_ARQUIVO)
+
+
+def _abrir_em(origem, destino, chave):
+    """Devolve se abriu. Se não é desta chave ou foi danificado, `destino` volta a ficar vazio."""
+    origem.seek(len(MARCA_ARQUIVO))
+    sorteio = origem.read(SORTEIO)
+    if len(sorteio) < SORTEIO:
+        return False
+    cifra = Cipher(algorithms.AES(_chave_de_arquivos(chave)), modes.GCM(sorteio)).decryptor()
+    cifra.authenticate_additional_data(MARCA_ARQUIVO)
+    fim = b""
+    while pedaco := origem.read(PEDACO):
+        fim += pedaco
+        destino.write(cifra.update(fim[:-PROVA]))
+        fim = fim[-PROVA:]
+    try:
+        cifra.finalize_with_tag(fim)
+    except (InvalidTag, ValueError):  # ValueError: cortado antes do fim da prova
+        destino.seek(0)
+        destino.truncate()
+        return False
+    return True
+
+
+def decifrar_em(origem, destino):
+    """O mesmo que `decifrar_arquivo`, de um arquivo para outro, sem ocupar a memória com o conteúdo.
+
+    Só use `destino` depois que esta função voltar: antes do fim, ainda não se sabe se o conteúdo é o que foi gravado.
+    """
+    comeco = origem.read(len(MARCA_ARQUIVO))
+    if not _tem_marca(comeco):
+        destino.write(comeco)
+        shutil.copyfileobj(origem, destino, PEDACO)
+    elif not any(_abrir_em(origem, destino, chave) for chave in settings.DADOS_CHAVES_SECRETAS):
+        raise ChaveErrada(NAO_ABRE)
+
+
 def decifrar_arquivo(dados):
     """Conteúdo aberto. Sem a marca, é um arquivo antigo e volta como está."""
-    if len(dados) < len(MARCA_ARQUIVO) and MARCA_ARQUIVO.startswith(dados):
-        raise ChaveErrada("Um arquivo guardado está vazio ou foi cortado no começo.")
-    if not dados.startswith(MARCA_ARQUIVO):
+    if not _tem_marca(dados):
         return dados
     for chave in settings.DADOS_CHAVES_SECRETAS:
         if (aberto := _abrir_arquivo(dados, chave)) is not None:
             return aberto
-    raise ChaveErrada("Um arquivo guardado não abre: falta a chave dele em DADOS_CHAVE, ou ele foi danificado.")
+    raise ChaveErrada(NAO_ABRE)
 
 
 def recifrar_arquivo(dados):

@@ -46,7 +46,7 @@ class BaseAssinatura(BaseReembolso):
 
     def codigo_impresso(self, sol):
         """O que a página de comprovante manda acrescentar ao endereço."""
-        paginas = PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").content)).pages
+        paginas = PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").getvalue())).pages
         return re.search(r"\?original=(\w+)", paginas[-1].extract_text())[1]
 
     def total(self):
@@ -98,9 +98,9 @@ class AssinarTest(BaseAssinatura):
 
     def test_pdf_final_traz_o_comprovante(self):
         sol = self.pagar()
-        antes = self.client.get(f"/reembolso/{sol.pk}/pdf/").content
+        antes = self.client.get(f"/reembolso/{sol.pk}/pdf/").getvalue()
         self.assinar(sol, self.dono)
-        depois = PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").content))
+        depois = PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").getvalue()))
         self.assertEqual(len(depois.pages), len(PdfReader(BytesIO(antes)).pages) + 1)
         texto = depois.pages[-1].extract_text()
         self.assertIn(self.dono.email, texto)
@@ -109,7 +109,7 @@ class AssinarTest(BaseAssinatura):
 
     def folha(self, sol, **dados):
         """O texto da página das assinaturas, sem os comprovantes nem a página final."""
-        paginas = PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/", dados).content)).pages
+        paginas = PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/", dados).getvalue())).pages
         return next(texto for texto in (p.extract_text() for p in paginas) if "Assinatura — " in texto)
 
     def test_o_nome_de_quem_assinou_aparece_na_linha(self):
@@ -139,7 +139,7 @@ class AssinarTest(BaseAssinatura):
         url, doc = f"/reembolso/{sol.pk}/pdf/", assinaturas.documento_atual(sol)
         self.client.get(url)
         codigo = self.codigo_impresso(sol)
-        original = self.client.get(url, {"original": codigo}).content
+        original = self.client.get(url, {"original": codigo}).getvalue()
         self.assertEqual(hashlib.sha256(original).hexdigest(), doc.sha256)
         self.assertNotIn("Assinado eletronicamente", self.folha(sol, original=codigo))
         for errado in ("1", "", codigo[:-1], "0" * 16, codigo + "%"):
@@ -154,7 +154,7 @@ class AssinarTest(BaseAssinatura):
         self.entrar(self.financeiro).post(f"/reembolso/{sol.pk}/marcar-pago/", {"versoes": self.versoes(sol)})
         sol.refresh_from_db()
         self.assinar(sol, self.dono)
-        paginas = [p.extract_text() for p in PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").content)).pages]
+        paginas = [p.extract_text() for p in PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").getvalue())).pages]
         com_nome = [n for n, texto in enumerate(paginas) if "Assinado eletronicamente em" in texto]
         self.assertGreater(com_nome[0], 0)
         self.assertEqual(com_nome, [n for n, texto in enumerate(paginas) if "Assinatura — " in texto])
@@ -174,7 +174,7 @@ class AssinarTest(BaseAssinatura):
             elif "DESLOCAMENTO KM" in texto:
                 lista.append(tm[5])
 
-        PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").content)).pages[0].extract_text(visitor_text=ver)
+        PdfReader(BytesIO(self.client.get(f"/reembolso/{sol.pk}/pdf/").getvalue())).pages[0].extract_text(visitor_text=ver)
         self.assertGreater(len(linhas), 1)
         self.assertLessEqual(max(largura for largura, _ in linhas), 65 * mm)
         self.assertLess(max(topo for _, topo in linhas), min(lista))  # abaixo da lista de classificações
@@ -319,7 +319,7 @@ class EdicaoTest(BaseAssinatura):
         novo = self.codigo_impresso(sol)
         self.assertNotEqual(antigo, novo)
         for codigo, dono in ((antigo, doc), (novo, assinaturas.documento_atual(sol))):
-            conteudo = self.client.get(url, {"original": codigo}).content
+            conteudo = self.client.get(url, {"original": codigo}).getvalue()
             self.assertEqual(hashlib.sha256(conteudo).hexdigest(), dono.sha256)
         outro = self.aprovada()
         self.assertEqual(self.client.get(f"/reembolso/{outro.pk}/pdf/", {"original": antigo}).status_code, 404)

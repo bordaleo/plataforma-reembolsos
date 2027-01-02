@@ -68,7 +68,8 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
         sol = self.pagar()
         self.assinar(sol, self.dono)
         self.exportar()
-        original = assinaturas.ler_documento(assinaturas.documento_atual(sol))
+        with assinaturas.ler_documento(assinaturas.documento_atual(sol)) as arquivo:
+            original = arquivo.read()
         guardado, = (self.pasta / "documentos").glob("*original*")
         self.assertEqual(guardado.read_bytes(), original)
         assinado = PdfReader(self.pasta / f"documentos/pedido-{sol.pk}-assinado.pdf")

@@ -1,7 +1,9 @@
 from io import BytesIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase
 from pypdf import PdfWriter
 
@@ -30,6 +32,12 @@ def pdf(paginas=1, senha=""):
 
 
 PDF = pdf()
+
+
+def fechar(resposta):
+    """Fecha a resposta no meio, sem fechar com ela a conexão do teste com o banco, como no fim de uma página."""
+    with patch.object(connection, "close_if_unusable_or_obsolete"):
+        resposta.close()
 
 
 class BaseReembolso(TestCase):

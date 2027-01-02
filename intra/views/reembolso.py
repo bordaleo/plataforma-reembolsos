@@ -15,6 +15,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import ensure_csrf_cookie
 
 from .. import assinaturas, consultas, detalhe, empresa, gestores, mudancas, privacidade, repetidos, situacao, uso
+from ..arquivos import da_pagina
 from ..catalogo import _tipos_despesa_labels, travar_catalogo
 from ..comum import _is_gestor, _is_gestor_simples, _safe_next_url
 from ..emails import (
@@ -61,6 +62,7 @@ SEM_LUGAR_PARA_ARQUIVOS = "Não foi possível guardar os comprovantes agora. Ten
 
 def _ler_formulario(request, rascunho=False, sol=None):
     """Centro de custo, itens, valor total e dados de pagamento enviados. `sol` é o pedido que a tela editava."""
+    da_pagina(request)  # o tempo conta daqui: ler e conferir os comprovantes também demora
     itens, valor_total = _parse_itens_reembolso_post(request, rascunho=rascunho, sol=sol)
     repetidos.ler(request, itens)
     return (
@@ -125,7 +127,7 @@ def _gravar(sol, request, centro_custo, itens, valor_total, dados_pagamento, ane
     ficaram = set(sol.itens.values_list("anexo", flat=True))
     antes = [(onde, nome) for onde, nome in antes if nome not in ficaram]
     if antes:  # o comprovante trocado ou tirado sai; o que outro pedido usa fica
-        transaction.on_commit(lambda: privacidade.apagar_arquivos(antes))
+        transaction.on_commit(lambda: privacidade.apagar_arquivos(antes, seguidos=da_pagina(request)))
 
 
 def _erro_do_limite(valor_total):
@@ -410,7 +412,7 @@ def reembolso_admin_excluir(request, pk):
             )
             return redirect(next_url)
         solicitante = sol.user.email if sol.user_id else "—"
-        privacidade.apagar_pedido(sol, por=request.user)
+        privacidade.apagar_pedido(sol, por=request.user, seguidos=da_pagina(request))
     messages.success(
         request,
         f"Solicitação #{pk} ({solicitante}) excluída com sucesso.",

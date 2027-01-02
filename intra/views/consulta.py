@@ -4,7 +4,7 @@ import time
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse, JsonResponse
+from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.timezone import localtime
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 def _pdf(request, sol, conteudo, nome):
     # O documento sempre traz o bloco de pagamento, mesmo que o pedido tenha mudado depois.
     consultas.registrar(request.user, sol.user, ConsultaDados.PDF, sol.pk)
+    if not isinstance(conteudo, bytes):  # um arquivo, que se fecha com a resposta, mesmo interrompida
+        return FileResponse(conteudo, filename=f"{nome}.pdf", content_type="application/pdf")
     response = HttpResponse(conteudo, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="{nome}.pdf"'
     return response

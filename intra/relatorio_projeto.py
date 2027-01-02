@@ -24,7 +24,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table
 
-from . import comprovantes, empresa
+from . import arquivos, comprovantes, empresa
 from .catalogo import _tipos_despesa_labels
 from .filtros import situacoes
 from .models import CentroCusto, SolicitacaoReembolso
@@ -122,20 +122,23 @@ def gerar(filtros, quem, de=0, numero=1, retrato=""):
     abertura = _resumo(filtros, quem, pedidos) if numero == 1 else _continuacao(filtros, numero, passos[de][0].sol.pk)
     abertura = _folhas(abertura, filtros, numero)
     conta = comprovantes.conta_do_documento(comeco)  # um tempo só para o resumo e os comprovantes
+    seguidos = arquivos.EmSequencia(comeco)
     corpo, tamanho, folhas, sem_abrir, feitos = PdfWriter(), 0, 0, 0, de
     while feitos < len(passos):
         pedido = passos[feitos][0]
         juntos, notas = [], {}
         while feitos < len(passos) and passos[feitos][0] is pedido:
+            # Sem resposta, os avisos usam o tempo que sobra: cada parte nova esperaria pelo S3 outra vez.
+            segundos = arquivos.ABRIR_ATE if seguidos.parou else SEGUNDOS_POR_PARTE
             if (feitos > de) and (
-                monotonic() - comeco > SEGUNDOS_POR_PARTE or tamanho > BYTES_POR_PARTE or folhas > PAGINAS_POR_PARTE
+                monotonic() - comeco > segundos or tamanho > BYTES_POR_PARTE or folhas > PAGINAS_POR_PARTE
             ):
                 break
             _, posicao, item = passos[feitos]
             feitos += 1
             if item is None:
                 continue
-            paginas, abriu = _comprovante(pedido.sol, posicao, item, conta)
+            paginas, abriu = _comprovante(pedido.sol, posicao, item, conta, seguidos)
             if not abriu and conta.demorou and feitos - 1 > de:  # com o tempo inteiro da próxima parte, pode abrir
                 feitos -= 1
                 break
@@ -166,15 +169,19 @@ def gerar(filtros, quem, de=0, numero=1, retrato=""):
     return Parte(saida.getvalue(), proximo, agora, sem_abrir)
 
 
-def _comprovante(sol, posicao, item, conta):
+def _comprovante(sol, posicao, item, conta, seguidos):
     """As páginas e se o comprovante abriu."""
     nome = f"pedido {sol.pk}, item {posicao} - {os.path.basename(item.anexo.name)}"
+    if seguidos.parou:
+        return comprovantes.aviso_em_pdf(nome, comprovantes.SEM_RESPOSTA), False
     try:
         with item.anexo.open("rb") as arquivo:
             conteudo = arquivo.read()
-    except Exception:
+    except Exception as erro:
         logger.exception("Comprovante indisponível na solicitação #%s", sol.pk)
-        return comprovantes.aviso_em_pdf(nome, "o arquivo não abriu agora."), False
+        seguidos.falhou(erro)
+        motivo = comprovantes.SEM_RESPOSTA if seguidos.parou else "o arquivo não abriu agora."
+        return comprovantes.aviso_em_pdf(nome, motivo), False
     try:
         return comprovantes.em_pdf(conteudo, nome, conta), True
     except comprovantes.Recusado as erro:

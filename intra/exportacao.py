@@ -5,10 +5,12 @@ Não vão senhas, segredos do código do celular nem o que é do servidor. Uma t
 import hashlib
 import os
 import re
+import shutil
 import tempfile
 from contextlib import closing, suppress
 from datetime import date, datetime
 from decimal import Decimal
+from io import BytesIO
 from pathlib import Path
 
 from django.conf import settings
@@ -56,7 +58,7 @@ class _Pasta:
         self.abertos, self.sem_chave, self.fechados = 0, 0, []  # dados cifrados do banco
 
     def gravar(self, nome, ler, o_que):
-        """`ler` devolve o conteúdo. O que não abrir entra na lista do que falta, e o resto segue."""
+        """`ler` devolve bytes ou um arquivo, que é fechado aqui. O que não abrir entra na lista do que falta, e o resto segue."""
         try:
             dados = ler()
         except Exception as erro:  # rede, chave ou arquivo perdido
@@ -65,8 +67,9 @@ class _Pasta:
             return False
         destino = self.raiz / nome
         destino.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(destino, "xb") as saida:  # x: dois arquivos nunca ficam com o mesmo nome
-            saida.write(dados)
+        with BytesIO(dados) if isinstance(dados, bytes) else dados as origem:
+            with open(destino, "xb") as saida:  # x: dois arquivos nunca ficam com o mesmo nome
+                shutil.copyfileobj(origem, saida)
         self.arquivos += 1
         return True
 

@@ -34,6 +34,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 
 from . import assinaturas, empresa, gestores, tentativas
+from .arquivos import EmSequencia
 from .formulario import CAMPOS_DE_PAGAMENTO
 from .models import (
     AssinaturaReembolso,
@@ -174,7 +175,7 @@ def copia(user):
     pedidos = list(
         S.objects.filter(user=user).order_by("pk").prefetch_related("itens", "historico")
     )
-    faltam = []
+    faltam, seguidos = [], EmSequencia()
     # Acima de 10 MB vai para o disco, para não ocupar a memória do servidor.
     saida = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024)
     # Sem comprimir: foto, PDF e planilha já vêm comprimidos, e tentar de novo ocuparia o servidor inteiro à toa.
@@ -185,17 +186,22 @@ def copia(user):
                 nome = _nome_no_zip(pedido, item)
                 if not nome:
                     continue
+                if not seguidos.segue(item.anexo.storage):
+                    faltam.append(nome)
+                    continue
                 try:
                     with item.anexo.open("rb") as origem, pacote.open(nome, "w") as destino:
                         for parte in origem.chunks():
                             destino.write(parte)
-                except Exception:
+                except Exception as erro:
                     logger.exception("Comprovante do item #%s fora da cópia", item.pk)
+                    seguidos.falhou(erro)
                     faltam.append(nome)
         if faltam:
             pacote.writestr(
                 "LEIA-ME.txt",
-                "Não consegui incluir estes comprovantes. Peça ao financeiro:\n" + "\n".join(faltam),
+                "Não consegui incluir estes comprovantes agora. Baixe de novo mais tarde e, se eles continuarem de fora, "
+                "peça ao financeiro:\n" + "\n".join(faltam),
             )
     saida.seek(0)
     return saida
@@ -211,10 +217,15 @@ def _em_uso(nome):
     )
 
 
-def apagar_arquivos(arquivos, ficaram=None):
-    """Devolve quantos foram apagados. `ficaram`: lista que recebe um item por arquivo que não saiu."""
+def apagar_arquivos(arquivos, ficaram=None, seguidos=None):
+    """Devolve quantos foram apagados. `ficaram`: lista que recebe um item por arquivo que não saiu.
+
+    `seguidos`: numa página, o `EmSequencia` dela. O que ele não deixa tentar também fica para `limpar_dados`.
+    """
     apagados = 0
     for armazenamento, nome in arquivos:
+        if seguidos and not seguidos.segue(armazenamento):
+            continue
         try:
             if not _em_uso(nome):
                 armazenamento.delete(nome)
@@ -222,6 +233,8 @@ def apagar_arquivos(arquivos, ficaram=None):
         except Exception as erro:
             # Fica sem dono, e `limpar_dados` tenta de novo. O texto do erro traz o nome do comprovante.
             logger.error("Não consegui apagar um arquivo (%s)", type(erro).__name__)
+            if seguidos:
+                seguidos.falhou(erro)
             if ficaram is not None:
                 ficaram.append(nome)
     return apagados
@@ -237,11 +250,11 @@ def anotar_no_log(o_que, pk):
     transaction.on_commit(lambda: logger.info("Excluído: %s %s", o_que, pk))
 
 
-def apagar_pedido(sol, por=None, abertos=None, anotado=False, ficaram=None):
+def apagar_pedido(sol, por=None, abertos=None, anotado=False, ficaram=None, seguidos=None):
     """Apaga o pedido e, confirmada a gravação, os arquivos dele, e cancela o envelope que ainda espera assinatura.
 
     `por`: quem decidiu excluir, para o registro. `abertos` recebe pedido e envelope que o DocuSign não cancelou, e
-    `ficaram`, os arquivos que não saíram.
+    `ficaram`, os arquivos que não saíram. `seguidos`: o mesmo `EmSequencia` para todos os pedidos apagados numa página.
     Quem apaga vários na mesma gravação anota todos antes e passa `anotado`: remover arquivos demora, e pode parar no meio.
     """
     pk, envelope = sol.pk, sol.envelope_id_docusign
@@ -264,7 +277,7 @@ def apagar_pedido(sol, por=None, abertos=None, anotado=False, ficaram=None):
     sol.delete()
     if not anotado:
         anotar_no_log("pedido", pk)
-    transaction.on_commit(lambda: apagar_arquivos(arquivos, ficaram))
+    transaction.on_commit(lambda: apagar_arquivos(arquivos, ficaram, seguidos))
     if envelope and (sol.status_docusign or "").lower() not in assinaturas.ENVELOPE_ENCERRADO:
         transaction.on_commit(cancelar)
 
@@ -456,8 +469,9 @@ def excluir(user, por, pedido=None):
         anotar_no_log("conta", pk)
         for sol in saem:
             anotar_no_log("pedido", sol.pk)
+        seguidos = EmSequencia()
         for sol in saem:
-            apagar_pedido(sol, por=por, anotado=True)
+            apagar_pedido(sol, por=por, anotado=True, seguidos=seguidos)
         # Rascunhos e rejeitados de colegas que indicavam esta pessoa pedem outro gestor. No concluído sai o
         # e-mail, e quem aprovou ou assinou continua ligado pela conta, que só guarda o nome.
         emails = _emails_que_usou(user)

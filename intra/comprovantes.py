@@ -26,7 +26,7 @@ from .textos import imprimivel
 FORMATOS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF")
 ACEITOS = "PDF, JPG, PNG, WEBP, GIF, BMP, TIFF ou XML de nota fiscal"
 MAIOR_ARQUIVO_MB = 20
-MAIOR_PEDIDO_MB = 60  # os comprovantes do pedido somados: o documento leva todos, e ao assinar ele fica inteiro na memória
+MAIOR_PEDIDO_MB = 60  # os comprovantes do pedido somados: o documento leva todos, e montar o assinado põe uma cópia dele na memória
 # Em pontos. A foto JPEG abre já reduzida; os outros formatos abrem inteiros e ocupam a memória do servidor.
 MAIOR_FOTO = 100_000_000
 MAIOR_IMAGEM = 40_000_000  # uma folha A4 digitalizada a 600 pontos por polegada tem 35 milhões
@@ -51,6 +51,7 @@ PDF_COM_DEFEITO = "o PDF está com defeito ou incompleto e não abre. Baixe ou g
 PDF_COM_SENHA = "o PDF pede senha para abrir. Envie uma cópia sem senha."
 PDF_PESADO = "o PDF é complexo demais para o sistema abrir. Imprima-o em um PDF novo ou envie uma foto."
 PDF_DEMOROU = "os comprovantes deste pedido demoraram demais para abrir. Tente de novo ou divida em mais de um pedido."
+SEM_RESPOSTA = "o lugar dos arquivos não respondeu. Tente de novo mais tarde."
 PDF_SEM_PAGINA = "o PDF não tem nenhuma página."
 NAO_MOSTRA = f"o arquivo não é um comprovante que o sistema consiga mostrar. Use {ACEITOS}."
 TIFF_PESADO = "o TIFF é grande demais. Envie em PDF ou divida em mais de um arquivo."

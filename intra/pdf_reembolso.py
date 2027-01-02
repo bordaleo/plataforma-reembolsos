@@ -6,7 +6,7 @@ import time
 
 from pypdf import PdfWriter
 
-from . import comprovantes, leitura_pdf
+from . import arquivos, comprovantes, leitura_pdf
 from .pdf_folha import gerar_folha
 
 logger = logging.getLogger(__name__)
@@ -44,23 +44,31 @@ def gerar_pdf(solicitacao, para_assinar=False, comeco=None, em_arquivo=False):
 def _partes(solicitacao, conta, para_assinar, ja_gastou):
     """A folha e cada comprovante, um de cada vez: só o que já entrou no documento fica na memória."""
     yield gerar_folha(solicitacao)
+    seguidos = arquivos.EmSequencia(conta.comeco)
     for numero, item in enumerate(solicitacao.itens.all(), 1):
         if not item.anexo:
             continue
-        nome = os.path.basename(item.anexo.name)
+        nome, conteudo = os.path.basename(item.anexo.name), None
+        if seguidos.parou:
+            yield _aviso(solicitacao, numero, nome, comprovantes.SEM_RESPOSTA)
+            continue
         try:
-            with item.anexo.open("rb") as arquivo:
-                conteudo = arquivo.read()
+            if seguidos.ha_tempo(item.anexo.storage):
+                with item.anexo.open("rb") as arquivo:
+                    conteudo = arquivo.read()
         except Exception as erro:
             logger.exception("Comprovante indisponível na solicitação #%s", solicitacao.pk)
             if para_assinar:
                 raise ComprovanteIndisponivel(
                     f"o comprovante do item {numero} não abriu. Tente de novo mais tarde ou troque o arquivo"
                 ) from erro
-            yield _aviso(solicitacao, numero, nome, "o arquivo não abriu agora.")
+            seguidos.falhou(erro)
+            yield _aviso(solicitacao, numero, nome, comprovantes.SEM_RESPOSTA if seguidos.parou else "o arquivo não abriu agora.")
             continue
         conta.dar_mais(leitura_pdf.SEGUNDOS_NO_DOCUMENTO)
         try:
+            if conteudo is None:
+                raise comprovantes.Demorou
             parte = comprovantes.em_pdf(conteudo, nome, conta)
         except comprovantes.Demorou as erro:
             if para_assinar:  # senão o que se assina dependeria de quão ocupado o servidor estava

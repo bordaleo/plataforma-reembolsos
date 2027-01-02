@@ -53,7 +53,7 @@ from ..models import ConsultaDados, HistoricoReembolso, SolicitacaoReembolso
 from ..pedido_assinatura import _pedir_assinaturas
 from ..pessoas import conta_que_assina_como_gestor, CONTA_PARADA, foi_excluida, segurar
 from ..situacao import _get_status_descritivo, STATUS_ADMIN_LABELS
-from ..textos import ate, numero
+from ..textos import ate, FALTA_O_BANCO, numero
 
 
 VALOR_ZERO = "O valor total do pedido não pode ser R$ 0,00."
@@ -86,9 +86,10 @@ def _mostrar_erros(request, erros, centro_custo, itens, dados_pagamento, **conte
         "motivo_rejeicao": request.POST.get("motivo_rejeicao", ""),
         "data_pagamento": request.POST.get("data_pagamento", ""),
     }
-    return render(request, "intra/reembolso.html", _build_contexto_formulario_reembolso(
-        request, dados_post=dados_post, itens=itens, **contexto
-    ))
+    return render(request, "intra/reembolso.html", {
+        **_build_contexto_formulario_reembolso(request, dados_post=dados_post, itens=itens, **contexto),
+        "falta_o_banco": FALTA_O_BANCO if FALTA_O_BANCO in erros else "",
+    })
 
 
 def _avisar_tela_velha(request, alteracoes):

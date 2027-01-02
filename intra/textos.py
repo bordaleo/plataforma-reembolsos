@@ -55,6 +55,15 @@ def nome_do_banco(texto):
     return CARTEIRA if " ".join((texto or "").split()).casefold() == CARTEIRA.casefold() else texto
 
 
+OUTRO_BANCO = "Outro"  # a opção da lista para quem vai digitar o nome
+FALTA_O_BANCO = "Digite o nome do banco."
+
+
+def banco_sem_nome(texto):
+    """A palavra "Outro" diz só que o banco não está na lista."""
+    return nome_visivel(texto).casefold() in ("", OUTRO_BANCO.casefold())
+
+
 def erro_da_chave_da_carteira(chave):
     """Por que o texto não serve como chave de carteira digital, ou vazio."""
     if not chave:

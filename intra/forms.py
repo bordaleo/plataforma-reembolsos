@@ -12,7 +12,10 @@ from .tentativas import erro_na_senha
 from . import documentos, empresa, site
 from .models import Configuracao, PerfilSolicitante
 from .gestores import erro_na_troca
-from .textos import CARTEIRA, MAIOR_CONTA, chave_de_pagamento, erro_da_chave_da_carteira, nome_do_banco, nome_visivel
+from .textos import (
+    banco_sem_nome, CARTEIRA, chave_de_pagamento, erro_da_chave_da_carteira, FALTA_O_BANCO, MAIOR_CONTA, nome_do_banco,
+    nome_visivel, OUTRO_BANCO,
+)
 
 User = get_user_model()
 
@@ -45,7 +48,7 @@ def _validar_nome(form, falta):
 
 
 class ComCarteira(forms.Form):
-    """A carteira digital não tem agência, tipo nem número: tem uma chave, guardada em `conta_numero`."""
+    """O banco e a conta. A carteira digital não tem agência, tipo nem número: tem uma chave, guardada em `conta_numero`."""
 
     carteira_digital = forms.CharField(required=False)
     conta_numero = forms.CharField(
@@ -60,7 +63,22 @@ class ComCarteira(forms.Form):
 
     def _banco_da_transferencia(self):
         banco = self.data.get("banco_transf_select", "").strip()
-        return nome_do_banco(self.data.get("banco", "").strip() or banco) if banco == "Outro" else banco
+        return nome_do_banco(self.data.get("banco", "").strip()) if banco == OUTRO_BANCO else banco
+
+    def _nome_do_banco(self, campo, forma, escolha):
+        nome = self.cleaned_data.get(campo, "").strip()
+        if self.cleaned_data.get("forma_pagamento") == forma:
+            if self.data.get(escolha, "").strip() == OUTRO_BANCO and banco_sem_nome(nome):
+                raise forms.ValidationError(FALTA_O_BANCO)
+            if not nome:
+                raise forms.ValidationError("Este campo é obrigatório.")
+        return nome
+
+    def clean_banco_pix(self):
+        return self._nome_do_banco("banco_pix", "PIX", "banco_pix_select")
+
+    def clean_banco(self):
+        return self._nome_do_banco("banco", "TRANSFERENCIA", "banco_transf_select")
 
     def _campo_da_conta(self, campo):
         texto = self.cleaned_data.get(campo, "").strip()
@@ -264,13 +282,6 @@ class CompletarCadastroForm(ComCarteira, forms.ModelForm):
             raise forms.ValidationError("Este campo é obrigatório.")
         return chave_pix
 
-    def clean_banco_pix(self):
-        banco_pix = self.cleaned_data.get("banco_pix", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "PIX" and not banco_pix:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return banco_pix
-
     def clean_cpf_pix(self):
         cpf_pix = self.cleaned_data.get("cpf_pix", "").strip()
         forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
@@ -280,13 +291,6 @@ class CompletarCadastroForm(ComCarteira, forms.ModelForm):
             # Pagamento aceita CPF ou CNPJ, independente do tipo de pessoa
             _validar_documento_por_tipo(cpf_pix, "")
         return cpf_pix
-
-    def clean_banco(self):
-        banco = self.cleaned_data.get("banco", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "TRANSFERENCIA" and not banco:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return banco
 
     def clean_cpf_transferencia(self):
         cpf_transferencia = self.cleaned_data.get("cpf_transferencia", "").strip()
@@ -318,15 +322,8 @@ class CompletarCadastroForm(ComCarteira, forms.ModelForm):
         
         # Transferir valores dos campos de seleção para os campos hidden
         if forma_pagamento == "PIX":
-            banco_pix_select = cleaned_data.get("banco_pix_select", "").strip()
-            if banco_pix_select == "Outro":
-                banco_pix_value = self.data.get("banco_pix", "").strip()
-                if banco_pix_value:
-                    cleaned_data["banco_pix"] = banco_pix_value
-                else:
-                    cleaned_data["banco_pix"] = banco_pix_select
-            else:
-                cleaned_data["banco_pix"] = banco_pix_select
+            if cleaned_data.get("banco_pix_select") != OUTRO_BANCO:
+                cleaned_data["banco_pix"] = cleaned_data.get("banco_pix_select", "")
             cleaned_data["banco"] = ""
             cleaned_data["agencia"] = ""
             cleaned_data["conta_tipo"] = ""
@@ -501,13 +498,6 @@ class EditarPagamentoForm(ComCarteira, forms.ModelForm):
             raise forms.ValidationError("Este campo é obrigatório.")
         return chave_pix
 
-    def clean_banco_pix(self):
-        banco_pix = self.cleaned_data.get("banco_pix", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "PIX" and not banco_pix:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return banco_pix
-
     def clean_cpf_pix(self):
         cpf_pix = self.cleaned_data.get("cpf_pix", "").strip()
         forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
@@ -517,13 +507,6 @@ class EditarPagamentoForm(ComCarteira, forms.ModelForm):
             # Pagamento aceita CPF ou CNPJ, independente do tipo de pessoa
             _validar_se_mudou(cpf_pix, "", self.instance.cpf_pix)
         return cpf_pix
-
-    def clean_banco(self):
-        banco = self.cleaned_data.get("banco", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "TRANSFERENCIA" and not banco:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return banco
 
     def clean_cpf_transferencia(self):
         cpf_transferencia = self.cleaned_data.get("cpf_transferencia", "").strip()
@@ -554,15 +537,8 @@ class EditarPagamentoForm(ComCarteira, forms.ModelForm):
         forma_pagamento = cleaned_data.get("forma_pagamento", "")
 
         if forma_pagamento == "PIX":
-            banco_pix_select = cleaned_data.get("banco_pix_select", "").strip()
-            if banco_pix_select == "Outro":
-                banco_pix_value = self.data.get("banco_pix", "").strip()
-                if banco_pix_value:
-                    cleaned_data["banco_pix"] = banco_pix_value
-                else:
-                    cleaned_data["banco_pix"] = banco_pix_select
-            else:
-                cleaned_data["banco_pix"] = banco_pix_select
+            if cleaned_data.get("banco_pix_select") != OUTRO_BANCO:
+                cleaned_data["banco_pix"] = cleaned_data.get("banco_pix_select", "")
             cleaned_data["banco"] = ""
             cleaned_data["agencia"] = ""
             cleaned_data["conta_tipo"] = ""

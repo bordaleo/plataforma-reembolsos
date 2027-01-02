@@ -25,7 +25,9 @@ from .catalogo import (
 from .forms import EmailQueRecebe
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, TipoDespesa, VALOR_KM_PADRAO
 from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
-from .textos import CARTEIRA, MAIOR_CONTA, chave_de_pagamento, erro_da_chave_da_carteira, moeda, nome_do_banco
+from .textos import (
+    banco_sem_nome, CARTEIRA, chave_de_pagamento, erro_da_chave_da_carteira, FALTA_O_BANCO, MAIOR_CONTA, moeda, nome_do_banco,
+)
 
 logger = logging.getLogger(__name__)
 DEMORADO = 5  # segundos para abrir os comprovantes de um envio
@@ -473,7 +475,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         if erro:
             erros.append(erro)
 
-    # O financeiro pode corrigir um pedido antigo sem trocar a forma de pagamento nem o documento que já estavam nele.
+    # O financeiro pode corrigir um pedido antigo sem trocar a forma de pagamento, o banco nem o documento que já estavam nele.
     de_outro = sol and sol.user_id != request.user.pk
     forma = dados_pagamento["forma_pagamento"]
     if forma not in dict(SolicitacaoReembolso.FORMA_PAGAMENTO_CHOICES) and not (
@@ -487,6 +489,11 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         erro = "" if ja_era else erro_da_chave_da_carteira(chave)
         if erro:
             erros.append(erro)
+
+    campo_banco = {"PIX": "pix_banco", "TRANSFERENCIA": "transf_banco"}.get(forma)
+    banco = dados_pagamento.get(campo_banco)
+    if banco and banco_sem_nome(banco) and not (de_outro and banco == getattr(sol, campo_banco)):
+        erros.append(FALTA_O_BANCO)
 
     campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(forma)
     cpf = dados_pagamento[campo_cpf] if campo_cpf else ""
@@ -733,6 +740,9 @@ def _build_contexto_formulario_reembolso(
             "codigosPorPrograma": codigos_por_programa,
             "email": perfil_user.email,
             "mantemValor": eh_edicao_admin,
+            "mantemBancoSemNome": eh_edicao_admin and any(
+                banco and banco_sem_nome(banco) for banco in (solicitacao_editar.pix_banco, solicitacao_editar.transf_banco)
+            ),
             "centavosPorKm": int(valor_km * 100),
             "maisDespesas": _mais_despesas(solicitacao_editar),
             "avisoDeDespesas": _aviso_de_despesas(solicitacao_editar),

@@ -808,6 +808,9 @@
         atualizarCampoOutroTransf();
     }
 
+    // No pedido antigo que só tem a palavra "Outro", o financeiro pode salvar o resto sem dizer o nome.
+    var pedeNomeDoBanco = !TELA.mantemBancoSemNome;
+
     // Função para atualizar campo "Outro" para banco PIX
     function atualizarCampoOutroPix() {
         var pixBanco = document.getElementById('pix_banco');
@@ -820,7 +823,7 @@
         }
 
         if (pixBancoOutro) {
-            if (isOutro && formaPagamento && formaPagamento.value === 'PIX') {
+            if (isOutro && pedeNomeDoBanco && formaPagamento && formaPagamento.value === 'PIX') {
                 pixBancoOutro.setAttribute('required', 'required');
             } else {
                 pixBancoOutro.removeAttribute('required');
@@ -841,7 +844,7 @@
         }
 
         if (transfBancoOutro) {
-            if (isOutro && formaPagamento && formaPagamento.value === 'TRANSFERENCIA') {
+            if (isOutro && pedeNomeDoBanco && formaPagamento && formaPagamento.value === 'TRANSFERENCIA') {
                 transfBancoOutro.setAttribute('required', 'required');
             } else {
                 transfBancoOutro.removeAttribute('required');
@@ -1113,7 +1116,7 @@
                 return false;
             }
 
-            if (pixBanco.value === 'Outro') {
+            if (pixBanco.value === 'Outro' && pedeNomeDoBanco) {
                 var pixBancoOutro = document.getElementById('pix_banco_outro');
                 if (!pixBancoOutro || !pixBancoOutro.value.trim()) {
                     alert('Por favor, digite o nome do banco.');
@@ -1147,7 +1150,7 @@
                 return false;
             }
 
-            if (transfBanco.value === 'Outro') {
+            if (transfBanco.value === 'Outro' && pedeNomeDoBanco) {
                 var transfBancoOutro = document.getElementById('transf_banco_outro');
                 if (!transfBancoOutro || !transfBancoOutro.value.trim()) {
                     alert('Por favor, digite o nome do banco.');

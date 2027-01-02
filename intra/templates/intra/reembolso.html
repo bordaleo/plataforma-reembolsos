@@ -187,6 +187,7 @@
                     </label>
                     <input type="text" id="pix_banco_outro" name="pix_banco_outro" class="form-control" 
                            placeholder="Digite o nome do banco">
+                    {% if falta_o_banco %}<ul class="errorlist"><li>{{ falta_o_banco }}</li></ul>{% endif %}
                 </div>
             </div>
             <div class="form-group">
@@ -212,6 +213,7 @@
                     </label>
                     <input type="text" id="transf_banco_outro" name="transf_banco_outro" class="form-control" 
                            placeholder="Digite o nome do banco">
+                    {% if falta_o_banco %}<ul class="errorlist"><li>{{ falta_o_banco }}</li></ul>{% endif %}
                 </div>
             </div>
             <div class="form-group" id="transf-agencia-group">

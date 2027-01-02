@@ -348,6 +348,47 @@ class CarteiraNoCadastroTest(BaseReembolso):
                 self.assertEqual((form["carteira_digital"].value(), form["conta_numero"].value()), ("ana@carteira.example", ""))
                 self.assertContains(self.client.get(url), 'name="carteira_digital" value="ana@carteira.example"')
 
+    PELO_PIX = {"forma_pagamento": "PIX", "chave_pix": "ana@pix.example", "cpf_pix": "529.982.247-25"}
+
+    def test_banco_outro_so_e_gravado_com_o_nome(self):
+        """Nada digitado, espaços, o que não aparece na tela e a própria palavra são o mesmo que não dizer o nome."""
+        for tela in self.telas:
+            for campo, campos in (("banco_pix", self.PELO_PIX), ("banco", self.VELHA)):
+                for nome, grava in (("", False), ("  ", False), ("\u200b \u00a0", False), ("Outro", False), (" OUTRO\u200b", False),
+                                    ("Banco da Vila", True)):
+                    with self.subTest(tela[1], campo=campo, nome=nome):
+                        antes, _ = self.antes(tela)
+                        escolha = "banco_pix_select" if campo == "banco_pix" else "banco_transf_select"
+                        resposta = self.mandar(tela, "", **{**campos, escolha: "Outro", campo: nome})
+                        if grava:
+                            self.assertEqual(getattr(self.gravado(), campo), nome)
+                            continue
+                        self.assertEqual(resposta.context["form"].errors, {campo: ["Digite o nome do banco."]})
+                        self.assertContains(resposta, "<li>Digite o nome do banco.</li>", 1)
+                        depois = self.gravado()
+                        self.assertEqual((depois.forma_pagamento, depois.banco, depois.banco_pix), (antes.forma_pagamento, antes.banco, ""))
+
+    def test_banco_outro_da_forma_que_nao_foi_escolhida_nao_impede(self):
+        for tela in self.telas:
+            with self.subTest(tela[1]):
+                self.antes(tela)
+                self.mandar(tela, "", **self.PELO_PIX, banco_pix_select="Nubank", banco_pix="Nubank", banco_transf_select="Outro", banco="")
+                self.assertEqual(self.gravado().banco_pix, "Nubank")
+                self.antes(tela)
+                self.mandar(tela, "", **self.VELHA, banco_transf_select="Nubank", banco="Nubank", banco_pix_select="Outro")
+                self.assertEqual(self.gravado().banco, "Nubank")
+
+    def test_cadastro_antigo_so_com_a_palavra_outro_continua_valendo(self):
+        for campos in ({"banco": "Outro", **self.VELHA}, {**self.PELO_PIX, "banco": "", "banco_pix": "Outro"}):
+            with self.subTest(campos["banco"]):
+                self.assertTrue(self.perfil(**campos).dados_completos)
+                self.assertEqual(self.entrar(self.dono).get("/reembolso/").status_code, 200)
+                url = reverse("intra:gestao_cadastro_editar", args=[self.dono.pk])
+                self.entrar(self.financeiro).post(url, {
+                    "editar_acesso": "1", "nome_solicitante": "Novo Nome", "tipo_pessoa": "PF", "email": self.dono.email})
+                self.assertEqual(self.gravado().nome_solicitante, "Novo Nome")
+                self.perfil(nome_solicitante="Dono", **campos)
+
     def test_cadastro_ja_gravado_so_vale_com_uma_chave(self):
         for conta, completo in (("ana@carteira.example", True), ("123456", False), ("12345-X", False), ("", False)):
             with self.subTest(conta):

@@ -135,6 +135,72 @@ class FormularioTest(PedidoPelaTela):
                 sol.refresh_from_db()
                 self.assertEqual((sol.transf_conta_numero, sol.itens.get().descricao), ("eu@carteira.example", "recibo"))
 
+    CONTA = {"forma_pagamento": "TRANSFERENCIA", "transf_agencia": "0001", "transf_conta_tipo": "CORRENTE",
+             "transf_conta_numero": "123456", "transf_cpf": "11144477735"}
+    PELO_PIX = {"forma_pagamento": "PIX", "pix_chave": "eu@pix.example", "pix_cpf": "11144477735"}
+    AVISO_DO_BANCO = '<ul class="errorlist"><li>Digite o nome do banco.</li></ul>'
+
+    def test_banco_outro_so_e_enviado_com_o_nome(self):
+        """Nada digitado, espaços, o que não aparece na tela e a própria palavra são o mesmo que não dizer o nome."""
+        for campo, campos in (("pix_banco", self.PELO_PIX), ("transf_banco", self.CONTA)):
+            for nome in ("", "  ", "\u200b \u00a0", "Outro", " OUTRO\u200b"):
+                with self.subTest(campo, nome=nome):
+                    resposta = self.enviar(**campos, **{campo: "Outro", f"{campo}_outro": nome})
+                    self.assertContains(resposta, self.AVISO_DO_BANCO, 2)  # um em cada forma, e só a escolhida aparece
+                    self.assertFalse(S.objects.exists())
+            with self.subTest(campo, nome="Banco da Vila"):
+                self.enviar(**campos, **{campo: "Outro", f"{campo}_outro": "Banco da Vila"})
+                self.assertEqual(getattr(S.objects.get(), campo), "Banco da Vila")
+                S.objects.all().delete()
+
+    def test_banco_outro_da_forma_que_nao_foi_escolhida_nao_impede(self):
+        for campos in ({**self.PELO_PIX, "pix_banco": "Nubank", "transf_banco": "Outro"}, {**self.CONTA, "transf_banco": "Nubank", "pix_banco": "Outro"}):
+            with self.subTest(campos["forma_pagamento"]):
+                self.enviar(**campos)
+                self.assertEqual(S.objects.latest("pk").forma_pagamento, campos["forma_pagamento"])
+        self.assertEqual(S.objects.count(), 2)
+
+    def test_outro_erro_nao_pede_o_nome_do_banco(self):
+        self.assertNotContains(self.enviar(descricao_0=""), "Digite o nome do banco.")
+
+    def test_rascunho_com_banco_outro_guarda_o_que_foi_digitado_e_so_segue_com_o_nome(self):
+        for campo, campos in (("pix_banco", self.PELO_PIX), ("transf_banco", self.CONTA)):
+            for nome, gravado in (("", "Outro"), ("outro", "outro"), ("Banco da Vila", "Banco da Vila")):
+                with self.subTest(campo, nome=nome):
+                    campos = {**campos, campo: "Outro", f"{campo}_outro": nome}
+                    self.enviar(**campos, acao="rascunho")
+                    sol = S.objects.get()
+                    self.assertEqual((getattr(sol, campo), sol.status), (gravado, S.STATUS_RASCUNHO))
+                    self.enviar(**campos, editar_id=sol.pk)
+                    sol.refresh_from_db()
+                    self.assertEqual(sol.status, S.STATUS_PENDENTE if nome == "Banco da Vila" else S.STATUS_RASCUNHO)
+                    S.objects.all().delete()
+
+    def test_financeiro_modifica_pedido_antigo_sem_dizer_o_nome_do_banco_que_ja_era_outro(self):
+        for campo, campos in (("pix_banco", self.PELO_PIX), ("transf_banco", self.CONTA)):
+            for antigo, aceita in (("Outro", True), ("outro", True), ("Nubank", False)):
+                with self.subTest(campo, antigo=antigo):
+                    sol = self.solicitacao(centro_custo="Comercial", **{"pix_chave": None, **campos, campo: antigo})
+                    url = f"/reembolso/{sol.pk}/editar-admin/"
+                    self.entrar(self.financeiro)
+                    self.assertIs(self.client.get(url).context["tela"]["mantemBancoSemNome"], aceita)
+                    resposta = self.client.post(url, self.dados(**{
+                        **campos, campo: "Outro", f"{campo}_outro": antigo if antigo == "outro" else "", "valor_0": "10,00",
+                        "versao": situacao.versao(sol.pk)}))
+                    sol.refresh_from_db()
+                    self.assertEqual((sol.itens.get().descricao, getattr(sol, campo)), ("almoço" if aceita else "recibo", antigo))
+                    if not aceita:
+                        self.assertContains(resposta, self.AVISO_DO_BANCO)
+
+    def test_dono_so_reenvia_pedido_antigo_com_o_nome_do_banco(self):
+        sol = self.rejeitada(centro_custo="Comercial", **{"pix_chave": None, **self.CONTA}, transf_banco="Outro")
+        tela = self.entrar(self.dono).get(f"{URL}?editar={sol.pk}").context["tela"]
+        self.assertFalse(tela["mantemBancoSemNome"])
+        for nome, status in (("", S.STATUS_REJEITADO), ("Banco da Vila", S.STATUS_PENDENTE)):
+            self.enviar(**self.CONTA, transf_banco="Outro", transf_banco_outro=nome, editar_id=sol.pk)
+            sol.refresh_from_db()
+            self.assertEqual(sol.status, status)
+
     def test_so_a_escolha_da_forma_torna_os_bancos_obrigatorios(self):
         resposta = self.entrar(self.dono).get(URL)
         for campo in ("pix_banco", "transf_banco"):

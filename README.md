@@ -185,6 +185,8 @@ O papel de gestor é tirado na tela Gestores, que também cancela a autorizaçã
 
 Na Carteira Digital, a chave (e-mail, CPF ou telefone com DDD, até 100 letras) fica no lugar do número da conta, no cadastro e no pedido. Ao atualizar uma instalação que já usava essa opção, confirme com cada pessoa se o que aparece em Chave é mesmo a chave: um número de conta com 10 dígitos ou mais passa por telefone.
 
+Quem escolhe o banco Outro precisa dizer o nome dele. O cadastro antigo que só tem a palavra Outro continua valendo, e o nome é pedido quando alguém salvar os dados de pagamento. O pedido antigo segue para aprovação e pagamento, e o financeiro pode modificá-lo sem dizer o nome; num pedido novo ou reenviado, o nome é obrigatório.
+
 Também não mudam no painel: os dados de pagamento do cadastro (Gestão de cadastros, que confere e registra), o nome e a exclusão de programas (Catálogo de despesas, que cuida dos códigos e dos pedidos) e o código de um tipo de despesa já criado.
 
 Quem é só do financeiro não pode ser autorizado como gestor. Quem tem os dois papéis vê duas filas em Aprovar reembolsos, uma para cada papel. O gestor decide mesmo sem ter preenchido os dados bancários; para pedir reembolso e para assinar, a plataforma pede o cadastro completo.
@@ -221,7 +223,7 @@ Cópias no DocuSign e as que o servidor fizer do banco não são apagadas por aq
 
 ### Armazenamento de arquivos
 
-Os comprovantes ficam no S3, com `AWS_STORAGE_BUCKET_NAME` e as duas chaves da AWS, ou na pasta de `ARQUIVOS_PASTA`. No seu computador, sem nenhuma delas, vão para a pasta `media`, dentro do código. Com as duas chaves e sem o bucket, só a cópia de segurança pode ir ao S3, e os comprovantes ficam na pasta.
+Os comprovantes ficam no S3, com `AWS_STORAGE_BUCKET_NAME` e as duas chaves da AWS, ou na pasta de `ARQUIVOS_PASTA`. No seu computador, sem nenhuma delas, vão para a pasta `media`, dentro do código. Com as duas chaves e sem o bucket, só a cópia de segurança pode ir ao S3, e os comprovantes ficam na pasta. Se o S3 responder tudo muito devagar, uma página com vários comprovantes pode chegar perto do limite de 60 segundos do servidor.
 
 ### Tarefas de todo dia
 

@@ -4,7 +4,7 @@ import os
 import tempfile
 import tracemalloc
 from io import BytesIO, FileIO, StringIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -13,6 +13,7 @@ from django.apps import apps
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile, File
+from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import TemporaryUploadedFile
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, override_settings
@@ -211,6 +212,23 @@ class GuardadoTest(BaseReembolso):
         with self.assertLogs("intra.views.anexos", "ERROR"):
             resposta = self.entrar(self.dono).get(self.url)
         self.assertContains(resposta, "não pôde ser aberto agora", status_code=503)
+
+    def test_servidor_sem_pasta_temporaria_nao_diz_que_o_comprovante_sumiu(self):
+        sem_pasta = patch.object(tempfile, "TemporaryFile", side_effect=FileNotFoundError(2, "No usable temporary directory"))
+        with sem_pasta, patch.object(arquivos, "NA_MEMORIA", 10), self.assertLogs("intra.views.anexos", "ERROR"):
+            resposta = self.entrar(self.dono).get(self.url)
+        self.assertContains(resposta, "Tente de novo em alguns minutos", status_code=503)
+        self.assertEqual(self.abrir()[1], PDF)
+        os.remove(self.item.anexo.path)
+        with self.assertLogs("intra.views.anexos", "ERROR"):
+            self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    def test_trocar_chave_sem_pasta_temporaria_para_e_nao_conta_como_perdido(self):
+        """No S3, é a leitura do que está guardado que usa a pasta."""
+        do_s3 = File(Mock(**{"read.side_effect": FileNotFoundError(2, "No usable temporary directory")}))
+        with patch.object(FileSystemStorage, "_open", return_value=do_s3):
+            with self.assertRaisesMessage(CommandError, "SemPastaTemporaria"):
+                self.rodar(aceitar_perdidos=9)
 
     def temporarios(self):
         """Os arquivos temporários criados daqui em diante."""

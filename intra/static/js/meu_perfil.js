@@ -74,6 +74,7 @@
         syncFromHidden();
         atualizarTipoPessoa();
         tipoPessoa.addEventListener('change', atualizarTipoPessoa);
+        window.addEventListener('pageshow', atualizarTipoPessoa); // O botão Voltar devolve o que foi escolhido, mas não mostra os campos.
     }
     if (nomePf) nomePf.addEventListener('input', syncToHidden);
     if (nomePj) nomePj.addEventListener('input', syncToHidden);
@@ -169,6 +170,7 @@
 
     if (formaPagamento) {
         formaPagamento.addEventListener('change', atualizarCampos);
+        window.addEventListener('pageshow', atualizarCampos);
         // Inicializar ao carregar
         atualizarCampos();
     }
@@ -288,6 +290,7 @@
     // Atualizar campos hidden quando o select de banco PIX mudar
     if (bancoPixSelect && bancoPixHidden) {
         formaPagamento.addEventListener('change', atualizarCampoOutroPix);
+        window.addEventListener('pageshow', atualizarCampoOutroPix);
         bancoPixSelect.addEventListener('change', function() {
             atualizarCampoOutroPix();
             const bancoPixOutro = document.getElementById('banco_pix_outro');
@@ -314,7 +317,7 @@
         (function preencherOutroPixInicial() {
             if (bancoPixSelect.value === 'Outro') {
                 const outro = document.getElementById('banco_pix_outro');
-                if (outro && bancoPixHidden && bancoPixHidden.value) {
+                if (outro && bancoPixHidden && bancoPixHidden.value !== 'Outro') {
                     outro.value = bancoPixHidden.value;
                 }
             }
@@ -324,6 +327,10 @@
     // Atualizar campos hidden quando o select de banco Transferência mudar
     if (bancoTransfSelect && bancoTransfHidden) {
         formaPagamento.addEventListener('change', atualizarCampoOutroTransf);
+        window.addEventListener('pageshow', function() {
+            atualizarCampoOutroTransf();
+            atualizarCamposCarteiraDigital(bancoTransfSelect.value === 'Carteira Digital');
+        });
         bancoTransfSelect.addEventListener('change', function() {
             atualizarCampoOutroTransf();
             const bancoTransfOutro = document.getElementById('banco_transf_outro');
@@ -359,7 +366,7 @@
         (function preencherOutroTransfInicial() {
             if (bancoTransfSelect.value === 'Outro') {
                 const outro = document.getElementById('banco_transf_outro');
-                if (outro && bancoTransfHidden && bancoTransfHidden.value) {
+                if (outro && bancoTransfHidden && bancoTransfHidden.value !== 'Outro') {
                     outro.value = bancoTransfHidden.value;
                 }
             }

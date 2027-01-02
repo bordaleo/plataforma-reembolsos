@@ -23,7 +23,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from base import settings as configuracao_do_projeto
-from intra import assinaturas, copia, decisoes, privacidade, protecao
+from intra import arquivos, assinaturas, copia, decisoes, privacidade, protecao
 from intra.models import (
     AssinaturaReembolso,
     CentroCusto,
@@ -447,6 +447,14 @@ class CopiarTest(ComCopia):
             with self.assertRaises(SystemExit):
                 self.comando("copiar_dados")
         self.assertEqual((len(os.listdir(self.pasta)), copia.listar(copia.destino())), (1, []))
+
+    def test_sem_pasta_temporaria_no_meio_a_copia_falha_em_vez_de_sair_sem_o_comprovante(self):
+        da_copia = tempfile.TemporaryFile()
+        self.addCleanup(da_copia.close)
+        depois = FileNotFoundError(2, "No usable temporary directory")
+        with patch.object(tempfile, "TemporaryFile", side_effect=[da_copia, depois]), patch.object(arquivos, "NA_MEMORIA", 10):
+            self.recusa("SemPastaTemporaria", "copiar_dados", aceitar_faltando=9)
+        self.assertEqual(os.listdir(self.pasta), [])
 
     def test_mais_arquivos_faltando_do_que_o_aceito(self):
         shutil.rmtree(self.media)

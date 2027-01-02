@@ -532,6 +532,13 @@ class CatalogoAoMesmoTempoTest(DuasConexoes, TransactionTestCase):
             renomear(self.um, self.vendas, "Comercial")
         self.assertEqual((limites, self.nomes()[2]), (["0"], {"Comercial"}))
 
+    def test_o_limite_da_espera_acaba_junto_com_a_tela(self):
+        renomear(self.um, self.vendas, "Comercial")
+        self.assertEqual(self.nomes()[2], {"Comercial"})
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_setting('lock_timeout'), current_setting('statement_timeout')")
+            self.assertEqual(cursor.fetchone(), ("0", "0"))
+
     def test_duas_trocas_do_mesmo_programa(self):
         erros = self.durante(
             lambda: renomear(self.um, self.vendas, "Alfa"), lambda: renomear(self.dois, self.vendas, "Beta"),

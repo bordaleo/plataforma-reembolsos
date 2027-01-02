@@ -6,7 +6,7 @@
 <div class="fo fo-assinar">
     <div class="fo-t escura">
         <h1><span>Quero </span><span>contratar</span></h1>
-        <p class="guia">{% if formulario %}Mande o pedido com o plano. A resposta vem por e&#8209;mail, com a proposta e o valor.{% else %}Escolha o plano e fale com a gente. A resposta vem com a proposta e o valor.{% endif %}</p>
+        <p class="guia">{% if formulario %}Mande o pedido com o plano. A resposta vem por e&#8209;mail, com a proposta e o valor.{% else %}{% if escolhido %}Fale{% else %}Escolha o plano e fale{% endif %} com a gente. A resposta vem com a proposta e o valor.{% endif %}</p>
         <p class="fo-calma">Nada é cobrado pelo site, e o pedido não obriga a contratar.</p>
         {% if whatsapp and formulario %}<div class="fo-zap"><p>Prefere conversar?</p>{% include "site/_whatsapp.html" with texto="Chame no WhatsApp" %}</div>{% endif %}
     </div>

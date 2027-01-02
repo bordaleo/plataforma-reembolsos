@@ -109,6 +109,14 @@ class QuemVeTest(ComSite):
         for sobra in ("R$", "Valor na proposta"):
             self.assertNotIn(sobra, planos)
 
+    def test_pagina_de_planos_explica_a_conta_e_lista_o_que_vem(self):
+        self.assertContains(self.client.get("/"), 'href="/planos/">Ver os planos completos e as dúvidas</a>')
+        planos = self.client.get("/planos/")
+        for certo in ("120 funcionários, 40 pedem reembolso. Conta&nbsp;40: plano Acompanhado.", "Limite por tipo de despesa",
+                      "Aviso de comprovante repetido", "planilha para o contador", "CPF, chave PIX, conta e comprovantes"):
+            self.assertContains(planos, certo)
+        self.assertContains(planos, "Nada é cobrado pelo site, e o pedido não obriga a contratar.", count=1)
+
     def test_menu_da_inicial(self):
         menu = self.trecho('<nav class="menu"', "</nav>")
         self.assertEqual(re.findall(r'href="([^"]+)">([^<]+)</a>', menu), [
@@ -292,6 +300,16 @@ class WhatsAppTest(ComSite):
                     self.assertNotContains(resposta, "por e&#8209;mail")
                     self.assertEqual("mailto:vendas@reeflua.example" in resposta.content.decode(), email)
                 textos = [parse_qs(urlsplit(link).query)["text"][0] for link in self.links(assinar)]
+                # o botão principal já leva o plano escolhido; sem escolha, a tela pede para tocar no plano
+                self.assertContains(assinar, "<h2>Plano Acompanhado</h2>")
+                self.assertContains(assinar, "De 31 a 120 pessoas que pedem reembolso.")
+                self.assertContains(assinar, "Pedir a proposta no WhatsApp", count=1)
+                self.assertEqual(textos.pop(0), "Olá! Quero contratar a Reeflua. Plano Acompanhado (de 31 a 120 pessoas que pedem reembolso).")
+                for url in (ASSINAR, ASSINAR + "?plano=nao-existe"):
+                    sem_plano = self.client.get(url)
+                    self.assertContains(sem_plano, "<h2>Toque no plano</h2>")
+                    self.assertNotContains(sem_plano, "Pedir a proposta")
+                    self.assertEqual([parse_qs(urlsplit(link).query)["text"][0] for link in self.links(sem_plano)], textos)
                 self.assertEqual(textos, [
                     "Olá! Quero contratar a Reeflua. Plano Essencial (até 30 pessoas que pedem reembolso).",
                     "Olá! Quero contratar a Reeflua. Plano Acompanhado (de 31 a 120 pessoas que pedem reembolso).",

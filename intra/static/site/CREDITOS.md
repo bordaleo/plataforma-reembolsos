@@ -10,7 +10,7 @@ Nenhum rosto, cabelo ou corpo foi alterado, e nenhuma roupa foi trocada.
 | `paga-*` | como funciona: pagar | @goodfacesagency | https://unsplash.com/photos/DSj40n6beGk | pessoa recortada |
 | `assina-*` | como funciona: confirmar | @soybrenofotografia | https://unsplash.com/photos/JuLSiV2_vP4 | pessoa recortada |
 | `amarela-*` | para o financeiro, e planos: o sistema é inteiro nos três | @alexstarnes | https://unsplash.com/photos/PK_t0Lrh7MM | pessoa recortada, marca e inscrição do aparelho apagadas |
-| `sorriso-*` | planos: fim da página | @josiasegl | https://unsplash.com/photos/rifCUO-4X8k | pessoa recortada |
+| `coral-*` | planos: fim da página | @ninthgrid_ | https://unsplash.com/photos/bD3DiLuuOPM | pessoa recortada, marca do notebook apagada |
 | `celular-*` | como funciona: pedir, e quero contratar | @seyce | https://unsplash.com/photos/YYNDDVjk9qg | pessoa recortada, sem a cadeira e a mesa |
 | `notebook-*` | fechamento, e demonstração | @bangunstockproductions | https://unsplash.com/photos/0f6vnmUsZ08 | pessoa recortada, reflexo amarelo do fundo tirado da barra da blusa |
 | `taxi-*` | o gestor decide, e a foto do celular em pedir | @xingchenyan | https://unsplash.com/photos/nwxLVN69wFU | corte e cor mais fria |

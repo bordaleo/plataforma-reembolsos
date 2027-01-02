@@ -161,7 +161,7 @@ html:not(.js) .so-js { display: none; }
 .ab { --fs: min(9.75vw, 19.6svh); --t: calc(100px + var(--fs)*1.4); --h: min(clamp(600px, 100svh, 1180px), calc(var(--t) + 47vw)); --u: min(calc((var(--h) - var(--t))/1082), .0389vw); --x: calc(var(--u)*-45); position: relative; height: var(--h); padding-top: 100px; overflow: hidden; background: #4a7299; isolation: isolate; color: #fff; }
 .ab::before { content: ""; position: absolute; inset: 0; z-index: -1; --grao: url(img/grao.webp) 0 0/var(--g, 160px); background: var(--grao), linear-gradient(97deg, #17344f00 38%, #17344fb8 78%, #17344fd9); }
 /* O céu da foto refeito só com degradês, sem imagem: três colunas de cor de cima a baixo, misturadas na horizontal pelas máscaras. O grão fino evita faixas. */
-.ab-ceu, .ab-ceu::before, .ab-ceu::after { position: absolute; inset: 0; background: var(--coluna) var(--cx) var(--cy)/var(--cw) var(--ch) no-repeat; }
+.ab-ceu, .ab-ceu::before, .ab-ceu::after { position: absolute; inset: 0; background: var(--coluna) var(--cx) var(--cy)/var(--cw) var(--ch) repeat-x; }
 .ab-ceu { --cw: calc(5600*var(--u)); --ch: calc(3136*var(--u)); --cx: calc(var(--x) - 1760*var(--u)); --cy: calc(var(--t) - 1030*var(--u)); z-index: -2; --coluna: linear-gradient(#466d99 0.1%, #466d99 4.6%, #466d99 9.1%, #466d99 13.6%, #466d99 18%, #466d99 22.5%, #476e9a 27%, #49719c 31.5%, #4c749d 36%, #4e759d 40.4%, #55799e 44.9%, #587ca0 49.4%, #5e82a1 53.9%, #6586a2 58.4%, #6a8fa7 62.9%, #6c99ab 67.3%, #6fa0af 71.8%); }
 .ab-ceu::before, .ab-ceu::after { content: ""; -webkit-mask: var(--mistura) var(--cx) var(--cy)/var(--cw) var(--ch) no-repeat; mask: var(--mistura) var(--cx) var(--cy)/var(--cw) var(--ch) no-repeat; }
 .ab-ceu::before { --coluna: linear-gradient(#264d6e 0.1%, #264d6e 4.6%, #264d6e 9.1%, #274d6e 13.6%, #274d6e 18%, #284e70 22.5%, #2a5173 27%, #2c5477 31.5%, #315a7f 36%, #3b648a 40.4%, #436d93 44.9%, #4e769b 49.4%, #597fa2 53.9%, #6389a9 58.4%, #6e92af 62.9%, #779bb6 67.3%, #7c9fb9 71.8%); --mistura: linear-gradient(90deg, rgb(0 0 0/0.221) 30.1%, rgb(0 0 0/0.335) 33.4%, rgb(0 0 0/0.479) 36.6%, rgb(0 0 0/0.596) 39.9%, rgb(0 0 0/0.695) 43.2%, rgb(0 0 0/0.783) 46.5%, rgb(0 0 0/0.864) 49.7%, rgb(0 0 0/0.922) 53%, rgb(0 0 0/0.966) 56.3%, rgb(0 0 0/0.997) 59.6%, rgb(0 0 0/0.998) 62.9%, rgb(0 0 0/0.96) 66.1%, rgb(0 0 0/0.744) 69.4%, rgb(0 0 0/0.333) 72.7%, rgb(0 0 0/0.087) 76%, rgb(0 0 0/0.01) 79.3%, rgb(0 0 0/0) 82.5%, rgb(0 0 0/0) 85.8%, rgb(0 0 0/0) 89.1%, rgb(0 0 0/0) 92.4%, rgb(0 0 0/0) 95.6%, rgb(0 0 0/0) 98.9%); }
@@ -170,6 +170,10 @@ html:not(.js) .so-js { display: none; }
 .ab h1 { padding: 0 calc(var(--m) - .05em); font-size: var(--fs); line-height: .86; letter-spacing: -.055em; white-space: nowrap; }
 .ab .l2::after { content: "\a"; white-space: pre; }
 /* O ponto final do título é o ponto da logo */
+.ab-ceu::after { /* à direita da foto, o mesmo céu até a borda da tela */
+    --resto: linear-gradient(rgb(0 0 0/.886) 0 0) calc(var(--cx) + var(--cw)) 0/100vw 100% no-repeat;
+    -webkit-mask: var(--mistura) var(--cx) var(--cy)/var(--cw) var(--ch) no-repeat, var(--resto); mask: var(--mistura) var(--cx) var(--cy)/var(--cw) var(--ch) no-repeat, var(--resto);
+}
 .ab-ponto { display: inline-block; overflow: hidden; width: .175em; height: .175em; margin-left: .055em; border-radius: 50%; background: var(--menta); color: transparent; }
 /* O texto se apoia embaixo e encolhe com a altura da janela, para os botões nunca saírem da primeira tela */
 .ab-diz { position: absolute; z-index: 2; left: calc(1800*var(--u) + var(--x)); right: var(--m); bottom: clamp(24px, 6svh, 80px); max-width: 720px; }
@@ -181,6 +185,16 @@ html:not(.js) .so-js { display: none; }
 .ab-bts .botao { min-height: clamp(46px, 7.4svh, 64px); padding: 0 21px; }
 @media (min-resolution: 2dppx) { .ab { --g: 80px; } }
 @media (min-width: 1700px) { .ab-bts .botao { padding: 0 28px; font-size: 21px; } }
+/* a frase em duas linhas quando a janela é baixa, e só "WhatsApp" quando os dois botões não caberiam lado a lado: nada encosta no título */
+@media (min-width: 1241px) and (max-height: 760px), (min-width: 1441px) and (max-height: 860px) {
+    .ab-diz { bottom: 34px; } .ab-oque { max-width: 14em; } .ab-sub { margin-top: 1.8svh; line-height: 1.32; }
+}
+@media (min-width: 901px) {
+    .ab-diz { container-type: inline-size; }
+    @container (max-width: 535px) { .ab-bts .so-largo { display: none; } }
+    @container (max-width: 440px) { .ab-bts { flex-wrap: nowrap; gap: 8px; } .ab-bts .botao { padding: 0 10px; font-size: clamp(15px, 4.3cqi, 18px); gap: 6px; } }
+    @container (max-width: 339px) { .ab-bts { flex-wrap: wrap; } }
+}
 @media (min-width: 901px) and (max-height: 780px) { .ab::before { background: var(--grao), linear-gradient(97deg, #17344f00 26%, #17344fa6 60%, #17344fd9); } }
 
 /* ca: o caminho em quatro passos, p1 a p4. Uma pessoa, um verbo gigante e uma frase em cada */
@@ -352,8 +366,9 @@ html:not(.js) .me-bts { display: none; }
 
 @media (min-width: 1241px) { .pr-d h3 + p { min-height: 4.2em; } } /* três linhas: os nomes dos planos na mesma altura */
 @media (min-width: 901px) and (max-width: 1240px) {
-    .ab-diz { top: calc(var(--t) + 150*var(--u)); bottom: auto; }
-    .ab-sub { margin-top: 10px; font-size: 18px; }
+    .ab-diz { top: max(var(--t) + 150*var(--u), 118px + var(--fs)*1.72); bottom: auto; }
+    .ab-sub { margin: 7px 0 6px; font-size: 18px; line-height: 1.32; }
+    .ab-paga { margin-bottom: 12px; }
     .ab-bts { gap: 8px; }
     .ab-bts .botao { min-height: 46px; }
     .ce { column-gap: 32px; padding-right: var(--m); }
@@ -373,7 +388,7 @@ html:not(.js) .me-bts { display: none; }
     .d1 { min-height: 250px; } .d2 { min-height: 310px; } .d3 { min-height: 370px; }
 }
 @media (min-width: 901px) and (max-width: 1000px) {
-    .ab-diz { top: calc(var(--t) + 110*var(--u)); }
+    .ab-diz { top: max(var(--t) + 110*var(--u), 118px + var(--fs)*1.72); }
     .ab-sub { font-size: 16.5px; }
 }
 
@@ -390,7 +405,7 @@ html:not(.js) .me-bts { display: none; }
     .ab-diz { position: static; max-width: none; padding: 20px var(--m) 0; }
     .ab-oque { max-width: 11em; font-size: clamp(25px, 8vw, 56px); }
     .ab-sub { margin: 8px 0 6px; font-size: clamp(18px, 2.7vw, 24px); }
-    .ab-paga { margin-bottom: 10px; font-size: 18px; }
+    .ab-paga { margin-bottom: 10px; font-size: 18px; color: #c9f5e1; }
     :is(.ab-bts, .fe .bts) { flex-wrap: nowrap; gap: 8px; }
     :is(.ab-bts, .fe) .botao { flex: 1 1 auto; min-height: 54px; padding: 0 8px; font-size: min(4.1vw, 18px); gap: 6px; }
 

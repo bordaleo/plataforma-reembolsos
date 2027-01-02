@@ -57,6 +57,7 @@ function podeRecarregar(outroBloco) {
         syncFromHidden();
         atualizarTipo();
         tipoPessoa.addEventListener('change', atualizarTipo);
+        window.addEventListener('pageshow', atualizarTipo); // O botão Voltar devolve o que foi escolhido, mas não mostra os campos.
     }
     if (nomePf) nomePf.addEventListener('input', syncToHidden);
     if (nomePj) nomePj.addEventListener('input', syncToHidden);
@@ -99,6 +100,7 @@ function podeRecarregar(outroBloco) {
     }
     if (formaPagamento) {
         formaPagamento.addEventListener('change', atualizar);
+        window.addEventListener('pageshow', atualizar);
         atualizar();
     }
 })();
@@ -134,9 +136,10 @@ function podeRecarregar(outroBloco) {
             bancoPixHidden.value = isOutro ? (outro ? outro.value : '') : bancoPixSelect.value;
         }
         bancoPixSelect.addEventListener('change', syncPix);
+        window.addEventListener('pageshow', syncPix);
         const outro = document.getElementById('banco_pix_outro');
         if (outro) {
-            if (bancoPixSelect.value === 'Outro' && bancoPixHidden.value) outro.value = bancoPixHidden.value;
+            if (bancoPixSelect.value === 'Outro' && bancoPixHidden.value !== 'Outro') outro.value = bancoPixHidden.value;
             outro.addEventListener('input', syncPix);
         }
         syncPix();
@@ -152,9 +155,10 @@ function podeRecarregar(outroBloco) {
             atualizarCarteira(bancoTransfSelect.value === 'Carteira Digital');
         }
         bancoTransfSelect.addEventListener('change', syncTransf);
+        window.addEventListener('pageshow', syncTransf);
         const outro = document.getElementById('banco_transf_outro');
         if (outro) {
-            if (bancoTransfSelect.value === 'Outro' && bancoHidden.value) outro.value = bancoHidden.value;
+            if (bancoTransfSelect.value === 'Outro' && bancoHidden.value !== 'Outro') outro.value = bancoHidden.value;
             outro.addEventListener('input', syncTransf);
         }
         syncTransf();

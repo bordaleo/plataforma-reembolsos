@@ -34,6 +34,7 @@
         syncFromHidden();
         atualizarTipoPessoa();
         tipoPessoa.addEventListener('change', atualizarTipoPessoa);
+        window.addEventListener('pageshow', atualizarTipoPessoa); // O botão Voltar devolve o que foi escolhido, mas não mostra os campos.
     }
     if (nomePf) nomePf.addEventListener('input', syncToHidden);
     if (nomePj) nomePj.addEventListener('input', syncToHidden);
@@ -65,6 +66,7 @@
     }
 
     formaPagamento.addEventListener('change', atualizarCampos);
+    window.addEventListener('pageshow', atualizarCampos);
     // Inicializar ao carregar
     atualizarCampos();
 })();
@@ -186,15 +188,17 @@
 
     if (bancoPixSelect && bancoPixHidden) {
         formaPagamento.addEventListener('change', atualizarCampoOutroPix);
-        bancoPixSelect.addEventListener('change', function() {
+        const escolherBancoPix = function() {
             atualizarCampoOutroPix();
             const bancoPixOutro = document.getElementById('banco_pix_outro');
-            if (this.value === 'Outro' && bancoPixOutro) {
+            if (bancoPixSelect.value === 'Outro' && bancoPixOutro) {
                 bancoPixHidden.value = bancoPixOutro.value.trim() || '';
             } else {
-                bancoPixHidden.value = this.value;
+                bancoPixHidden.value = bancoPixSelect.value;
             }
-        });
+        };
+        bancoPixSelect.addEventListener('change', escolherBancoPix);
+        window.addEventListener('pageshow', escolherBancoPix); // o Voltar não devolve o campo escondido
 
         const bancoPixOutro = document.getElementById('banco_pix_outro');
         if (bancoPixOutro) {
@@ -211,16 +215,18 @@
 
     if (bancoTransfSelect && bancoHidden) {
         formaPagamento.addEventListener('change', atualizarCampoOutroTransf);
-        bancoTransfSelect.addEventListener('change', function() {
+        const escolherBancoTransf = function() {
             atualizarCampoOutroTransf();
             const bancoTransfOutro = document.getElementById('banco_transf_outro');
-            if (this.value === 'Outro' && bancoTransfOutro) {
+            if (bancoTransfSelect.value === 'Outro' && bancoTransfOutro) {
                 bancoHidden.value = bancoTransfOutro.value.trim() || '';
             } else {
-                bancoHidden.value = this.value;
+                bancoHidden.value = bancoTransfSelect.value;
             }
-            atualizarCamposCarteiraDigital(this.value === 'Carteira Digital');
-        });
+            atualizarCamposCarteiraDigital(bancoTransfSelect.value === 'Carteira Digital');
+        };
+        bancoTransfSelect.addEventListener('change', escolherBancoTransf);
+        window.addEventListener('pageshow', escolherBancoTransf);
 
         const bancoTransfOutro = document.getElementById('banco_transf_outro');
         if (bancoTransfOutro) {

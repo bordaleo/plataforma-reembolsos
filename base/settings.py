@@ -34,6 +34,16 @@ SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", SECRET_KEY_DE_TESTE)
 # Sem a variável, vale como publicado: um servidor mal configurado não sobe com chaves conhecidas.
 DEBUG = os.environ.get("DJANGO_DEBUG", "").strip().lower() == "true"
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+
+
+def liga_desliga(nome, padrao=False):
+    """Vazio vale o padrão. Valor escrito de outro jeito não pode ligar nem desligar nada sem avisar."""
+    valor = os.environ.get(nome, "").strip().lower()
+    if valor not in ("", "true", "false"):
+        raise ImproperlyConfigured(f"{nome} precisa ser True ou False.")
+    return valor == "true" if valor else padrao
+
+
 if not DEBUG:
     if not os.environ.get("DJANGO_SECRET_KEY"):
         raise ImproperlyConfigured(
@@ -47,16 +57,19 @@ if not DEBUG:
     if not re.fullmatch(r"[0-9]{1,9}", HSTS_SEGUNDOS):
         raise ImproperlyConfigured("HSTS_SEGUNDOS precisa ser um número inteiro de segundos. 0 desliga.")
     SECURE_HSTS_SECONDS = int(HSTS_SEGUNDOS)
-    ATRAS_DE_PROXY = os.environ.get("ATRAS_DE_PROXY", "").strip().lower()
-    if ATRAS_DE_PROXY not in ("", "true", "false"):
-        raise ImproperlyConfigured("ATRAS_DE_PROXY precisa ser True ou False.")
-    if os.environ.get("RENDER_EXTERNAL_HOSTNAME") or ATRAS_DE_PROXY == "true":
+    ATRAS_DE_PROXY = liga_desliga("ATRAS_DE_PROXY")
+    if os.environ.get("RENDER_EXTERNAL_HOSTNAME") or ATRAS_DE_PROXY:
         # O HTTPS termina no servidor da frente, que escreve este cabeçalho. Sem um servidor assim, quem
         # acessa poderia escrevê-lo: por isso só vale onde se sabe que ele existe.
         SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Demonstração: dados fictícios, sem cadastro e sem envio de e-mail.
-DEMO = os.environ.get("DEMO", "").strip().lower() == "true"
+DEMO = liga_desliga("DEMO")
+if not (DEBUG or DEMO or DATABASE_URL):
+    raise ImproperlyConfigured(
+        "Defina DATABASE_URL para publicar, com o endereço do PostgreSQL: postgresql://usuario:senha@servidor/banco. "
+        "Se o banco é mesmo um arquivo SQLite, escreva sqlite:/// e o caminho inteiro dele."
+    )
 
 # Chaves que cifram CPF, PIX, agência e conta (`intra/protecao.py`), separadas por vírgula.
 # A primeira cifra e todas decifram. "SECRETAS" no nome faz o Django esconder o valor nas telas de erro.
@@ -93,10 +106,7 @@ if not re.fullmatch(r"[0-9]{1,3}", COPIA_DIAS) or int(COPIA_DIAS) < 1:
     raise ImproperlyConfigured("COPIA_DIAS precisa ser um número inteiro de dias, de 1 a 999.")
 COPIA_DIAS = int(COPIA_DIAS)
 # `tarefas_do_dia` apaga sozinho o que passou do prazo de guarda? Sem isto, só avisa.
-LIMPEZA_AUTOMATICA = os.environ.get("LIMPEZA_AUTOMATICA", "").strip().lower()
-if LIMPEZA_AUTOMATICA not in ("", "true", "false"):
-    raise ImproperlyConfigured("LIMPEZA_AUTOMATICA precisa ser True ou False.")
-LIMPEZA_AUTOMATICA = LIMPEZA_AUTOMATICA == "true"
+LIMPEZA_AUTOMATICA = liga_desliga("LIMPEZA_AUTOMATICA")
 
 # Quem responde por dados pessoais (e-mail ou telefone) e por quantos anos os pedidos pagos
 # ficam guardados. O prazo é decisão da empresa; depois dele, `limpar_dados` pode apagar.
@@ -115,7 +125,7 @@ CADASTROS_POR_HORA = int(CADASTROS_POR_HORA)
 TAREFAS_NA_HORA = False  # os testes rodam na hora o que aqui vai para segundo plano: veja intra/segundo_plano.py
 
 # Marca e regras por empresa. Pronta, mas desligada: sem isto a tela não existe e tudo segue o padrão.
-PERSONALIZACAO_ATIVA = os.environ.get("PERSONALIZACAO_ATIVA", "").strip().lower() == "true"
+PERSONALIZACAO_ATIVA = liga_desliga("PERSONALIZACAO_ATIVA")
 
 # Quem recebe um e-mail quando o sistema dá erro (`intra/saude.py`). Vazio: o erro só aparece no painel administrativo.
 AVISO_DE_ERRO_EMAIL = [e.strip() for e in os.environ.get("AVISO_DE_ERRO_EMAIL", "").split(",") if e.strip()]
@@ -124,10 +134,7 @@ if not all(re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+", e) for e in AVISO_DE_ERRO_EM
 
 # Site de apresentação da Reeflua antes do login. Só na instalação da própria Reeflua: na de um cliente fica
 # desligado, e a raiz leva ao login. SITE_EMAIL recebe os pedidos; sem ele, o formulário não aparece.
-SITE_ATIVO = os.environ.get("SITE_ATIVO", "").strip().lower()
-if SITE_ATIVO not in ("", "true", "false"):
-    raise ImproperlyConfigured("SITE_ATIVO precisa ser True ou False.")
-SITE_ATIVO = SITE_ATIVO == "true"
+SITE_ATIVO = liga_desliga("SITE_ATIVO")
 SITE_EMAIL = os.environ.get("SITE_EMAIL", "").strip()
 if SITE_EMAIL and not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+", SITE_EMAIL):
     raise ImproperlyConfigured("SITE_EMAIL precisa ser um endereço de e-mail só.")
@@ -285,10 +292,23 @@ if ARQUIVOS_PASTA and not os.path.isabs(ARQUIVOS_PASTA):
     raise ImproperlyConfigured("ARQUIVOS_PASTA precisa ser o caminho inteiro da pasta.")
 MEDIA_ROOT = Path(ARQUIVOS_PASTA) if ARQUIVOS_PASTA else BASE_DIR / "media"
 
-AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID", "")
-AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
-AWS_STORAGE_BUCKET_NAME = os.environ.get("AWS_STORAGE_BUCKET_NAME", "")
-AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "us-east-2")
+# As duas chaves sem o bucket são o caso de quem manda só as cópias de segurança para o S3.
+AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID", "").strip()
+AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "").strip()
+AWS_STORAGE_BUCKET_NAME = os.environ.get("AWS_STORAGE_BUCKET_NAME", "").strip()
+AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "").strip() or "us-east-2"
+if bool(AWS_ACCESS_KEY_ID) != bool(AWS_SECRET_ACCESS_KEY):
+    falta = "AWS_SECRET_ACCESS_KEY" if AWS_ACCESS_KEY_ID else "AWS_ACCESS_KEY_ID"
+    raise ImproperlyConfigured(f"Falta {falta}: as duas chaves da AWS vão juntas. Sem S3, deixe as duas vazias.")
+if AWS_STORAGE_BUCKET_NAME and not AWS_ACCESS_KEY_ID:
+    raise ImproperlyConfigured(
+        "AWS_STORAGE_BUCKET_NAME precisa de AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY. Sem S3, deixe as três vazias."
+    )
+if not (DEBUG or DEMO or AWS_STORAGE_BUCKET_NAME or ARQUIVOS_PASTA):
+    raise ImproperlyConfigured(
+        "Defina onde ficam os comprovantes: AWS_STORAGE_BUCKET_NAME, com as duas chaves da AWS, ou ARQUIVOS_PASTA, com o "
+        "caminho inteiro da pasta. Se eles já estão na pasta media, dentro do código, escreva em ARQUIVOS_PASTA o caminho dela."
+    )
 
 # O pedido vai até 100 despesas (MAIS_DESPESAS, em intra/formulario.py), com até 9 campos e um comprovante cada. A folga
 # deixa o aviso chegar com o que foi digitado, no lugar de um erro 400, e cabe o pedido antigo que tem mais despesas.
@@ -377,10 +397,11 @@ EMAIL_BACKEND = (
 EMAIL_TIMEOUT = 5
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "").strip() or 587)
-EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").strip().lower() == "true"
+EMAIL_USE_TLS = liga_desliga("EMAIL_USE_TLS", padrao=True)
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)
+# Há serviço em que o usuário não é um e-mail: aí não serve de remetente, e a página de saúde acusa a falta.
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "").strip() or (EMAIL_HOST_USER if "@" in EMAIL_HOST_USER else "")
 
 # Logging configuration for debug
 LOGGING = {

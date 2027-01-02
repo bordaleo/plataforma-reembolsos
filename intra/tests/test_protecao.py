@@ -347,6 +347,10 @@ class MigracaoTest(TransactionTestCase):
 
 
 class ChaveNoAmbienteTest(SimpleTestCase):
+    PUBLICADO = {
+        "DJANGO_SECRET_KEY": "x" * 40, "DATABASE_URL": "sqlite:///x.sqlite3", "ARQUIVOS_PASTA": os.path.abspath(os.sep + "arquivos"),
+    }
+
     def ler(self, mostrar="len(s.DADOS_CHAVES_SECRETAS)", **ambiente):
         limpo = {c: v for c, v in os.environ.items() if not c.startswith(("DADOS_", "DJANGO_", "DEMO", "DATABASE_"))}
         return subprocess.run(
@@ -379,7 +383,7 @@ class ChaveNoAmbienteTest(SimpleTestCase):
                 self.assertIn("CADASTROS_POR_HORA precisa ser", self.ler(**local, CADASTROS_POR_HORA=teto).stderr)
 
     def test_conexao_segura_obrigatoria_quando_publicado(self):
-        real = {"DJANGO_DEBUG": "False", "DJANGO_SECRET_KEY": "x" * 40, "DADOS_CHAVE": "a" * 40, "ATRAS_DE_PROXY": "",
+        real = {**self.PUBLICADO, "DJANGO_DEBUG": "False", "DADOS_CHAVE": "a" * 40, "ATRAS_DE_PROXY": "",
                 "RENDER_EXTERNAL_HOSTNAME": "", "HSTS_SEGUNDOS": "", "mostrar": "s.SECURE_HSTS_SECONDS"}
         for valor, vale in (("", "2592000"), ("60", "60"), ("0", "0")):
             self.assertEqual(self.ler(**{**real, "HSTS_SEGUNDOS": valor}).stdout.strip(), vale)
@@ -393,7 +397,7 @@ class ChaveNoAmbienteTest(SimpleTestCase):
             self.assertIn("HTTP_X_FORWARDED_PROTO", self.ler(**{**real, **ambiente}).stdout)
 
     def test_producao_exige_chave_longa(self):
-        real = {"DJANGO_DEBUG": "False", "DJANGO_SECRET_KEY": "x" * 40}
+        real = {**self.PUBLICADO, "DJANGO_DEBUG": "False"}
         for chave in ("", " , ", "curta"):
             with self.subTest(chave):
                 resposta = self.ler(**real, DADOS_CHAVE=chave)
@@ -403,7 +407,7 @@ class ChaveNoAmbienteTest(SimpleTestCase):
         self.assertEqual(self.ler(**real, DEMO="True").stdout.strip(), "1")
 
     def test_producao_recusa_a_chave_que_esta_no_codigo(self):
-        real = {"DJANGO_SECRET_KEY": "x" * 40}
+        real = self.PUBLICADO
         publica = settings.SECRET_KEY_DE_TESTE
         self.assertIn("Defina DADOS_CHAVE", self.ler(**real, DADOS_CHAVE=publica).stderr)
         # No fim da lista ela só abre o que foi gravado antes, para a troca. No computador, vale a lista toda.

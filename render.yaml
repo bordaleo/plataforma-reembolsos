@@ -1,7 +1,8 @@
 # Demonstração no plano grátis do Render, com dados fictícios.
 # O banco é um arquivo criado no build: tudo volta ao início quando o servidor reinicia.
-# Para uso real, crie um banco PostgreSQL e um lugar permanente para os arquivos (S3)
-# e defina DADOS_CHAVE (veja .env.example). Aqui, por ser demonstração, a chave sai de DJANGO_SECRET_KEY.
+# Para uso real, tire DEMO, crie um banco PostgreSQL e um lugar permanente para os arquivos (S3)
+# e defina DATABASE_URL, as variáveis AWS_* e DADOS_CHAVE (veja .env.example): sem elas, o sistema não liga.
+# Aqui, por ser demonstração, a chave sai de DJANGO_SECRET_KEY.
 services:
   - type: web
     name: plataforma-reembolsos

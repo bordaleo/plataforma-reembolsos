@@ -657,6 +657,16 @@ class CorreioTest(BaseReembolso):
                 self.assertFalse(correio.testar())
         self.assertEqual(self.servidor.mail.call_count, 1)
 
+    @override_settings(DEFAULT_FROM_EMAIL="", EMAIL_HOST_USER="apikey")
+    def test_sem_remetente_a_pagina_de_saude_acusa(self):
+        self.assertFalse(correio.testar())
+        self.assertEqual(self.client.get("/saude/").status_code, 503)
+        self.assertIn("DEFAULT_FROM_EMAIL", SinalDoSistema.objects.get().texto)
+        self.servidor.mail.assert_not_called()
+        with override_settings(DEFAULT_FROM_EMAIL="de@example.test"):
+            self.assertTrue(correio.testar())
+        self.assertEqual(self.client.get("/saude/").status_code, 200)
+
     def test_vale_o_que_esta_gravado_e_nao_o_que_este_processo_lembra(self):
         self.enviar()
         saude.anotar(saude.EMAIL, False)  # as tarefas do dia, noutro processo

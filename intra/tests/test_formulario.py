@@ -192,6 +192,15 @@ class FormularioTest(PedidoPelaTela):
                     if not aceita:
                         self.assertContains(resposta, self.AVISO_DO_BANCO)
 
+    def test_tela_so_dispensa_a_chave_da_carteira_para_o_financeiro_e_se_o_pedido_ja_nao_tinha(self):
+        for chave, dispensa in ((None, True), ("ana@example.test", False)):
+            with self.subTest(chave=chave):
+                sol = self.rejeitada(centro_custo="Comercial", **{"pix_chave": None, **self.CARTEIRA}, transf_conta_numero=chave)
+                for quem, url, certo in (
+                    (self.financeiro, f"/reembolso/{sol.pk}/editar-admin/", dispensa), (self.dono, f"{URL}?editar={sol.pk}", False),
+                ):
+                    self.assertIs(self.entrar(quem).get(url).context["tela"]["mantemCarteiraSemChave"], certo)
+
     def test_dono_so_reenvia_pedido_antigo_com_o_nome_do_banco(self):
         sol = self.rejeitada(centro_custo="Comercial", **{"pix_chave": None, **self.CONTA}, transf_banco="Outro")
         tela = self.entrar(self.dono).get(f"{URL}?editar={sol.pk}").context["tela"]

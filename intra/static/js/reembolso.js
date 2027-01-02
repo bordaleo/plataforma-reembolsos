@@ -726,7 +726,7 @@
             if (transfAgencia) transfAgencia.removeAttribute('required');
             if (transfContaTipo) transfContaTipo.removeAttribute('required');
             if (transfContaNumero) transfContaNumero.removeAttribute('required');
-            if (transfCarteiraDigital) transfCarteiraDigital.setAttribute('required', 'required');
+            if (transfCarteiraDigital && !TELA.mantemCarteiraSemChave) transfCarteiraDigital.setAttribute('required', 'required');
         } else {
             if (agenciaGroup) agenciaGroup.style.display = 'block';
             if (contaTipoGroup) contaTipoGroup.style.display = 'block';
@@ -1163,7 +1163,7 @@
 
             if (isCarteiraDigital) {
                 // Para Carteira Digital, validar apenas o campo de chave
-                if (!transfCarteiraDigital || !transfCarteiraDigital.value.trim()) {
+                if (!TELA.mantemCarteiraSemChave && (!transfCarteiraDigital || !transfCarteiraDigital.value.trim())) {
                     alert('Por favor, preencha a chave (E-mail, CPF ou Telefone).');
                     if (transfCarteiraDigital) transfCarteiraDigital.focus();
                     return false;

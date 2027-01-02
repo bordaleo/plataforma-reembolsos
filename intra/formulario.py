@@ -743,6 +743,9 @@ def _build_contexto_formulario_reembolso(
             "mantemBancoSemNome": eh_edicao_admin and any(
                 banco and banco_sem_nome(banco) for banco in (solicitacao_editar.pix_banco, solicitacao_editar.transf_banco)
             ),
+            "mantemCarteiraSemChave": bool(
+                eh_edicao_admin and solicitacao_editar.transf_banco == CARTEIRA and not solicitacao_editar.transf_conta_numero
+            ),
             "centavosPorKm": int(valor_km * 100),
             "maisDespesas": _mais_despesas(solicitacao_editar),
             "avisoDeDespesas": _aviso_de_despesas(solicitacao_editar),

@@ -159,16 +159,18 @@ class LimiteDoTamanhoTest(ComTamanho):
                             raise erro
                         return pergunta(guarda, nome)
 
-                    def salvar(*tamanhos):
+                    def salvar(*tamanhos, **campos):
                         url = URL if quem == self.dono else reverse("intra:reembolso_admin_editar", args=[sol.pk])
                         with patch.object(arquivos.NoDisco, "size", medir), patch.object(formulario.logger, "exception"):
                             return self.entrar(quem).post(
-                                url, self.dados(editar_id=sol.pk, acao=acao, **self.linhas(*tamanhos)),
+                                url, self.dados(editar_id=sol.pk, acao=acao, **self.linhas(*tamanhos) | campos),
                             )
 
                     # Uma despesa a mais, ou outro arquivo no lugar de um que foi medido, conta inteira.
                     self.assertContains(salvar(None, cada, None, None, MB + 1), frase(1))
                     self.assertContains(salvar(MB + 1, None, None, None), frase(1))
+                    outra_linha = {k.replace("_1", "_01"): v for k, v in self.linhas(None, MB + 1).items() if k.endswith("_1")}
+                    self.assertContains(salvar(None, cada, None, None, **outra_linha), frase(1))
                     self.assertEqual(sol.itens.filter(anexo=perdido).count(), 1)
                     self.assertEqual(salvar(None, cada, None, None).status_code, 302)
                     self.assertEqual(sol.itens.exclude(anexo="").count(), 4)

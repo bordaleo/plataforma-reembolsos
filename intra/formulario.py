@@ -26,8 +26,8 @@ from .forms import EmailQueRecebe
 from .models import campos_do_deposito, CentroCusto, ItemReembolso, PerfilSolicitante, SolicitacaoReembolso, TipoDespesa, VALOR_KM_PADRAO
 from .situacao import _get_status_descritivo, escolhas_sem_repetir_pessoa, STATUS_ADMIN_CHOICES
 from .textos import (
-    banco_sem_nome, CARTEIRA, chave_de_pagamento, erro_da_chave_da_carteira, FALTA_O_BANCO, MAIOR_CONTA, moeda, nome_do_banco,
-    nome_visivel,
+    banco_sem_nome, CARTEIRA, chave_de_pagamento, erro_da_chave_da_carteira, FALTA_A_CHAVE, FALTA_O_BANCO, MAIOR_CONTA, moeda,
+    nome_do_banco, nome_visivel,
 )
 
 logger = logging.getLogger(__name__)
@@ -450,6 +450,7 @@ def _erro_do_gestor(email, dono):
 
 
 CAMPO_DO_BANCO = {"PIX": "pix_banco", "TRANSFERENCIA": "transf_banco"}
+AO_LADO = {"banco": "Selecione o banco.", "banco_outro": FALTA_O_BANCO, "transf_carteira_digital": FALTA_A_CHAVE}
 FALTA_NO_PAGAMENTO = {
     "pix_chave": "Informe a chave PIX.",
     "pix_cpf": "Informe o CPF/CNPJ.",
@@ -523,7 +524,7 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
     banco = dados_pagamento.get(campo_banco)
     if campo_banco and not banco:
         if campo_banco not in podem_faltar:
-            erros.append("Selecione o banco.")
+            erros.append(AO_LADO["banco"])
     elif banco and banco_sem_nome(banco) and not (de_outro and banco == getattr(sol, campo_banco)):
         erros.append(FALTA_O_BANCO)
 

@@ -185,6 +185,22 @@ class FormularioTest(PedidoPelaTela):
                     self.assertEqual((sol.status, getattr(sol, campo)), (S.STATUS_PENDENTE, "Nubank"))
                     S.objects.all().delete()
 
+    def conferir_ao_lado(self, resposta, campo, aviso):
+        """O aviso vem uma vez no alto e uma vez logo depois do campo, antes do campo seguinte."""
+        self.assertEqual(self.erros(resposta), [aviso])
+        depois = resposta.content.decode().split(f'id="{campo}"')[1].split("<label")[0]
+        self.assertIn(f'<ul class="errorlist"><li>{aviso}</li></ul>', depois)
+
+    def test_aviso_do_banco_e_da_chave_da_carteira_fica_ao_lado_do_campo(self):
+        for campo, aviso, campos in (
+            ("pix_banco", "Selecione o banco.", {"pix_banco": ""}),
+            ("transf_banco", "Selecione o banco.", {**self.CONTA, "transf_banco": ""}),
+            ("transf_carteira_digital", "Informe a chave da carteira digital.", self.CARTEIRA),
+            ("transf_carteira_digital", "Informe a chave da carteira digital.", {**self.CARTEIRA, "transf_carteira_digital": "\u3164"}),
+        ):
+            with self.subTest(campo):
+                self.conferir_ao_lado(self.enviar(**campos), campo, aviso)
+
     def modificar(self, sol, quem=None, **campos):
         """O que o financeiro manda ao salvar, e se foi gravado."""
         self.entrar(quem or self.financeiro)

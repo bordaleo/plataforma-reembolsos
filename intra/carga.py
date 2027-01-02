@@ -19,7 +19,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import gestores, planilha
-from .catalogo import _programas_centro_custo, MAIOR_CENTRO_DE_CUSTO, travar_catalogo
+from .catalogo import _programas_centro_custo, avisos_de_programas_novos, MAIOR_CENTRO_DE_CUSTO, travar_catalogo
 from .formulario import MAIOR_TEXTO
 from .forms import EmailQueRecebe
 from .models import CentroCusto, GestorAutorizado, PerfilSolicitante, Programa, RegraUsuario
@@ -58,6 +58,7 @@ class Plano:
     ja_existem: int = 0
     contas: list = field(default_factory=list)  # as ativas que já existem
     avisos: list = field(default_factory=list)
+    passam: list = field(default_factory=list)  # os avisos que se repetem depois de gravar
     erros: list = field(default_factory=list)
 
     @property
@@ -203,6 +204,9 @@ def conferir(dados, erros=(), avisos=()):
     _conferir_pessoas(dados[PESSOAS], plano)
     programas = _conferir_programas(dados[PROGRAMAS], plano)
     _conferir_codigos(dados[CODIGOS], programas, plano)
+    if plano.programas:
+        plano.passam = avisos_de_programas_novos(plano.programas)
+        plano.avisos += plano.passam
     ordem = list(ABAS)
     plano.erros.sort(key=lambda erro: (ordem.index(erro[0]), erro[1]))
     return plano

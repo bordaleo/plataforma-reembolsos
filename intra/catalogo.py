@@ -1,9 +1,10 @@
 """Programas, tipos de despesa e códigos oferecidos nos formulários."""
 import re
 import unicodedata
+from collections import Counter
 
 from django.db import connection
-from django.db.models import Case, Value, When
+from django.db.models import Case, Count, Value, When
 
 from .models import CentroCusto, Programa, SolicitacaoReembolso, TipoDespesa
 
@@ -194,12 +195,32 @@ def _programa_tem_pedidos(nome):
     return any(_dono_do_centro(centro, nomes) == nome for centro in _centros_dos_pedidos())
 
 
+def avisos_de_programas_novos(novos):
+    """Quantos pedidos passam a contar para cada programa novo, e de quem eram. Chame antes de gravar os programas."""
+    antes, passam = _nomes_de_programas(), Counter()
+    depois = antes | set(novos)
+    pedidos = SolicitacaoReembolso.objects.exclude(status=SolicitacaoReembolso.STATUS_RASCUNHO).order_by()
+    for centro, quantos in pedidos.values_list("centro_custo").annotate(Count("pk")):
+        dono, novo = _dono_do_centro(centro, antes), _dono_do_centro(centro, depois)
+        if novo != dono:
+            passam[novo, dono or ""] += quantos
+    avisos = []
+    for (novo, dono), quantos in sorted(passam.items()):
+        um = quantos == 1
+        de = f'de "{dono}"' if dono else f"que não {'era' if um else 'eram'} de nenhum programa cadastrado"
+        avisos.append(f'{quantos} pedido{"" if um else "s"} {de} {"passa" if um else "passam"} a contar para "{novo}".')
+    return avisos
+
+
 def _renomear_programa(antigo, novo):
     """Leva os códigos e os pedidos do programa para o nome novo. Devolve por que não pode, sem mudar nada, ou vazio.
 
     Roda com o catálogo travado, antes de gravar o programa.
     """
     nomes, trocas = _nomes_de_programas(), {}
+    outros = {nome.strip().casefold() for nome in nomes if nome.strip() != antigo.strip()}
+    if novo.casefold() in outros:  # o que já é de outro em Programa a tela recusou antes: este só está nos códigos
+        return f'O nome "{novo}" já está em uso nos códigos do orçamento. Escolha outro.'
     depois = nomes - {antigo} | {novo}
     for centro in _centros_dos_pedidos():
         dono = _dono_do_centro(centro, nomes)

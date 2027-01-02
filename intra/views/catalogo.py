@@ -17,6 +17,7 @@ from ..catalogo import (
     _programas_centro_custo,
     _renomear_programa,
     _slug_codigo_tipo_despesa,
+    avisos_de_programas_novos,
     MAIOR_CENTRO_DE_CUSTO,
     travar_catalogo,
 )
@@ -406,8 +407,11 @@ def gestao_programa_form(request, programa_id=None):
             erro = _renomear_programa(programa.nome, nome)
         programa.nome, programa.ordem, programa.ativo = nome, ordem, ativo
         if not erro:
+            avisos = avisos_de_programas_novos([nome]) if eh_novo else []
             programa.save()
             messages.success(request, f'Programa "{nome}" {"adicionado" if eh_novo else "atualizado"}.')
+            for aviso in avisos:
+                messages.warning(request, aviso)
             return redirect("intra:gestao_despesas")
         messages.error(request, erro)
     elif programa is None:

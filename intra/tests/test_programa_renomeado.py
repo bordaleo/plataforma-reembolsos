@@ -7,6 +7,7 @@ from django.db import connection, connections, transaction
 from django.test import TransactionTestCase, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils.html import escape
 
 from intra import carga, situacao
 from intra.catalogo import travar_catalogo
@@ -103,6 +104,21 @@ class RenomearTest(CatalogoComPedidos):
                 self.assertContains(resposta, f'value="{nome}"')  # o que a pessoa digitou continua na tela
                 self.assertEqual(self.estado(), antes)
 
+    def test_nome_que_so_esta_nos_codigos_conta_como_cadastrado(self):
+        for nos_codigos, ativo, nome in (("Vendas", True, "Vendas"), ("Vendas", False, "vendas"), ("Vendas ", True, "Vendas")):
+            with self.subTest(nos_codigos=nos_codigos, ativo=ativo, nome=nome):
+                self.montar(["Comercial"], ["Comercial"])
+                CentroCusto.objects.create(PROGRAMA=nos_codigos, CODIGO="2", DESCRICAO="d", ativo=ativo)
+                antes = self.estado()
+                self.assertIn("já está em uso nos códigos do orçamento", avisos(renomear(self.client, self.programas[0], nome)))
+                self.assertEqual(self.estado(), antes)
+
+    def test_codigo_do_proprio_programa_nao_impede_de_tirar_o_espaco_do_nome(self):
+        self.montar(["Campo "], [])
+        CentroCusto.objects.create(PROGRAMA="Campo", CODIGO="2", DESCRICAO="d")
+        self.assertIn("atualizado", avisos(renomear(self.client, self.programas[0], "Campo")))
+        self.assertEqual(self.estado()[:2], (["Campo"], ["Campo", "Campo"]))
+
     def test_os_pedidos_mudam_num_comando_so(self):
         self.montar(["Obras"], ["Obras", "Obras - a", "Obras - b"])
         with CaptureQueriesContext(connection) as comandos:
@@ -126,6 +142,61 @@ class RenomearTest(CatalogoComPedidos):
             programa.refresh_from_db()
             sol.refresh_from_db()
             self.assertEqual((programa.nome, sol.centro_custo), ("Vendas", "Vendas"))
+
+
+class ProgramaNovoTest(CatalogoComPedidos):
+    def criar(self, nome):
+        dados = {"nome": nome, "ordem": "7", "ativo": "on"}
+        return [str(m) for m in self.client.post(reverse("intra:gestao_programa_novo"), dados, follow=True).context["messages"]]
+
+    def test_diz_quantos_pedidos_passam_a_contar_para_ele(self):
+        casos = (
+            # programas, pedidos, programa novo, avisos
+            (["Obras"], ["Obras", "Obras - Sul", "Obras - Sul", "Obras - Sul - x", "Obras - Norte"], "Obras - Sul",
+             ['3 pedidos de "Obras" passam a contar para "Obras - Sul".']),
+            (["Obras"], ["Obras - Sul"], "Obras - Sul", ['1 pedido de "Obras" passa a contar para "Obras - Sul".']),
+            (["Obras"], ["Vendas"], "Vendas",
+             ['1 pedido que não era de nenhum programa cadastrado passa a contar para "Vendas".']),
+            (["Obras"], ["Vendas", "Vendas - x"], "Vendas",
+             ['2 pedidos que não eram de nenhum programa cadastrado passam a contar para "Vendas".']),
+            (["Obras", "Obras - Sul"], ["Obras", "Obras - Sul", "Obras - Sul - x"], "Obras - Norte", []),
+        )
+        for programas, centros, nome, esperados in casos:
+            with self.subTest(centros=centros, nome=nome):
+                self.montar(programas, centros)
+                self.assertEqual(self.criar(nome), [f'Programa "{nome}" adicionado.', *esperados])
+                self.assertEqual(self.estado()[2], centros)
+
+    def test_rascunho_nao_entra_na_conta_e_quem_ja_existe_nao_avisa(self):
+        self.montar(["Obras"], ["Obras - Sul"])
+        self.solicitacao(centro_custo="Obras - Sul", status=S.STATUS_RASCUNHO)
+        self.assertIn("1 pedido de", self.criar("Obras - Sul")[1])
+        sul = Programa.objects.get(nome="Obras - Sul")
+        self.assertNotIn("contar para", avisos(renomear(self.client, sul, "Obras - Sul")))
+
+    def test_programa_que_ja_estava_nos_codigos_ja_tinha_os_pedidos(self):
+        self.montar(["Obras"], ["Obras - Sul"])
+        CentroCusto.objects.create(PROGRAMA="Obras - Sul", CODIGO="2", DESCRICAO="d")
+        self.assertEqual(self.criar("Obras - Sul"), ['Programa "Obras - Sul" adicionado.'])
+
+    def test_planilha_diz_antes_e_depois_de_gravar(self):
+        self.montar(["Obras"], ["Obras - Sul", "Obras - Sul - x", "Vendas"])
+        conferencia = self.client.post("/carga/", {"planilha": planilha(programas=[("Obras - Sul",), ("Obras - Sul - x",), ("Vendas",)])})
+        frases = [
+            '1 pedido de "Obras" passa a contar para "Obras - Sul".',
+            '1 pedido de "Obras" passa a contar para "Obras - Sul - x".',
+            '1 pedido que não era de nenhum programa cadastrado passa a contar para "Vendas".',
+        ]
+        self.assertEqual(conferencia.context["plano"].avisos, frases)
+        for frase in frases:
+            self.assertContains(conferencia, f"<li>{escape(frase)}</li>")
+        self.assertEqual(Programa.objects.count(), 1)
+        self.solicitacao(centro_custo="Vendas")  # entrou depois da conferência
+        resposta = self.client.post("/carga/", {"conferida": conferencia.context["conferida"]}, follow=True)
+        frases[2] = '2 pedidos que não eram de nenhum programa cadastrado passam a contar para "Vendas".'
+        self.assertEqual(
+            [str(m) for m in resposta.context["messages"]], ["Cadastrados: 0 pessoas, 3 programas, 0 códigos.", " ".join(frases)]
+        )
 
 
 class ExcluirTest(CatalogoComPedidos):

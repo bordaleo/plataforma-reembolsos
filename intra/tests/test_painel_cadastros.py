@@ -3,6 +3,7 @@ from decimal import Decimal
 from io import BytesIO
 
 from django.contrib.admin.models import LogEntry
+from django.contrib.messages import get_messages
 from django.core import mail
 from django.urls import reverse
 from pypdf import PdfReader
@@ -97,6 +98,16 @@ class PainelTest(Painel, BaseReembolso):
         self.assertTrue(Programa.objects.filter(pk=programa.pk).exists())
         self.mandar("programa", {"nome": "Projeto Novo", "ordem": 1, "ativo": "on"})
         self.assertTrue(Programa.objects.filter(nome="Projeto Novo").exists())
+
+    def test_programa_novo_diz_quantos_pedidos_passam_a_contar_para_ele(self):
+        Programa.objects.create(nome="Obras", ordem=1)
+        self.solicitacao(centro_custo="Obras - Sul")
+        frase = '1 pedido de "Obras" passa a contar para "Obras - Sul".'
+        resposta = self.mandar("programa", {"nome": "Obras - Sul", "ordem": 1, "ativo": "on"})
+        self.assertIn(frase, [str(m) for m in get_messages(resposta.wsgi_request)])
+        sul = Programa.objects.get(nome="Obras - Sul")
+        resposta = self.mandar("programa", {"nome": "Obras - Sul", "ordem": 2, "ativo": "on"}, sul.pk)
+        self.assertNotIn(frase, [str(m) for m in get_messages(resposta.wsgi_request)][1:])
 
     def test_codigo_do_tipo_nasce_em_maiusculas_e_depois_so_se_le(self):
         dados = {"codigo": "carro", "nome": "Carro", "ordem": "1", "ativo": "on", "exige_km": "on"}

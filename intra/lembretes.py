@@ -74,7 +74,7 @@ def _sem_assinar():
 def _lembrar_assinatura(pk, request, falhas=None):
     """Devolve se algum e-mail saiu e para quem falhou. Quem não tem conta ativa ou e-mail não conta como falha."""
     # Quem marca primeiro manda: dois servidores não enviam o mesmo lembrete.
-    if _sem_assinar().filter(pk=pk).order_by().update(assinatura_pedida_em=timezone.now()):
+    if _sem_assinar().filter(pk=pk).order_by().update(assinatura_pedida_em=assinaturas.para_lembrar_amanha()):
         sol = S.objects.get(pk=pk)
         faltam = [parte for parte in assinaturas.signatarios(sol) if not parte["assinatura"]]
         sem_aviso = assinaturas.avisar(sol, request, lembrete=True, falhas=falhas)

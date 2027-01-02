@@ -5,6 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.timezone import localtime
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from .. import assinaturas, consultas, detalhe
@@ -53,7 +54,7 @@ def reembolso_pdf(request, pk):
         except assinaturas.ErroAssinatura as e:
             return HttpResponse(str(e), status=503)
 
-    nome = f"reembolso_{sol.pk}_{sol.criado_em:%Y%m%d}"
+    nome = f"reembolso_{sol.pk}_{localtime(sol.criado_em):%Y%m%d}"
     if sol.envelope_id_docusign:
         try:
             assinado = baixar_pdf_assinado(sol.envelope_id_docusign)

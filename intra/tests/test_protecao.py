@@ -672,7 +672,7 @@ class RegistroTest(BaseReembolso):
                     criado_em=timezone.make_aware(datetime(2027, 1, 1, *hora)), envelope_id_docusign=""
                 )
                 self.assertIn(f'"reembolso_{self.sol.pk}_20270101.pdf"', self.client.get(url)["Content-Disposition"])
-                S.objects.filter(pk=self.sol.pk).update(envelope_id_docusign="env-1")
+                S.objects.filter(pk=self.sol.pk).update(envelope_id_docusign="env-1", status_docusign="completed")
                 with patch("intra.views.consulta.baixar_pdf_assinado", return_value=b"%PDF-1.4"):
                     nome = self.client.get(url)["Content-Disposition"]
                 self.assertIn(f'"reembolso_{self.sol.pk}_20270101_assinado.pdf"', nome)

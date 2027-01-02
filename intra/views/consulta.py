@@ -1,5 +1,6 @@
 """Consulta de um pedido: detalhe, comprovantes e PDF."""
 import logging
+import time
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -54,16 +55,22 @@ def reembolso_pdf(request, pk):
         except assinaturas.ErroAssinatura as e:
             return HttpResponse(str(e), status=503)
 
+    comeco = time.monotonic()
     nome = f"reembolso_{sol.pk}_{localtime(sol.criado_em):%Y%m%d}"
     if sol.envelope_id_docusign:
+        todos_assinaram = assinaturas.completa(sol)
         try:
             assinado = baixar_pdf_assinado(sol.envelope_id_docusign)
         except Exception as e:
-            logger.warning("Erro ao baixar PDF assinado do DocuSign: %s. Retornando PDF original.", e)
+            logger.warning("Erro ao baixar PDF assinado do DocuSign: %s", e)
+            if todos_assinaram or sol.concluido:
+                return HttpResponse(
+                    "O documento assinado, que está no DocuSign, não abriu agora. Tente de novo em alguns minutos.", status=503
+                )
         else:
-            return _pdf(request, sol, assinado, f"{nome}_assinado")
+            return _pdf(request, sol, assinado, f"{nome}_assinado" if todos_assinaram else nome)
     try:
-        return _pdf(request, sol, gerar_pdf(sol), nome)
+        return _pdf(request, sol, gerar_pdf(sol, comeco=comeco), nome)
     except ComprovanteIndisponivel as e:
         return HttpResponse(f"O documento não foi gerado: {e}.", status=503)
 

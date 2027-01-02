@@ -82,7 +82,7 @@
                 ['Decisão do gestor', decisao(d.aprovacao_gestor)],
                 ['Decisão do financeiro', decisao(d.aprovacao_gestor_admin)],
                 ['Pagamento agendado', d.data_pagamento_programada],
-                ['Falta assinar', faltam],
+                [d.status_docusign?.aviso ? 'Assinatura' : 'Falta assinar', d.status_docusign?.aviso || faltam],
             ])}
             ${pagamento(d).length ? parte('Dados para pagamento', dados(pagamento(d)), 'detalhe-pagamento') : ''}</div>
             ${parte('Despesas', (d.itens.map(item).join('') || '<p class="texto-suave">Nenhuma despesa.</p>')

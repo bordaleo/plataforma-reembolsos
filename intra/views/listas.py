@@ -127,7 +127,7 @@ def _listar(request, abas, pedidos_por_aba):
             )
             sol.status_docusign_info = status_docusign_map.get(sol.pk)
             sol.pode_pedir_assinatura = sol.pago and (
-                not sol.envelope_id_docusign or (sol.status_docusign or "").lower() in ("declined", "voided")
+                not sol.envelope_id_docusign or bool((sol.status_docusign_info or {}).get("aviso"))
             )
             sol.pode_reenviar_docusign = bool(
                 sol.pago

@@ -4,7 +4,7 @@ from django.utils.timezone import localtime
 from . import empresa, repetidos
 from .catalogo import _tipos_despesa_labels
 from .models import CentroCusto, SolicitacaoReembolso as S
-from .pedido_assinatura import _get_status_assinatura_docusign
+from .pedido_assinatura import _get_status_assinatura_docusign, com_aviso
 from .pessoas import nome_de
 from .situacao import _formatar_acao_historico, _get_status_descritivo, etiqueta
 from .views.anexos import url_do_anexo
@@ -132,7 +132,9 @@ def _comum(sol):
     itens = list(sol.itens.all())
     codigos = _codigos_com_descricao(itens)
     # A consulta ao DocuSign pode concluir o pedido, por isso vem antes da situação.
-    assinatura = _get_status_assinatura_docusign(sol) if sol.status_gestor_admin == S.STATUS_APROVADO else None
+    assinatura = None
+    if sol.status_gestor_admin == S.STATUS_APROVADO:
+        assinatura = com_aviso(sol, _get_status_assinatura_docusign(sol))
     if assinatura:
         sol.status_docusign = assinatura.get("status", sol.status_docusign)
     situacao = _get_status_descritivo(sol)

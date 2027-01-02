@@ -17,6 +17,31 @@ logger = logging.getLogger(__name__)
 DOCUSIGN_ANCHOR_SOLICITANTE = "[[SIG_SOL]]"
 DOCUSIGN_ANCHOR_GESTOR = "[[SIG_GEST]]"
 ESPERA = 20  # segundos sem resposta até desistir
+ESPERA_TOTAL = 25  # por página, somando todas as chamadas: o servidor derruba a que passa de 60
+ESPERA_DO_TOKEN = 10  # antes de enviar o envelope, que fica com a espera inteira
+_token = {}  # só na memória deste processo: conta que o pediu, valor e quando deixa de ser usado
+
+
+class ErroDocusign(Exception):
+    """O texto já serve para mostrar à pessoa."""
+
+
+class EnvelopeRecusado(Exception):
+    """O DocuSign respondeu, e o problema é deste envelope: os outros podem abrir."""
+
+
+class Prazo:
+    """O tempo que uma página tem para o DocuSign, dividido entre as chamadas."""
+
+    def __init__(self, segundos=ESPERA_TOTAL):
+        self.fim = time.monotonic() + segundos
+
+    def espera(self):
+        """Para ligar e para ouvir a resposta."""
+        resta = self.fim - time.monotonic()
+        if resta <= 0:
+            raise requests.Timeout("O DocuSign gastou o tempo da página.")
+        return min(5, resta), min(ESPERA, resta)
 
 
 def _docusign_auth_server():
@@ -54,8 +79,12 @@ def _obter_private_key():
 # GERAR TOKEN JWT
 # ==============================
 
-def gerar_token():
-    """Gera token de acesso JWT para autenticação no DocuSign."""
+def gerar_token(prazo=None, novo=False):
+    """Token de acesso JWT do DocuSign. Serve o último enquanto vale, a não ser que peçam um `novo`."""
+    conta = (_docusign_auth_server(), settings.DOCUSIGN_INTEGRATION_KEY, settings.DOCUSIGN_USER_ID)
+    dono, valor, vence = _token.get("atual") or (None, "", 0)
+    if not novo and dono == conta and time.monotonic() < vence:
+        return valor
     try:
         private_key = _obter_private_key()
 
@@ -82,7 +111,7 @@ def gerar_token():
             url,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
             data=data,
-            timeout=ESPERA,
+            timeout=(prazo or Prazo()).espera(),
         )
         resposta = response.json()
 
@@ -90,10 +119,27 @@ def gerar_token():
             logger.error(f"Erro ao gerar token DocuSign: {resposta}")
             raise Exception("Erro ao gerar token: " + str(resposta))
 
+        validade = resposta.get("expires_in")
+        if isinstance(validade, int):
+            # Cinco minutos antes do fim: ele não vence no meio de uma página.
+            _token["atual"] = (conta, resposta["access_token"], time.monotonic() + validade - 300)
         return resposta["access_token"]
     except Exception as e:
         logger.error(f"Erro ao gerar token DocuSign: {e}")
         raise
+
+
+def _chamar(metodo, url, prazo, accept=None, **opcoes):
+    """Uma chamada com o token guardado. Se ele não vale mais, tenta uma vez com outro. Nunca para enviar envelope."""
+    for _ in range(2):
+        token = gerar_token(prazo)
+        headers = {"Authorization": f"Bearer {token}", **({"Accept": accept} if accept else {"Content-Type": "application/json"})}
+        resposta = metodo(url, headers=headers, timeout=prazo.espera(), **opcoes)
+        if resposta.status_code != 401:
+            break
+        if (_token.get("atual") or (None, None))[1] == token:
+            _token.clear()
+    return resposta
 
 
 # ==============================
@@ -115,7 +161,8 @@ def enviar_documento_para_assinatura(pdf_bytes, email_solicitante, nome_solicita
         dict: Resposta da API DocuSign com envelope_id e outros dados
     """
     try:
-        token = gerar_token()
+        # Sempre novo: se um token guardado fosse recusado aqui, o envio falharia à toa.
+        token = gerar_token(Prazo(ESPERA_DO_TOKEN), novo=True)
 
         # Converter PDF para base64
         pdf_base64 = base64.b64encode(pdf_bytes).decode()
@@ -194,12 +241,26 @@ def enviar_documento_para_assinatura(pdf_bytes, email_solicitante, nome_solicita
             "status": "sent"
         }
 
-        response = requests.post(url, headers=headers, json=body, timeout=ESPERA)
-        resposta = response.json()
+        talvez = "O envelope pode ter sido criado: confira lá antes de pedir de novo"
+        try:
+            response = requests.post(url, headers=headers, json=body, timeout=ESPERA)
+        except requests.RequestException as erro:
+            raise ErroDocusign(f"o DocuSign não respondeu ao envio. {talvez}") from erro
 
         if response.status_code not in [200, 201]:
-            logger.error(f"Erro ao enviar documento DocuSign: {resposta}")
-            raise Exception(f"Erro ao enviar documento: {resposta}")
+            logger.error(f"Erro ao enviar documento DocuSign: {response.text}")
+            # Um erro dele (5xx) não diz se o envelope chegou a ser criado.
+            raise ErroDocusign(
+                f"o DocuSign não aceitou o envio (código {response.status_code})"
+                + (f". {talvez}" if response.status_code >= 500 else "")
+            )
+        try:
+            resposta = response.json()
+        except ValueError:
+            resposta = None
+        envelope = resposta.get("envelopeId") if isinstance(resposta, dict) else None
+        if not isinstance(envelope, str) or not envelope.strip():
+            raise ErroDocusign(f"o DocuSign respondeu sem o número do envelope. {talvez}")
 
         logger.info(f"Documento enviado com sucesso para DocuSign. Envelope ID: {resposta.get('envelopeId')}")
         return resposta
@@ -214,13 +275,6 @@ def _client_user_id(email):
     return "reembolso-" + (email or "").strip().lower()
 
 
-def _headers_docusign(token):
-    return {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
-
-
 def _url_envelope(envelope_id):
     return (
         f"{_docusign_base_uri()}/restapi/v2.1/accounts/"
@@ -228,26 +282,30 @@ def _url_envelope(envelope_id):
     )
 
 
-def criar_url_assinatura(envelope_id, email, return_url):
+def criar_url_assinatura(envelope_id, email, return_url, conferir=None, numero=""):
     """
     Gera um link que abre direto a tela de assinatura do DocuSign
     para quem ainda não assinou, mesmo que ainda não seja a vez dela.
+    `conferir` recebe quem está no envelope e devolve por que ninguém deve assiná-lo, ou vazio.
+    `numero`: o lugar da pessoa no envelope. Se ele não existe, quem pediu e o gestor dividem o mesmo.
     """
     email_alvo = (email or "").strip().lower()
     if not email_alvo:
-        raise Exception("Usuário sem e-mail para assinar.")
+        raise ErroDocusign("Usuário sem e-mail para assinar.")
 
-    token = gerar_token()
-    headers = _headers_docusign(token)
+    prazo = Prazo()
     base = _url_envelope(envelope_id)
-    resposta = requests.get(base + "/recipients", headers=headers, timeout=ESPERA)
+    resposta = _chamar(requests.get, base + "/recipients", prazo)
     if resposta.status_code not in (200, 201):
         logger.error("Erro ao listar signatários DocuSign: %s", resposta.text)
-        raise Exception("Não foi possível consultar quem precisa assinar.")
+        raise ErroDocusign("Não foi possível consultar quem precisa assinar.")
 
+    signers = resposta.json().get("signers") or []
+    if conferir and (motivo := conferir(signers)):
+        raise ErroDocusign(motivo)
     signer = None
     ja_assinou = False
-    for item in resposta.json().get("signers") or []:
+    for item in [s for s in signers if str(s.get("recipientId")) == numero] or signers:
         if (item.get("email") or "").strip().lower() != email_alvo:
             continue
         status_signer = (item.get("status") or "").lower()
@@ -259,8 +317,8 @@ def criar_url_assinatura(envelope_id, email, return_url):
             break
     if signer is None:
         if ja_assinou:
-            raise Exception("Você já assinou este documento.")
-        raise Exception("Este documento não está aguardando a sua assinatura.")
+            raise ErroDocusign("Você já assinou este documento.")
+        raise ErroDocusign("Este documento não está aguardando a sua assinatura.")
 
     client_user_id = (signer.get("clientUserId") or "").strip() or _client_user_id(email_alvo)
     status_signer = (signer.get("status") or "").lower()
@@ -274,19 +332,15 @@ def criar_url_assinatura(envelope_id, email, return_url):
             payload["embeddedRecipientStartURL"] = "SIGN_AT_DOCUSIGN"
         if precisa_liberar:
             payload["routingOrder"] = "1"
-        atualizacao = requests.put(
-            base + "/recipients",
-            headers=headers,
-            json={"signers": [payload]},
-            timeout=ESPERA,
-        )
+        atualizacao = _chamar(requests.put, base + "/recipients", prazo, json={"signers": [payload]})
         if atualizacao.status_code not in (200, 201):
             logger.error("Erro ao preparar assinatura embutida: %s", atualizacao.text)
-            raise Exception("Não foi possível abrir a assinatura agora.")
+            raise ErroDocusign("Não foi possível abrir a assinatura agora.")
 
-    view = requests.post(
+    view = _chamar(
+        requests.post,
         base + "/views/recipient",
-        headers=headers,
+        prazo,
         json={
             "returnUrl": return_url,
             "authenticationMethod": "none",
@@ -295,18 +349,17 @@ def criar_url_assinatura(envelope_id, email, return_url):
             "clientUserId": client_user_id,
             "recipientId": signer.get("recipientId"),
         },
-        timeout=ESPERA,
     )
     if view.status_code not in (200, 201):
         logger.error("Erro ao criar link de assinatura: %s", view.text)
-        raise Exception("Não foi possível abrir a página de assinatura.")
+        raise ErroDocusign("Não foi possível abrir a página de assinatura.")
     url = (view.json() or {}).get("url")
     if not url:
-        raise Exception("O DocuSign não devolveu o link de assinatura.")
+        raise ErroDocusign("O DocuSign não devolveu o link de assinatura.")
     return url
 
 
-def consultar_status_envelope(envelope_id):
+def consultar_status_envelope(envelope_id, prazo=None):
     """
     Consulta o status de um envelope no DocuSign.
     
@@ -317,23 +370,11 @@ def consultar_status_envelope(envelope_id):
         dict: Informações do envelope incluindo status e informações dos signatários
     """
     try:
-        token = gerar_token()
-
-        url = (
-            f"{_docusign_base_uri()}/restapi/v2.1/accounts/"
-            f"{_docusign_account_id()}/envelopes/{envelope_id}?include=recipients"
-        )
-
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json"
-        }
-
-        response = requests.get(url, headers=headers, timeout=ESPERA)
-        
+        response = _chamar(requests.get, _url_envelope(envelope_id) + "?include=recipients", prazo or Prazo())
         if response.status_code not in [200, 201]:
-            logger.error(f"Erro ao consultar envelope DocuSign: {response.json()}")
-            raise Exception(f"Erro ao consultar envelope: {response.json()}")
+            logger.error(f"Erro ao consultar envelope DocuSign: {response.text}")
+            erro = EnvelopeRecusado if response.status_code in (400, 404) else Exception
+            raise erro(f"Erro ao consultar envelope: {response.text}")
 
         resposta = response.json()
         logger.info(f"Status do envelope {envelope_id}: {resposta.get('status')}")
@@ -344,23 +385,13 @@ def consultar_status_envelope(envelope_id):
         raise
 
 
-def reenviar_envelope_docusign(envelope_id):
+def reenviar_envelope_docusign(envelope_id, prazo=None):
     """
     Reenvia notificação de assinatura (resend envelope) aos signatários pendentes.
     Não funciona para envelope concluído, cancelado ou recusado.
     Ver: PUT .../envelopes/{id}?resend_envelope=true
     """
-    token = gerar_token()
-    url = (
-        f"{_docusign_base_uri()}/restapi/v2.1/accounts/"
-        f"{_docusign_account_id()}/envelopes/{envelope_id}"
-        "?resend_envelope=true"
-    )
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
-    response = requests.put(url, headers=headers, json={}, timeout=ESPERA)
+    response = _chamar(requests.put, _url_envelope(envelope_id) + "?resend_envelope=true", prazo or Prazo(), json={})
     if response.status_code not in (200, 201, 204):
         try:
             err = response.json()
@@ -372,31 +403,25 @@ def reenviar_envelope_docusign(envelope_id):
     return response.json() if response.text else {}
 
 
-def cancelar_envelope(envelope_id, motivo="O pedido mudou.", bastam=("voided", "declined")):
+def cancelar_envelope(envelope_id, motivo="O pedido mudou.", bastam=("voided", "declined"), prazo=None):
     """O documento mudou: ninguém deve assinar o antigo. Devolve se deu certo: aqui ele já não vale.
 
     `bastam`: situações em que não há mais o que cancelar. Assinado por todos não entra, porque o que vale é outro
     documento, e alguém precisa saber.
     """
+    prazo = prazo or Prazo()
     try:
-        resposta = requests.put(
-            _url_envelope(envelope_id),
-            headers=_headers_docusign(gerar_token()),
-            json={"status": "voided", "voidedReason": motivo},
-            timeout=ESPERA,
+        resposta = _chamar(
+            requests.put, _url_envelope(envelope_id), prazo, json={"status": "voided", "voidedReason": motivo}
         )
         if resposta.status_code == 200:
             return True
         logger.warning("Envelope %s não foi cancelado: %s", envelope_id, resposta.status_code)
         # O que venceu ou foi recusado por lá também não aceita cancelamento, mas ninguém mais assina.
-        return (consultar_status_envelope(envelope_id).get("status") or "").lower() in bastam
+        return (consultar_status_envelope(envelope_id, prazo).get("status") or "").lower() in bastam
     except Exception:
         logger.exception("Envelope %s não foi cancelado", envelope_id)
         return False
-
-
-class EnvelopeRecusado(Exception):
-    """O DocuSign respondeu, e o problema é deste envelope: os outros podem abrir."""
 
 
 def baixar_pdf_assinado(envelope_id):
@@ -410,23 +435,16 @@ def baixar_pdf_assinado(envelope_id):
         bytes: Conteúdo do PDF assinado
     """
     try:
-        token = gerar_token()
-
-        base = (
-            f"{_docusign_base_uri()}/restapi/v2.1/accounts/"
-            f"{_docusign_account_id()}/envelopes/{envelope_id}/documents/combined"
-        )
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/pdf",
-        }
-        response = requests.get(f"{base}?certificate=true", headers=headers, timeout=ESPERA)
+        prazo, base = Prazo(), _url_envelope(envelope_id) + "/documents/combined"
+        response = _chamar(requests.get, f"{base}?certificate=true", prazo, accept="application/pdf")
         if response.status_code not in [200, 201]:
-            response = requests.get(base, headers=headers, timeout=ESPERA)
+            response = _chamar(requests.get, base, prazo, accept="application/pdf")
         if response.status_code not in [200, 201]:
             logger.error(f"Erro ao baixar PDF DocuSign: {response.text}")
             erro = EnvelopeRecusado if response.status_code in (400, 404) else Exception
             raise erro(f"Erro ao baixar PDF: {response.text}")
+        if not response.content.startswith(b"%PDF"):
+            raise EnvelopeRecusado("A resposta do DocuSign não é um PDF")
         return response.content
 
     except Exception as e:

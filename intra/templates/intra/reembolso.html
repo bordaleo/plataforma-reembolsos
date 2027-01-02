@@ -174,7 +174,7 @@
             </div>
             <div class="form-group">
                 <label for="pix_banco">Banco <span class="required">*</span></label>
-                <select name="pix_banco" id="pix_banco" class="form-control" required>
+                <select name="pix_banco" id="pix_banco" class="form-control">
                     {% for value, label in bancos_choices %}
                         <option value="{{ value }}">{{ label }}</option>
                     {% endfor %}
@@ -199,7 +199,7 @@
         <div id="campos-transferencia" class="campos-pagamento" style="display: none;">
             <div class="form-group">
                 <label for="transf_banco">Banco <span class="required">*</span></label>
-                <select name="transf_banco" id="transf_banco" class="form-control" required>
+                <select name="transf_banco" id="transf_banco" class="form-control">
                     {% for value, label in bancos_choices %}
                         <option value="{{ value }}">{{ label }}</option>
                     {% endfor %}

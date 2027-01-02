@@ -12,7 +12,7 @@ from .tentativas import erro_na_senha
 from . import documentos, empresa, site
 from .models import Configuracao, PerfilSolicitante
 from .gestores import erro_na_troca
-from .textos import chave_de_pagamento, nome_visivel
+from .textos import CARTEIRA, chave_de_pagamento, erro_da_chave_da_carteira, nome_do_banco, nome_visivel
 
 User = get_user_model()
 
@@ -44,11 +44,46 @@ def _validar_nome(form, falta):
     return nome
 
 
-def _validar_carteira_digital(chave):
-    """A chave vai para `conta_numero`, que é cifrado: o banco não confere o texto."""
-    maximo = PerfilSolicitante._meta.get_field("conta_numero").max_length
-    if len(chave) > maximo:
-        raise forms.ValidationError(f"Chave da carteira digital: use até {maximo} caracteres.")
+class ComCarteira(forms.Form):
+    """A carteira digital não tem agência, tipo nem número: tem uma chave, guardada em `conta_numero`."""
+
+    carteira_digital = forms.CharField(required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.banco == CARTEIRA:
+            self.initial["carteira_digital"], self.initial["conta_numero"] = self.instance.conta_numero, ""
+
+    def _banco_da_transferencia(self):
+        banco = self.data.get("banco_transf_select", "").strip()
+        return nome_do_banco(self.data.get("banco", "").strip() or banco) if banco == "Outro" else banco
+
+    def _campo_da_conta(self, campo):
+        texto = self.cleaned_data.get(campo, "").strip()
+        forma = self.cleaned_data.get("forma_pagamento", "")
+        if forma == "TRANSFERENCIA" and not texto and self._banco_da_transferencia() != CARTEIRA:
+            raise forms.ValidationError("Este campo é obrigatório.")
+        return texto
+
+    def clean_agencia(self):
+        return self._campo_da_conta("agencia")
+
+    def clean_conta_tipo(self):
+        return self._campo_da_conta("conta_tipo")
+
+    def clean_conta_numero(self):
+        return self._campo_da_conta("conta_numero")
+
+    def clean_carteira_digital(self):
+        chave = chave_de_pagamento(self.cleaned_data.get("carteira_digital"))
+        if self.cleaned_data.get("forma_pagamento") == "TRANSFERENCIA" and self._banco_da_transferencia() == CARTEIRA:
+            maximo = PerfilSolicitante._meta.get_field("conta_numero").max_length  # é cifrado: o banco não confere
+            erro = erro_da_chave_da_carteira(chave)
+            if len(chave) > maximo:
+                erro = f"Chave da carteira digital: use até {maximo} caracteres."
+            if erro:
+                raise forms.ValidationError(erro)
+        return chave
 
 
 class EmailQueRecebe(forms.EmailField):
@@ -89,7 +124,7 @@ class EsqueceuAcessoForm(forms.Form):
     )
 
 
-class CompletarCadastroForm(forms.ModelForm):
+class CompletarCadastroForm(ComCarteira, forms.ModelForm):
     BANCOS_CHOICES = [
         ('', 'Selecione...'),
         ('Banco do Brasil', 'Banco do Brasil'),
@@ -251,27 +286,6 @@ class CompletarCadastroForm(forms.ModelForm):
             raise forms.ValidationError("Este campo é obrigatório.")
         return banco
 
-    def clean_agencia(self):
-        agencia = self.cleaned_data.get("agencia", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "TRANSFERENCIA" and not agencia:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return agencia
-
-    def clean_conta_tipo(self):
-        conta_tipo = self.cleaned_data.get("conta_tipo", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "TRANSFERENCIA" and not conta_tipo:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return conta_tipo
-
-    def clean_conta_numero(self):
-        conta_numero = self.cleaned_data.get("conta_numero", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "TRANSFERENCIA" and not conta_numero:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return conta_numero
-
     def clean_cpf_transferencia(self):
         cpf_transferencia = self.cleaned_data.get("cpf_transferencia", "").strip()
         forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
@@ -317,20 +331,10 @@ class CompletarCadastroForm(forms.ModelForm):
             cleaned_data["conta_numero"] = ""
             cleaned_data["cpf_transferencia"] = ""
         elif forma_pagamento == "TRANSFERENCIA":
-            banco_transf_select = cleaned_data.get("banco_transf_select", "").strip()
-            if banco_transf_select == "Outro":
-                banco_value = self.data.get("banco", "").strip()
-                if banco_value:
-                    cleaned_data["banco"] = banco_value
-                else:
-                    cleaned_data["banco"] = banco_transf_select
-            else:
-                cleaned_data["banco"] = banco_transf_select
+            cleaned_data["banco"] = self._banco_da_transferencia()
             cleaned_data["banco_pix"] = ""
             cleaned_data["chave_pix"] = ""
             cleaned_data["cpf_pix"] = ""
-            if cleaned_data["banco"] == "Carteira Digital":
-                _validar_carteira_digital(chave_de_pagamento(self.data.get("carteira_digital")))
         
         return cleaned_data
 
@@ -361,12 +365,9 @@ class CompletarCadastroForm(forms.ModelForm):
             instance.cpf_transferencia = ""
         elif forma_pagamento == "TRANSFERENCIA":
             instance.banco = self.cleaned_data.get("banco", "").strip()
-            banco_selecionado = instance.banco
 
-            if banco_selecionado == "Carteira Digital":
-                carteira_digital = chave_de_pagamento(self.data.get("carteira_digital"))
-                if carteira_digital:
-                    instance.conta_numero = carteira_digital
+            if instance.banco == CARTEIRA:
+                instance.conta_numero = self.cleaned_data["carteira_digital"]
                 instance.agencia = ""
                 instance.conta_tipo = ""
             else:
@@ -384,7 +385,7 @@ class CompletarCadastroForm(forms.ModelForm):
         return instance
 
 
-class EditarPagamentoForm(forms.ModelForm):
+class EditarPagamentoForm(ComCarteira, forms.ModelForm):
     """Formulário para editar apenas dados de pagamento no perfil."""
     
     BANCOS_CHOICES = [
@@ -524,27 +525,6 @@ class EditarPagamentoForm(forms.ModelForm):
             raise forms.ValidationError("Este campo é obrigatório.")
         return banco
 
-    def clean_agencia(self):
-        agencia = self.cleaned_data.get("agencia", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "TRANSFERENCIA" and not agencia:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return agencia
-
-    def clean_conta_tipo(self):
-        conta_tipo = self.cleaned_data.get("conta_tipo", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "TRANSFERENCIA" and not conta_tipo:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return conta_tipo
-
-    def clean_conta_numero(self):
-        conta_numero = self.cleaned_data.get("conta_numero", "").strip()
-        forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
-        if forma_pagamento == "TRANSFERENCIA" and not conta_numero:
-            raise forms.ValidationError("Este campo é obrigatório.")
-        return conta_numero
-
     def clean_cpf_transferencia(self):
         cpf_transferencia = self.cleaned_data.get("cpf_transferencia", "").strip()
         forma_pagamento = self.cleaned_data.get("forma_pagamento", "")
@@ -589,20 +569,10 @@ class EditarPagamentoForm(forms.ModelForm):
             cleaned_data["conta_numero"] = ""
             cleaned_data["cpf_transferencia"] = ""
         elif forma_pagamento == "TRANSFERENCIA":
-            banco_transf_select = cleaned_data.get("banco_transf_select", "").strip()
-            if banco_transf_select == "Outro":
-                banco_value = self.data.get("banco", "").strip()
-                if banco_value:
-                    cleaned_data["banco"] = banco_value
-                else:
-                    cleaned_data["banco"] = banco_transf_select
-            else:
-                cleaned_data["banco"] = banco_transf_select
+            cleaned_data["banco"] = self._banco_da_transferencia()
             cleaned_data["banco_pix"] = ""
             cleaned_data["chave_pix"] = ""
             cleaned_data["cpf_pix"] = ""
-            if cleaned_data["banco"] == "Carteira Digital":
-                _validar_carteira_digital(chave_de_pagamento(self.data.get("carteira_digital")))
 
         return cleaned_data
 
@@ -624,12 +594,9 @@ class EditarPagamentoForm(forms.ModelForm):
             instance.cpf_transferencia = ""
         elif forma_pagamento == "TRANSFERENCIA":
             instance.banco = self.cleaned_data.get("banco", "").strip()
-            banco_selecionado = instance.banco
 
-            if banco_selecionado == "Carteira Digital":
-                carteira_digital = chave_de_pagamento(self.data.get("carteira_digital"))
-                if carteira_digital:
-                    instance.conta_numero = carteira_digital
+            if instance.banco == CARTEIRA:
+                instance.conta_numero = self.cleaned_data["carteira_digital"]
                 instance.agencia = ""
                 instance.conta_tipo = ""
             else:

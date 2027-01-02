@@ -19,6 +19,6 @@
     <div class="form-group" id="agencia-conta-group"><label for="id_agencia">{{ form.agencia.label }} <span class="required">*</span></label>{{ form.agencia }}{{ form.agencia.errors }}</div>
     <div class="form-group" id="conta-tipo-group"><label for="id_conta_tipo">{{ form.conta_tipo.label }} <span class="required">*</span></label>{{ form.conta_tipo }}{{ form.conta_tipo.errors }}</div>
     <div class="form-group" id="conta-numero-group"><label for="id_conta_numero">{{ form.conta_numero.label }} <span class="required">*</span></label>{{ form.conta_numero }}{{ form.conta_numero.errors }}</div>
-    <div class="form-group" id="carteira-digital-group" style="display: none;"><label for="id_carteira_digital">Chave (e-mail, CPF ou telefone) <span class="required">*</span></label><input type="text" id="id_carteira_digital" name="carteira_digital"{% if chave_carteira %} value="{{ chave_carteira }}"{% endif %}></div>
+    <div class="form-group" id="carteira-digital-group" style="display: none;"><label for="id_carteira_digital">Chave (e-mail, CPF ou telefone) <span class="required">*</span></label>{{ form.carteira_digital }}{{ form.carteira_digital.errors }}</div>
     <div class="form-group"><label for="id_cpf_transferencia">CPF/CNPJ <span class="required">*</span></label>{{ form.cpf_transferencia }}{{ form.cpf_transferencia.errors }}</div>
 </div>

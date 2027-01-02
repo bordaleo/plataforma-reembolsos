@@ -221,6 +221,110 @@ class FolhaTest(BaseReembolso):
         self.assertIn("529.982.247-25", texto)
 
 
+    def test_pedido_antigo_sem_forma_usa_a_chave_da_carteira_do_cadastro(self):
+        sol = self.solicitacao(forma_pagamento=None, pix_chave=None)
+        conta = {"forma_pagamento": "TRANSFERENCIA", "chave_pix": "", "banco_pix": "", "cpf_pix": "", "banco": "Carteira Digital",
+                 "conta_numero": "ana@carteira.example", "cpf_transferencia": "529.982.247-25"}
+        PerfilSolicitante.objects.filter(user=self.dono).update(**conta)
+        texto = self.texto(S.objects.get(pk=sol.pk))
+        for trecho in ("Chave (E-mail, CPF ou Telefone): ana@carteira.example", "Banco: Carteira Digital", "529.982.247-25"):
+            self.assertIn(trecho, texto)
+        for trecho in ("PIX:", "Agência:", "Conta:"):
+            self.assertNotIn(trecho, texto)
+        PerfilSolicitante.objects.filter(user=self.dono).update(forma_pagamento="PIX", chave_pix="pix@example.test")
+        self.assertIn("PIX: pix@example.test", self.texto(S.objects.get(pk=sol.pk)))
+
+
+class CarteiraNoCadastroTest(BaseReembolso):
+    """Os três formulários que gravam os dados de pagamento, com o que a tela manda de verdade."""
+
+    VELHA = {"agencia": "0001", "conta_tipo": "CORRENTE", "conta_numero": "123456"}
+
+    def setUp(self):
+        super().setUp()
+        self.telas = (
+            (self.dono, "/completar-cadastro/", {"nome_solicitante": "Dono", "tipo_pessoa": "PF"}),
+            (self.dono, reverse("intra:meu_perfil"), {"editar_pagamento": "1"}),
+            (self.financeiro, reverse("intra:gestao_cadastro_editar", args=[self.dono.pk]), {"editar_pagamento": "1"}),
+        )
+
+    def perfil(self, **campos):
+        vazio = dict.fromkeys(("chave_pix", "banco_pix", "cpf_pix", "agencia", "conta_tipo", "conta_numero"), "")
+        PerfilSolicitante.objects.filter(user=self.dono).update(**{
+            **vazio, "forma_pagamento": "TRANSFERENCIA", "banco": "Carteira Digital", "cpf_transferencia": "529.982.247-25", **campos})
+        return self.gravado()
+
+    def gravado(self):
+        return PerfilSolicitante.objects.get(user=self.dono)
+
+    def mandar(self, tela, chave, **campos):
+        quem, url, mais = tela
+        return self.entrar(quem).post(url, {
+            "forma_pagamento": "TRANSFERENCIA", "banco_transf_select": "Carteira Digital", "banco": "Carteira Digital",
+            "agencia": "", "conta_tipo": "", "conta_numero": "", "carteira_digital": chave, "cpf_transferencia": "529.982.247-25",
+            "chave_pix": "", "banco_pix_select": "", "banco_pix": "", "cpf_pix": "", **mais, **campos})
+
+    def antes(self, tela):
+        """Quem completa o cadastro ainda não tem nada; nas outras telas, a pessoa recebe em outro banco."""
+        if "completar" in tela[1]:
+            return self.perfil(forma_pagamento="", banco="", cpf_transferencia=""), {}
+        return self.perfil(banco="Nubank", **self.VELHA), self.VELHA
+
+    def test_grava_a_chave_e_libera_a_plataforma(self):
+        for tela in self.telas:
+            for banco in ({}, {"banco_transf_select": "Outro", "banco": " carteira  digital"}):
+                with self.subTest(tela[1], **banco):
+                    _, escondidos = self.antes(tela)
+                    self.mandar(tela, " ana@carteira.example\u200b", **escondidos, **banco)
+                    perfil = self.gravado()
+                    self.assertEqual((perfil.banco, perfil.conta_numero, perfil.agencia, perfil.conta_tipo),
+                                     ("Carteira Digital", "ana@carteira.example", "", ""))
+                    self.assertTrue(perfil.dados_completos)
+                    self.assertEqual(self.entrar(self.dono).get("/reembolso/").status_code, 200)
+
+    def test_sem_a_chave_nada_muda_e_o_aviso_fica_no_campo(self):
+        for tela in self.telas:
+            for chave, aviso in (("", "Informe a chave"), (" \u200b ", "Informe a chave"), ("12.345-6", "parece o número de uma conta"),
+                                 ("98888-7777", "parece o número de uma conta"), ("a" * 31, "use até 30 caracteres")):
+                with self.subTest(tela[1], chave=chave):
+                    antes, escondidos = self.antes(tela)
+                    resposta = self.mandar(tela, chave, **escondidos)
+                    self.assertEqual(list(resposta.context["form"].errors), ["carteira_digital"])
+                    self.assertIn(aviso, resposta.context["form"].errors["carteira_digital"][0])
+                    self.assertContains(resposta, f'name="carteira_digital" value="{chave}"' if chave.strip(" \u200b") else "Informe a chave")
+                    depois = self.gravado()
+                    self.assertEqual((depois.banco, depois.conta_numero), (antes.banco, antes.conta_numero))
+
+    def test_telefone_com_ddd_e_cpf_servem_de_chave(self):
+        for chave in ("(11) 8888-7777", "+55 11 98888-7777", "529.982.247-25"):
+            with self.subTest(chave):
+                self.perfil(conta_numero="antiga@carteira.example")
+                self.mandar(self.telas[1], chave)
+                self.assertEqual(self.gravado().conta_numero, chave)
+
+    def test_outro_banco_continua_pedindo_agencia_tipo_e_conta(self):
+        for tela in self.telas:
+            with self.subTest(tela[1]):
+                self.antes(tela)
+                resposta = self.mandar(tela, "ana@carteira.example", banco_transf_select="Nubank", banco="Nubank")
+                self.assertEqual(set(resposta.context["form"].errors), {"agencia", "conta_tipo", "conta_numero"})
+
+    def test_a_tela_abre_com_a_chave_no_campo_dela_e_a_conta_vazia(self):
+        self.perfil(conta_numero="ana@carteira.example")
+        for quem, url, _ in self.telas[1:]:
+            with self.subTest(url):
+                form = self.entrar(quem).get(url).context["form"]
+                self.assertEqual((form["carteira_digital"].value(), form["conta_numero"].value()), ("ana@carteira.example", ""))
+                self.assertContains(self.client.get(url), 'name="carteira_digital" value="ana@carteira.example"')
+
+    def test_cadastro_ja_gravado_so_vale_com_uma_chave(self):
+        for conta, completo in (("ana@carteira.example", True), ("123456", False), ("12345-X", False), ("", False)):
+            with self.subTest(conta):
+                self.assertIs(self.perfil(conta_numero=conta).dados_completos, completo)
+        self.assertFalse(self.perfil(conta_numero="ana@carteira.example", cpf_transferencia="").dados_completos)
+        self.assertFalse(self.perfil(banco="Nubank", conta_numero="123456").dados_completos)
+
+
 class QuadroDeLeituraTest(BaseReembolso):
     def test_mostra_o_que_esta_gravado_quando_o_formulario_e_recusado(self):
         digitado = {"editar_pagamento": "1", "forma_pagamento": "PIX", "chave_pix": "RECUSADA", "banco_pix_select": "", "cpf_pix": "1"}

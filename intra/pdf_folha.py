@@ -20,7 +20,7 @@ from . import documentos, empresa
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE
 from .models import CentroCusto, TipoDespesa
 from .pessoas import gestor_que_assina, nome_de
-from .textos import imprimivel, moeda
+from .textos import CARTEIRA, imprimivel, moeda
 
 LARGURA, ALTURA = A4
 MARGEM = 20 * mm
@@ -329,7 +329,7 @@ class Folha:
                 *self.documento(sol.transf_cpf),
                 f"Banco: {sol.transf_banco or '-'}",
             ]
-            if sol.transf_banco == "Carteira Digital":
+            if sol.transf_banco == CARTEIRA:
                 if sol.transf_conta_numero:
                     linhas.append(f"Chave (E-mail, CPF ou Telefone): {sol.transf_conta_numero}")
                 return linhas
@@ -344,6 +344,12 @@ class Folha:
         # Pedido antigo, sem forma de pagamento: usa o cadastro.
         if not perfil:
             return ["PIX: -", f"CPF/CNPJ: {SEM_DOCUMENTO}", "Banco: YYYY", "Agência: XXXX-X", "Conta: XXXXX-X"]
+        if perfil.banco == CARTEIRA and perfil.forma_pagamento != "PIX":
+            return [
+                *self.documento(perfil.cpf_transferencia),
+                f"Banco: {perfil.banco}",
+                f"Chave (E-mail, CPF ou Telefone): {perfil.conta_numero or '-'}",
+            ]
         return [
             f"PIX: {perfil.chave_pix or '-'}",
             *self.documento(perfil.cpf_pix if perfil.forma_pagamento == "PIX" else perfil.cpf_transferencia),

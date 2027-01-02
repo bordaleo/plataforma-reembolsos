@@ -175,6 +175,8 @@ O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de c
 
 O papel de gestor é tirado na tela Gestores, que também cancela a autorização do e-mail e devolve os pedidos. O painel não o tira. Quando o e-mail de um gestor muda, em Gestão de cadastros ou no painel, a autorização e os pedidos ainda não pagos passam para o e-mail novo, e o antigo deixa de valer. Se o novo já foi recusado em Gestores, a troca pede que ele seja autorizado antes. Quem é só do financeiro não troca para um e-mail autorizado como gestor. Apagar a conta, na plataforma ou no painel, tira a autorização do e-mail.
 
+Na Carteira Digital, a chave (e-mail, CPF ou telefone com DDD, até 30 letras) fica no lugar do número da conta, no cadastro e no pedido. Ao atualizar uma instalação que já usava essa opção, confirme com cada pessoa se o que aparece em Chave é mesmo a chave: um número de conta com 10 dígitos ou mais passa por telefone.
+
 Também não mudam no painel: os dados de pagamento do cadastro (Gestão de cadastros, que confere e registra), o nome e a exclusão de programas (Catálogo de despesas, que cuida dos códigos e dos pedidos) e o código de um tipo de despesa já criado.
 
 Quem é só do financeiro não pode ser autorizado como gestor. Quem tem os dois papéis vê duas filas em Aprovar reembolsos, uma para cada papel. O gestor decide mesmo sem ter preenchido os dados bancários; para pedir reembolso e para assinar, a plataforma pede o cadastro completo.

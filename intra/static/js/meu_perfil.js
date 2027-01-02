@@ -350,12 +350,6 @@
         // Verificar se já é Carteira Digital ao carregar
         if (bancoTransfSelect.value === 'Carteira Digital') {
             atualizarCamposCarteiraDigital(true);
-            // Preencher campo carteira digital com valor de conta_numero se existir
-            const contaNumero = document.getElementById('id_conta_numero');
-            const carteiraDigital = document.getElementById('id_carteira_digital');
-            if (contaNumero && contaNumero.value && carteiraDigital) {
-                carteiraDigital.value = contaNumero.value;
-            }
         }
 
         // Estado inicial: se select estiver em "Outro", preencher campo "Nome do Banco" com o valor salvo
@@ -367,6 +361,7 @@
                 }
             }
         })();
+        trocarOutroPorCarteira(bancoTransfSelect, bancoTransfOutro);
     }
 
     // Máscaras para Agência e Conta
@@ -709,14 +704,6 @@
 
             return false;
         } else {
-            // Se a validação passou, copiar valor de carteira digital para conta_numero se necessário
-            const carteiraDigital = document.getElementById('id_carteira_digital');
-            const contaNumero = document.getElementById('id_conta_numero');
-
-            if (bancoTransfHidden && bancoTransfHidden.value === 'Carteira Digital' && carteiraDigital && contaNumero) {
-                contaNumero.value = carteiraDigital.value;
-            }
-
             // Marcar que o formulário está sendo enviado
             formularioSendoEnviado = true;
 

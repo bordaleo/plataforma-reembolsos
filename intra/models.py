@@ -12,6 +12,7 @@ from django.utils.deconstruct import deconstructible
 from .arquivos import NoDisco, no_s3
 from .pessoas import conta_do_email
 from .protecao import CampoProtegido
+from .textos import CARTEIRA, erro_da_chave_da_carteira
 
 VALOR_KM_PADRAO = Decimal("1.10")
 ANEXO_REEMBOLSO_UPLOAD_PREFIX = "reembolsos/anexos/"
@@ -136,6 +137,8 @@ class PerfilSolicitante(models.Model):
                 and self.banco_pix and self.banco_pix.strip()
                 and self.cpf_pix and self.cpf_pix.strip()
             )
+        elif self.forma_pagamento == "TRANSFERENCIA" and self.banco == CARTEIRA:
+            return not erro_da_chave_da_carteira(self.conta_numero) and bool((self.cpf_transferencia or "").strip())
         elif self.forma_pagamento == "TRANSFERENCIA":
             return bool(
                 self.banco and self.banco.strip()
@@ -163,7 +166,7 @@ def campos_do_deposito(forma, banco):
     if forma == "PIX":
         return CAMPOS_DO_PIX
     if forma == "TRANSFERENCIA":
-        return CAMPOS_DA_CARTEIRA if banco == "Carteira Digital" else CAMPOS_DA_TRANSFERENCIA
+        return CAMPOS_DA_CARTEIRA if banco == CARTEIRA else CAMPOS_DA_TRANSFERENCIA
     return CAMPOS_DO_PIX + CAMPOS_DA_TRANSFERENCIA
 
 

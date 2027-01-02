@@ -110,8 +110,14 @@ class RenomearTest(CatalogoComPedidos):
                 self.montar(["Comercial"], ["Comercial"])
                 CentroCusto.objects.create(PROGRAMA=nos_codigos, CODIGO="2", DESCRICAO="d", ativo=ativo)
                 antes = self.estado()
-                self.assertIn("já está em uso nos códigos do orçamento", avisos(renomear(self.client, self.programas[0], nome)))
+                self.assertIn("já está em uso em outro programa ou nos códigos do orçamento", avisos(renomear(self.client, self.programas[0], nome)))
                 self.assertEqual(self.estado(), antes)
+
+    def test_nome_de_outro_programa_gravado_com_espaco_e_recusado(self):
+        self.montar(["Comercial", "Vendas "], [])
+        antes = self.estado()
+        self.assertIn("já está em uso em outro programa", avisos(renomear(self.client, self.programas[0], "Vendas")))
+        self.assertEqual(self.estado(), antes)
 
     def test_codigo_do_proprio_programa_nao_impede_de_tirar_o_espaco_do_nome(self):
         self.montar(["Campo "], [])

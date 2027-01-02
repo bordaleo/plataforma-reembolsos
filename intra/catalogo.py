@@ -219,8 +219,8 @@ def _renomear_programa(antigo, novo):
     """
     nomes, trocas = _nomes_de_programas(), {}
     outros = {nome.strip().casefold() for nome in nomes if nome.strip() != antigo.strip()}
-    if novo.casefold() in outros:  # o que já é de outro em Programa a tela recusou antes: este só está nos códigos
-        return f'O nome "{novo}" já está em uso nos códigos do orçamento. Escolha outro.'
+    if novo.casefold() in outros:  # a tela já recusou o nome igual em Programa: sobra o dos códigos ou o gravado com espaço
+        return f'O nome "{novo}" já está em uso em outro programa ou nos códigos do orçamento. Escolha outro.'
     depois = nomes - {antigo} | {novo}
     for centro in _centros_dos_pedidos():
         dono = _dono_do_centro(centro, nomes)

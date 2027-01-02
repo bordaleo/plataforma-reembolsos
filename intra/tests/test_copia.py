@@ -532,10 +532,39 @@ class CopiarTest(ComCopia):
         with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
             get_media_storage().substituir(self.item.anexo.name, protecao.cifrar_arquivo(PDF))
         self.esvaziar(arquivos=False)
-        self.recusa("já está no lugar não abre", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
+        self.recusa("1 arquivo(s) que já estão no lugar não abrem", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
         get_media_storage().substituir(self.item.anexo.name, b"")
-        self.recusa("Se está vazio ou danificado, tire-o", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
+        self.recusa("O que está vazio ou danificado, tire de lá", "restaurar_dados", nome, confirmar=True, usar_arquivos_que_ja_estao=True)
         self.assertFalse(S.objects.exists())
+
+    def test_lista_todos_os_que_nao_abrem_sem_mexer_em_nada(self):
+        guarda, nomes = get_media_storage(), [self.item.anexo.name]
+        for i in range(4):
+            item = ItemReembolso.objects.create(solicitacao=self.pago, tipo_despesa="TAXI", descricao="t", valor=1)
+            item.anexo.save(f"nota{i}.pdf", ContentFile(PDF + b"%d" % i))
+            nomes.append(item.anexo.name)
+        copiada = self.copiar()
+        cortado, vazio, outra_chave, falta, bom = nomes
+        guarda.substituir(cortado, guarda.gravado(cortado)[:-20])
+        guarda.substituir(vazio, b"")
+        with override_settings(DADOS_CHAVES_SECRETAS=[OUTRA]):
+            guarda.substituir(outra_chave, protecao.cifrar_arquivo(PDF))
+        guarda.delete(falta)
+        self.esvaziar(arquivos=False)
+        antes = retrato(), self.arquivos()
+        with self.assertNoLogs(), patch.object(type(guarda), "save") as gravar, \
+                self.assertRaises(CommandError) as recusa:
+            self.comando("restaurar_dados", copiada, confirmar=True, usar_arquivos_que_ja_estao=True)
+        self.assertEqual((retrato(), self.arquivos()), antes)
+        linhas = str(recusa.exception).splitlines()
+        self.assertIn("3 arquivo(s)", linhas[0])
+        self.assertCountEqual(linhas[1:-1], [cortado, vazio, outra_chave])
+        self.assertIn("Nada foi gravado.", linhas[-1])
+        gravar.assert_not_called()  # não adianta gravar os outros para apagar em seguida
+        for nome in (cortado, vazio, outra_chave):
+            guarda.delete(nome)
+        self.comando("restaurar_dados", copiada, confirmar=True, usar_arquivos_que_ja_estao=True)
+        self.assertEqual(ItemReembolso.objects.get(pk=self.item.pk).anexo.read(), PDF)
 
     def test_marca_da_chave_que_falta(self):
         antiga = settings.DADOS_CHAVES_SECRETAS[0]

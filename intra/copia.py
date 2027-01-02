@@ -569,14 +569,8 @@ def _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao, como_esta=False
                 "excluir um pedido no teste apagaria o comprovante verdadeiro. Se é a volta definitiva, rode com "
                 "--usar-arquivos-que-ja-estao."
             )
-        try:
-            if (guarda.gravado(nome) if como_esta else guarda.open(nome).read()) == dados:
-                return False
-        except protecao.ChaveErrada as erro:
-            raise NaoDeu(
-                "Um arquivo que já está no lugar não abre com DADOS_CHAVE. Se está vazio ou danificado, tire-o de lá. Se não, "
-                "acrescente no fim da lista a chave com que ele foi gravado. Ou restaure num lugar vazio."
-            ) from erro
+        if (guarda.gravado(nome) if como_esta else guarda.open(nome).read()) == dados:
+            return False
         raise NaoDeu("Já existe outro arquivo com o nome de um da cópia, e ele não foi trocado. Restaure num lugar vazio.")
     try:
         gravado = guarda.gravar_como_esta(nome, dados) if como_esta else guarda.save(nome, ContentFile(dados))
@@ -641,6 +635,7 @@ def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
             + "--aceitar-ilegiveis restaura assim mesmo, e as telas que usam esses dados dão erro até serem corrigidos."
         )
     guarda, gravados, modelos, confirmando = get_media_storage(), [], _modelos(), False
+    estragados = []  # os que já estão no lugar e não abrem
     try:
         with transaction.atomic(durable=True):
             _exigir_banco_vazio()
@@ -652,11 +647,24 @@ def restaurar(abrir, aceitar_ilegiveis=False, usar_os_que_ja_estao=False):
                         _inserir(_modelo_da_parte(nome), json.loads(dados))
                     elif nome.startswith("arquivos/"):
                         nome = nome.removeprefix("arquivos/")
+                        if estragados and not guarda.exists(nome):
+                            continue  # já não vai dar: só falta saber quais são os outros
                         fechado = not _abre(dados, lida)  # só com aceitar_ilegiveis
                         if not lida.get("arquivos_abertos") and not fechado:
                             dados = protecao.decifrar_arquivo(dados)
-                        if _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao, como_esta=fechado):
-                            gravados.append(nome)
+                        try:
+                            if _devolver_arquivo(guarda, nome, dados, usar_os_que_ja_estao, como_esta=fechado):
+                                gravados.append(nome)
+                        except protecao.ChaveErrada:
+                            estragados.append(nome)
+            if estragados:
+                # Os nomes vão só para quem rodou o comando: podem ter dado de pessoa, e não entram no log.
+                raise NaoDeu(
+                    f"{len(estragados)} arquivo(s) que já estão no lugar não abrem com DADOS_CHAVE:\n"
+                    + "\n".join(estragados)
+                    + "\nO que está vazio ou danificado, tire de lá. Para os outros, acrescente no fim da lista a chave com que "
+                    "foram gravados. Ou restaure num lugar vazio."
+                )
             for modelo in modelos:
                 _continuar_de(modelo, lida["fim"]["numeros"][modelo._meta.label])
             agendados = _tirar_agendamentos()

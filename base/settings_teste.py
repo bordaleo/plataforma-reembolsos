@@ -9,7 +9,8 @@ import tempfile
 # Antes de ler o settings: os testes não dependem do que está no ambiente.
 os.environ.update(
     DJANGO_DEBUG="True", DADOS_CHAVE="", DATABASE_URL="", COPIA_CHAVE="", COPIA_DESTINO="", COPIA_DIAS="",
-    LIMPEZA_AUTOMATICA="",
+    LIMPEZA_AUTOMATICA="", DEMO="", PERSONALIZACAO_ATIVA="", EMAIL_USE_TLS="",
+    AWS_ACCESS_KEY_ID="", AWS_SECRET_ACCESS_KEY="", AWS_STORAGE_BUCKET_NAME="",
     SITE_ATIVO="", SITE_EMAIL="", SITE_WHATSAPP="",
 )
 

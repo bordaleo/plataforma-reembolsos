@@ -60,7 +60,7 @@ def anotar_email(saiu, quando, no_teste=False, mensagem_recusada=False):
         return
     if saiu and no_teste and sinal and com_problema(sinal) and sinal.texto == RECUSADA:
         return  # o teste para antes de mandar a mensagem: só um envio de verdade mostra que ela voltou a passar
-    texto = "O servidor de e-mail aceitou o envio." if saiu else "O servidor de e-mail não respondeu ou recusou o remetente."
+    texto = "O servidor de e-mail aceitou o envio." if saiu else "O servidor de e-mail não respondeu ou não aceitou o remetente (DEFAULT_FROM_EMAIL)."
     anotar(EMAIL, saiu, RECUSADA if mensagem_recusada else texto, quando)
 
 

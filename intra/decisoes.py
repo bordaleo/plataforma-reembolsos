@@ -385,9 +385,9 @@ def pagar_programados(request, quantos=None, desiste=None):
 def pedir_assinaturas_que_faltam(request):
     """O pagamento foi gravado, mas as assinaturas não foram pedidas: algo falhou, ou o sistema parou no meio.
 
-    No próprio sistema, tenta de novo até 7 dias depois do registro do pagamento. No DocuSign, só aponta, até 60 dias: se a resposta
-    dele se perdeu, o envelope pode existir, e pedir sozinho criaria outro igual. A última hora fica de fora, porque pode
-    ser de alguém pagando agora.
+    No próprio sistema, tenta de novo até 7 dias depois do registro do pagamento. No DocuSign, só aponta, até 60 dias: se
+    a resposta dele se perdeu, o envelope pode existir, e pedir sozinho criaria outro igual. A última hora fica de fora,
+    porque pode ser de alguém pagando agora.
 
     Devolve quantos foram pedidos e os números daqueles em que algum e-mail falhou, dos que continuam sem pedido e dos que
     têm alguém sem conta ativa ou sem e-mail.

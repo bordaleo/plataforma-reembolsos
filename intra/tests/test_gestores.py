@@ -4,6 +4,7 @@ from unittest import mock
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
+from django.test import override_settings
 from django.urls import reverse
 
 from intra import correio, situacao
@@ -307,6 +308,14 @@ class MuitosPedidosTest(BaseGestores):
                 "date_joined_0": "01/01/2026", "date_joined_1": "00:00:00",
                 "regras_usuario-TOTAL_FORMS": "0", "regras_usuario-INITIAL_FORMS": "0",
             }), 7, NOVO)
+
+    def test_na_demonstracao_a_tela_nao_fala_dos_que_ainda_saem(self):
+        self.esperando(7)
+        with override_settings(DEMO=True), mock.patch("intra.segundo_plano.depois") as depois:
+            tela = self.client.get(self.decidir(NOVO, "autorizar").url)
+        depois.assert_called_once()
+        self.assertContains(tela, "agora é gestor")
+        self.assertNotContains(tela, "ainda estão saindo")
 
     def test_poucos_saem_todos_antes_da_resposta(self):
         self.esperando(correio.NA_TELA)

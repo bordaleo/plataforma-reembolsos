@@ -249,6 +249,20 @@ class TarefasTest(ComTarefas):
         self.assertEqual(len(mail.outbox), 1)
 
     @override_settings(**SEM_COPIA)
+    def test_programado_para_hoje_fica_com_a_hora_do_registro(self):
+        sol, antes = self.agendada(), timezone.now()
+        self.rodar()
+        self.assertTrue(antes <= S.objects.get(pk=sol.pk).pago_em <= timezone.now())
+
+    @override_settings(**SEM_COPIA)
+    def test_pago_de_novo_conta_do_ultimo_registro(self):
+        sol = self.sem_assinar()
+        for dias in (30, 1):
+            registro = HistoricoReembolso.objects.create(solicitacao=sol, acao="PAGAMENTO_REALIZADO")
+            HistoricoReembolso.objects.filter(pk=registro.pk).update(criado_em=ha(dias))
+        self.assertIn("1 pedida(s) agora.", self.rodar())
+
+    @override_settings(**SEM_COPIA)
     def test_prazos_da_assinatura_contam_do_registro_do_pagamento(self):
         """O pagamento que o sistema registrou com atraso fica com a data programada, de meses atrás."""
         sol, dia = self.agendada(), timezone.localdate() - timedelta(days=70)

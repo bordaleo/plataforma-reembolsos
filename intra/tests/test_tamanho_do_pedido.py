@@ -1,4 +1,5 @@
 """Os comprovantes de um pedido somados: o limite, e quanta memória o documento deles ocupa."""
+import gc
 import tracemalloc
 from datetime import date
 from io import BytesIO
@@ -148,8 +149,8 @@ class LimiteDoTamanhoTest(ComTamanho):
         self.entrar(self.financeiro).post(reverse("intra:reembolso_marcar_pago", args=[sol.pk]), {"versoes": self.versoes(sol)})
         sol.refresh_from_db()
         self.assertTrue(sol.pago)
-        documento = assinaturas.ler_documento(assinaturas.documento_atual(sol))
-        self.assertEqual(len(PdfReader(BytesIO(documento)).pages), 3)
+        with assinaturas.ler_documento(assinaturas.documento_atual(sol)) as documento:
+            self.assertEqual(len(PdfReader(documento).pages), 3)
 
 
 class TelaDoTamanhoTest(PedidoPelaTela):
@@ -199,10 +200,46 @@ class DocumentoGrandeTest(ComTamanho):
             pico = tracemalloc.get_traced_memory()[1] - antes
         finally:
             tracemalloc.stop()
-        documento = assinaturas.ler_documento(doc)
+        with assinaturas.ler_documento(doc) as arquivo:
+            documento = arquivo.read()
         self.assertEqual(len(PdfReader(BytesIO(documento)).pages), 9)
         self.assertGreater(len(documento), 16 * MB)
         self.assertLess(pico, 1.75 * len(documento))
+
+    def medir(self, fazer):
+        """O pico de memória, com o que `fazer` devolveu já fechado."""
+        gc.collect()
+        tracemalloc.start()
+        try:
+            fazer().close()
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    def test_abrir_e_assinar_nao_trazem_o_documento_para_a_memoria(self):
+        sol = self.pago(8, 2 * MB)
+        doc = assinaturas.preparar(sol)
+        self.entrar(self.dono)
+        url = reverse("intra:reembolso_pdf", args=[sol.pk])
+        for nome, abrir in (
+            ("documento", lambda: assinaturas.ler_documento(doc)),
+            ("sem assinatura", lambda: assinaturas.pdf_final(sol, doc)),
+            ("página", lambda: self.client.get(url)),
+            ("original", lambda: self.client.get(url, {"original": doc.sha256})),
+        ):
+            with self.subTest(nome):
+                self.assertLess(self.medir(abrir), 6 * MB)  # o documento tem 16
+        assinaturas.assinar(sol, self.dono, doc.sha256, "", "")
+        doc = assinaturas.documento_atual(S.objects.get(pk=sol.pk))
+        self.assertLess(self.medir(lambda: assinaturas.pdf_final(sol, doc)), 1.5 * 16 * MB)
+        gc.disable()  # o que sobra não pode esperar a limpeza do Python
+        try:
+            tracemalloc.start()
+            assinaturas.pdf_final(sol, doc).close()
+            self.assertLess(tracemalloc.get_traced_memory()[0], 4 * MB)
+        finally:
+            tracemalloc.stop()
+            gc.enable()
 
     def test_so_a_demora_e_chamada_de_demora(self):
         sol = self.pago(1, 100)

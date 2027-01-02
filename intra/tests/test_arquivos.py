@@ -1,4 +1,5 @@
 """Comprovantes e documentos cifrados no disco e no S3; os antigos continuam abrindo."""
+import hashlib
 import os
 import tempfile
 import tracemalloc
@@ -17,7 +18,7 @@ from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 
 from .. import arquivos, assinaturas, copia, privacidade, protecao
 from ..models import DocumentoAssinatura, ItemReembolso, get_media_storage
@@ -30,6 +31,12 @@ ANTIGA = settings.DADOS_CHAVES_SECRETAS[0]
 
 def chaves(*lista):
     return override_settings(DADOS_CHAVES_SECRETAS=list(lista))
+
+
+def em_arquivo(gravado):
+    destino = BytesIO()
+    protecao.decifrar_em(BytesIO(gravado), destino)
+    return destino.getvalue()
 
 
 class CifraTest(SimpleTestCase):
@@ -106,6 +113,34 @@ class CifraTest(SimpleTestCase):
         )
         with chaves("chave fixa so do teste de formato, sem valor"):
             self.assertEqual(protecao.decifrar_arquivo(gravado), b"recibo de 1")
+            self.assertEqual(em_arquivo(gravado), b"recibo de 1")
+
+    def test_de_arquivo_para_arquivo_abre_o_mesmo(self):
+        for tamanho in (0, 1, 15, 16, 17, *(protecao.PEDACO + n for n in range(-17, 18)), 3 * protecao.PEDACO + 5):
+            dados = os.urandom(tamanho)
+            gravado = protecao.cifrar_arquivo(dados)
+            with self.subTest(tamanho), chaves(NOVA, ANTIGA):  # a primeira chave não é a dele
+                self.assertEqual(em_arquivo(gravado), dados)
+        antigo = PDF + os.urandom(2 * protecao.PEDACO)
+        self.assertEqual(em_arquivo(antigo), antigo)
+        self.assertEqual(em_arquivo(b"x"), b"x")
+
+    def test_de_arquivo_para_arquivo_o_que_nao_confere_nao_deixa_nada(self):
+        gravado = protecao.cifrar_arquivo(os.urandom(2 * protecao.PEDACO))
+        marca = len(protecao.MARCA_ARQUIVO)
+
+        def mudado(onde):
+            return gravado[:onde] + bytes([gravado[onde] ^ 1]) + gravado[onde + 1:]
+
+        fim = len(gravado) - 1
+        for ruim in (
+            b"", gravado[:1], gravado[:marca], gravado[:marca + 3], gravado[:marca + 12], gravado[:marca + 20], gravado[:-1],
+            gravado + b"x", mudado(marca), mudado(marca + 12), mudado(fim - 16), mudado(fim),
+        ):
+            destino = BytesIO()
+            with self.subTest(len(ruim)), self.assertRaises(protecao.ChaveErrada):
+                protecao.decifrar_em(BytesIO(ruim), destino)
+            self.assertEqual(destino.getvalue(), b"")
 
 
 class GuardadoTest(BaseReembolso):
@@ -158,7 +193,8 @@ class GuardadoTest(BaseReembolso):
     def test_documento_para_assinar(self):
         doc = assinaturas.preparar(self.sol)
         self.assertTrue(self.no_disco(doc.arquivo).startswith(protecao.MARCA_ARQUIVO))
-        self.assertTrue(assinaturas.ler_documento(DocumentoAssinatura.objects.get(pk=doc.pk)).startswith(b"%PDF"))
+        with assinaturas.ler_documento(DocumentoAssinatura.objects.get(pk=doc.pk)) as arquivo:
+            self.assertTrue(arquivo.read().startswith(b"%PDF"))
         with chaves(NOVA), self.assertLogs("intra.assinaturas", "ERROR"), self.assertRaises(assinaturas.ErroAssinatura):
             assinaturas.ler_documento(DocumentoAssinatura.objects.get(pk=doc.pk))
 
@@ -176,6 +212,92 @@ class GuardadoTest(BaseReembolso):
             resposta = self.entrar(self.dono).get(self.url)
         self.assertContains(resposta, "não pôde ser aberto agora", status_code=503)
 
+    def temporarios(self):
+        """Os arquivos temporários criados daqui em diante."""
+        criados, criar = [], tempfile.SpooledTemporaryFile
+
+        def anotar(*args, **opcoes):
+            criados.append(criar(*args, **opcoes))
+            return criados[-1]
+
+        troca = patch.object(tempfile, "SpooledTemporaryFile", anotar)
+        troca.start()
+        self.addCleanup(troca.stop)
+        return criados
+
+    def documento_grande(self):
+        """Um documento que não cabe na memória reservada a cada arquivo."""
+        escritor, saida = PdfWriter(clone_from=BytesIO(PDF)), BytesIO()
+        escritor.add_attachment("x", os.urandom(arquivos.NA_MEMORIA + 1))
+        escritor.write(saida)
+        conteudo = saida.getvalue()
+        doc = DocumentoAssinatura(solicitacao=self.sol, sha256=hashlib.sha256(conteudo).hexdigest())
+        doc.arquivo.save("doc.pdf", ContentFile(conteudo))
+        return doc, conteudo
+
+    def test_documento_entregue_de_um_arquivo_que_some_com_a_resposta(self):
+        doc, conteudo = self.documento_grande()
+        url = reverse("intra:reembolso_pdf", args=[self.sol.pk])
+        criados = self.temporarios()
+        for dados, nome in (({}, f"reembolso_{self.sol.pk}"), ({"original": doc.sha256}, f"reembolso_{self.sol.pk}_original")):
+            resposta = self.entrar(self.dono).get(url, dados)
+            self.assertEqual(
+                [resposta[c] for c in ("Content-Type", "Content-Length", "Content-Disposition", "X-Frame-Options")],
+                ["application/pdf", str(len(conteudo)), f'inline; filename="{nome}.pdf"', "SAMEORIGIN"],
+            )
+            # O gunicorn manda o arquivo direto do disco, a partir de onde ele está parado.
+            self.assertEqual(os.lseek(criados[-1].fileno(), 0, os.SEEK_CUR), 0)
+            self.assertFalse(all(t.closed for t in criados))
+            self.assertEqual(resposta.getvalue(), conteudo)
+            self.assertTrue(all(t.closed for t in criados))
+        self.assertEqual(len(criados), 2)
+
+    def test_resposta_interrompida_tambem_apaga_o_arquivo(self):
+        self.documento_grande()
+        criados = self.temporarios()
+        resposta = self.entrar(self.dono).get(reverse("intra:reembolso_pdf", args=[self.sol.pk]))
+        next(iter(resposta.streaming_content))
+        self.assertFalse(criados[0].closed)
+        resposta.close()
+        self.assertTrue(criados[0].closed)
+
+    def test_duas_pessoas_abrem_o_mesmo_documento_ao_mesmo_tempo(self):
+        conteudo = self.documento_grande()[1]
+        url = reverse("intra:reembolso_pdf", args=[self.sol.pk])
+        respostas = [self.entrar(pessoa).get(url) for pessoa in (self.dono, self.chefe)]
+        juntos = zip(*(r.streaming_content for r in respostas), strict=True)
+        self.assertEqual([b"".join(partes) for partes in zip(*juntos)], [conteudo, conteudo])
+
+    def test_documento_que_nao_confere_nao_sai_nem_deixa_arquivo(self):
+        doc = self.documento_grande()[0]
+        nome, gravado = doc.arquivo.name, self.no_disco(doc.arquivo)
+        url = reverse("intra:reembolso_pdf", args=[self.sol.pk])
+        self.entrar(self.dono)
+        outro = protecao.cifrar_arquivo(PDF)  # abre com a chave, mas não é o que se assinou
+        for ruim in (gravado[:-1] + bytes([gravado[-1] ^ 1]), gravado[:-1], outro):
+            self.guarda.substituir(nome, ruim)
+            criados = self.temporarios()
+            for dados in ({}, {"original": doc.sha256}):
+                with self.subTest(len(ruim), **dados), self.assertLogs("intra.assinaturas", "ERROR"):
+                    resposta = self.client.get(url, dados)
+                    self.assertEqual(resposta.status_code, 503)
+                    self.assertNotIn(b"%PDF", resposta.content)
+            self.assertTrue(criados and all(t.closed for t in criados))
+            with self.assertLogs("intra.assinaturas", "ERROR"), self.assertRaises(assinaturas.ErroAssinatura):
+                assinaturas.assinar(self.sol, self.dono, doc.sha256, "", "")
+        self.assertFalse(doc.assinaturas.exists())
+
+    def test_erro_ao_montar_o_assinado_nao_deixa_arquivo(self):
+        doc = self.documento_grande()[0]
+        assinaturas.assinar(self.sol, self.dono, doc.sha256, "", "")
+        doc = DocumentoAssinatura.objects.get(pk=doc.pk)
+        criados = self.temporarios()
+        with patch("intra.assinaturas.PdfWriter.write", side_effect=OSError(28, "disco cheio")), self.assertRaises(OSError):
+            assinaturas.pdf_final(self.sol, doc)
+        self.assertEqual([t.closed for t in criados], [True, True])
+        assinaturas.pdf_final(self.sol, doc).close()
+        self.assertEqual([t.closed for t in criados], [True] * 4)
+
     def test_trocar_chave_cifra_o_antigo_e_a_antiga_pode_sair(self):
         doc = assinaturas.preparar(self.sol)
         self.guarda.substituir(self.item.anexo.name, PDF)
@@ -189,7 +311,7 @@ class GuardadoTest(BaseReembolso):
         self.assertEqual(self.item.anexo.name, nome)
         with chaves(NOVA):
             self.assertEqual(self.abrir()[1], PDF)
-            assinaturas.ler_documento(DocumentoAssinatura.objects.get(pk=doc.pk))
+            assinaturas.ler_documento(DocumentoAssinatura.objects.get(pk=doc.pk)).close()
         self.assertEqual([n for n in self.guarda.listdir("reembolsos/anexos")[1] if "troca" in n], [])
 
     def test_trocar_chave_diz_o_que_nao_abre_e_segue(self):
@@ -436,6 +558,28 @@ class NoS3Test(SimpleTestCase):
                 self.assertEqual(self.guarda.save("a.pdf", File(arquivo)), "a.pdf")
                 self.assertFalse(arquivo.closed)
         self.assertEqual(protecao.decifrar_arquivo(b"".join(subiu)), grande)
+
+    def test_o_que_desce_do_bucket_espera_no_disco(self):
+        from storages.backends.s3 import S3File
+        from storages.backends.s3boto3 import S3Boto3Storage
+
+        grande = os.urandom(arquivos.NA_MEMORIA + 1)
+        gravado, desceu = protecao.cifrar_arquivo(grande), []
+
+        class Objeto:
+            def load(self, **_):
+                pass
+
+            def download_fileobj(self, destino, **_):
+                destino.write(gravado)
+                desceu.append(destino)
+
+        balde = type("Balde", (), {"Object": lambda self, nome: Objeto()})()
+        with patch.object(S3Boto3Storage, "_open", lambda guarda, nome, modo="rb": S3File(nome, modo, guarda)), \
+                patch.object(S3Boto3Storage, "bucket", balde), self.guarda.open("a.pdf") as arquivo:
+            self.assertEqual(arquivo.read(), grande)
+        self.assertTrue(desceu[0]._rolled)
+        self.assertTrue(desceu[0].closed)
 
     def test_dois_envios_com_o_mesmo_nome_nao_se_apagam(self):
         um, dois = (self.guarda.save("a.pdf", ContentFile(dados)) for dados in (b"um", b"dois"))

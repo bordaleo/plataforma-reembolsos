@@ -306,7 +306,8 @@ class ExcluirTest(ComPedidos):
         self.excluir(self.dono)
         sol.refresh_from_db()
         self.assertTrue(assinaturas.completa(sol))
-        self.assertTrue(assinaturas.pdf_final(sol, doc).startswith(b"%PDF"))
+        with assinaturas.pdf_final(sol, doc) as final:
+            self.assertTrue(final.read().startswith(b"%PDF"))
 
     def test_pedido_antigo_guarda_os_dados_bancarios_que_vinham_do_cadastro(self):
         S.objects.filter(pk=self.pago.pk).update(forma_pagamento=None, pix_chave=None)

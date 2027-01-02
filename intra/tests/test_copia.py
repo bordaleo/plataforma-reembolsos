@@ -494,7 +494,7 @@ class CopiarTest(ComCopia):
                 del dados["arquivos_abertos"]
             guardar(pacote, nome, dados)
 
-        with patch.object(protecao, "decifrar_arquivo", side_effect=lambda dados: dados), \
+        with patch.object(protecao, "decifrar_em", shutil.copyfileobj), \
                 patch.object(copia, "_guardar", sem_o_aviso):
             nome = self.copiar()
         self.esvaziar()

@@ -773,7 +773,8 @@ class DocumentoCompletoTest(ComRecibo):
         self.assertIsNone(assinaturas.documento_atual(sol))
         self.assertTrue(sol.historico.filter(acao="Pedido de assinatura falhou").exists())
         self.assertIn("foi avisado", self.pedir(sol))
-        self.assertEqual(len(paginas(assinaturas.ler_documento(assinaturas.documento_atual(sol)))), 2)
+        with assinaturas.ler_documento(assinaturas.documento_atual(sol)) as documento:
+            self.assertEqual(len(PdfReader(documento).pages), 2)
 
     def test_tempo_que_acaba_nao_vira_pagina_no_documento_que_sera_assinado(self):
         sol = self.com_recibo()

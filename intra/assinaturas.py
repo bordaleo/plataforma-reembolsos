@@ -8,10 +8,12 @@ o anterior e suas assinaturas continuam guardados.
 O DocuSign continua disponível com ASSINATURA_PROVEDOR=docusign, e pedidos que já têm
 envelope seguem nele.
 """
+import gc
 import hashlib
 import logging
 import re
 import secrets
+import tempfile
 from collections import Counter
 from io import BytesIO
 from datetime import timedelta
@@ -32,6 +34,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from xml.sax.saxutils import escape
 
 from . import correio, empresa
+from .arquivos import NA_MEMORIA
 from .docusign_integration import DOCUSIGN_ANCHOR_GESTOR, DOCUSIGN_ANCHOR_SOLICITANTE, cancelar_envelope
 from .enderecos import url_publica
 from .models import (
@@ -261,19 +264,21 @@ def avisar(sol, request, lembrete=False, falhas=None):
 
 
 def ler_documento(doc):
-    """Bytes guardados, só se forem os mesmos do dia em que o documento foi criado."""
+    """O arquivo guardado, aberto, só se for o mesmo do dia em que o documento foi criado. Quem chama fecha."""
     try:
-        with doc.arquivo.open("rb") as arquivo:
-            conteudo = arquivo.read()
+        arquivo = doc.arquivo.storage.open(doc.arquivo.name, "rb")
+        igual = hashlib.file_digest(arquivo, "sha256").hexdigest() == doc.sha256
+        arquivo.seek(0)
     except Exception as erro:
         logger.exception("Documento #%s ilegível", doc.pk)
         raise ErroAssinatura("Não consegui abrir o documento. Tente de novo mais tarde.") from erro
-    if hashlib.sha256(conteudo).hexdigest() != doc.sha256:
+    if not igual:
+        arquivo.close()
         logger.error("Documento #%s difere do original", doc.pk)
         raise ErroAssinatura(
             "O arquivo guardado não confere com o original. Avise o financeiro."
         )
-    return conteudo
+    return arquivo
 
 
 def assinar(sol, user, sha256, ip, navegador):
@@ -290,7 +295,7 @@ def assinar(sol, user, sha256, ip, navegador):
             raise ErroAssinatura("Você não é parte deste documento.")
         if doc.assinaturas.filter(papel=papel).exists():
             raise ErroAssinatura("Você já assinou este documento.")
-        ler_documento(doc)
+        ler_documento(doc).close()
         A.objects.create(
             documento=doc,
             papel=papel,
@@ -446,17 +451,26 @@ def _comprovante(sol, doc):
 def pdf_final(sol, doc):
     """Documento guardado e, havendo assinatura, o nome de quem assinou na linha e a página de comprovante.
 
-    O arquivo guardado não muda: os nomes entram na cópia que a pessoa abre.
+    O arquivo guardado não muda: os nomes entram na cópia que a pessoa abre. Devolve um arquivo, e quem chama fecha.
     """
-    conteudo = ler_documento(doc)
+    original = ler_documento(doc)
     feitas = [(MARCAS[a.papel], a.nome, a.assinado_em) for a in doc.assinaturas.all()]
     if not feitas:
-        return conteudo
-    saida = PdfWriter()
-    for parte in (conteudo, _comprovante(sol, doc)):
-        for pagina in PdfReader(BytesIO(parte)).pages:
-            saida.add_page(pagina)
-    escrever_assinaturas(saida.pages, feitas)
-    final = BytesIO()
-    saida.write(final)
-    return final.getvalue()
+        return original
+    with original:
+        saida = PdfWriter()
+        for parte in (original, BytesIO(_comprovante(sol, doc))):
+            for pagina in PdfReader(parte).pages:
+                saida.add_page(pagina)
+        escrever_assinaturas(saida.pages, feitas)
+        final = tempfile.SpooledTemporaryFile(max_size=NA_MEMORIA)
+        try:
+            saida.write(final)
+        except BaseException:
+            final.close()
+            raise
+    del saida, pagina
+    if final.tell() > NA_MEMORIA:  # o pypdf deixa sobras que só saem na limpeza do Python, e ela demora a vir
+        gc.collect()
+    final.seek(0)
+    return final

@@ -7,29 +7,28 @@ import secrets
 import tempfile
 import time
 from functools import lru_cache
-from io import BytesIO
 
 from django.core.files.base import ContentFile, File
 from django.core.files.storage import FileSystemStorage
 
 from . import protecao
 
-NA_MEMORIA = 2_500_000  # bytes; o que passa disso espera no disco, já cifrado
+NA_MEMORIA = 2_500_000  # bytes; o que passa disso fica num arquivo temporário, que some ao fechar
 # No S3: segundos para conectar, segundos à espera de resposta e quantas vezes perguntar.
 PARA_CONECTAR, PARA_RESPONDER, TENTATIVAS = 3, 10, 2
 ABRIR_ATE = 34  # segundos desde o começo da página: um que não responde leva 21, e o servidor derruba a página aos 60
 
 
-class Aberto(ContentFile):
-    """O conteúdo aberto, na memória só até fechar. Reabrir lê de novo do lugar."""
+class Aberto(File):
+    """O conteúdo aberto, só até fechar. Reabrir lê de novo do lugar."""
 
     def __init__(self, guarda, nome):
-        self._ler = lambda: protecao.decifrar_arquivo(guarda.gravado(nome))
-        super().__init__(self._ler(), name=nome)
+        self._abrir = lambda: guarda.aberto(nome)
+        super().__init__(self._abrir(), name=nome)
 
     def open(self, mode=None):
         if self.closed:
-            self.file = BytesIO(self._ler())
+            self.file = self._abrir()
         return super().open(mode)
 
     def close(self):
@@ -53,6 +52,18 @@ class Cifrados:
     def gravar_como_esta(self, nome, dados):
         """Sem cifrar. `dados`: bytes ou um File. Devolve o nome usado, que é outro se este já existia."""
         return super()._save(nome, dados if isinstance(dados, File) else ContentFile(dados))
+
+    def aberto(self, nome):
+        """Um arquivo temporário com o conteúdo já conferido. Quem chama fecha."""
+        temporario = tempfile.SpooledTemporaryFile(max_size=NA_MEMORIA)
+        try:
+            with super()._open(nome) as gravado:
+                protecao.decifrar_em(gravado, temporario)
+            temporario.seek(0)
+        except BaseException:
+            temporario.close()
+            raise
+        return temporario
 
     def gravado(self, nome):
         """O conteúdo como está guardado, sem abrir a cifra."""
@@ -94,6 +105,7 @@ def no_s3():
 
     class NoS3(Cifrados, S3Boto3Storage):
         remoto = True
+        max_memory_size = NA_MEMORIA  # sem isto, a biblioteca baixaria o arquivo inteiro para a memória
 
         def __init__(self, **opcoes):
             super().__init__(**opcoes)

@@ -450,6 +450,14 @@ def _erro_do_gestor(email, dono):
 
 
 CAMPO_DO_BANCO = {"PIX": "pix_banco", "TRANSFERENCIA": "transf_banco"}
+FALTA_NO_PAGAMENTO = {
+    "pix_chave": "Informe a chave PIX.",
+    "pix_cpf": "Informe o CPF/CNPJ.",
+    "transf_agencia": "Informe a agência.",
+    "transf_conta_tipo": "Selecione o tipo de conta.",
+    "transf_conta_numero": "Informe o número da conta.",
+    "transf_cpf": "Informe o CPF/CNPJ.",
+}
 
 
 def _podem_faltar(sol, quem):
@@ -519,10 +527,16 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
     elif banco and banco_sem_nome(banco) and not (de_outro and banco == getattr(sol, campo_banco)):
         erros.append(FALTA_O_BANCO)
 
+    for campo in campos_do_deposito(forma, banco) if campo_banco else ():
+        # A chave da carteira, que fica no número da conta, já foi conferida.
+        conferido = campo not in FALTA_NO_PAGAMENTO or (campo == "transf_conta_numero" and banco == CARTEIRA)
+        if not conferido and campo not in podem_faltar and not nome_visivel(dados_pagamento[campo]):
+            erros.append(FALTA_NO_PAGAMENTO[campo])
+
     campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(forma)
     cpf = dados_pagamento[campo_cpf] if campo_cpf else ""
     do_pedido = campo_cpf and de_outro and cpf == getattr(sol, campo_cpf)
-    if cpf and not do_pedido and not documentos.valido(cpf):
+    if nome_visivel(cpf) and not do_pedido and not documentos.valido(cpf):
         erros.append(documentos.ERRO)
 
     if any(not item["descricao"] for item in itens):

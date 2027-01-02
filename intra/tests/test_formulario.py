@@ -222,6 +222,80 @@ class FormularioTest(PedidoPelaTela):
             sol.refresh_from_db()
             self.assertEqual(sol.status, status)
 
+    AVISOS = {
+        "pix_chave": "Informe a chave PIX.", "pix_cpf": "Informe o CPF/CNPJ.", "transf_agencia": "Informe a agência.",
+        "transf_conta_tipo": "Selecione o tipo de conta.", "transf_conta_numero": "Informe o número da conta.",
+        "transf_cpf": "Informe o CPF/CNPJ.",
+    }
+
+    def cada_campo(self):
+        """(campo, dados completos da forma dele) de tudo o que a tela pede além do banco."""
+        for forma in ({**self.PELO_PIX, "pix_banco": "Nubank"}, {**self.CONTA, "transf_banco": "Nubank"}):
+            for campo in forma:
+                if campo in self.AVISOS:
+                    yield campo, forma
+        yield "transf_cpf", {**self.CARTEIRA, "transf_carteira_digital": "eu@carteira.example"}
+
+    def test_cada_dado_da_forma_escolhida_e_pedido_no_envio_e_nao_no_rascunho(self):
+        for campo, campos in self.cada_campo():
+            for vazio in ("", "  ", " \u200b\u00a0"):
+                with self.subTest(campo, vazio=vazio, banco=campos.get("transf_banco")):
+                    resposta = self.enviar(**{**campos, campo: vazio})
+                    self.assertEqual(self.erros(resposta), [self.AVISOS[campo]])
+                    digitado = resposta.context["tela"]["solicitacao"]
+                    for outro in set(campos) - {campo, "transf_carteira_digital"}:
+                        self.assertEqual(digitado[outro], campos[outro])
+                    self.assertFalse(S.objects.exists())
+                    self.enviar(**{**campos, campo: vazio}, acao="rascunho")
+                    sol = S.objects.get()
+                    self.assertEqual(self.erros(self.enviar(**{**campos, campo: vazio}, editar_id=sol.pk)), [self.AVISOS[campo]])
+                    self.enviar(**campos, editar_id=sol.pk)
+                    sol.refresh_from_db()
+                    self.assertEqual(sol.status, S.STATUS_PENDENTE)
+                    S.objects.all().delete()
+
+    def test_forma_sem_nenhum_dado_da_um_aviso_por_campo(self):
+        nada = dict.fromkeys((*self.PELO_PIX, *self.CONTA, "pix_banco", "transf_banco"), "")
+        for forma, banco, avisos in (
+            ("PIX", "", ["Selecione o banco.", "Informe a chave PIX.", "Informe o CPF/CNPJ."]),
+            ("TRANSFERENCIA", "", ["Selecione o banco.", "Informe a agência.", "Selecione o tipo de conta.",
+                                   "Informe o número da conta.", "Informe o CPF/CNPJ."]),
+            ("TRANSFERENCIA", "Carteira Digital", ["Informe a chave da carteira digital.", "Informe o CPF/CNPJ."]),
+            ("", "", ["Escolha a forma de pagamento."]),
+        ):
+            with self.subTest(forma, banco=banco):
+                self.assertEqual(self.erros(self.enviar(**{**nada, "forma_pagamento": forma, "transf_banco": banco})), avisos)
+
+    def test_financeiro_modifica_sem_o_dado_so_o_pedido_que_ja_nao_tinha(self):
+        for campo, campos in self.cada_campo():
+            guardado = {**campos, "transf_conta_numero": campos.get("transf_carteira_digital") or campos.get("transf_conta_numero")}
+            guardado.pop("transf_carteira_digital", None)
+            for antigo in (None, "", campos[campo]):
+                with self.subTest(campo, antigo=antigo, banco=campos.get("transf_banco")):
+                    sol = self.solicitacao(centro_custo="Comercial", **{"pix_chave": None, **guardado, campo: antigo})
+                    self.assertEqual(self.podem_faltar(sol), [] if antigo else [campo])
+                    self.assertEqual(self.modificar(sol, **{**campos, campo: ""}), [self.AVISOS[campo]] if antigo else [])
+                    self.assertEqual(getattr(sol, campo) or "", antigo or "")
+
+    def test_financeiro_preenche_os_dados_ao_trocar_a_forma_ou_entre_conta_e_carteira(self):
+        vazia = dict.fromkeys(self.CONTA, "") | {"forma_pagamento": "TRANSFERENCIA", "pix_chave": None}
+        da_conta = [self.AVISOS[campo] for campo in ("transf_agencia", "transf_conta_tipo", "transf_conta_numero")]
+        conta, carteira = {**vazia, "transf_banco": "Nubank"}, {**vazia, "transf_banco": "Carteira Digital"}
+        for antigo, novo, avisos in (
+            ({"forma_pagamento": "PIX", "pix_chave": None}, conta, [*da_conta, "Informe o CPF/CNPJ."]),
+            (carteira, conta, da_conta), (conta, carteira, ["Informe a chave da carteira digital."]), (conta, conta, []),
+            (carteira, carteira, []),
+        ):
+            with self.subTest(antigo.get("transf_banco"), novo=novo["transf_banco"]):
+                self.assertEqual(self.modificar(self.solicitacao(centro_custo="Comercial", **antigo), **novo), avisos)
+
+    def test_dono_e_financeiro_no_proprio_pedido_preenchem_o_que_faltava(self):
+        antigo = {"centro_custo": "Comercial", "pix_chave": "eu@pix.example", "pix_banco": "Banco"}
+        sol = self.rejeitada(**antigo)
+        self.assertEqual(self.erros(self.enviar(editar_id=sol.pk, pix_cpf="")), ["Informe o CPF/CNPJ."])
+        sol = self.solicitacao(user=self.financeiro, **antigo)
+        self.assertEqual(self.modificar(sol, pix_cpf=""), ["Informe o CPF/CNPJ."])
+
     def test_outro_erro_nao_pede_o_nome_do_banco(self):
         self.assertNotContains(self.enviar(descricao_0=""), "Digite o nome do banco.")
 
@@ -306,6 +380,8 @@ class FormularioTest(PedidoPelaTela):
             "gestor é quem pediu": {"nome_gestor": self.dono.email},
             "sem gestor": {"nome_gestor": ""},
             "sem banco": {"pix_banco": ""},
+            "sem chave": {"pix_chave": ""},
+            "sem cpf": {"pix_cpf": ""},
             "sem forma de pagamento": {"forma_pagamento": ""},
             "forma de pagamento fora da lista": {"forma_pagamento": "CHEQUE"},
         }

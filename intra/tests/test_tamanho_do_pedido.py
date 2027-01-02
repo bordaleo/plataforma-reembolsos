@@ -128,7 +128,7 @@ class LimiteDoTamanhoTest(ComTamanho):
                 return pergunta(guarda, nome)
 
             with self.subTest(erro), patch.object(arquivos.NoDisco, "size", medir), patch.object(formulario.logger, "exception"):
-                self.assertEqual(sum(formulario._tamanhos_guardados(sol).values()), maior)
+                self.assertEqual(sum(formulario._tamanhos_guardados(sol, arquivos.EmSequencia()).values()), maior)
                 self.assertEqual(len(vezes), perguntas)
         with patch.object(arquivos.NoDisco, "size", side_effect=OSError("fora do ar")) as medir, \
                 self.assertLogs("intra.formulario", "ERROR"):

@@ -5,6 +5,7 @@ Vale para tudo o que passa pelos campos de arquivo. O que foi gravado antes, abe
 import os
 import secrets
 import tempfile
+import time
 from functools import lru_cache
 from io import BytesIO
 
@@ -14,6 +15,9 @@ from django.core.files.storage import FileSystemStorage
 from . import protecao
 
 NA_MEMORIA = 2_500_000  # bytes; o que passa disso espera no disco, já cifrado
+# No S3: segundos para conectar, segundos à espera de resposta e quantas vezes perguntar.
+PARA_CONECTAR, PARA_RESPONDER, TENTATIVAS = 3, 10, 2
+ABRIR_ATE = 34  # segundos desde o começo da página: um que não responde leva 21, e o servidor derruba a página aos 60
 
 
 class Aberto(ContentFile):
@@ -34,6 +38,8 @@ class Aberto(ContentFile):
 
 class Cifrados:
     """Vem antes da classe que grava: ela só vê o conteúdo cifrado."""
+
+    remoto = False
 
     def _save(self, name, content):
         with tempfile.SpooledTemporaryFile(max_size=NA_MEMORIA) as cifrado:
@@ -83,9 +89,55 @@ class NoDisco(Cifrados, FileSystemStorage):
 
 @lru_cache(maxsize=1)
 def no_s3():
+    from botocore.config import Config
     from storages.backends.s3boto3 import S3Boto3Storage
 
-    return type("NoS3", (Cifrados, S3Boto3Storage), {})
+    class NoS3(Cifrados, S3Boto3Storage):
+        remoto = True
+
+        def __init__(self, **opcoes):
+            super().__init__(**opcoes)
+            # Somado ao que a biblioteca montou: AWS_S3_CLIENT_CONFIG tomaria o lugar da assinatura, do endereço e do proxy.
+            self.client_config = self.client_config.merge(Config(
+                connect_timeout=PARA_CONECTAR, read_timeout=PARA_RESPONDER, retries={"total_max_attempts": TENTATIVAS},
+            ))
+            self.transfer_config.num_download_attempts = 1  # as tentativas acima já valem para cada pedido
+
+    return NoS3
+
+
+def nao_respondeu(erro):
+    """O S3 está fora, e os outros arquivos também não abririam. O arquivo que falta ou não abre não conta."""
+    from botocore.exceptions import BotoCoreError, ClientError
+    from s3transfer.exceptions import RetriesExceededError
+
+    if isinstance(erro, ClientError):
+        return erro.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) >= 500
+    return isinstance(erro, (BotoCoreError, RetriesExceededError))
+
+
+class EmSequencia:
+    """Vários arquivos na mesma página: quando o S3 não responde, ou o tempo está no fim, os outros não são tentados."""
+
+    def __init__(self, comeco=None):
+        self.comeco = time.monotonic() if comeco is None else comeco
+        self.parou = False
+
+    def ha_tempo(self, guarda):
+        return not guarda.remoto or time.monotonic() - self.comeco < ABRIR_ATE
+
+    def segue(self, guarda):
+        return not self.parou and self.ha_tempo(guarda)
+
+    def falhou(self, erro):
+        self.parou = self.parou or nao_respondeu(erro)
+
+
+def da_pagina(request):
+    """Um só para a página inteira: medir, conferir, guardar e apagar dividem o mesmo tempo."""
+    if not hasattr(request, "seguidos"):
+        request.seguidos = EmSequencia()
+    return request.seguidos
 
 
 class Parou(Exception):

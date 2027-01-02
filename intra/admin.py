@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import consultas, convites, gestores, privacidade, saude, segundo_fator, tentativas
+from .arquivos import da_pagina
 from .cadastro import PAGAMENTO
 from .emails import avisar_codigo_do_celular, avisar_os_que_esperam
 from .models import CAMPOS_DA_TRANSFERENCIA, CAMPOS_DO_PIX, AssinaturaReembolso, ConsultaDados, ErroDoSistema, ExclusaoPedido, GestorAutorizado, MudancaAcesso, MudancaRegra, PerfilSolicitante, RegraUsuario, SegundoFator, SinalDoSistema, SolicitacaoReembolso, CentroCusto, TipoDespesa, Programa
@@ -237,7 +238,7 @@ class UserAdminComRegras(ExcluiEmLote, BaseUserAdmin):
         """Os pedidos saem um a um, para ficar registrado quem os excluiu. A autorização de gestor sai junto."""
         # Trava de novo: um pedido pode ter entrado antes de a conta ser segurada.
         for sol in obj.solicitacoes_reembolso.select_for_update().order_by("pk"):
-            privacidade.apagar_pedido(sol, por=request.user, anotado=True)
+            privacidade.apagar_pedido(sol, por=request.user, anotado=True, seguidos=da_pagina(request))
         if esperam := gestores.tirar_da_lista(obj):
             email = gestores.normalizar(obj.email)
             messages.warning(request, f"{esperam} pedido(s) esperam a aprovação de {email}. Resolva em Gestores.")
@@ -508,13 +509,13 @@ class SolicitacaoReembolsoAdmin(ExcluiEmLote, RegistraConsulta, admin.ModelAdmin
                 privacidade.anotar_no_log("pedido", sol.pk)
             for sol in saem:
                 self.registrar(request, sol)
-                privacidade.apagar_pedido(sol, por=request.user, anotado=True)
+                privacidade.apagar_pedido(sol, por=request.user, anotado=True, seguidos=da_pagina(request))
         self.contar(request, len(saem))
         if pagos:
             messages.warning(request, f"Pagos agora há pouco, continuam guardados: {', '.join(pagos)}.")
 
     def delete_model(self, request, obj):
-        privacidade.apagar_pedido(obj, por=request.user)
+        privacidade.apagar_pedido(obj, por=request.user, seguidos=da_pagina(request))
 
     def get_object(self, request, object_id, from_field=None):
         obj = super().get_object(request, object_id, from_field)

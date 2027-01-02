@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import comprovantes, documentos, empresa, gestores, protecao
+from .arquivos import da_pagina
 from .catalogo import (
     _contexto_tipos_despesa,
     _fora_do_cadastro,
@@ -165,7 +166,7 @@ def _erros_do_tamanho(request, itens, sol=None):
     novos = [request.FILES[f"anexo_{item['idx']}"].size for item in itens if f"anexo_{item['idx']}" in request.FILES]
     if not novos:
         return []
-    guardados = _tamanhos_guardados(sol) if sol else {}
+    guardados = _tamanhos_guardados(sol, da_pagina(request)) if sol else {}
     continuam = _anexos_atuais(sol, request) if sol else {}
     ficam = [
         guardados.get(int(item["idx"]), 0) for item in itens
@@ -175,17 +176,20 @@ def _erros_do_tamanho(request, itens, sol=None):
     return [_aviso_do_tamanho(maior)] if sum(novos) + sum(ficam) > maior else []
 
 
-def _tamanhos_guardados(sol):
+def _tamanhos_guardados(sol, seguidos):
     """{posição do item: bytes do comprovante}. O que não dá para medir agora fica fora: não pode impedir o envio."""
     tamanhos = {}
     for idx, item in enumerate(sol.itens.all()):
+        if item.anexo and not seguidos.segue(item.anexo.storage):
+            break
         try:
             if item.anexo:
                 tamanhos[idx] = item.anexo.size - protecao.A_MAIS
         except FileNotFoundError:
             continue
-        except Exception:
+        except Exception as erro:
             logger.exception("Não deu para medir os comprovantes da solicitação #%s", sol.pk)
+            seguidos.falhou(erro)
             break  # o lugar dos arquivos não responde: perguntar por todos prenderia a página
     return tamanhos
 
@@ -330,18 +334,21 @@ def _comprovantes_recusados(request, itens, guardados=None):
     if sum(tempo for tempo, *_ in tempos) < DEMORADO:
         return recusados
     _, numero, campo = max(tempos)
+    seguidos = da_pagina(request)
     na_tela = {int(item["idx"]) for item in itens}
     for idx, anexo in (guardados or {}).items():
         if idx not in na_tela or f"anexo_{idx}" in request.FILES:
             continue
+        if not seguidos.segue(anexo.storage):
+            break
         try:
             with anexo.open("rb") as arquivo:
                 comprovantes.conferir(arquivo.read(), conta)
         except comprovantes.Demorou as erro:
             recusados[campo] = f"Comprovante do item {numero}: {erro}"
             break
-        except Exception:
-            continue  # o que já foi guardado não impede o envio
+        except Exception as erro:
+            seguidos.falhou(erro)  # o que já foi guardado não impede o envio
     return recusados
 
 
@@ -511,7 +518,7 @@ def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None, o
     config = empresa.atual()
     guardadas = {anexo: marcas for anexo, *marcas in sol.itens.values_list("anexo", *MARCAS) if anexo}
     sol.itens.all().delete()
-    novos = []
+    novos, seguidos = [], da_pagina(request)
     for item in itens_dados:
         novo = request.FILES.get(f"anexo_{item['idx']}")
         anexo = None if novo else (anexos_existentes or {}).get(int(item["idx"]))
@@ -535,22 +542,28 @@ def _salvar_itens_reembolso(sol, itens_dados, request, anexos_existentes=None, o
             gravado.chave_nota, gravado.nota_regra = lida.chave, empresa.regra_da_nota(config)
             gravado.nota_de = empresa.em_nome_de(lida, _cpfs_de(sol.user, (sol.pix_cpf, sol.transf_cpf)), config)
             try:
+                if not seguidos.ha_tempo(gravado.anexo.storage):  # se só a medição falhou, guardar ainda pode dar certo
+                    raise TimeoutError("O tempo da página acabou.")
                 gravado.anexo.save(novo.name, novo, save=False)
             except Exception as erro:
                 logger.exception("Comprovante não pôde ser guardado")
+                seguidos.falhou(erro)
                 for guardado in novos:
-                    _descartar(guardado)
+                    if seguidos.segue(guardado.storage):  # o que fica sem dono sai com `limpar_dados`
+                        _descartar(guardado, seguidos)
                 raise ComprovanteNaoGuardado from erro
             novos.append(gravado.anexo)
         gravado.save()
 
 
-def _descartar(arquivo):
+def _descartar(arquivo, seguidos=None):
     """O pedido não foi gravado: o arquivo que já tinha subido ficaria sem dono."""
     try:
         arquivo.storage.delete(arquivo.name)
-    except Exception:
+    except Exception as erro:
         logger.exception("Um comprovante ficou sem dono")  # sem o nome, que foi a pessoa quem deu
+        if seguidos:
+            seguidos.falhou(erro)
 
 
 def _pode_editar_solicitacao_reembolso(solicitacao):

@@ -8,7 +8,7 @@ from unittest import mock
 
 from django.core.management import call_command
 from django.db import connection, transaction
-from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
+from django.test import Client, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -534,6 +534,23 @@ class ApresentacaoTest(Relatorios):
                 self.assertEqual(self.exportar(url, dados).status_code, 400)
         resposta = self.client.post(XLSX, b"\xff{", content_type="application/json")
         self.assertEqual(resposta.status_code, 400)
+
+    def test_formulario_no_lugar_do_conteudo_da_tela_e_recusado(self):
+        self.concluido(pago_em=timezone.now(), centro_custo="Escola Aberta")
+        navegador = Client(enforce_csrf_checks=True)
+        navegador.force_login(self.financeiro)
+        navegador.get("/dashboard/")
+        confere = {"headers": {"X-CSRFToken": navegador.cookies["csrftoken"].value}}
+        hoje = f"{localtime():%Y-%m-%d}"
+        for url, dados in (
+            (PPTX, self.dados()), (XLSX, {"filtros": {}}), ("/dashboard/contador/", {"inicio": hoje, "fim": hoje}),
+            ("/dashboard/relatorio/", {"filtros": {"centro_custo": "Escola Aberta"}}),
+        ):
+            with self.subTest(url):
+                self.assertEqual(navegador.post(url, {"filtros": "{}"}, **confere).status_code, 400)
+                certa = navegador.post(url, json.dumps(dados), content_type="application/json", **confere)
+                self.assertEqual(certa.status_code, 200, certa.content[:200])
+                self.assertIn("attachment", certa["Content-Disposition"])
 
     def test_so_o_financeiro_exporta(self):
         for url, dados in ((PPTX, self.dados()), (XLSX, {"filtros": {}})):

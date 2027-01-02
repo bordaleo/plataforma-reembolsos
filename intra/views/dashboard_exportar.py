@@ -5,7 +5,7 @@ from io import BytesIO
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, RawPostDataException
 from django.utils.text import slugify
 from django.utils.timezone import localtime, make_naive
 from django.views.decorators.http import require_POST
@@ -36,7 +36,10 @@ def _so_do_financeiro(view):
             raise PermissionDenied("Acesso restrito a Gestores Administrativos.")
         try:
             return view(request, json.loads(request.body))
-        except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError, DecompressionBombError):
+        except (
+            ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError, DecompressionBombError,
+            RawPostDataException,  # veio como formulário, que o Django já leu
+        ):
             return HttpResponse("Requisição inválida.", status=400)
 
     return conferida

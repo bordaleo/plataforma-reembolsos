@@ -2,7 +2,22 @@
 import re
 import unicodedata
 
+from django.db import connection
+from django.db.models import Case, Value, When
+
 from .models import CentroCusto, Programa, SolicitacaoReembolso, TipoDespesa
+
+MAIOR_CENTRO_DE_CUSTO = SolicitacaoReembolso._meta.get_field("centro_custo").max_length
+
+
+def travar_catalogo(so_ler=False):
+    """Uma mudança no catálogo por vez, e nenhuma enquanto um pedido é enviado (`so_ler`: os envios não se esperam).
+
+    Vem antes de todas as outras travas: quem troca o nome de um programa segura também os pedidos dele.
+    """
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT pg_advisory_xact_lock{'_shared' if so_ler else ''}(hashtext('intra.catalogo'))")
 
 
 TIPOS_DESPESA = [
@@ -152,11 +167,58 @@ def _programas_formulario(incluir=None):
     return nomes
 
 
-def _renomear_programa(nome_antigo, nome_novo):
-    CentroCusto.objects.filter(PROGRAMA=nome_antigo).update(PROGRAMA=nome_novo)
-    SolicitacaoReembolso.objects.filter(centro_custo=nome_antigo).update(centro_custo=nome_novo)
-    prefixo = f"{nome_antigo} - "
-    prefixo_novo = f"{nome_novo} - "
-    for sol in SolicitacaoReembolso.objects.filter(centro_custo__startswith=prefixo):
-        sol.centro_custo = prefixo_novo + sol.centro_custo[len(prefixo):]
-        sol.save(update_fields=["centro_custo"])
+def _fora_do_cadastro(nome):
+    """Sem nenhum programa cadastrado, vale qualquer nome."""
+    nomes = {programa.strip() for programa in _programas_centro_custo()}
+    return bool(nomes) and nome not in nomes
+
+
+def _nomes_de_programas():
+    dos_codigos = CentroCusto.objects.exclude(PROGRAMA=None).exclude(PROGRAMA="").values_list("PROGRAMA", flat=True)
+    return {*Programa.objects.values_list("nome", flat=True), *dos_codigos.distinct()}
+
+
+def _centros_dos_pedidos():
+    return list(SolicitacaoReembolso.objects.order_by().values_list("centro_custo", flat=True).distinct())
+
+
+def _dono_do_centro(centro, nomes):
+    """O programa do pedido: o nome mais comprido igual ao centro de custo ou ao começo dele, em "Programa - complemento"."""
+    partes = centro.split(" - ")
+    comecos = (" - ".join(partes[:quantas]) for quantas in range(len(partes), 0, -1))
+    return next((nome for nome in comecos if nome in nomes), None)
+
+
+def _programa_tem_pedidos(nome):
+    nomes = _nomes_de_programas()
+    return any(_dono_do_centro(centro, nomes) == nome for centro in _centros_dos_pedidos())
+
+
+def _renomear_programa(antigo, novo):
+    """Leva os códigos e os pedidos do programa para o nome novo. Devolve por que não pode, sem mudar nada, ou vazio.
+
+    Roda com o catálogo travado, antes de gravar o programa.
+    """
+    nomes, trocas = _nomes_de_programas(), {}
+    depois = nomes - {antigo} | {novo}
+    for centro in _centros_dos_pedidos():
+        dono = _dono_do_centro(centro, nomes)
+        if dono is None:
+            continue
+        fica, dono_certo = centro, dono
+        if dono == antigo:
+            fica, dono_certo = novo + centro[len(antigo):], novo
+            trocas[centro] = fica
+            if len(fica) > MAIOR_CENTRO_DE_CUSTO:
+                return (
+                    f'Há pedidos em "{centro}", que com o nome novo passaria de {MAIOR_CENTRO_DE_CUSTO} letras. '
+                    "Escolha um nome mais curto."
+                )
+        if _dono_do_centro(fica, depois) != dono_certo:
+            return f'Com o nome novo, os pedidos de "{centro}" se misturariam aos de outro programa. Escolha outro nome.'
+    CentroCusto.objects.filter(PROGRAMA=antigo).update(PROGRAMA=novo)
+    if trocas:
+        pedidos = SolicitacaoReembolso.objects.filter(centro_custo__in=trocas)
+        list(pedidos.select_for_update(no_key=True).order_by("pk").values_list("pk"))  # na ordem de quem trava vários
+        pedidos.update(centro_custo=Case(*(When(centro_custo=de, then=Value(para)) for de, para in trocas.items())))
+    return ""

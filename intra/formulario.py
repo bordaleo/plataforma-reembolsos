@@ -13,10 +13,12 @@ from django.utils import timezone
 from . import comprovantes, documentos, empresa, gestores
 from .catalogo import (
     _contexto_tipos_despesa,
+    _fora_do_cadastro,
     _programas_formulario,
     _tipo_anexo_opcional,
     _tipo_exige_km,
     BANCOS_CHOICES_REEMBOLSO,
+    MAIOR_CENTRO_DE_CUSTO,
     _tipos_despesa_labels,
 )
 from .forms import EmailQueRecebe
@@ -32,7 +34,6 @@ PRIMEIRA_DATA = date(2000, 1, 1)
 # O que cabe nas colunas do banco.
 MAIOR_VALOR = Decimal("9999999999.99")
 MAIOR_KM = Decimal("99999999.99")
-MAIOR_CENTRO_DE_CUSTO = SolicitacaoReembolso._meta.get_field("centro_custo").max_length
 MAIOR_TEXTO = {
     campo: ItemReembolso._meta.get_field(campo).max_length for campo in ("tipo_despesa", "cod_despesa", "descricao")
 }
@@ -397,10 +398,13 @@ def _erro_do_gestor(email, dono):
 def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos=None, gestor_ja_aceito=False, sol=None):
     """Tudo o que impede o envio, conferido antes de gravar qualquer coisa."""
     erros = []
+    enviado = sol and sol.status != SolicitacaoReembolso.STATUS_RASCUNHO
     if not centro_custo:
         erros.append("Informe o centro de custo.")
     elif len(centro_custo) > MAIOR_CENTRO_DE_CUSTO:
         erros.append(f"O nome do centro de custo passa de {MAIOR_CENTRO_DE_CUSTO} letras. Peça ao financeiro para encurtar.")
+    elif _fora_do_cadastro(centro_custo) and not (enviado and centro_custo == sol.centro_custo.strip()):
+        erros.append("Este centro de custo não está mais no cadastro. Escolha outro.")
     if not itens:
         erros.append("Informe ao menos um item de despesa.")
     demais = _erros_da_quantidade(itens, sol)

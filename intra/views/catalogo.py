@@ -11,10 +11,18 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
 from .. import empresa
-from ..catalogo import _programas_centro_custo, _renomear_programa, _slug_codigo_tipo_despesa
+from ..catalogo import (
+    _fora_do_cadastro,
+    _programa_tem_pedidos,
+    _programas_centro_custo,
+    _renomear_programa,
+    _slug_codigo_tipo_despesa,
+    MAIOR_CENTRO_DE_CUSTO,
+    travar_catalogo,
+)
 from ..comum import _is_gestor
-from ..formulario import _ler_decimal, MAIOR_CENTRO_DE_CUSTO, MAIOR_TEXTO
-from ..models import CentroCusto, ItemReembolso, Programa, SolicitacaoReembolso, TipoDespesa
+from ..formulario import _ler_decimal, MAIOR_TEXTO
+from ..models import CentroCusto, ItemReembolso, Programa, TipoDespesa
 from ..pessoas import CONTA_PARADA, segurar
 from ..textos import moeda, numero
 
@@ -73,6 +81,7 @@ def _gravar_tipo(tipo, dados, quem, limite_visto):
     `limite_visto`: o que a tela mostrava. Só troca o limite quem mexeu nele, e em cima do que está gravado.
     """
     with transaction.atomic():
+        travar_catalogo()
         if not segurar(quem):
             return CONTA_PARADA
         if tipo.pk:
@@ -146,13 +155,7 @@ def _codigos_do_programa(nome):
 
 
 def _programa_em_uso(programa):
-    nome = programa.nome
-    return (
-        _codigos_do_programa(nome).exists()
-        or SolicitacaoReembolso.objects.filter(
-            Q(centro_custo=nome) | Q(centro_custo__startswith=f"{nome} - ")
-        ).exists()
-    )
+    return _codigos_do_programa(programa.nome).exists() or _programa_tem_pedidos(programa.nome)
 
 
 # O que os botões da tela alcançam: modelo, campo do formulário, nome na mensagem,
@@ -173,6 +176,7 @@ CATALOGO = {
 }
 
 
+@transaction.atomic
 def _mudar_catalogo(request):
     """Ativa, inativa ou exclui um tipo, código ou programa."""
     operacao, _, alvo = (request.POST.get("acao") or "").strip().partition("_")
@@ -181,6 +185,7 @@ def _mudar_catalogo(request):
         return _redirect_gestao_despesas(request)
 
     modelo, campo, nome_de, em_uso, motivo = CATALOGO[alvo]
+    travar_catalogo()
     registro = get_object_or_404(modelo, pk=numero(request.POST.get(campo)))
     nome, extra = nome_de(registro), {}
     if operacao == "toggle":
@@ -322,12 +327,15 @@ def gestao_tipo_despesa_form(request, tipo_id=None):
 
 
 @login_required
+@transaction.atomic
 def gestao_codigo_orcamento_form(request, codigo_id=None):
     """Adiciona ou edita um código no orçamento em tela própria."""
     if not _is_gestor(request.user):
         messages.error(request, "Acesso restrito ao gestor administrativo.")
         return redirect("intra:home")
 
+    if request.method == "POST":
+        travar_catalogo()
     registro = get_object_or_404(CentroCusto, pk=codigo_id) if codigo_id else None
     eh_novo = registro is None
     programas = _programas_centro_custo(ativos_apenas=False)
@@ -342,6 +350,8 @@ def gestao_codigo_orcamento_form(request, codigo_id=None):
         registro.ativo = request.POST.get("ativo") == "on"
         if not programa or not codigo or not descricao:
             messages.error(request, "Informe programa, código e descrição.")
+        elif _fora_do_cadastro(programa):
+            messages.error(request, "Este programa não está mais no cadastro. Escolha outro.")
         elif len(codigo) > MAIOR_CODIGO:
             messages.error(request, f"O código pode ter até {MAIOR_CODIGO} letras.")
         else:
@@ -368,12 +378,15 @@ def gestao_codigo_orcamento_form(request, codigo_id=None):
 
 
 @login_required
+@transaction.atomic
 def gestao_programa_form(request, programa_id=None):
     """Adiciona ou edita um programa / centro de custo em tela própria."""
     if not _is_gestor(request.user):
         messages.error(request, "Acesso restrito ao gestor administrativo.")
         return redirect("intra:home")
 
+    if request.method == "POST":
+        travar_catalogo()
     programa = get_object_or_404(Programa, pk=programa_id) if programa_id else None
     eh_novo = programa is None
 
@@ -381,42 +394,22 @@ def gestao_programa_form(request, programa_id=None):
         nome = request.POST.get("nome", "").strip()
         ordem = _ordem(request)
         ativo = request.POST.get("ativo") == "on"
-        mudou = programa is None or nome != programa.nome
-        if not nome or (len(nome) > MAIOR_CENTRO_DE_CUSTO and mudou):
-            messages.error(
-                request, f"O nome pode ter até {MAIOR_CENTRO_DE_CUSTO} letras." if nome else "Informe o nome do programa."
-            )
-            if programa is None:
-                programa = Programa(ordem=_proxima_ordem_programa(), ativo=True)
-            programa.nome = nome
-            programa.ordem = ordem
-            programa.ativo = ativo
-        else:
-            duplicado = Programa.objects.filter(nome__iexact=nome)
-            if programa:
-                duplicado = duplicado.exclude(pk=programa.pk)
-            if duplicado.exists():
-                messages.error(request, f'Já existe o programa "{nome}".')
-                if programa is None:
-                    programa = Programa(ordem=ordem, ativo=ativo, nome=nome)
-                else:
-                    programa.nome = nome
-                    programa.ordem = ordem
-                    programa.ativo = ativo
-            elif eh_novo:
-                Programa.objects.create(nome=nome[:200], ordem=ordem, ativo=ativo)
-                messages.success(request, f'Programa "{nome}" adicionado.')
-                return redirect("intra:gestao_despesas")
-            else:
-                nome_antigo = programa.nome
-                programa.nome = nome[:200]
-                programa.ordem = ordem
-                programa.ativo = ativo
-                programa.save()
-                if nome_antigo != programa.nome:
-                    _renomear_programa(nome_antigo, programa.nome)
-                messages.success(request, f'Programa "{programa.nome}" atualizado.')
-                return redirect("intra:gestao_despesas")
+        programa = programa or Programa()
+        mudou, erro = nome != programa.nome, ""
+        if not nome:
+            erro = "Informe o nome do programa."
+        elif mudou and len(nome) > MAIOR_CENTRO_DE_CUSTO:
+            erro = f"O nome pode ter até {MAIOR_CENTRO_DE_CUSTO} letras."
+        elif Programa.objects.filter(nome__iexact=nome).exclude(pk=programa.pk).exists():
+            erro = f'Já existe o programa "{nome}".'
+        elif mudou and not eh_novo:
+            erro = _renomear_programa(programa.nome, nome)
+        programa.nome, programa.ordem, programa.ativo = nome, ordem, ativo
+        if not erro:
+            programa.save()
+            messages.success(request, f'Programa "{nome}" {"adicionado" if eh_novo else "atualizado"}.')
+            return redirect("intra:gestao_despesas")
+        messages.error(request, erro)
     elif programa is None:
         programa = Programa(ordem=_proxima_ordem_programa(), ativo=True)
 

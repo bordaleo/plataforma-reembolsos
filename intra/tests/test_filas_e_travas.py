@@ -291,8 +291,7 @@ class ContaParadaTest(ComFinanceiro):
         self.assertEqual(lista(), {})
 
 
-@skipUnlessDBFeature("has_select_for_update")
-class AoMesmoTempoTest(Edicao, TransactionTestCase):
+class DuasConexoes(Edicao):
     """Duas conexões de verdade: a segunda espera a primeira terminar, e nenhuma fica presa."""
 
     pessoa, solicitacao, aprovada = BaseReembolso.pessoa, BaseReembolso.solicitacao, BaseReembolso.aprovada
@@ -346,12 +345,15 @@ class AoMesmoTempoTest(Edicao, TransactionTestCase):
         self.assertFalse(linha.is_alive())
         return erros
 
-    def pedir(self, gestor):
+    def pedir(self, gestor, **campos):
         return self.cliente(self.dono).post("/reembolso/", {
             **self.tela(self.modelo, nome_gestor=gestor), "versao": "", "status_admin": "",
-            "tipo_despesa_0": "REFEICAO", "anexo_0": SimpleUploadedFile("r.pdf", PDF),
+            "tipo_despesa_0": "REFEICAO", "anexo_0": SimpleUploadedFile("r.pdf", PDF), **campos,
         })
 
+
+@skipUnlessDBFeature("has_select_for_update")
+class AoMesmoTempoTest(DuasConexoes, TransactionTestCase):
     def test_gestor_recusado_enquanto_o_pedido_e_enviado(self):
         import intra.views.reembolso as tela
 

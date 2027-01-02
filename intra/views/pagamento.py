@@ -145,6 +145,10 @@ def reembolso_reenviar_docusign(request, pk):
         return _voltar_para_origem(request)
     prazo = Prazo()
     info = com_aviso(sol, _get_status_assinatura_docusign(sol, use_cache=False, prazo=prazo))
+    envelope, sol = sol.envelope_id_docusign, get_object_or_404(SolicitacaoReembolso, pk=pk)
+    if not sol.pago or sol.envelope_id_docusign != envelope:
+        messages.warning(request, f"A solicitação #{pk} mudou enquanto o DocuSign respondia. Nada foi reenviado.")
+        return _voltar_para_origem(request)
     if sol.concluido:
         messages.info(request, f"Todos já assinaram a solicitação #{pk}. Não há o que reenviar.")
         return _voltar_para_origem(request)

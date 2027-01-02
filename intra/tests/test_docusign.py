@@ -378,6 +378,24 @@ class TrocaDeEmailTest(BaseDocusign):
         self.assertTrue(sol.concluido)
         self.assertFalse([c for c in self.docusign.chamadas if c.startswith("put")])
 
+    def test_reenviar_confere_o_pedido_de_novo_depois_da_consulta(self):
+        for situacao in ("sent", "completed"):
+            for muda in (self.desfazer_pagamento, lambda sol: S.objects.filter(pk=sol.pk).update(envelope_id_docusign="outro")):
+                with self.subTest(situacao, muda=muda):
+                    sol = self.enviada()
+                    self.envelope(sol)["status"] = situacao
+
+                    def no_meio(verbo, caminho):
+                        if verbo == "get":
+                            self.docusign.regra = None
+                            muda(sol)
+
+                    self.docusign.regra = no_meio
+                    with patch("intra.views.pagamento.reenviar_envelope_docusign") as reenviar:
+                        avisos = self.ir(self.financeiro, "reembolso_reenviar_docusign", sol, post=True).avisos
+                    self.assertIn("Nada foi reenviado", avisos)
+                    reenviar.assert_not_called()
+
     def test_reenviar_diz_que_o_email_mudou_em_vez_de_mandar_ao_antigo(self):
         sol = self.enviada()
         self.trocar_email(self.dono, "novo@example.test")

@@ -371,7 +371,7 @@ class TarefasTest(ComTarefas):
     @override_settings(AVISO_DE_ERRO_EMAIL=["leo@example.test"], **SEM_COPIA)
     def test_cada_tarefa_deixa_o_resultado(self):
         self.rodar()
-        self.assertEqual(SinalDoSistema.objects.count(), 8)
+        self.assertEqual(SinalDoSistema.objects.count(), 9)
         self.assertEqual((saude.problemas(), mail.outbox), ([], []))
         self.assertIn("não está configurada", SinalDoSistema.objects.get(nome="Cópia de segurança").texto)
         with patch("intra.lembretes._enviar", side_effect=RuntimeError("dono@example.test")):

@@ -5,15 +5,17 @@ from datetime import datetime
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
 
 from .. import assinaturas, consultas, decisoes
 from ..comum import _is_gestor, _safe_next_url, _versoes_da_tela, _voltar_para_origem
-from ..docusign_integration import criar_url_assinatura, reenviar_envelope_docusign
+from ..docusign_integration import criar_url_assinatura, ErroDocusign, reenviar_envelope_docusign
 from ..enderecos import url_publica
 from ..models import ConsultaDados, SolicitacaoReembolso
-from ..pedido_assinatura import _avisar_pagamento, _pedir_assinaturas
+from ..pedido_assinatura import (
+    _avisar_pagamento, _get_status_assinatura_docusign, _pedir_assinaturas, aviso_do_envelope, com_aviso, eh_parte,
+    liberar_novo_envelope,
+)
 from .assinatura import assinar_no_sistema
 
 logger = logging.getLogger(__name__)
@@ -49,14 +51,20 @@ def reembolso_enviar_docusign(request, pk):
             "Só é possível pedir assinatura depois que a solicitação estiver marcada como paga.",
         )
         return _voltar_para_origem(request)
-    if (sol.status_docusign or "").lower() in ("declined", "voided"):
-        # Recusado ou cancelado não anda mais: sai o envelope antigo e vai um novo.
-        with transaction.atomic():
-            sol = get_object_or_404(SolicitacaoReembolso.objects.select_for_update(), pk=pk)
-            # Outra pessoa pode ter pedido antes, ou desfeito o pagamento.
-            if sol.pago and (sol.status_docusign or "").lower() in ("declined", "voided"):
-                assinaturas.descartar(sol, request.user, "O envelope foi recusado ou cancelado no DocuSign.")
+    ja_assinaram = []
+    if sol.envelope_id_docusign and not sol.concluido:
+        try:
+            ja_assinaram = liberar_novo_envelope(pk, request.user)
+        except ErroDocusign as erro:
+            messages.error(request, f"{erro}.")
+            return _voltar_para_origem(request)
+        sol = get_object_or_404(SolicitacaoReembolso, pk=pk)
+        if sol.concluido:
+            messages.info(request, f"Todos já assinaram a solicitação #{pk}, e ela foi concluída.")
+            return _voltar_para_origem(request)
     tag, extra = _pedir_assinaturas(sol, request)
+    if ja_assinaram:
+        messages.warning(request, f"Já tinha assinado o documento antigo e precisa assinar de novo: {', '.join(ja_assinaram)}.")
     if tag == "ok":
         messages.success(request, f"Quem falta assinar a solicitação #{sol.pk} foi avisado por e-mail.")
     elif tag == "sem_aviso":
@@ -78,6 +86,8 @@ def reembolso_assinar(request, pk):
     voltar = _safe_next_url(request.GET.get("next"), default_name="intra:meus_reembolsos")
     if assinaturas.interna(sol):
         return assinar_no_sistema(request, sol, voltar)
+    if not eh_parte(request.user, sol):
+        raise PermissionDenied("Você não é parte deste documento.")
     if not sol.envelope_id_docusign:
         messages.error(request, "Esta solicitação ainda não foi enviada para assinatura.")
         return redirect(voltar)
@@ -87,10 +97,12 @@ def reembolso_assinar(request, pk):
             sol.envelope_id_docusign,
             email,
             url_publica(request, voltar),
+            conferir=lambda signers: aviso_do_envelope(sol, signers),
         )
     except Exception as e:
         logger.warning("Falha ao abrir assinatura da solicitação #%s: %s", pk, e)
-        messages.error(request, str(e) or "Não foi possível abrir a assinatura.")
+        nao_deu = "Não foi possível abrir a assinatura agora. Tente de novo em alguns minutos."
+        messages.error(request, str(e) if isinstance(e, ErroDocusign) else nao_deu)
         return redirect(voltar)
     # O documento no DocuSign traz CPF, PIX e conta.
     consultas.registrar(request.user, sol.user, ConsultaDados.PDF, sol.pk)
@@ -118,6 +130,10 @@ def reembolso_reenviar_docusign(request, pk):
             "Este envelope não permite reenvio (já concluído, cancelado ou recusado no DocuSign).",
         )
         return _voltar_para_origem(request)
+    info = com_aviso(sol, _get_status_assinatura_docusign(sol))
+    if info and info["aviso"]:  # o lembrete iria para o e-mail antigo
+        messages.warning(request, info["aviso"])
+        return _voltar_para_origem(request)
     try:
         reenviar_envelope_docusign(sol.envelope_id_docusign)
         messages.success(
@@ -126,7 +142,7 @@ def reembolso_reenviar_docusign(request, pk):
         )
     except Exception as e:
         logger.error("reembolso_reenviar_docusign pk=%s: %s", pk, e)
-        messages.error(request, f"Não foi possível reenviar ao DocuSign: {e}")
+        messages.error(request, "Não foi possível reenviar ao DocuSign agora. Tente de novo em alguns minutos.")
     return _voltar_para_origem(request)
 
 

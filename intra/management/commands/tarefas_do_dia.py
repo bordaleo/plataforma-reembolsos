@@ -1,6 +1,6 @@
 """O que precisa acontecer todo dia sem ninguém abrir uma tela. Chame uma vez por dia no agendador do servidor.
 
-Pagamentos programados, assinaturas, lembretes e convites por e-mail, cópia de segurança e prazo de guarda, nesta ordem. Uma falha
+Pagamentos programados, assinaturas, envelopes do DocuSign, lembretes e convites por e-mail, cópia de segurança e prazo de guarda, nesta ordem. Uma falha
 não impede as outras tarefas, mas o comando termina com erro, para o agendador avisar.
 """
 import traceback
@@ -11,13 +11,15 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import Error, connection
 
-from intra import convites, correio, decisoes, lembretes, privacidade, saude
+from intra import convites, correio, decisoes, lembretes, pedido_assinatura, privacidade, saude
 from intra.enderecos import SemTela
 from intra.registro import motivo
 from intra.management.commands.copiar_dados import VencidaFicou
 
 LEMBRETES_POR_DIA = 300  # de cada tipo: os serviços de e-mail têm limite por dia
+ENVELOPES_POR_DIA = 100
 FALHAS_SEGUIDAS = 10
+DOCUSIGN_FORA = 3  # falhas seguidas: cada uma pode gastar 25 segundos
 PESSOAS_COM_FALHA = 3
 
 
@@ -98,6 +100,7 @@ class Command(BaseCommand):
                 nome for nome, tarefa in (
                     ("Pagamentos programados", self.pagamentos),
                     ("Assinaturas não pedidas", self.assinaturas),
+                    ("DocuSign", self.docusign),
                     ("Lembretes", self.lembretes),
                     ("Convites", self.convites),
                     ("Cópia de segurança", self.copia),
@@ -174,6 +177,29 @@ class Command(BaseCommand):
         if sem_email or faltam:
             # No DocuSign, só dá para apontar: conferir lá depende de alguém.
             raise (Falhou if faltam and settings.ASSINATURA_PROVEDOR != "docusign" else Pendente)(texto)
+        return texto
+
+    def docusign(self):
+        """Conclui o que todos assinaram e avisa do que foi recusado, mesmo que ninguém abra uma lista."""
+        consultados, falharam, fora = 0, [], False
+        if settings.DOCUSIGN_INTEGRATION_KEY:
+            consultados, falharam, fora = pedido_assinatura.consultar_envelopes(ENVELOPES_POR_DIA, DOCUSIGN_FORA)
+        avisados, sem_email = [], []
+        if pedido_assinatura._sem_avisar().exists():
+            avisados, sem_email = pedido_assinatura.avisar_interrompidos(self._sem_tela(), LEMBRETES_POR_DIA, FALHAS_SEGUIDAS)
+        if not (consultados or falharam or avisados or sem_email):
+            return "nenhum envelope para consultar."
+        texto = f"{consultados} envelope(s) consultado(s)."
+        if avisados:
+            texto += f" Recusado ou cancelado, peça a assinatura de novo na tela: {_numeros(avisados)}."
+        if falharam:
+            texto += f" Não consegui consultar {_numeros(falharam)}."
+        if fora:
+            texto += " O DocuSign não estava respondendo, e os outros ficaram para a próxima vez."
+        if sem_email:
+            texto += f" Recusado ou cancelado, e o aviso ao financeiro não saiu: {_numeros(sem_email)}."
+        if falharam or sem_email:
+            raise (Falhou if fora else Pendente)(texto)
         return texto
 
     def lembretes(self):

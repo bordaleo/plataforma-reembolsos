@@ -18,7 +18,7 @@ def pode_assinar(solicitacao, email):
         return False
     info = getattr(solicitacao, "status_docusign_info", None) or {}
     email_alvo = (email or "").strip().lower()
-    if not email_alvo:
+    if not email_alvo or info.get("aviso"):
         return False
     for signer in info.get("signers") or []:
         if (signer.get("email") or "").strip().lower() != email_alvo:

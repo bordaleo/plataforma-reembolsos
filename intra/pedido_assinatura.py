@@ -96,7 +96,7 @@ def quem_mudou_de_email(sol, signers):
         pessoa = no_envelope.get(numero)
         if pessoa is None:
             # Com o mesmo e-mail, quem pediu e o gestor são uma pessoa só no envelope.
-            mudou = email != email_de_quem_pediu
+            mudou = email != (no_envelope.get("1", {}).get("email") or "").strip().lower()
         else:
             mudou = (
                 (pessoa.get("status") or "").lower() not in ASSINOU
@@ -116,13 +116,14 @@ def aviso_do_envelope(sol, signers):
     return ""
 
 
-def eh_parte(user, sol):
-    """Se esta pessoa assina o pedido. Vale a conta ligada a ele, como na assinatura interna."""
-    if assinaturas.papel_de(user, sol):
-        return True
+def numero_no_envelope(user, sol):
+    """O lugar desta pessoa no envelope, ou vazio. Vale a conta ligada ao pedido, como na assinatura interna."""
+    papel = assinaturas.papel_de(user, sol)
+    if papel:
+        return "1" if papel == assinaturas.A.SOLICITANTE else "2"
     # O gestor indicado pelo e-mail, sem conta ligada ao pedido: o e-mail é tudo o que se sabe dele.
     email = (user.email or "").strip().lower()
-    return bool(email) and not conta_que_assina_como_gestor(sol) and email == _quem_assina_agora(sol)["2"][0]
+    return "2" if email and not conta_que_assina_como_gestor(sol) and email == _quem_assina_agora(sol)["2"][0] else ""
 
 
 def com_aviso(sol, info):

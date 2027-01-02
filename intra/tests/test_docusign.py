@@ -23,6 +23,7 @@ from django.utils import timezone
 from intra import docusign_integration, emails, exportacao, pedido_assinatura, saude
 from intra.enderecos import SemTela
 from intra.models import HistoricoReembolso
+from intra.views import consulta
 
 from .base import BaseReembolso, S
 
@@ -175,6 +176,18 @@ class QuemAssinaTest(BaseDocusign):
         self.assertEqual(self.assinar(self.chefe, sol)["Location"], "https://docusign.invalid/2")
         self.assertEqual(self.assinar(self.outro_gestor, sol).status_code, 403)
 
+    def test_quem_pediu_nao_ocupa_o_lugar_do_gestor(self):
+        sol = self.enviada(gestor=None, aprovado_por_gestor=None, nome_gestor="chefia@example.test")
+        self.envelope(sol)["signers"][0]["status"] = "completed"
+        self.trocar_email(self.dono, "chefia@example.test")
+        self.assertNotIn("docusign.invalid", self.assinar(self.dono, sol)["Location"])
+
+    def test_com_um_email_so_os_dois_abrem_o_mesmo_lugar(self):
+        self.trocar_email(self.chefe, self.dono.email)
+        sol = self.enviada()
+        for quem in (self.dono, self.chefe):
+            self.assertEqual(self.assinar(quem, sol)["Location"], "https://docusign.invalid/1")
+
     def test_cada_um_abre_a_propria_assinatura(self):
         sol = self.enviada()
         self.assertEqual(self.assinar(self.dono, sol)["Location"], "https://docusign.invalid/1")
@@ -239,6 +252,12 @@ class TrocaDeEmailTest(BaseDocusign):
         self.assertIn("O e-mail de Chefe mudou", self.assinar(self.dono, sol).avisos)
         self.pedir(sol)
         self.assertEqual(len(self.envelope(sol)["signers"]), 2)
+
+    def test_o_aviso_cita_so_quem_mudou(self):
+        self.trocar_email(self.chefe, self.dono.email)
+        sol = self.enviada()
+        self.trocar_email(self.dono, "novo@example.test")
+        self.assertIn("O e-mail de Dono mudou", self.assinar(self.dono, sol).avisos)
 
     def test_sem_a_confirmacao_do_cancelamento_nao_vai_outro(self):
         sol = self.enviada()
@@ -335,6 +354,29 @@ class TempoTest(BaseDocusign):
             [("post token", (5, 20)), ("get /env-1", (5, 20)), ("post token", (5, 17)), ("put /env-1", (5, 13)),
              ("post token", (5, 10)), ("post ", 20)],
         )
+
+    def test_reenviar_divide_o_prazo_com_a_consulta(self):
+        sol = self.enviada()
+        self.relogio(6)
+        cache.clear()
+        self.docusign.esperas.clear()
+        self.ir(self.financeiro, "reembolso_reenviar_docusign", sol, post=True)
+        self.assertEqual(self.docusign.esperas, [(5, 20), (5, 19), (5, 13), (5, 7)])
+
+    def test_documento_feito_na_hora_conta_o_tempo_do_docusign(self):
+        sol = self.enviada()
+        self.trocar_email(self.dono, "novo@example.test")
+        for modulo, fazer in (
+            (consulta, lambda: self.ir(self.dono, "reembolso_pdf", sol)), (pedido_assinatura, lambda: self.pedir(sol)),
+        ):
+            with self.subTest(modulo.__name__):
+                agora = self.relogio(4)
+                comeco = agora[0]
+                self.outra_regra = lambda verbo, caminho: Resposta(503, {}) if "/documents/" in caminho else None
+                with patch.object(modulo, "gerar_pdf", wraps=modulo.gerar_pdf) as gerar:
+                    fazer()
+                self.assertGreater(agora[0], comeco)
+                self.assertEqual(gerar.call_args.kwargs["comeco"], comeco)
 
     def test_token_serve_ate_perto_de_vencer(self):
         agora = self.relogio(0)

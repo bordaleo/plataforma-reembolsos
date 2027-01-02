@@ -1,5 +1,6 @@
 """Pagar, pedir assinatura e concluir."""
 import logging
+import time
 from datetime import datetime
 
 from django.contrib import messages
@@ -9,12 +10,12 @@ from django.shortcuts import get_object_or_404, redirect
 
 from .. import assinaturas, consultas, decisoes
 from ..comum import _is_gestor, _safe_next_url, _versoes_da_tela, _voltar_para_origem
-from ..docusign_integration import criar_url_assinatura, ErroDocusign, reenviar_envelope_docusign
+from ..docusign_integration import criar_url_assinatura, ErroDocusign, Prazo, reenviar_envelope_docusign
 from ..enderecos import url_publica
 from ..models import ConsultaDados, SolicitacaoReembolso
 from ..pedido_assinatura import (
-    _avisar_pagamento, _get_status_assinatura_docusign, _pedir_assinaturas, aviso_do_envelope, com_aviso, eh_parte,
-    liberar_novo_envelope,
+    _avisar_pagamento, _get_status_assinatura_docusign, _pedir_assinaturas, aviso_do_envelope, com_aviso,
+    liberar_novo_envelope, numero_no_envelope,
 )
 from .assinatura import assinar_no_sistema
 
@@ -53,6 +54,7 @@ def reembolso_enviar_docusign(request, pk):
         return _voltar_para_origem(request)
     ja_assinaram = []
     if sol.envelope_id_docusign and not sol.concluido:
+        request.comeco_dos_pagamentos = time.monotonic()  # o documento novo conta também o tempo gasto aqui
         try:
             ja_assinaram = liberar_novo_envelope(pk, request.user)
         except ErroDocusign as erro:
@@ -86,7 +88,8 @@ def reembolso_assinar(request, pk):
     voltar = _safe_next_url(request.GET.get("next"), default_name="intra:meus_reembolsos")
     if assinaturas.interna(sol):
         return assinar_no_sistema(request, sol, voltar)
-    if not eh_parte(request.user, sol):
+    numero = numero_no_envelope(request.user, sol)
+    if not numero:
         raise PermissionDenied("Você não é parte deste documento.")
     if not sol.envelope_id_docusign:
         messages.error(request, "Esta solicitação ainda não foi enviada para assinatura.")
@@ -98,6 +101,7 @@ def reembolso_assinar(request, pk):
             email,
             url_publica(request, voltar),
             conferir=lambda signers: aviso_do_envelope(sol, signers),
+            numero=numero,
         )
     except Exception as e:
         logger.warning("Falha ao abrir assinatura da solicitação #%s: %s", pk, e)
@@ -130,12 +134,13 @@ def reembolso_reenviar_docusign(request, pk):
             "Este envelope não permite reenvio (já concluído, cancelado ou recusado no DocuSign).",
         )
         return _voltar_para_origem(request)
-    info = com_aviso(sol, _get_status_assinatura_docusign(sol))
+    prazo = Prazo()
+    info = com_aviso(sol, _get_status_assinatura_docusign(sol, prazo=prazo))
     if info and info["aviso"]:  # o lembrete iria para o e-mail antigo
         messages.warning(request, info["aviso"])
         return _voltar_para_origem(request)
     try:
-        reenviar_envelope_docusign(sol.envelope_id_docusign)
+        reenviar_envelope_docusign(sol.envelope_id_docusign, prazo)
         messages.success(
             request,
             f"Reenvio ao DocuSign acionado para a solicitação #{sol.pk}.",

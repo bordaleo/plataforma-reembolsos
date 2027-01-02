@@ -282,11 +282,12 @@ def _url_envelope(envelope_id):
     )
 
 
-def criar_url_assinatura(envelope_id, email, return_url, conferir=None):
+def criar_url_assinatura(envelope_id, email, return_url, conferir=None, numero=""):
     """
     Gera um link que abre direto a tela de assinatura do DocuSign
     para quem ainda não assinou, mesmo que ainda não seja a vez dela.
     `conferir` recebe quem está no envelope e devolve por que ninguém deve assiná-lo, ou vazio.
+    `numero`: o lugar da pessoa no envelope. Se ele não existe, quem pediu e o gestor dividem o mesmo.
     """
     email_alvo = (email or "").strip().lower()
     if not email_alvo:
@@ -304,7 +305,7 @@ def criar_url_assinatura(envelope_id, email, return_url, conferir=None):
         raise ErroDocusign(motivo)
     signer = None
     ja_assinou = False
-    for item in signers:
+    for item in [s for s in signers if str(s.get("recipientId")) == numero] or signers:
         if (item.get("email") or "").strip().lower() != email_alvo:
             continue
         status_signer = (item.get("status") or "").lower()
@@ -384,13 +385,13 @@ def consultar_status_envelope(envelope_id, prazo=None):
         raise
 
 
-def reenviar_envelope_docusign(envelope_id):
+def reenviar_envelope_docusign(envelope_id, prazo=None):
     """
     Reenvia notificação de assinatura (resend envelope) aos signatários pendentes.
     Não funciona para envelope concluído, cancelado ou recusado.
     Ver: PUT .../envelopes/{id}?resend_envelope=true
     """
-    response = _chamar(requests.put, _url_envelope(envelope_id) + "?resend_envelope=true", Prazo(), json={})
+    response = _chamar(requests.put, _url_envelope(envelope_id) + "?resend_envelope=true", prazo or Prazo(), json={})
     if response.status_code not in (200, 201, 204):
         try:
             err = response.json()

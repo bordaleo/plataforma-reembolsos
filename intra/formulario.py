@@ -451,6 +451,7 @@ def _erro_do_gestor(email, dono):
 
 AO_LADO = {"banco": "Selecione o banco.", "banco_outro": FALTA_O_BANCO, "transf_carteira_digital": FALTA_A_CHAVE}
 CAMPO_DO_BANCO = {"PIX": "pix_banco", "TRANSFERENCIA": "transf_banco"}
+CAMPO_DO_DOCUMENTO = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}
 FALTA_NO_PAGAMENTO = {
     "pix_chave": "Informe a chave PIX.",
     "pix_cpf": "Informe o CPF/CNPJ.",
@@ -476,6 +477,13 @@ def _podem_faltar(sol, quem):
     if campo_banco not in faltam and banco_sem_nome(getattr(sol, campo_banco)):
         faltam.append(f"{campo_banco}_outro")
     return faltam
+
+
+def _documento_antigo(sol, quem):
+    """O CPF/CNPJ que o financeiro pode manter mesmo inválido: o que já estava no pedido, na forma de pagamento dele."""
+    if not sol or sol.user_id == quem.pk or sol.forma_pagamento not in CAMPO_DO_DOCUMENTO:
+        return {}
+    return {sol.forma_pagamento: getattr(sol, CAMPO_DO_DOCUMENTO[sol.forma_pagamento])}
 
 
 def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos=None, gestor_ja_aceito=False, sol=None):
@@ -533,10 +541,8 @@ def _erros_do_pedido(request, centro_custo, itens, dados_pagamento, dono, anexos
         if not conferido and campo not in podem_faltar and not nome_visivel(dados_pagamento[campo]):
             erros.append(FALTA_NO_PAGAMENTO[campo])
 
-    campo_cpf = {"PIX": "pix_cpf", "TRANSFERENCIA": "transf_cpf"}.get(forma)
-    cpf = dados_pagamento[campo_cpf] if campo_cpf else ""
-    do_pedido = campo_cpf and mesma_forma and cpf == getattr(sol, campo_cpf)
-    if nome_visivel(cpf) and not do_pedido and not documentos.valido(cpf):
+    cpf = dados_pagamento[CAMPO_DO_DOCUMENTO[forma]] if forma in CAMPO_DO_DOCUMENTO else ""
+    if nome_visivel(cpf) and cpf != _documento_antigo(sol, request.user).get(forma) and not documentos.valido(cpf):
         erros.append(documentos.ERRO)
 
     if any(not item["descricao"] for item in itens):
@@ -779,6 +785,7 @@ def _build_contexto_formulario_reembolso(
             "email": perfil_user.email,
             "mantemValor": eh_edicao_admin,
             "podemFaltar": _podem_faltar(solicitacao_editar, request.user),
+            "documentoAntigo": _documento_antigo(solicitacao_editar, request.user),
             "centavosPorKm": int(valor_km * 100),
             "maisDespesas": _mais_despesas(solicitacao_editar),
             "avisoDeDespesas": _aviso_de_despesas(solicitacao_editar),

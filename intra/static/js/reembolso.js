@@ -1035,8 +1035,7 @@
 
     // O financeiro pode corrigir um pedido antigo sem trocar o documento que já estava nele.
     function validarCPFCNPJ(valor) {
-        var gravado = (TELA.mantemValor && TELA.solicitacao) || {};
-        return documentoValido(valor) || [gravado.pix_cpf, gravado.transf_cpf].includes(valor);
+        return documentoValido(valor) || TELA.documentoAntigo[formaPagamento.value] === valor;
     }
 
     function atualizarErroCpfCnpj(input, mensagem) {

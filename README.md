@@ -183,7 +183,7 @@ O financeiro troca o e-mail e a senha de solicitantes e gestores em Gestão de c
 
 O papel de gestor é tirado na tela Gestores, que também cancela a autorização do e-mail e devolve os pedidos. O painel não o tira. Quando o e-mail de um gestor muda, em Gestão de cadastros ou no painel, a autorização e os pedidos ainda não pagos passam para o e-mail novo, e o antigo deixa de valer. Se o novo já foi recusado em Gestores, a troca pede que ele seja autorizado antes. Quem é só do financeiro não troca para um e-mail autorizado como gestor. Apagar a conta, na plataforma ou no painel, tira a autorização do e-mail.
 
-Na Carteira Digital, a chave (e-mail, CPF ou telefone com DDD, até 30 letras) fica no lugar do número da conta, no cadastro e no pedido. Ao atualizar uma instalação que já usava essa opção, confirme com cada pessoa se o que aparece em Chave é mesmo a chave: um número de conta com 10 dígitos ou mais passa por telefone.
+Na Carteira Digital, a chave (e-mail, CPF ou telefone com DDD, até 100 letras) fica no lugar do número da conta, no cadastro e no pedido. Ao atualizar uma instalação que já usava essa opção, confirme com cada pessoa se o que aparece em Chave é mesmo a chave: um número de conta com 10 dígitos ou mais passa por telefone.
 
 Também não mudam no painel: os dados de pagamento do cadastro (Gestão de cadastros, que confere e registra), o nome e a exclusão de programas (Catálogo de despesas, que cuida dos códigos e dos pedidos) e o código de um tipo de despesa já criado.
 
@@ -434,17 +434,17 @@ O roteiro não apaga empresas. Para voltar a uma versão anterior depois que a n
 2. Crie `DADOS_CHAVE` e guarde uma cópia fora do servidor.
 3. Publique num horário sem uso. A versão anterior não entende o que foi cifrado: mostraria o texto cifrado nas telas e nos PDFs.
 4. Publicada a versão nova, tire o sistema do ar e rode `python manage.py trocar_chave`: ele cifra os comprovantes e documentos que já existiam e o que a versão anterior tiver gravado durante a troca.
-5. Para voltar atrás, ninguém pode usar o sistema do primeiro ao último destes passos:
-   1. Tire o sistema do ar. No Render, em plano pago, ligue *Settings > Maintenance Mode*: o site para de responder e o acesso por SSH continua. Espere um minuto, para terminar o que já estava em andamento.
-   2. Veja se há chave da Carteira Digital com mais de 30 letras, que não cabe na versão sem cifra. O comando abaixo mostra os números dos cadastros e dos pedidos. Troque essas chaves nas telas antes de continuar. Se uma delas está num pedido que já não pode ser modificado, não dá para voltar a essa versão.
-      ```bash
-      python manage.py shell -c "from intra.models import PerfilSolicitante as P, SolicitacaoReembolso as S; print([p.pk for p in P.objects.all() if len(p.conta_numero) > 30], [s.pk for s in S.objects.all() if len(s.transf_conta_numero or '') > 30])"
-      ```
-   3. Rode `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave, e depois `python manage.py decifrar_arquivos`: sem ele, a versão anterior não abre os comprovantes. O primeiro apaga também o registro de quem consultou dados pessoais e o que apagam as voltas ao `0036`, ao `0037`, ao `0048` e ao `0049`, abaixo.
-   4. Publique a versão anterior.
-   5. Só então volte a abrir o sistema. Depois do passo 3, a versão nova também dá erro ao salvar.
+5. Para voltar atrás, troque antes, nas telas e com o sistema ainda no ar, as chaves da Carteira Digital com mais de 30 letras, que não cabem na versão sem cifra. O comando abaixo mostra os números dos cadastros e dos pedidos que têm uma. Se um desses pedidos já não pode ser modificado, não dá para voltar a essa versão.
+   ```bash
+   python manage.py shell -c "from intra.models import PerfilSolicitante as P, SolicitacaoReembolso as S; print([p.pk for p in P.objects.all() if len(p.conta_numero) > 30], [s.pk for s in S.objects.all() if len(s.transf_conta_numero or '') > 30])"
+   ```
+   Depois, ninguém pode usar o sistema do primeiro ao último destes passos:
+   1. Tire o sistema do ar. No Render, em plano pago, ligue *Settings > Maintenance Mode*: o site para de responder e o acesso por SSH continua. Espere um minuto, para terminar o que já estava em andamento. Rode de novo o comando acima: se aparecer algum número, abra o sistema e troque a chave antes de continuar.
+   2. Rode `python manage.py migrate intra 0034`, ainda com a versão nova e a mesma chave, e depois `python manage.py decifrar_arquivos`: sem ele, a versão anterior não abre os comprovantes. O primeiro apaga também o registro de quem consultou dados pessoais e o que apagam as voltas ao `0036`, ao `0037`, ao `0048` e ao `0049`, abaixo.
+   3. Publique a versão anterior.
+   4. Só então volte a abrir o sistema. Depois do passo 2, a versão nova também dá erro ao salvar.
 
-   Se o passo 3 parar com `value too long` e o passo 2 não mostrou nenhuma chave, alguém salvou um pedido durante o comando, e repetir não resolve. Com o sistema fora do ar, rode `python manage.py migrate intra 0036` e depois, de novo, `python manage.py migrate intra 0034`.
+   Se o passo 2 parar com `value too long`, alguém salvou um pedido durante o comando, e repetir não resolve. Com o sistema fora do ar, rode `python manage.py migrate intra 0036` e depois, de novo, `python manage.py migrate intra 0034`.
 
 Para voltar só à versão anterior ao registro de trocas de senha e e-mail, tire o sistema do ar e rode antes `python manage.py migrate intra 0036`: isso apaga esse registro e tudo o que apagam as voltas ao `0037`, ao `0048` e ao `0049`, abaixo. Sem esse passo, a versão anterior dá erro ao apagar a conta de quem está nele. Rode em seguida `python manage.py decifrar_arquivos`: sem ele, a versão anterior não abre os comprovantes.
 

@@ -12,6 +12,7 @@ falhou() {
   journalctl -u nginx --no-pager | tail -n 40
   tail -n 40 /var/log/nginx/error.log
   ss -ltnp
+  /usr/bin/ss -ltnp
   ls -l /etc/nginx/sites-enabled
   exit 1
 }
@@ -56,6 +57,30 @@ como_antes() {  # depois de uma volta: versão, dados, página, tarefas ligadas 
   recusa runuser -u rf-beta-sul -- psql -XAt -d rf-acme -c 'SELECT 1' 2>/dev/null
 }
 versao_de() { basename "$(readlink -f "/srv/reeflua/empresas/$1/atual")"; }
+
+# A máquina do GitHub às vezes tem um programa dela na porta 443, e o nginx não ligaria. Aqui ele roda numa rede separada,
+# só dele, e quem fala com ele entra nela. O resto fica na rede da máquina, que tem a internet.
+rede=/run/netns/teste
+echo "Na porta 443 desta máquina:"
+ss -ltnp '( sport = :443 )'
+ip netns add teste
+ip -n teste link set lo up
+install -d /etc/systemd/system/nginx.service.d
+printf '[Service]\nNetworkNamespacePath=%s\n' "$rede" >/etc/systemd/system/nginx.service.d/teste.conf
+systemctl daemon-reload
+if systemctl is-active -q nginx; then systemctl restart nginx; fi
+na_rede() {  # $1, chamado com $2 entre as opções, roda na rede do nginx
+  cat >"/usr/local/bin/$1" <<FIM
+#!/bin/sh
+case "\$*" in $2) exec nsenter --net=$rede /usr/bin/$1 "\$@" ;; esac
+exec /usr/bin/$1 "\$@"
+FIM
+  chmod 755 "/usr/local/bin/$1"
+}
+na_rede curl '*:127.0.0.1*'
+na_rede openssl 's_client*'
+na_rede ss '*'
+hash -r
 
 bash instalar/reeflua.sh preparar
 reeflua preparar  # repetir não estraga
@@ -212,7 +237,7 @@ certo "se o nginx não adota o certificado, o gancho o reinicia, ou para e diz"
 # Outro programa pega a 443 do IPv6 antes do nginx: ele segue atendendo no IPv4, e não ligaria de novo.
 sed -i 's/^    listen \[::\]:443 ssl;$/    #&/' /etc/nginx/sites-available/reeflua-*
 systemctl restart nginx
-python3 -c '
+nsenter --net="$rede" python3 -c '
 import socket, time
 porta = socket.socket(socket.AF_INET6)
 porta.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)

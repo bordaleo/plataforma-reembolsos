@@ -1,7 +1,7 @@
 """Exportação na saída do cliente: abre sem o sistema, não esquece tabela e não leva segredo."""
 import tempfile
 from datetime import date
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -112,6 +112,15 @@ class ExportacaoTest(TransactionTestCase):  # o comando abre a própria transaç
         self.assertIn(f"pedido {perdido.pk}", (self.pasta / "LEIA-ME.txt").read_text("utf-8-sig"))
         self.assertEqual([i["Anexo"] == "não abriu" for i in self.aba("Itens de reembolso")], [True, False])
         self.assertTrue(list((self.pasta / f"comprovantes/pedido-{bom.pk}").iterdir()))
+
+    def test_arquivo_lido_e_fechado_mesmo_se_a_gravacao_falha(self):
+        saida = exportacao._Pasta(Path(self.lugar.name))
+        certo, sem_lugar = BytesIO(PDF), BytesIO(PDF)
+        self.assertTrue(saida.gravar("a.pdf", lambda: certo, "a"))
+        self.assertEqual((saida.raiz / "a.pdf").read_bytes(), PDF)
+        with patch.object(exportacao.shutil, "copyfileobj", side_effect=OSError(28, "disco cheio")), self.assertRaises(OSError):
+            saida.gravar("b.pdf", lambda: sem_lugar, "b")
+        self.assertEqual([certo.closed, sem_lugar.closed], [True, True])
 
     def test_docusign_fora_desiste_e_lista_todos(self):
         for numero in range(5):

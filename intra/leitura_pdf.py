@@ -35,12 +35,14 @@ LIMITES = {
 }
 
 
+# Pronta de antemão: um arquivo pode ter milhões de letras em nomes.
+LETRAS = {chr(n): NameObject("/" + chr(n)).renumber()[1:] if n < 0x7F else b"#%02X" % n for n in range(0x100)}
+
+
 def _nome_como_veio(nome, escrever=NameObject.renumber):
     if nome.isascii():
         return escrever(nome)
-    return escrever(nome[:1]) + b"".join(
-        b"#%02X" % ord(letra) if "~" < letra <= "\xff" else escrever(NameObject("/" + letra))[1:] for letra in nome[1:]
-    )
+    return escrever(nome[:1]) + b"".join(LETRAS.get(letra) or escrever(NameObject("/" + letra))[1:] for letra in nome[1:])
 
 
 # O desenho da página chama a imagem e a fonte pelo nome, e o pypdf não mexe nele. Por isso o nome é lido e escrito byte a

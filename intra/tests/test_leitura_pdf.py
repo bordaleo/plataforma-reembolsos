@@ -1,7 +1,7 @@
 """O PDF enviado é lido com um teto para o arquivo inteiro, e o PDF comum passa longe dele."""
 import zlib
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
@@ -170,6 +170,12 @@ class TetoTest(SimpleTestCase):
             self.assertEqual(self.ida_e_volta(nome), NameObject.unnumber(nome))
         for nome in (cru, "Imç".encode(), b"Im#E7\xe7", b"F1", b"A#20B#23#2F"):
             self.assertEqual(self.ida_e_volta(nome), NameObject.unnumber(nome))
+
+    def test_nome_com_acento_nao_e_escrito_letra_por_letra_pelo_pypdf(self):
+        escrever = Mock(side_effect=leitura_pdf._nome_como_veio.__defaults__[0])
+        pronto = leitura_pdf._nome_como_veio(NameObject("/" + "a\xe7 " * 1000 + "\u20ac"), escrever)
+        self.assertEqual(pronto, b"/" + b"a#E7#20" * 1000 + b"#E2#82#AC")
+        self.assertEqual(escrever.call_count, 2)  # a barra e a letra que não cabe num byte
 
     def ida_e_volta(self, nome):
         saida = BytesIO()

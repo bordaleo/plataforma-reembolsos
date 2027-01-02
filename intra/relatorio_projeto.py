@@ -128,9 +128,10 @@ def gerar(filtros, quem, de=0, numero=1, retrato=""):
         pedido = passos[feitos][0]
         juntos, notas = [], {}
         while feitos < len(passos) and passos[feitos][0] is pedido:
-            sem_tempo = monotonic() - comeco > SEGUNDOS_POR_PARTE and not seguidos.parou  # parou: cada parte esperaria de novo
+            # Sem resposta, os avisos usam o tempo que sobra: cada parte nova esperaria pelo S3 outra vez.
+            segundos = arquivos.ABRIR_ATE if seguidos.parou else SEGUNDOS_POR_PARTE
             if (feitos > de) and (
-                sem_tempo or tamanho > BYTES_POR_PARTE or folhas > PAGINAS_POR_PARTE
+                monotonic() - comeco > segundos or tamanho > BYTES_POR_PARTE or folhas > PAGINAS_POR_PARTE
             ):
                 break
             _, posicao, item = passos[feitos]

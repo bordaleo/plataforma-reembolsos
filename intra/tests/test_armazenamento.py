@@ -222,6 +222,17 @@ class RelatorioTest(ComVarios):
         self.assertEqual((len(chamadas), resposta["X-Sem-Abrir"], resposta["X-Proximo"]), (2, "5", ""))
         self.assertEqual(" ".join(textos(resposta.content)).count(comprovantes.SEM_RESPOSTA), 5)
 
+    def test_sem_resposta_e_com_pedidos_demais_o_resto_fica_para_a_proxima_parte(self):
+        self.aprovado(3)
+        chamadas = self.falhar({2: FORA})
+
+        def relogio():
+            return time.monotonic() + (arquivos.ABRIR_ATE + 1 if len(chamadas) > 1 else 0)
+
+        with patch.object(relatorio_projeto, "monotonic", relogio), self.assertLogs("intra.relatorio_projeto", "ERROR"):
+            resposta = self.pedir()
+        self.assertEqual((len(chamadas), resposta["X-Sem-Abrir"], resposta["X-Proximo"]), (2, "1", "2"))
+
     def test_arquivo_que_falta_nao_tira_os_outros(self):
         self.aprovado(3)
         chamadas = self.falhar({1: FileNotFoundError()})

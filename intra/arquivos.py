@@ -53,6 +53,16 @@ class Cifrados:
 
 
 class NoDisco(Cifrados, FileSystemStorage):
+    def gravar_como_esta(self, nome, dados):
+        nome = super().gravar_como_esta(nome, b"")  # reserva um nome livre: daqui em diante, o arquivo é só desta gravação
+        try:
+            with open(self.path(nome), "wb") as arquivo:
+                arquivo.write(dados)
+        except BaseException:
+            self.delete(nome)
+            raise
+        return nome
+
     def substituir(self, nome, dados):
         # Nome curto: o do arquivo já pode estar no limite do disco.
         novo = os.path.join(os.path.dirname(nome), f"{secrets.token_hex(8)}.troca")

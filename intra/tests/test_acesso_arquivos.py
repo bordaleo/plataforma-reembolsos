@@ -54,6 +54,22 @@ class ComprovanteTest(BaseReembolso):
         self.assertIn("attachment", r["Content-Disposition"])
         self.assertEqual(r["Content-Type"], "application/octet-stream")
 
+    def test_o_tipo_sai_do_conteudo_e_nao_do_nome(self):
+        webp = b"RIFF\x0a\x00\x00\x00WEBPVP8 "  # o tamanho pode ter o byte da quebra de linha
+        for nome, conteudo, tipo in (
+            ("recibo.pdf", b"\x89PNG\r\n\x1a\nfoto", "image/png"), ("recibo.jpg", b"\n%PDF-1.4 x", "application/pdf"),
+            ("sem_extensao", b"\xff\xd8\xff\xe0foto", "image/jpeg"), ("a.png", b"GIF89afoto", "image/gif"),
+            ("a.html", webp, "image/webp"), ("a.pdf", b"<script>1</script>", ""), ("a.png", b"<svg/>", ""),
+            ("b.webp", b"RIFF\x04\x00\x00\x00WAVE", ""), ("a.jpg", b"BM foto", ""), ("vazio.pdf", b"", ""),
+        ):
+            with self.subTest(nome, tipo=tipo):
+                self.item.anexo.save(nome, ContentFile(conteudo))
+                r = self.entrar(self.chefe).get(self.url)
+                self.assertEqual(r["Content-Type"], tipo or "application/octet-stream")
+                self.assertEqual(r["Content-Disposition"].split(";")[0], "inline" if tipo else "attachment")
+                self.assertEqual(r["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(b"".join(r.streaming_content), conteudo)
+
     def test_arquivo_que_sumiu_da_404(self):
         self.item.anexo.storage.delete(self.item.anexo.name)
         self.assertEqual(self.entrar(self.dono).get(self.url).status_code, 404)

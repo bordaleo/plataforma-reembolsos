@@ -241,7 +241,7 @@ def _escrito(documento):
 MARGEM, LARGURA = 20 * mm, A4[0] - 40 * mm
 
 
-def _em_linhas(texto, fonte, corpo):
+def em_linhas(texto, fonte, corpo):
     """O texto em linhas que cabem na página. Palavra maior que a linha é cortada."""
     for linha in simpleSplit(texto, fonte, corpo, LARGURA):
         while (largura := stringWidth(linha, fonte, corpo)) > LARGURA:
@@ -265,7 +265,7 @@ def em_pdf(nota, nome):
     def linha(texto="", forte=False):
         nonlocal altura
         fonte, corpo = ("Helvetica-Bold", 10) if forte else ("Helvetica", 9)
-        for parte in _em_linhas(imprimivel(texto), fonte, corpo) if texto else [""]:
+        for parte in em_linhas(imprimivel(texto), fonte, corpo) if texto else [""]:
             if altura < MARGEM:
                 folha.showPage()
                 altura = A4[1] - MARGEM

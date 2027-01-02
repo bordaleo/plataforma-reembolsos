@@ -8,7 +8,7 @@ from io import BytesIO
 
 from pypdf import PdfReader, apply_configuration
 from pypdf.errors import LimitReachedError, PdfStreamError
-from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NullObject, StreamObject, read_object
+from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NameObject, NullObject, StreamObject, read_object
 
 # Leituras: o mesmo arquivo gasta sempre o mesmo. Um relatório de 300 páginas gasta 95 mil; o PDF real mais pesado
 # que medimos, 1,6 milhão.
@@ -33,6 +33,22 @@ LIMITES = {
     "brotli_maximum_output_length": MAIOR_FLUXO, "stream_decoding_work_maximum_length": MAIOR_FLUXO * 6 // 5,
     "page_tree_maximum_entries": MAIS_ENTRADAS, "zlib_maximum_recovery_input_length": MAIOR_RECUPERACAO,
 }
+
+
+# Pronta de antemão: um arquivo pode ter milhões de letras em nomes.
+LETRAS = {chr(n): NameObject("/" + chr(n)).renumber()[1:] if n < 0x7F else b"#%02X" % n for n in range(0x100)}
+
+
+def _nome_como_veio(nome, escrever=NameObject.renumber):
+    if nome.isascii():
+        return escrever(nome)
+    return escrever(nome[:1]) + b"".join(LETRAS.get(letra) or escrever(NameObject("/" + letra))[1:] for letra in nome[1:])
+
+
+# O desenho da página chama a imagem e a fonte pelo nome, e o pypdf não mexe nele. Por isso o nome é lido e escrito byte a
+# byte: em UTF-8, a letra com acento mudaria só na lista da página, e a imagem sumiria.
+NameObject.CHARSETS = ("latin1",)
+NameObject.renumber = _nome_como_veio
 
 
 class Conta:

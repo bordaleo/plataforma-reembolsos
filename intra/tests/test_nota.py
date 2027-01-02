@@ -201,7 +201,7 @@ class ComprovanteEmXmlTest(BaseReembolso):
 
     def test_nada_sai_da_folha(self):
         for texto in ("W" * 480, "i" * 480, "palavra " * 50 + "W" * 200, "<" * 300, "W" * 100 + "i" * 300, "x"):
-            linhas = list(nota._em_linhas(texto, "Helvetica", 9))
+            linhas = list(nota.em_linhas(texto, "Helvetica", 9))
             self.assertEqual("".join(linhas).replace(" ", ""), texto.replace(" ", ""))
             self.assertLessEqual(max(stringWidth(linha, "Helvetica", 9) for linha in linhas), nota.LARGURA)
 

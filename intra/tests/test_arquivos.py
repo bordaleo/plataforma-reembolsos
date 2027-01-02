@@ -2,7 +2,7 @@
 import os
 import tempfile
 import tracemalloc
-from io import BytesIO, StringIO
+from io import BytesIO, FileIO, StringIO
 from unittest.mock import patch
 
 from django.apps import apps
@@ -223,6 +223,30 @@ class GuardadoTest(BaseReembolso):
                 self.rodar()
         self.assertEqual(self.no_disco(), PDF)
         self.assertEqual([n for n in self.guarda.listdir("reembolsos/anexos")[1] if "troca" in n], [])
+
+    def test_gravacao_que_para_no_meio_nao_deixa_pedaco_nem_mexe_em_outro_arquivo(self):
+        nome, antes = self.item.anexo.name, self.no_disco()
+
+        class Cheio(FileIO):
+            def write(self, dados):
+                super().write(dados[:10])
+                raise OSError(28, "disco cheio")
+
+        livre, primeira = self.guarda.get_available_name, [nome]
+        # Outra pessoa gravou com o mesmo nome entre a escolha dele e a gravação.
+        juntos = patch.object(
+            arquivos.NoDisco, "get_available_name", lambda guarda, *a, **k: primeira.pop() if primeira else livre(*a, **k),
+        )
+        with juntos, patch.object(arquivos, "open", Cheio, create=True), self.assertRaisesMessage(OSError, "disco cheio"):
+            self.guarda.save(nome, ContentFile(b"novo"))
+        self.assertEqual(primeira, [])
+        self.assertEqual(self.guarda.listdir("reembolsos/anexos")[1], [os.path.basename(nome)])
+        self.assertEqual(self.no_disco(), antes)
+        primeira.append(nome)
+        with juntos:
+            outro = self.guarda.save(nome, ContentFile(b"novo"))
+        self.assertNotEqual(outro, nome)
+        self.assertEqual((self.guarda.open(outro).read(), self.no_disco()), (b"novo", antes))
 
     def test_fechar_solta_a_memoria_e_reabrir_funciona(self):
         item = ItemReembolso.objects.get(pk=self.item.pk)

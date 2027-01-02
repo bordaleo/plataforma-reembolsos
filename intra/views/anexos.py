@@ -1,7 +1,7 @@
 """Comprovantes: só saem pelo sistema, para quem pode ver a solicitação."""
 import logging
-import mimetypes
 import os
+import re
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from .. import empresa, nota, repetidos
+from .. import comprovantes, empresa, nota, repetidos
 from ..comum import _is_gestor
 from ..formulario import _cpfs_de
 from ..models import ItemReembolso, SolicitacaoReembolso
@@ -20,8 +20,18 @@ from ..textos import moeda, numero
 
 logger = logging.getLogger(__name__)
 
-# Os demais tipos (HTML e SVG, por exemplo) podem conter código: só para baixar.
-ABRE_NA_TELA = {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"}
+# Como cada um começa. Os demais tipos (HTML e SVG, por exemplo) podem conter código: só para baixar.
+ABRE_NA_TELA = {
+    rb"\x89PNG\r\n\x1a\n": "image/png", rb"\xff\xd8\xff": "image/jpeg", rb"GIF8[79]a": "image/gif",
+    rb"RIFF.{4}WEBP": "image/webp",
+}
+
+
+def _tipo_na_tela(comeco):
+    """Pelo conteúdo, como no documento: o nome pode dizer outra coisa. Vazio se é só para baixar."""
+    if comprovantes.eh_pdf(comeco):
+        return "application/pdf"
+    return next((tipo for marca, tipo in ABRE_NA_TELA.items() if re.match(marca, comeco, re.DOTALL)), "")
 
 
 def url_do_anexo(item):
@@ -70,20 +80,19 @@ def item_anexo(request, pk):
         raise Http404
     try:
         arquivo = item.anexo.open("rb")
+        tipo = _tipo_na_tela(arquivo.read(1024))
+        arquivo.seek(0)
     except FileNotFoundError as erro:
         logger.exception("Comprovante do item #%s não existe mais", item.pk)
         raise Http404 from erro
     except Exception:
         logger.exception("Comprovante do item #%s indisponível", item.pk)
         return HttpResponse("O comprovante não pôde ser aberto agora. Tente de novo em alguns minutos.", status=503)
-    nome = os.path.basename(item.anexo.name)
-    tipo = mimetypes.guess_type(nome)[0]
-    na_tela = tipo in ABRE_NA_TELA
     resposta = FileResponse(
         arquivo,
-        as_attachment=not na_tela,
-        filename=nome,
-        content_type=tipo if na_tela else "application/octet-stream",
+        as_attachment=not tipo,
+        filename=os.path.basename(item.anexo.name),
+        content_type=tipo or "application/octet-stream",
     )
     resposta["Cache-Control"] = "private, no-store"
     resposta["X-Content-Type-Options"] = "nosniff"

@@ -1,6 +1,7 @@
 """Todo comprovante aceito aparece no documento, e o aviso de assinatura diz o que aconteceu."""
 import gc
 import itertools
+import re
 import struct
 import time
 import warnings
@@ -97,6 +98,56 @@ class ArquivoTest(SimpleTestCase):
         prontas = paginas(comprovantes.em_pdf(com_links.getvalue(), "manual"))
         self.assertEqual(len(prontas), 400)
         self.assertNotIn("/Annots", prontas[0])
+
+    def test_imagem_com_acento_no_nome_interno_aparece(self):
+        saida = BytesIO()
+        folha = comprovantes.canvas.Canvas(saida, pageCompression=0)
+        folha.drawImage(comprovantes.ImageReader(BytesIO(imagem("PNG"))), 0, 0)
+        folha.save()
+        original = saida.getvalue()
+        self.assertIn(b"/FormXob", original)
+        for interno in (b"Zy\xe7#E7b", b"Zyx\xc3\xa7bb", b"Zyabcde"):  # do mesmo tamanho, para a tabela do PDF continuar certa
+            with self.subTest(interno):
+                pronto = comprovantes.em_pdf(original.replace(b"FormXob", interno), "nota")
+                junto = _juntar([pronto], comprovantes.conta_do_documento())
+                nomes = [NameObject.unnumber(nome) for nome in re.findall(rb"/(Zy[^\s/]+)", junto)]
+                self.assertEqual(len(nomes), 2)  # na lista da página e no desenho dela
+                self.assertEqual(nomes[0], nomes[1])
+
+    def test_nome_comprido_quebra_em_linhas_e_a_foto_cede_altura(self):
+        nome = "Comprovante de hospedagem do encontro regional " * 4 + "W" * 90 + " fim.png"
+        alta, textos, fotos = imagem("PNG", tamanho=(60, 2000)), [], []
+        escrever, desenhar = comprovantes.canvas.Canvas.drawString, comprovantes.canvas.Canvas.drawImage
+
+        def texto(c, x, y, linha):
+            textos.append((linha, y))
+            self.assertLessEqual(x + c.stringWidth(linha), comprovantes.A4[0] - 20 * comprovantes.mm + 1, linha)
+            escrever(c, x, y, linha)
+
+        def foto(c, imagem, x, y, width, height):
+            fotos.append((y, width, height))
+            return desenhar(c, imagem, x, y, width=width, height=height)
+
+        with patch.object(comprovantes.canvas.Canvas, "drawString", texto), \
+                patch.object(comprovantes.canvas.Canvas, "drawImage", foto):
+            comprovantes.em_pdf(alta, "curto.png")
+            comprovantes.em_pdf(alta, nome)
+            (curto, no_alto), *linhas = textos
+            (base, _, altura), (base_do_longo, largura_do_longo, altura_do_longo) = fotos
+            self.assertEqual((curto, no_alto), ("Anexo: curto.png", comprovantes.A4[1] - 20 * comprovantes.mm))
+            self.assertGreater(len(linhas), 2)
+            self.assertEqual("".join(linha for linha, _ in linhas).replace(" ", ""), f"Anexo:{nome}".replace(" ", ""))
+            self.assertEqual(linhas[0][1], no_alto)
+            self.assertTrue(all(de_cima - y > 10 for (_, de_cima), (_, y) in zip(linhas, linhas[1:])))  # uma abaixo da outra
+            desceu = no_alto - linhas[-1][1]
+            self.assertAlmostEqual(altura - altura_do_longo, desceu, 3)
+            self.assertAlmostEqual(base_do_longo, base, 3)
+            self.assertAlmostEqual(altura_do_longo / largura_do_longo, 2000 / 60, 3)
+            textos.clear()
+            comprovantes.aviso_em_pdf(nome, comprovantes.COM_DEFEITO)
+        self.assertEqual(textos[:-2], linhas)
+        self.assertLess(textos[-2][1], linhas[-1][1] - 20)
+        self.assertLess(textos[-1][1], textos[-2][1] - 10)
 
     def test_carimbo_e_campo_preenchido_continuam_na_pagina(self):
         saida = PdfWriter()
@@ -634,6 +685,25 @@ class AvisoDoComprovanteTest(ComRecibo):
         sol = self.com_docx(pago=True, pago_em=timezone.now(), status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS)
         self.entrar(self.dono).get(reverse("intra:reembolso_assinar", args=[sol.pk]))
         self.assertEqual(sol.historico.get(acao="Comprovante fora do documento").descricao, SO_O_UM)
+
+    def test_documento_que_nao_pode_ser_guardado_vira_aviso_e_nada_fica_gravado(self):
+        sol = self.com_docx(pago=True, pago_em=timezone.now(), status=S.STATUS_PAGO_AGUARDANDO_ASSINATURAS)
+        url = reverse("intra:reembolso_assinar", args=[sol.pk])
+        for pessoa in (self.dono, self.chefe):
+            with self.subTest(pessoa.username):
+                self.entrar(pessoa)
+                with patch("intra.arquivos.Cifrados._save", side_effect=OSError(28, "disco cheio")), \
+                        self.assertLogs("intra.assinaturas", "ERROR") as registro:
+                    resposta = self.client.get(url, follow=True)
+                self.assertEqual(resposta.status_code, 200)
+                self.assertIn(f"solicitação #{sol.pk}", registro.output[0])
+                aviso = " ".join(str(m) for m in resposta.context["messages"])
+                self.assertIn("Não foi possível guardar o documento agora", aviso)
+                self.assertNotIn("disco", aviso)
+                self.assertFalse(sol.documentos_assinatura.exists())
+                self.assertFalse(sol.historico.exists())
+        self.assertContains(self.client.get(url), "senha")
+        self.assertEqual(sol.documentos_assinatura.count(), 1)
 
     def test_email_que_falha_nao_se_mistura_com_o_comprovante_que_falta(self):
         sol = self.com_docx()

@@ -15,7 +15,6 @@ import json
 import logging
 import os
 import re
-import tempfile
 import zipfile
 from datetime import timedelta
 from functools import reduce
@@ -34,7 +33,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 
 from . import assinaturas, empresa, gestores, tentativas
-from .arquivos import EmSequencia
+from .arquivos import EmSequencia, Temporario
 from .formulario import CAMPOS_DE_PAGAMENTO
 from .models import (
     AssinaturaReembolso,
@@ -177,7 +176,7 @@ def copia(user):
     )
     faltam, seguidos = [], EmSequencia()
     # Acima de 10 MB vai para o disco, para não ocupar a memória do servidor.
-    saida = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024)
+    saida = Temporario(max_size=10 * 1024 * 1024)
     # Sem comprimir: foto, PDF e planilha já vêm comprimidos, e tentar de novo ocuparia o servidor inteiro à toa.
     with zipfile.ZipFile(saida, "w", zipfile.ZIP_STORED) as pacote:
         pacote.writestr("meus-dados.xlsx", _planilha(user, pedidos))
@@ -190,13 +189,15 @@ def copia(user):
                     faltam.append(nome)
                     continue
                 try:
-                    with item.anexo.open("rb") as origem, pacote.open(nome, "w") as destino:
-                        for parte in origem.chunks():
-                            destino.write(parte)
+                    origem = item.anexo.open("rb")
                 except Exception as erro:
                     logger.exception("Comprovante do item #%s fora da cópia", item.pk)
                     seguidos.falhou(erro)
                     faltam.append(nome)
+                    continue
+                with origem, pacote.open(nome, "w") as destino:  # um erro aqui é do pacote inteiro, que sairia estragado
+                    for parte in origem.chunks():
+                        destino.write(parte)
         if faltam:
             pacote.writestr(
                 "LEIA-ME.txt",

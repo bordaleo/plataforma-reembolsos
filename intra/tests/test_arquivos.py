@@ -3,8 +3,9 @@ import hashlib
 import os
 import tempfile
 import tracemalloc
-from io import BytesIO, FileIO, StringIO
+from io import BytesIO, FileIO, StringIO, UnsupportedOperation
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -144,6 +145,22 @@ class CifraTest(SimpleTestCase):
             self.assertEqual(destino.getvalue(), b"")
 
 
+class TemporarioTest(SimpleTestCase):
+    def test_so_tem_descritor_depois_de_passar_para_o_disco(self):
+        with patch.object(tempfile, "TemporaryFile", wraps=tempfile.TemporaryFile) as no_disco:
+            with arquivos.Temporario(max_size=10) as arquivo:
+                arquivo.write(b"0123456789")
+                arquivo.seek(0)
+                self.assertRaises(UnsupportedOperation, arquivo.fileno)
+                no_disco.assert_not_called()
+                self.assertEqual(arquivo.read(), b"0123456789")
+                arquivo.write(b"x")
+                arquivo.seek(0)
+                no_disco.assert_called_once()
+                self.assertEqual(os.fstat(arquivo.fileno()).st_size, 11)
+                self.assertEqual(arquivo.read(), b"0123456789x")
+
+
 class GuardadoTest(BaseReembolso):
     def setUp(self):
         pasta = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # só os arquivos deste teste
@@ -232,13 +249,13 @@ class GuardadoTest(BaseReembolso):
 
     def temporarios(self):
         """Os arquivos temporários criados daqui em diante."""
-        criados, criar = [], tempfile.SpooledTemporaryFile
+        criados, criar = [], arquivos.Temporario.__init__
 
-        def anotar(*args, **opcoes):
-            criados.append(criar(*args, **opcoes))
-            return criados[-1]
+        def anotar(novo, *args, **opcoes):
+            criar(novo, *args, **opcoes)
+            criados.append(novo)
 
-        troca = patch.object(tempfile, "SpooledTemporaryFile", anotar)
+        troca = patch.object(arquivos.Temporario, "__init__", anotar)
         troca.start()
         self.addCleanup(troca.stop)
         return criados
@@ -269,6 +286,80 @@ class GuardadoTest(BaseReembolso):
             self.assertEqual(resposta.getvalue(), conteudo)
             self.assertTrue(all(t.closed for t in criados))
         self.assertEqual(len(criados), 2)
+
+    def enviar(self, url, metodo="get"):
+        """A resposta como o gunicorn a manda: pergunta pelo descritor e, sem ele, lê aos pedaços."""
+        criados = self.temporarios()
+        resposta = getattr(self.entrar(self.dono), metodo)(url)
+        self.assertEqual(resposta.status_code, 200)
+        [arquivo] = [t for t in criados if not t.closed]
+        try:
+            descritor = arquivo.fileno()
+        except OSError:
+            conteudo, do_disco = resposta.getvalue(), False
+        else:
+            self.assertEqual(os.lseek(descritor, 0, os.SEEK_CUR), 0)  # ele manda a partir daqui
+            with open(os.dup(descritor), "rb") as direto:
+                conteudo, do_disco = direto.read(), True
+            fechar(resposta)
+        self.assertEqual(len(conteudo), int(resposta["Content-Length"]))
+        return conteudo, do_disco
+
+    def test_resposta_pequena_sai_da_memoria_mesmo_com_o_disco_cheio(self):
+        doc = assinaturas.preparar(self.sol)
+        do_pedido = reverse("intra:reembolso_pdf", args=[self.sol.pk])
+        cheio = patch.object(tempfile, "TemporaryFile", side_effect=OSError(28, "disco cheio"))
+        with cheio as no_disco:
+            self.assertEqual(self.enviar(self.url), (PDF, False))
+            original = self.enviar(f"{do_pedido}?original={doc.sha256}")
+            self.assertEqual((hashlib.sha256(original[0]).hexdigest(), original[1]), (doc.sha256, False))
+            assinaturas.assinar(self.sol, self.dono, doc.sha256, "", "")
+            assinado, do_disco = self.enviar(do_pedido)
+            self.assertFalse(do_disco)
+            self.assertEqual(len(PdfReader(BytesIO(assinado)).pages), len(PdfReader(BytesIO(original[0])).pages) + 1)
+            pacote, do_disco = self.enviar(reverse("intra:meus_dados_baixar"), "post")
+            self.assertFalse(do_disco)
+            self.assertIsNone(ZipFile(BytesIO(pacote)).testzip())
+        no_disco.assert_not_called()
+
+    def test_resposta_grande_sai_do_disco_desde_o_comeco(self):
+        grande = PDF + os.urandom(arquivos.NA_MEMORIA)
+        self.item.anexo.save("grande.pdf", ContentFile(grande))
+        conteudo, do_disco = self.enviar(self.url)
+        self.assertTrue(do_disco)
+        self.assertEqual(hashlib.sha256(conteudo).digest(), hashlib.sha256(grande).digest())
+
+    def test_resposta_grande_sem_lugar_no_disco_da_aviso(self):
+        doc = self.documento_grande()[0]
+        self.item.anexo.save("grande.pdf", ContentFile(PDF + os.urandom(arquivos.NA_MEMORIA)))
+        do_pedido = reverse("intra:reembolso_pdf", args=[self.sol.pk])
+        self.entrar(self.dono)
+        for url, onde in (
+            (self.url, "intra.views.anexos"), (do_pedido, "intra.assinaturas"),
+            (f"{do_pedido}?original={doc.sha256}", "intra.assinaturas"),
+        ):
+            cheio = patch.object(tempfile, "TemporaryFile", side_effect=OSError(28, "disco cheio"))
+            with self.subTest(url), cheio, self.assertLogs(onde, "ERROR"):
+                self.assertContains(self.client.get(url), "Tente de novo", status_code=503)
+
+    def test_copia_dos_dados_sem_lugar_no_disco_nao_sai_estragada(self):
+        """O lugar pode voltar no meio, e o que já estava no pacote se perdeu."""
+        for _ in range(2):
+            ItemReembolso.objects.create(solicitacao=self.sol, valor=1).anexo.save("x.pdf", ContentFile(os.urandom(6_000_000)))
+        falhas = [OSError(28, "disco cheio")]
+
+        class DoPacote(FileIO):
+            def write(self, dados):
+                if falhas:
+                    raise falhas.pop()
+                return super().write(dados)
+
+        do_pacote = DoPacote(os.path.join(settings.MEDIA_ROOT, "pacote"), "w+")
+        self.addCleanup(do_pacote.close)
+        com_lugar = [tempfile.TemporaryFile() for _ in range(2)]  # um para cada comprovante
+        with patch.object(tempfile, "TemporaryFile", side_effect=[*com_lugar, do_pacote]), self.assertRaises(OSError):
+            privacidade.copia(self.dono)
+        self.assertEqual(falhas, [])
 
     def test_resposta_interrompida_tambem_apaga_o_arquivo(self):
         self.documento_grande()

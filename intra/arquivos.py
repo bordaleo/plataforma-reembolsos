@@ -6,6 +6,7 @@ import os
 import secrets
 import tempfile
 import time
+from contextlib import contextmanager
 from functools import lru_cache
 
 from django.core.files.base import ContentFile, File
@@ -17,6 +18,10 @@ NA_MEMORIA = 2_500_000  # bytes; o que passa disso fica num arquivo temporário,
 # No S3: segundos para conectar, segundos à espera de resposta e quantas vezes perguntar.
 PARA_CONECTAR, PARA_RESPONDER, TENTATIVAS = 3, 10, 2
 ABRIR_ATE = 34  # segundos desde o começo da página: um que não responde leva 21, e o servidor derruba a página aos 60
+
+
+class SemPastaTemporaria(OSError):
+    """O Python diz FileNotFoundError também quando o servidor não tem onde pôr o temporário. O arquivo guardado não se perdeu."""
 
 
 class Aberto(File):
@@ -57,7 +62,7 @@ class Cifrados:
         """Um arquivo temporário com o conteúdo já conferido. Quem chama fecha."""
         temporario = tempfile.SpooledTemporaryFile(max_size=NA_MEMORIA)
         try:
-            with super()._open(nome) as gravado:
+            with self._como_esta(nome) as gravado:
                 protecao.decifrar_em(gravado, temporario)
             temporario.seek(0)
         except BaseException:
@@ -67,8 +72,16 @@ class Cifrados:
 
     def gravado(self, nome):
         """O conteúdo como está guardado, sem abrir a cifra."""
-        with super()._open(nome) as arquivo:
+        with self._como_esta(nome) as arquivo:
             return arquivo.read()
+
+    @contextmanager
+    def _como_esta(self, nome):
+        with super()._open(nome) as arquivo:  # se ele não existe, o erro sai daqui
+            try:
+                yield arquivo
+            except FileNotFoundError as erro:
+                raise SemPastaTemporaria("O servidor está sem pasta temporária.") from erro
 
     def substituir(self, nome, dados):
         """Troca o conteúdo guardado, no mesmo nome. Se cair no meio, fica o antigo inteiro."""
